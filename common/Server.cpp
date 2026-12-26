@@ -309,7 +309,7 @@ namespace
 		// is dropped (said once, counted): the others' altar stays as it was until the next use of it.
 		TokenBucket   altarBudget{ 40.0, 4.0 };  // the host says all its world's at once: up to 32 batches
 		TokenBucket   altarAskBudget{ 2.0, 0.2 };
-		bool          altarAsksOwed = false;
+		std::optional<Protocol::AltarAsk> altarAskOwed;
 		std::uint64_t altarsDropped = 0;
 		std::uint32_t place = 0;             // the interior cell the player is in, else their worldspace, as last told (0: not yet)
 		bool          toldElsewhere = false;  // a word that takes something off an altar somewhere else (said once)
@@ -681,7 +681,7 @@ void Server::Run()
 	TrapBook traps;
 	bool     trapsFullSaid = false;
 	// What lies on the altars that take armor or weapons (common/AltarBook.h), in the table's numbering: cleared with the doors.
-	AltarBook altars;
+	AltarBook altars{ Protocol::MAX_ALTARS, sessionId };
 	bool      altarsFullSaid = false;
 	// The trigger areas the group set off (common/TriggerBook.h), in the table's numbering: cleared with the doors.
 	TriggerBook triggers;
@@ -1180,9 +1180,22 @@ void Server::Run()
 		}
 	};
 
-	// What lies on every altar, that player's own words too (a load may have undone them), and that this was all.
-	const auto sendAltars = [&](const PeerKey& a_to) {
-		for (const auto& packet : Protocol::AltarBatches(altars.All(), MT::kRemoteAltars, true)) {
+	// What lies on every altar, once the game's own changes that its world does not hold (a load took them back) are put right, and
+	// what is its player's by that. The others hear of an altar that is another now.
+	const auto sendAltars = [&](const PeerKey& a_to, std::uint32_t a_player, const Protocol::AltarAsk& a_ask) {
+		auto                         since = altars.Since(a_player, a_ask.known);
+		std::vector<Protocol::Altar> news;
+		for (const auto ref : since.changed) {
+			news.push_back(*altars.Find(ref));
+		}
+		for (const auto& packet : Protocol::AltarBatches(news, MT::kRemoteAltars)) {
+			broadcast(packet, true, &a_to);
+		}
+		if (!since.handed.empty()) {
+			log(std::format("server: player {} has a world from before they took {} thing(s) off its altars: handed to them", a_player, since.handed.size()));
+		}
+		const Protocol::AltarBatch answer{ .ask = a_ask.ask, .session = altars.Session(), .stamp = since.stamp, .handed = std::move(since.handed) };
+		for (const auto& packet : Protocol::AltarBatches(altars.All(), MT::kRemoteAltars, false, &answer)) {
 			send(a_to, packet, true);
 		}
 	};
@@ -1475,7 +1488,6 @@ void Server::Run()
 		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
 		sendTraps(a_key, a_peer.playerId);    // ... and the traps the others set off or disarmed
 		sendTriggers(a_key);                  // ... and the trigger areas the group walked into
-		sendAltars(a_key);                    // ... and what lies on its altars
 		// ... and its clock, while the game that said it still owns it (a report is at most a few seconds old)
 		if (sessionClock && sessionClock->playerId != a_peer.playerId && sessionClock->playerId == clockOwner()) {
 			send(a_key, Protocol::Encode(*sessionClock, MT::kRemoteClock), true);
@@ -2288,12 +2300,12 @@ void Server::Run()
 			}
 			break;
 		case MT::kAskAltars:
-			if (a_data.size() == 1) {
+			if (const auto ask = Protocol::DecodeAltarAsk(a_data)) {
 				if (a_peer.altarAskBudget.Take(Clock::now())) {
-					a_peer.altarAsksOwed = false;
-					sendAltars(a_key);
+					a_peer.altarAskOwed.reset();
+					sendAltars(a_key, a_peer.playerId, *ask);
 				} else {
-					a_peer.altarAsksOwed = true;  // answered from the loop, as the traps
+					a_peer.altarAskOwed = ask;  // the newest is answered from the loop, as the traps
 				}
 			}
 			break;
@@ -3117,8 +3129,9 @@ void Server::Run()
 						a_peer.modLooksOut.Clear();
 						a_peer.rollLevel = 0;
 						a_peer.looksOwed = a_peer.faceOwed = a_peer.statusOwed = a_peer.waypointOwed = false;
-						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.altarAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
+						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
 						a_peer.lootAskOwed.reset();
+						a_peer.altarAskOwed.reset();
 						a_peer.housesOwed.reset();
 						a_peer.housesHeard = false;
 						a_peer.dropRecordOwed.reset();
@@ -4755,9 +4768,9 @@ void Server::Run()
 				peer.triggerAsksOwed = false;
 				sendTriggers(key);
 			}
-			if (peer.joined && peer.altarAsksOwed && peer.altarAskBudget.Take(now)) {
-				peer.altarAsksOwed = false;
-				sendAltars(key);
+			if (peer.joined && peer.altarAskOwed && peer.altarAskBudget.Take(now)) {
+				const auto ask = *std::exchange(peer.altarAskOwed, std::nullopt);
+				sendAltars(key, peer.playerId, ask);
 			}
 			if (peer.joined && peer.trapAsksOwed && peer.trapAskBudget.Take(now)) {
 				peer.trapAsksOwed = false;

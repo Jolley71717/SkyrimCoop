@@ -215,7 +215,7 @@ namespace
 	{
 		std::vector<Laid::Told> out;
 		for (const auto& one : a_things) {
-			out.push_back({ one, a_ours ? 0u : 9u });
+			out.push_back({ one, a_ours ? 0u : 9u, 1 });
 		}
 		return out;
 	}
@@ -261,49 +261,106 @@ namespace
 	};
 	const Things ONE{ { MASK, 1 } };
 
+	// In a session, and answered: our player's changes are numbered from 1.
+	void Join(Laid& a_book, std::uint64_t a_session = 1)
+	{
+		a_book.LeaveSession(true);
+		a_book.Begin(a_session);
+		a_book.Answered(0);
+	}
+
 	// A session: each player's game with its own bust and book, and the server's. What a game says goes up in order, what the server
-	// says comes down in order, and nothing else is sure.
+	// says comes down in order, and nothing else is sure. A save holds what the game's own does, and a load forgets the rest.
 	struct Group
 	{
 		struct Use
 		{
 			int held = 0;
 		};
-		using Said = std::variant<Use, Protocol::Altar>;
-		struct Game
+		struct Answer
 		{
-			Laid                        book;
-			Bust                        bust;
-			std::deque<Said>            up;
-			std::deque<Said>            down;
+			std::uint32_t                  ask = 0;
+			std::uint64_t                  session = 0;
+			AltarBook::Answer              since;
+			std::optional<Protocol::Altar> word;
 		};
-		AltarBook           server;
-		std::array<Game, 2> games;
-
-		explicit Group(int a_first, int a_second)
+		using Said = std::variant<Use, Protocol::Altar, Protocol::AltarAsk, Answer>;
+		struct World
 		{
-			games[0].bust.ours = a_first;
-			games[1].bust.ours = a_second;
+			Laid book;
+			Bust bust;
+		};
+		struct Game : World
+		{
+			std::deque<Said>   up;
+			std::deque<Said>   down;
+			std::vector<World> saves;
+			std::uint32_t      asks = 0;
+			bool               askDue = false;
+		};
+		AltarBook         server;
+		std::vector<Game> games;
+
+		explicit Group(const std::vector<int>& a_masks)
+		{
+			for (const auto count : a_masks) {
+				auto& game = games.emplace_back();
+				game.bust.ours = count;
+				game.saves.push_back(game);  // from before they joined
+				game.book.LeaveSession(true);
+				game.askDue = true;
+			}
+			for (std::size_t who = 0; who < games.size(); ++who) {
+				Tells(who);
+				ServerHears(who);
+				GameHears(who);
+			}
 		}
 		// A player uses the bust in their game.
 		void Uses(std::size_t a_who)
 		{
 			auto& game = games[a_who];
 			game.up.push_back(Use{ game.bust.ours });
-			game.bust.Run(game.book, { { MASK, static_cast<std::uint32_t>(game.bust.ours) } }, Who::kOurs);
+			game.bust.Run(game.book, { { MASK, static_cast<std::uint32_t>((std::max)(game.bust.ours, 0)) } }, Who::kOurs);
+		}
+		void Saves(std::size_t a_who) { games[a_who].saves.push_back(games[a_who]); }
+		void Loads(std::size_t a_who, std::size_t a_save)
+		{
+			auto& game = games[a_who];
+			static_cast<World&>(game) = World{ game.saves[a_save] };
+			game.book.LeaveSession(true);
+			game.askDue = true;
+		}
+		// Their game is gone with all that was on its way, and is back with a save.
+		void Crashes(std::size_t a_who, std::size_t a_save)
+		{
+			games[a_who].up.clear();
+			games[a_who].down.clear();
+			Loads(a_who, a_save);
 		}
 		void Tells(std::size_t a_who)
 		{
 			auto& game = games[a_who];
+			if (std::exchange(game.askDue, false)) {
+				game.up.push_back(Protocol::AltarAsk{ ++game.asks, game.book.Known() });
+			}
 			if (const auto change = game.book.Tell(ALTAR)) {
-				Protocol::Altar said{ .ref = ALTAR, .cell = change->cell };
+				Protocol::Altar said{ .ref = ALTAR, .cell = change->cell, .stamp = change->stamp };
 				for (const auto& one : change->laid) {
 					said.things.push_back({ one.base, one.count });
 				}
 				for (const auto& one : change->took) {
-					said.took.push_back({ one.thing.base, one.thing.count, 0, one.by });
+					said.took.push_back({ one.thing.base, one.thing.count, 0, one.by, one.stamp });
 				}
 				game.up.push_back(said);
+			}
+		}
+		void Others(std::size_t a_who, const Said& a_said)
+		{
+			for (std::size_t i = 0; i < games.size(); ++i) {
+				if (i != a_who) {
+					games[i].down.push_back(a_said);
+				}
 			}
 		}
 		void ServerHears(std::size_t a_who)
@@ -314,17 +371,36 @@ namespace
 			}
 			const auto said = game.up.front();
 			game.up.pop_front();
+			const auto id = static_cast<std::uint32_t>(a_who + 1);
 			if (std::holds_alternative<Use>(said)) {
-				games[1 - a_who].down.push_back(said);
-				return;
-			}
-			const auto took = server.Report(std::get<Protocol::Altar>(said), static_cast<std::uint32_t>(a_who + 1), CELL);
-			if (const auto word = server.Find(ALTAR)) {
-				game.down.push_back(*word);
-				if (took == AltarBook::Take::kNews) {
-					games[1 - a_who].down.push_back(*word);
+				Others(a_who, said);
+			} else if (const auto ask = std::get_if<Protocol::AltarAsk>(&said)) {
+				Answer     answer{ .ask = ask->ask, .session = server.Session(), .since = server.Since(id, ask->known) };
+				const auto word = server.Find(ALTAR);
+				if (word) {
+					answer.word = *word;
+				}
+				if (!answer.since.changed.empty()) {
+					Others(a_who, *word);
+				}
+				game.down.push_back(answer);
+			} else {
+				const auto took = server.Report(std::get<Protocol::Altar>(said), id, CELL);
+				if (const auto word = server.Find(ALTAR)) {
+					game.down.push_back(*word);
+					if (took == AltarBook::Take::kNews) {
+						Others(a_who, *word);
+					}
 				}
 			}
+		}
+		void Word(std::size_t a_who, const Protocol::Altar& a_word, bool a_answer)
+		{
+			std::vector<Laid::Told> word;
+			for (const auto& one : a_word.things) {
+				word.push_back({ { one.base, one.count }, one.playerId == a_who + 1 ? 0 : one.playerId, one.stamp });
+			}
+			games[a_who].book.Heard(ALTAR, 0, std::move(word), a_answer);
 		}
 		void GameHears(std::size_t a_who)
 		{
@@ -335,20 +411,28 @@ namespace
 			const auto said = game.down.front();
 			game.down.pop_front();
 			if (const auto use = std::get_if<Use>(&said)) {
-				game.bust.Run(game.book, { { MASK, static_cast<std::uint32_t>(use->held) } }, Who::kFriend);
-				return;
+				game.bust.Run(game.book, { { MASK, static_cast<std::uint32_t>((std::max)(use->held, 0)) } }, Who::kFriend);
+			} else if (const auto answer = std::get_if<Answer>(&said)) {
+				if (answer->ask != game.asks || game.askDue) {
+					return;
+				}
+				game.book.Begin(answer->session);
+				if (answer->word) {
+					Word(a_who, *answer->word, true);
+				}
+				game.book.Answered(answer->since.stamp);
+				for (const auto& one : answer->since.handed) {
+					game.bust.ours += static_cast<int>(one.count);
+				}
+			} else {
+				Word(a_who, std::get<Protocol::Altar>(said), false);
 			}
-			std::vector<Laid::Told> word;
-			for (const auto& one : std::get<Protocol::Altar>(said).things) {
-				word.push_back({ { one.base, one.count }, one.playerId == a_who + 1 ? 0 : one.playerId });
-			}
-			game.book.Heard(ALTAR, 0, std::move(word));
 		}
 		// All that was said is heard, and then each bust is brought to the session's word.
 		void Quiet()
 		{
-			for (int i = 0; i < 20; ++i) {
-				for (std::size_t who = 0; who < 2; ++who) {
+			for (int i = 0; i < 60; ++i) {
+				for (std::size_t who = 0; who < games.size(); ++who) {
 					Tells(who);
 					ServerHears(who);
 					GameHears(who);
@@ -358,19 +442,98 @@ namespace
 				game.bust.Settle(game.book);
 			}
 		}
-		// Each player takes what lies there for them until nothing does.
-		void TakeAll()
+		// Each player takes what lies there for them until nothing does. What they have then, all of them.
+		int TakeAll()
 		{
-			for (int i = 0; i < 3; ++i) {
-				for (std::size_t who = 0; who < 2; ++who) {
+			Quiet();
+			for (int i = 0; i < 4; ++i) {
+				for (std::size_t who = 0; who < games.size(); ++who) {
 					if (games[who].bust.laid) {
 						Uses(who);
 						Quiet();
 					}
 				}
 			}
+			int out = 0;
+			for (const auto& game : games) {
+				out += game.bust.ours;
+			}
+			return out;
 		}
 	};
+
+	struct Crossing
+	{
+		int  games = 0;
+		int  lost = 0;
+		int  twice = 0;
+	};
+	// Games of random uses, words and answers that cross, with a_players who have none or one each (or a_most), saving and loading.
+	Crossing Cross(std::uint32_t a_players, bool a_loads, int a_games, std::uint32_t a_seed, std::uint32_t a_most = 1)
+	{
+		std::uint32_t seed = a_seed;
+		const auto    roll = [&](std::uint32_t a_n) {
+            seed = seed * 1664525u + 1013904223u;
+            return (seed >> 16) % a_n;
+		};
+		Crossing out{ .games = a_games };
+		for (int i = 0; i < a_games; ++i) {
+			std::vector<int> masks;
+			int              all = 0;
+			for (std::uint32_t who = 0; who < a_players; ++who) {
+				masks.push_back(static_cast<int>(roll(a_most + 1)));
+				all += masks.back();
+			}
+			Group group{ masks };
+			for (std::uint32_t k = 0, steps = 4 + roll(40); k < steps; ++k) {
+				const auto who = roll(a_players);
+				auto&      game = group.games[who];
+				switch (roll(a_loads ? 14 : 10)) {
+				case 0:
+				case 1:
+					group.Uses(who);
+					break;
+				case 2:
+				case 3:
+					group.Tells(who);
+					break;
+				case 4:
+				case 5:
+					group.ServerHears(who);
+					break;
+				case 6:
+				case 7:
+					group.GameHears(who);
+					break;
+				case 8:
+					if (game.down.empty()) {
+						game.bust.Settle(game.book);
+					}
+					break;
+				case 9:
+					if (roll(2) == 0) {
+						group.Quiet();
+					}
+					break;
+				case 10:
+				case 11:
+					group.Saves(who);
+					break;
+				case 12:
+					group.Loads(who, roll(static_cast<std::uint32_t>(game.saves.size())));
+					break;
+				default:
+					group.Crashes(who, roll(2) == 0 ? game.saves.size() - 1 : roll(static_cast<std::uint32_t>(game.saves.size())));
+					break;
+				}
+			}
+			const int now = group.TakeAll();
+			out.lost += now < all ? 1 : 0;
+			out.twice += now > all ? 1 : 0;
+		}
+		std::cout << "    " << a_players << " players" << (a_loads ? ", saves and loads" : "") << ": of " << a_games << " lost in " << out.lost << ", one too many in " << out.twice << '\n';
+		return out;
+	}
 }
 
 TEST("altar: a friend who joins after the mask was laid has it laid by their own altar's script, once")
@@ -415,22 +578,81 @@ TEST("altar: our player's use is said, and so is their taking it back; a friend 
 {
 	Laid book;
 	Bust bust;
+	Join(book);
 	bust.Run(book, ONE, Who::kOurs);
 	CHECK((book.Untold() == std::vector<std::uint32_t>{ ALTAR }));
-	CHECK((book.Tell(ALTAR) == Change{ ONE, {}, 0, CELL }));
+	CHECK((book.Tell(ALTAR) == Change{ ONE, {}, 0, CELL, 1 }));
 	CHECK(!book.Tell(ALTAR));
+	book.Heard(ALTAR, 0, Mine(ONE));
 	CHECK(!book.Owes(ALTAR));
 	bust.Run(book, {}, Who::kOurs);
-	CHECK((book.Tell(ALTAR) == Change{ {}, Mine(ONE), 0, CELL }));
+	CHECK((book.Tell(ALTAR) == Change{ {}, Mine(ONE), 0, CELL, 2 }));
 	CHECK(bust.ours == 0);  // laid one, got one
 
+	book.Heard(ALTAR, 0, {});
 	bust.Run(book, ONE, Who::kOurs);
 	(void)book.Tell(ALTAR);
+	book.Heard(ALTAR, 0, { { ONE[0], 0, 3 } });
 	bust.Run(book, {}, Who::kFriend);  // given to the group, and taken by a friend, whose game has it
 	CHECK(bust.ours == -1);
 	book.Heard(ALTAR, 0, {});  // which says so
 	CHECK(bust.Settle(book) == 0);
 	CHECK(bust.ours == -1);
+}
+
+TEST("altar: what our player laid is the group's only once the session has named it: until then a run by nobody gives it to them")
+{
+	Laid book;
+	Bust bust;
+	Join(book);
+	bust.Run(book, ONE, Who::kOurs);
+	(void)book.Tell(ALTAR);
+	bust.Run(book, {}, Who::kFriend);  // owed back
+	CHECK(bust.Settle(book) == 1);
+	CHECK(bust.laid);
+	book.Heard(ALTAR, 0, {});  // it was not counted: refused, or never heard
+	CHECK(bust.Settle(book) == 1);
+	CHECK(bust.ours == 0);
+	bust.Run(book, ONE, Who::kOurs);
+	const auto change = book.Tell(ALTAR);
+	REQUIRE(change);
+	book.Heard(ALTAR, 0, { { ONE[0], 0, change->stamp + 7 } });  // one of our player's, but not this one
+	CHECK((book.Gave(ALTAR, { MASK, 1 }, Who::kNobody) == Gives{ Goes::kOurs, true }));
+}
+
+TEST("altar: a mask taken back before the session answered its laying is told of as well")
+{
+	Laid book;
+	Bust bust;
+	Join(book);
+	bust.Run(book, ONE, Who::kOurs);
+	(void)book.Tell(ALTAR);
+	bust.Run(book, {}, Who::kOurs);
+	CHECK((book.Tell(ALTAR) == Change{ {}, Mine(ONE), 0, CELL, 2 }));
+}
+
+TEST("altar: what a run by nobody lays for a word that names our player's is theirs once more, in the save too")
+{
+	Laid book;
+	Bust bust;
+	Join(book);
+	book.Heard(ALTAR, 0, Mine(ONE));
+	CHECK(bust.Settle(book) == 1);
+	book.LeaveSession(true);
+	book.Begin(2);  // another session: it knows of none
+	book.Heard(ALTAR, 0, {}, true);
+	book.Answered(0);
+	CHECK(bust.Settle(book) == 1);
+	CHECK(bust.ours == 1);
+
+	Laid other;  // a friend's, laid here by nobody, is nobody's here
+	Bust its;
+	Join(other);
+	other.Heard(ALTAR, 0, Theirs(ONE));
+	its.Settle(other);
+	other.Heard(ALTAR, 0, {});
+	its.Settle(other);
+	CHECK(its.ours == 0);
 }
 
 TEST("altar: laid and taken back, or the group's taken and laid back, before anybody was told: nothing is said")
@@ -466,10 +688,15 @@ TEST("altar: what our player laid and nobody was told of is not a friend's to ta
 // Two players' own masks of one kind, and one bust that the session counts one on.
 TEST("altar: a player takes their own never-shared mask, and the one the host laid still lies there for the group")
 {
-	Group group{ 1, 0 };
+	Group group{ { 1, 0 } };
 	group.games[1].bust.laid = true;  // the second player's, from before
+	group.games[1].book.Clear();
 	group.games[1].book.Took(ALTAR, { MASK, 1 }, Who::kOurs);
-	group.games[1].book.LeaveSession();
+	group.games[1].saves.push_back(group.games[1]);  // of no session's, as it was laid out of one
+	group.Loads(1, 1);
+	group.Tells(1);
+	group.ServerHears(1);
+	group.GameHears(1);
 	group.Uses(0);
 	group.Tells(0);
 	group.ServerHears(0);
@@ -504,7 +731,7 @@ TEST("altar: a player who lays their own before their altar caught up with the s
 
 TEST("altar: two players who lay theirs in the same moment both have one after")
 {
-	Group group{ 1, 1 };
+	Group group{ { 1, 1 } };
 	group.Uses(0);
 	group.Uses(1);
 	group.Tells(0);
@@ -517,53 +744,50 @@ TEST("altar: two players who lay theirs in the same moment both have one after")
 	CHECK(group.games[1].bust.ours == 1);
 }
 
-TEST("altar: however two players' uses and words cross, no mask is lost")
+TEST("altar: however two or three players' uses and words cross, no mask is lost")
 {
-	std::uint32_t seed = 1;
-	const auto    roll = [&](std::uint32_t a_n) {
-        seed = seed * 1664525u + 1013904223u;
-        return (seed >> 16) % a_n;
-	};
-	int lost = 0;
-	int twice = 0;
-	for (int game = 0; game < 4000; ++game) {
-		const int first = static_cast<int>(roll(3)), second = static_cast<int>(roll(3));
-		Group     group{ first, second };
-		for (std::uint32_t i = 0, steps = 5 + roll(40); i < steps; ++i) {
-			const auto who = roll(2);
-			switch (roll(6)) {
-			case 0:
-				group.Uses(who);
-				break;
-			case 1:
-				group.Tells(who);
-				break;
-			case 2:
-			case 3:
-				group.ServerHears(who);
-				break;
-			case 4:
-				group.GameHears(who);
-				break;
-			default:
-				if (roll(4) == 0) {
-					group.Quiet();
-				}
-				break;
-			}
-		}
+	CHECK(Cross(2, false, 3000, 1, 2).lost == 0);
+	CHECK(Cross(3, false, 3000, 2).lost == 0);
+}
+
+TEST("altar: ... nor when they save and load at any point, or their games crash")
+{
+	CHECK(Cross(1, true, 2000, 3).lost == 0);
+	CHECK(Cross(2, true, 5000, 4).lost == 0);
+	CHECK(Cross(3, true, 5000, 5).lost == 0);
+	CHECK(Cross(3, true, 3000, 6, 2).lost == 0);
+}
+
+TEST("altar: a mask taken and lost to a load of a save from before the altar here had caught up is handed back, and once")
+{
+	Group group{ { 1, 0 } };
+	auto& friends = group.games[1];
+	group.Uses(0);
+	group.Tells(0);
+	group.ServerHears(0);
+	group.ServerHears(0);
+	group.GameHears(0);
+	friends.down.pop_front();  // they were elsewhere
+	group.GameHears(1);
+	group.Saves(1);  // at the door: nothing lies there yet
+	friends.bust.Settle(friends.book);
+	CHECK(friends.bust.laid);
+	group.Uses(1);
+	group.Quiet();
+	CHECK(friends.bust.ours == 1);
+	CHECK(group.server.Find(ALTAR)->things.empty());
+	group.Saves(1);
+	for (int i = 0; i < 3; ++i) {  // the same save again and again
+		group.Loads(1, 1);
+		CHECK(friends.bust.ours == 0);
 		group.Quiet();
-		group.Quiet();
-		group.TakeAll();
-		const int now = group.games[0].bust.ours + group.games[1].bust.ours;
-		lost += now < first + second ? 1 : 0;
-		twice += now > first + second ? 1 : 0;
+		CHECK(friends.bust.ours == 1);
 	}
-	CHECK(lost == 0);
-	if (lost != 0 || twice != 0) {
-		std::cout << "    of 4000: lost in " << lost << ", one too many in " << twice << '\n';
-	}
-	CHECK(twice < 1000);  // a friend's mask taken here before their word on it came: seldom in play, and the lesser evil
+	group.Loads(1, 2);  // and one from after the taking has it already
+	group.Quiet();
+	CHECK(friends.bust.ours == 1);
+	CHECK(!group.games[0].bust.laid);
+	CHECK(group.games[0].bust.ours == 0);
 }
 
 TEST("altar: uses that do not cross leave each player as many masks as they brought, none lost and none made")
@@ -575,7 +799,7 @@ TEST("altar: uses that do not cross leave each player as many masks as they brou
 	};
 	for (int game = 0; game < 500; ++game) {
 		const int first = static_cast<int>(roll(3)), second = static_cast<int>(roll(3));
-		Group     group{ first, second };
+		Group     group{ { first, second } };
 		for (std::uint32_t i = 0, steps = roll(12); i < steps; ++i) {
 			group.Uses(roll(2));
 			group.Quiet();
@@ -590,14 +814,17 @@ TEST("altar: a friend whose own altar has none on it does not take the group's o
 {
 	Laid book;
 	Bust bust;
+	Join(book);
 	bust.Run(book, ONE, Who::kOurs);
 	(void)book.Tell(ALTAR);
+	book.Heard(ALTAR, 0, Mine(ONE));
 	const auto after = [&] { bust.Run(book, {}, Who::kFriend); };  // theirs is empty: they lay one there, ours gives in turn
 	after();
 	CHECK(!bust.laid);
 	const auto bytes = book.Save();
 	Laid       read;
 	REQUIRE(read.Load(bytes, [](std::uint32_t a_id) { return a_id; }));  // saved in between
+	CHECK(read.Known() == book.Known());
 	CHECK((read.Owes(ALTAR) == Laid::Run{ 0, ONE }));
 	CHECK(bust.Settle(book) == 1);
 	CHECK(bust.laid);
@@ -613,8 +840,10 @@ TEST("altar: a group's thing the altar will not take back is not handed to our p
 {
 	Laid book;
 	Bust bust;
+	Join(book);
 	bust.Run(book, ONE, Who::kOurs);
 	(void)book.Tell(ALTAR);
+	book.Heard(ALTAR, 0, Mine(ONE));
 	book.Gave(ALTAR, { MASK, 1 }, Who::kFriend);
 	for (int i = 0; i < Laid::MOST_TRIES; ++i) {
 		CHECK(book.Owes(ALTAR).has_value());
@@ -677,35 +906,81 @@ TEST("altar: of two on it, one the session never heard of comes back to our play
 	CHECK((book.Gave(ALTAR, { MASK, 1 }, Who::kNobody) == Gives{ Goes::kNobody, true }));
 }
 
-TEST("altar: a load that took back our player's laying or taking is seen, and the word before it puts all right with nothing lost")
+TEST("altar: after a load nothing is told or run until the session answered, and what it named before it names again or is gone")
 {
-	Laid book;  // the save is from before the laying: the mask is in the bag, nothing here
-	CHECK(!book.Undone(ALTAR));
+	Laid book;
+	Bust bust;
+	Join(book);
+	bust.Run(book, ONE, Who::kOurs);
+	(void)book.Tell(ALTAR);
 	book.Heard(ALTAR, 0, Mine(ONE));
-	CHECK(book.Undone(ALTAR));
-	book.Heard(ALTAR, 0, {});  // the server put back the word before
+	const auto save = book;
+	book.LeaveSession(true);
+	CHECK(book.Awaiting());
+	CHECK((book.Known() == std::vector<Protocol::AltarAsk::Known>{ { 1, 1 } }));
+	book.Took(OTHER_ALTAR, { MASK, 1 }, Who::kOurs);  // meanwhile
+	book.Placed(OTHER_ALTAR, CELL);
+	CHECK(!book.Tell(OTHER_ALTAR));
+	CHECK((book.Known() == std::vector<Protocol::AltarAsk::Known>{ { 1, 1 } }));
+	book.Heard(ALTAR, 0, {});  // on its way since before the load
 	CHECK(!book.Owes(ALTAR));
+	bust.Run(book, {}, Who::kFriend);
+	CHECK(!book.Owes(ALTAR));
+	CHECK(book.GivenUp(ALTAR).empty());
+	book.Begin(1);
+	book.Heard(ALTAR, 0, Mine(ONE), true);
+	book.Answered(5);
+	CHECK((book.Tell(OTHER_ALTAR) == Change{ ONE, {}, 0, CELL, 6 }));
+	CHECK(bust.Settle(book) == 1);  // owed back by the friend's use
+	CHECK((book.Gave(ALTAR, { MASK, 1 }, Who::kNobody) == Gives{ Goes::kNobody, true }));
 
-	Laid later;  // it is from after the laying
-	later.Took(ALTAR, { MASK, 1 }, Who::kOurs);
-	later.LeaveSession();
-	later.Heard(ALTAR, 0, Mine(ONE));
-	CHECK(!later.Undone(ALTAR));
-	CHECK((later.Gave(ALTAR, { MASK, 1 }, Who::kFriend) == Gives{ Goes::kNobody, true, true }));  // the group's again
-	CHECK(!later.Undone(ALTAR));  // owed back is there
+	auto gone = save;  // a friend has it since
+	gone.LeaveSession(true);
+	gone.Begin(1);
+	gone.Heard(ALTAR, 0, {}, true);
+	gone.Answered(5);
+	gone.LeaveSession(true);  // and it is no more our player's in a later session
+	gone.Begin(2);
+	gone.Heard(ALTAR, 0, {}, true);
+	gone.Answered(1);
+	CHECK((gone.Gave(ALTAR, { MASK, 1 }, Who::kNobody) == Gives{ Goes::kNobody, true }));
 
-	Laid whose;  // and nobody's run gives nobody what the word counts
-	whose.Took(ALTAR, { MASK, 1 }, Who::kOurs);
-	whose.LeaveSession();
-	whose.Heard(ALTAR, 0, Mine(ONE));
-	CHECK((whose.Gave(ALTAR, { MASK, 1 }, Who::kNobody) == Gives{ Goes::kNobody, true }));
+	auto other = save;  // another session never had it
+	other.LeaveSession(true);
+	other.Heard(ALTAR, 0, {});  // of the last session, and late
+	other.Begin(2);
+	other.Heard(ALTAR, 0, {}, true);
+	other.Answered(1);
+	CHECK((other.Gave(ALTAR, { MASK, 1 }, Who::kNobody) == Gives{ Goes::kOurs, true }));
+	CHECK((other.Known() == std::vector<Protocol::AltarAsk::Known>{ { 1, 1 }, { 2, 1 } }));
+	for (std::uint64_t i = 3; i < 30; ++i) {
+		other.Begin(i);
+	}
+	CHECK(other.Known().size() == Protocol::MAX_ALTAR_SESSIONS);
+}
 
-	Laid friends;  // our player had taken off what a friend laid, and the save has it lying there
-	friends.Took(ALTAR, { MASK, 1 }, Who::kFriend);
-	friends.Heard(ALTAR, 0, {});
-	CHECK(friends.Undone(ALTAR));
-	friends.Heard(ALTAR, 0, Theirs(ONE));
-	CHECK(!friends.Owes(ALTAR));
+TEST("altar: out of a session, what our player laid and an altar will not take back is handed to them, named or not")
+{
+	Laid book;
+	Bust bust;
+	Join(book);
+	bust.Run(book, ONE, Who::kOurs);
+	(void)book.Tell(ALTAR);
+	book.Heard(ALTAR, 0, Mine(ONE));
+	book.Gave(ALTAR, { MASK, 1 }, Who::kFriend);
+	book.LeaveSession(false);
+	for (int i = 0; i < Laid::MOST_TRIES; ++i) {
+		CHECK(book.Owes(ALTAR).has_value());
+		book.Tried(ALTAR);
+	}
+	auto asked = book;
+	asked.LeaveSession(true);
+	CHECK(asked.GivenUp(ALTAR).empty());  // the session may have it: not before it answered
+	asked.Begin(1);
+	asked.Heard(ALTAR, 0, Mine(ONE), true);
+	asked.Answered(1);
+	CHECK(asked.GivenUp(ALTAR).empty());
+	CHECK(book.GivenUp(ALTAR) == ONE);
 }
 
 TEST("altar: a script that does nothing is not run for ever, and a new word tries again")
@@ -763,19 +1038,23 @@ TEST("altar: pedestals: each thing is laid by the one it was laid at, and taken 
 TEST("altar: out of the session its words are gone, and what lies here stays and is our player's own again; the book is bounded")
 {
 	Laid book;
+	Join(book);
 	book.Placed(ALTAR, CELL);
 	book.Took(ALTAR, { MASK, 1 }, Who::kOurs);
 	(void)book.Tell(ALTAR);
 	CHECK(book.Unsaid().empty());
 	book.Heard(ALTAR, 0, {});
 	book.Heard(OTHER_ALTAR, 0, Theirs(ONE));
-	book.LeaveSession();
+	book.LeaveSession(false);
 	CHECK(!book.Owes(ALTAR));
 	CHECK(!book.Owes(OTHER_ALTAR));
 	CHECK(book.Here(ALTAR) == ONE);
+	book.LeaveSession(true);
+	book.Begin(2);
 	CHECK((book.Unsaid() == std::vector<std::uint32_t>{ ALTAR }));  // for the next session's record
 	CHECK(book.Size() == 1);
 	CHECK((book.Gave(ALTAR, { MASK, 1 }, Who::kNobody) == Gives{ Goes::kOurs, true }));
+	book.Answered(0);
 	for (std::uint32_t i = 0; i < MAX_ALTARS + 5; ++i) {
 		book.Heard(0x1000 + i, 0, Theirs(ONE));
 	}
@@ -823,8 +1102,13 @@ TEST("altar: a save keeps what lies there, whose it is and what is owed; a form 
 
 namespace
 {
-	Protocol::Altar Lays(std::uint32_t a_ref, std::vector<Protocol::AltarThing> a_things) { return { .ref = a_ref, .things = std::move(a_things), .cell = CELL }; }
-	Protocol::Altar Takes(std::uint32_t a_ref, std::vector<Protocol::AltarThing> a_things) { return { .ref = a_ref, .cell = CELL, .took = std::move(a_things) }; }
+	Protocol::Altar Lays(std::uint32_t a_ref, std::vector<Protocol::AltarThing> a_things) { return { .ref = a_ref, .things = std::move(a_things), .cell = CELL, .stamp = 1 }; }
+	Protocol::Altar Takes(std::uint32_t a_ref, std::vector<Protocol::AltarThing> a_things) { return { .ref = a_ref, .cell = CELL, .stamp = 1, .took = std::move(a_things) }; }
+	Protocol::Altar At(std::uint32_t a_stamp, Protocol::Altar a_said)
+	{
+		a_said.stamp = a_stamp;
+		return a_said;
+	}
 }
 
 TEST("altar book: what lies on each altar is made of what each player laid and took, and each thing is whose laid it first")
@@ -834,17 +1118,18 @@ TEST("altar book: what lies on each altar is made of what each player laid and t
 	CHECK(book.Report(Lays(ALTAR, { { MASK, 1 } }), 2, CELL) == AltarBook::Take::kSame);
 	REQUIRE(book.Find(ALTAR));
 	CHECK(book.Find(ALTAR)->playerId == 1);
-	CHECK(book.Fill(Lays(ALTAR, { { GEM, 1 } }), 1) == AltarBook::Take::kSame);  // a record says nothing against a word
+	CHECK(book.Fill(At(0, Lays(ALTAR, { { GEM, 1 } })), 1) == AltarBook::Take::kSame);  // a record says nothing against a word
 	CHECK(book.Report(Lays(ALTAR, { { GEM, 1 } }), 2, CELL) == AltarBook::Take::kNews);
-	CHECK((book.Find(ALTAR)->things == std::vector<Protocol::AltarThing>{ { MASK, 1, 0, 1 }, { GEM, 1, 0, 2 } }));
+	CHECK((book.Find(ALTAR)->things == std::vector<Protocol::AltarThing>{ { MASK, 1, 0, 1, 1 }, { GEM, 1, 0, 2, 1 } }));
 	CHECK(book.Report(Takes(ALTAR, { { MASK, 1 } }), 2, CELL) == AltarBook::Take::kSame);  // theirs is not the one that is counted
+	CHECK(book.Report(Takes(ALTAR, { { MASK, 1, 0, 1, 9 } }), 2, CELL) == AltarBook::Take::kSame);  // nor is another of the first player's
 	CHECK(book.Find(ALTAR)->things.size() == 2);
-	CHECK(book.Report(Takes(ALTAR, { { MASK, 1, 0, 1 } }), 2, CELL) == AltarBook::Take::kNews);
-	CHECK(book.Report(Takes(ALTAR, { { GEM, 5 } }), 2, CELL) == AltarBook::Take::kNews);
+	CHECK(book.Report(Takes(ALTAR, { { MASK, 1, 0, 1, 1 } }), 2, CELL) == AltarBook::Take::kNews);
+	CHECK(book.Report(Takes(ALTAR, { { GEM, 5, 0, 0, 1 } }), 2, CELL) == AltarBook::Take::kNews);
 	CHECK(book.Find(ALTAR)->things.empty());  // emptied is not never used
 	CHECK(book.Report(Takes(OTHER_ALTAR, { { MASK, 1 } }), 1, CELL) == AltarBook::Take::kSame);
 	CHECK(!book.Find(OTHER_ALTAR));
-	CHECK(book.Fill(Lays(OTHER_ALTAR, { { MASK, 1 } }), 1) == AltarBook::Take::kNews);
+	CHECK(book.Fill(At(0, Lays(OTHER_ALTAR, { { MASK, 1 } })), 1) == AltarBook::Take::kNews);
 	CHECK(book.Report(Lays(0xA3, { { MASK, 1 } }), 1, CELL) == AltarBook::Take::kFull);
 	CHECK(book.Report(Lays(ALTAR, { { MASK, 1 } }), 1, CELL) == AltarBook::Take::kNews);  // a full book still hears of its own
 	CHECK(book.All().size() == 2);
@@ -855,57 +1140,95 @@ TEST("altar book: what lies on each altar is made of what each player laid and t
 TEST("altar book: no word names the player, a thing made as a game ran, or no place, and none takes from where its player is not")
 {
 	AltarBook  book;
-	const auto refused = [&](Protocol::Altar a_said) { return book.Report(a_said, 1, CELL) == AltarBook::Take::kRefused && book.Fill(a_said, 1) == AltarBook::Take::kRefused; };
+	const auto refused = [&](Protocol::Altar a_said) { return book.Report(a_said, 1, CELL) == AltarBook::Take::kRefused && book.Fill(At(0, a_said), 1) == AltarBook::Take::kRefused; };
 	for (const std::uint32_t bad : { 0x14u, 0xFF000801u }) {
 		CHECK(refused(Lays(bad, { { MASK, 1 } })));
 		CHECK(refused(Lays(ALTAR, { { bad, 1 } })));
 		CHECK(refused(Lays(ALTAR, { { MASK, 1, bad } })));
 		CHECK(refused(Takes(ALTAR, { { MASK, 1, bad } })));
-		CHECK(refused({ .ref = ALTAR, .via = bad, .things = { { MASK, 1 } }, .cell = CELL }));
-		CHECK(refused({ .ref = ALTAR, .things = { { MASK, 1 } }, .cell = bad }));
+		CHECK(refused({ .ref = ALTAR, .via = bad, .things = { { MASK, 1 } }, .cell = CELL, .stamp = 1 }));
+		CHECK(refused({ .ref = ALTAR, .things = { { MASK, 1 } }, .cell = bad, .stamp = 1 }));
 	}
 	CHECK(refused(Lays(0, { { MASK, 1 } })));
-	CHECK(refused({ .ref = ALTAR, .things = { { MASK, 1 } } }));
+	CHECK(refused({ .ref = ALTAR, .things = { { MASK, 1 } }, .stamp = 1 }));
+	CHECK(book.Report(At(0, Lays(ALTAR, { { MASK, 1 } })), 1, CELL) == AltarBook::Take::kRefused);  // a change has a number
+	CHECK(book.Fill(Lays(ALTAR, { { MASK, 1 } }), 1) == AltarBook::Take::kRefused);
 	REQUIRE(book.Report(Lays(ALTAR, { { MASK, 1 } }), 1, 0) == AltarBook::Take::kNews);  // laying asks for no place
-	CHECK(book.Report(Takes(ALTAR, { { MASK, 1, 0, 1 } }), 2, 0) == AltarBook::Take::kElsewhere);
-	CHECK(book.Report({ .ref = ALTAR, .cell = CELL + 1, .took = { { MASK, 1, 0, 1 } } }, 2, CELL + 1) == AltarBook::Take::kElsewhere);  // the first word's place counts
+	CHECK(book.Report(Takes(ALTAR, { { MASK, 1, 0, 1, 1 } }), 2, 0) == AltarBook::Take::kElsewhere);
+	CHECK(book.Report({ .ref = ALTAR, .cell = CELL + 1, .stamp = 1, .took = { { MASK, 1, 0, 1, 1 } } }, 2, CELL + 1) == AltarBook::Take::kElsewhere);  // the first word's place counts
 	CHECK(book.Find(ALTAR)->things.size() == 1);
-	CHECK(book.Report(Takes(ALTAR, { { MASK, 1, 0, 1 } }), 2, CELL) == AltarBook::Take::kNews);
+	auto both = Takes(ALTAR, { { MASK, 1, 0, 1, 1 } });
+	both.things = { { GEM, 1 } };
+	CHECK(book.Report(both, 2, 0) == AltarBook::Take::kNews);  // what they laid counts, what they took does not
+	CHECK(book.Find(ALTAR)->things.size() == 2);
+	CHECK(book.Report(Takes(ALTAR, { { MASK, 1, 0, 1, 1 } }), 2, CELL) == AltarBook::Take::kNews);
 }
 
-TEST("altar book: a load that undid a player's changes puts back the word before them, once, and only their own")
+TEST("altar book: a world older than its player's changes: what they laid after it is off, what they took after it is handed to them")
 {
-	const Protocol::Altar undone{ .ref = ALTAR, .undone = true };
-	AltarBook             book;
-	CHECK(book.Report(undone, 1, 0) == AltarBook::Take::kSame);  // no word there
-	book.Report(Lays(ALTAR, { { MASK, 1 } }), 1, CELL);
-	book.Report(Takes(ALTAR, { { MASK, 1, 0, 1 } }), 2, CELL);  // a friend took it, and loads a save from before
-	CHECK(book.Report(undone, 1, 0) == AltarBook::Take::kSame);
+	using Things = std::vector<Protocol::AltarThing>;
+	const auto holds = [](std::uint32_t a_stamp) { return std::vector<Protocol::AltarAsk::Known>{ { 77, 900 }, { 1, a_stamp } }; };
+	AltarBook book;
+	book.Report(At(1, Lays(ALTAR, { { MASK, 1 } })), 1, CELL);
+	auto said = book.Since(1, holds(1));
+	CHECK((said.stamp == 1 + AltarBook::GAP && said.handed.empty() && said.changed.empty()));  // all of it is held
+
+	book.Report(At(1, Takes(ALTAR, { { MASK, 1, 0, 1, 1 } })), 2, CELL);
+	said = book.Since(2, holds(0));
+	CHECK((said.handed == Things{ { MASK, 1 } }));
+	CHECK(said.changed.empty());
 	CHECK(book.Find(ALTAR)->things.empty());
-	CHECK(book.Report(undone, 2, 0) == AltarBook::Take::kNews);
-	CHECK((book.Find(ALTAR)->things == std::vector<Protocol::AltarThing>{ { MASK, 1, 0, 1 } }));  // not gone for everybody
-	CHECK(book.Report(undone, 2, 0) == AltarBook::Take::kSame);
-	CHECK(book.Report(undone, 1, 0) == AltarBook::Take::kSame);  // one earlier word is kept, no more
-	CHECK(book.Find(ALTAR)->things.size() == 1);
+	CHECK((book.Since(2, {}).handed == Things{ { MASK, 1 } }));  // the same save again, or one of another session
+	CHECK(book.Since(2, holds(1)).handed.empty());               // one from after the taking
+	CHECK(book.Since(2, holds(said.stamp)).handed.empty());      // or from after it was handed over
+	CHECK(book.Since(1, holds(0)).handed.empty());               // it was theirs to lay, and is in their bag again
 
-	book.Report(Lays(ALTAR, { { GEM, 1 } }), 2, CELL);
-	book.Report(Takes(ALTAR, { { MASK, 1, 0, 1 } }), 2, CELL);  // both of the last player's changes go
-	CHECK(book.Report(undone, 2, 0) == AltarBook::Take::kNews);
-	CHECK((book.Find(ALTAR)->things == std::vector<Protocol::AltarThing>{ { MASK, 1, 0, 1 } }));
+	// Laid by the player who loads: off, once, and nobody else's is.
+	AltarBook laid;
+	laid.Report(At(5, Lays(ALTAR, { { MASK, 1 } })), 1, CELL);
+	laid.Report(At(1, Lays(ALTAR, { { GEM, 1 } })), 2, CELL);
+	said = laid.Since(1, holds(4));
+	CHECK(said.handed.empty());
+	CHECK((said.changed == std::vector<std::uint32_t>{ ALTAR }));
+	CHECK((laid.Find(ALTAR)->things == Things{ { GEM, 1, 0, 2, 1 } }));
+	CHECK((laid.Since(1, holds(5)).handed == Things{ { MASK, 1 } }));  // a save from when it lay there: it does no more
+	CHECK(laid.Since(1, holds(said.stamp)).handed.empty());            // and one from after the older was loaded has it in the bag
 
-	AltarBook first;  // the very first word undone leaves nothing there
-	first.Report(Lays(ALTAR, { { MASK, 1 } }), 1, CELL);
-	CHECK(first.Report(undone, 1, 0) == AltarBook::Take::kNews);
-	CHECK(first.Find(ALTAR)->things.empty());
+	// Laid and taken back by the same player: in the bag of the save before both, on the altar of the one between.
+	AltarBook own;
+	own.Report(At(5, Lays(ALTAR, { { MASK, 1 } })), 1, CELL);
+	own.Report(At(6, Takes(ALTAR, { { MASK, 1, 0, 0, 5 } })), 1, CELL);
+	CHECK(own.Since(1, holds(4)).handed.empty());
+	CHECK((own.Since(1, holds(5)).handed == Things{ { MASK, 1 } }));
+
+	// A save may hold numbers that were never told: it is no save from after the answer to an older one's.
+	AltarBook untold;
+	untold.Report(At(2, Lays(ALTAR, { { MASK, 1 } })), 1, CELL);
+	(void)untold.Since(1, holds(0));
+	CHECK((untold.Since(1, holds(3)).handed == Things{ { MASK, 1 } }));
+	CHECK(untold.Since(1, holds(0xFFFFFFFF)).stamp == AltarBook::MAX_STAMP);
+
+	const auto before = own.Session();
+	own.Clear();
+	CHECK(own.Session() != before);
+	CHECK(own.Since(1, holds(5)).handed.empty());
+	book.Clear();  // nobody is handed what they took in another world
+	CHECK(book.Since(2, {}).handed.empty());
+	for (std::uint32_t i = 0; i < AltarBook::MAX_CHANGES + 9; ++i) {
+		own.Report(At(2 * i + 100, Lays(ALTAR, { { MASK, 1 } })), 1, CELL);
+		own.Report(At(1, Takes(ALTAR, { { MASK, 1, 0, 1, 2 * i + 100 } })), 2, CELL);
+	}
+	CHECK((own.Since(2, {}).handed == Things{ { MASK, static_cast<std::uint32_t>(AltarBook::MAX_CHANGES) } }));
 }
 
 TEST("altar words: batches hold every altar, the last says so, and none at all is still an answer")
 {
 	std::vector<Protocol::Altar> altars;
 	for (std::uint32_t i = 0; i < Protocol::MAX_ALTAR_BATCH + 1; ++i) {
-		altars.push_back({ .ref = 0x100 + i, .via = i, .playerId = 3, .things = { { MASK, 2, 7, 4 } } });
+		altars.push_back({ .ref = 0x100 + i, .via = i, .playerId = 3, .things = { { MASK, 2, 7, 4, 5 } } });
 	}
-	const auto packets = Protocol::AltarBatches(altars, Protocol::MessageType::kRemoteAltars, true);
+	const Protocol::AltarBatch answer{ .ask = 4, .session = 1ull << 40, .stamp = 6, .handed = { { MASK, 3 } } };
+	const auto packets = Protocol::AltarBatches(altars, Protocol::MessageType::kRemoteAltars, false, &answer);
 	REQUIRE(packets.size() == 2);
 	const auto first = Protocol::DecodeAltarBatch(packets[0]);
 	const auto second = Protocol::DecodeAltarBatch(packets[1]);
@@ -913,9 +1236,11 @@ TEST("altar words: batches hold every altar, the last says so, and none at all i
 	CHECK(first->all);
 	CHECK(!first->last);
 	CHECK((second->all && second->last));
+	CHECK((first->ask == 4 && first->session == 1ull << 40 && first->handed.empty()));
+	CHECK((second->ask == 4 && second->session == 1ull << 40 && second->stamp == 6 && second->handed == answer.handed));
 	CHECK(first->altars.size() + second->altars.size() == altars.size());
 	CHECK(second->altars.back() == altars.back());
-	const auto none = Protocol::AltarBatches({}, Protocol::MessageType::kRemoteAltars, true);
+	const auto none = Protocol::AltarBatches({}, Protocol::MessageType::kRemoteAltars, false, &answer);
 	REQUIRE(none.size() == 1);
 	CHECK(MUST(Protocol::DecodeAltarBatch(none[0])).last);
 	CHECK(Protocol::AltarBatches({}, Protocol::MessageType::kAltars).empty());
@@ -924,15 +1249,18 @@ TEST("altar words: batches hold every altar, the last says so, and none at all i
 	const auto said = [](Protocol::Altar a_altar, bool a_record = false) {
 		a_altar.ref = ALTAR;
 		a_altar.cell = 5;
+		a_altar.stamp = a_record ? 0 : 1;
 		return Protocol::DecodeAltarBatch(Protocol::AltarBatches({ a_altar }, Protocol::MessageType::kAltars, a_record).front()).has_value();
 	};
 	CHECK(said({ .things = { { MASK, 1 } }, .took = { { GEM, 1 } } }));
-	CHECK(said({ .undone = true }));
+	CHECK(said({ .things = { { MASK, 1 } } }, true));
 	CHECK(!said({}));  // no change
 	CHECK(!said({ .things = { { MASK, 1 } }, .took = { { MASK, 1 } } }));
-	CHECK(!said({ .things = { { MASK, 1 } }, .undone = true }));
-	CHECK(!said({ .undone = true }, true));  // the host's record takes nothing off
-	CHECK(!said({ .took = { { MASK, 1 } } }, true));
+	CHECK(!said({ .took = { { MASK, 1 } } }, true));  // the host's record takes nothing off
+	for (const bool record : { false, true }) {  // a change has a number, and the record none
+		const Protocol::Altar wrong{ .ref = ALTAR, .things = { { MASK, 1 } }, .cell = 5, .stamp = record ? 1u : 0u };
+		CHECK(!Protocol::DecodeAltarBatch(Protocol::AltarBatches({ wrong }, Protocol::MessageType::kAltars, record).front()));
+	}
 	auto cut = packets[1];
 	cut.pop_back();
 	CHECK(!Protocol::DecodeAltarBatch(cut));
@@ -944,11 +1272,11 @@ namespace
 
 	std::vector<std::uint8_t> Say(std::uint32_t a_ref, std::vector<Protocol::AltarThing> a_things, bool a_record = false)
 	{
-		return Protocol::AltarBatches({ { .ref = a_ref, .things = std::move(a_things), .cell = CELL } }, MT::kAltars, a_record).front();
+		return Protocol::AltarBatches({ { .ref = a_ref, .things = std::move(a_things), .cell = CELL, .stamp = a_record ? 0u : 1u } }, MT::kAltars, a_record).front();
 	}
 	std::vector<std::uint8_t> SayTook(std::uint32_t a_ref, std::vector<Protocol::AltarThing> a_things)
 	{
-		return Protocol::AltarBatches({ { .ref = a_ref, .cell = CELL, .took = std::move(a_things) } }, MT::kAltars).front();
+		return Protocol::AltarBatches({ { .ref = a_ref, .cell = CELL, .stamp = 1, .took = std::move(a_things) } }, MT::kAltars).front();
 	}
 	std::vector<std::uint8_t> StandsIn(std::uint32_t a_cell, std::uint32_t a_sequence)
 	{
@@ -982,7 +1310,7 @@ TEST("altar words: named by plugin on the wire; an altar with a thing a game lac
 	CHECK(FormTranslate::CarriesForms(MT::kRemoteAltars));
 	CHECK(!FormTranslate::CarriesForms(MT::kAskAltars));
 
-	const std::vector<Protocol::Altar> said{ { .ref = 0x01000800, .via = 0x01000801, .things = { { 0x01000802, 1, 0x01000803 } }, .cell = 0x01000804, .took = { { 0x01000805, 1, 0x01000806 } } }, { .ref = 0x123, .things = { { 0x456, 1 }, { 0x03000D11, 1 } }, .cell = 5 } };
+	const std::vector<Protocol::Altar> said{ { .ref = 0x01000800, .via = 0x01000801, .things = { { 0x01000802, 1, 0x01000803 } }, .cell = 0x01000804, .stamp = 1, .took = { { 0x01000805, 1, 0x01000806 } } }, { .ref = 0x123, .things = { { 0x456, 1 }, { 0x03000D11, 1 } }, .cell = 5, .stamp = 2 } };
 	const auto out = FormTranslate::Translate(guestEdge, Way::kToSession, Protocol::AltarBatches(said, MT::kAltars).front());
 	REQUIRE(out.kind == Kind::kChanged);
 	const auto told = MUST(Protocol::DecodeAltarBatch(out.packet));
@@ -993,16 +1321,18 @@ TEST("altar words: named by plugin on the wire; an altar with a thing a game lac
 	CHECK((told.altars[0].took == std::vector<Protocol::AltarThing>{ { 0x02000805, 1, 0x02000806 } }));
 	CHECK((told.altars[0].things == std::vector<Protocol::AltarThing>{ { 0x02000802, 1, 0x02000803 } }));
 
-	const auto at = FormTranslate::Translate(hostEdge, Way::kToLocal, Protocol::AltarBatches(told.altars, MT::kRemoteAltars, true).front());
+	const Protocol::AltarBatch answer{ .handed = { told.altars[1].things[1], { 0x456, 1 } } };
+	const auto at = FormTranslate::Translate(hostEdge, Way::kToLocal, Protocol::AltarBatches(told.altars, MT::kRemoteAltars, false, &answer).front());
 	REQUIRE(at.kind == Kind::kChanged);
 	CHECK(MUST(Protocol::DecodeAltarBatch(at.packet)).altars.size() == 1);
-	const auto extra = FormTranslate::Translate(hostEdge, Way::kToLocal, Protocol::AltarBatches({ told.altars[1] }, MT::kRemoteAltars, true).front());
+	CHECK((MUST(Protocol::DecodeAltarBatch(at.packet)).handed == std::vector<Protocol::AltarThing>{ { 0x456, 1 } }));
+	const auto extra = FormTranslate::Translate(hostEdge, Way::kToLocal, Protocol::AltarBatches({ told.altars[1] }, MT::kRemoteAltars, false, &answer).front());
 	REQUIRE(extra.kind == Kind::kChanged);
 	CHECK(MUST(Protocol::DecodeAltarBatch(extra.packet)).last);
 	CHECK(FormTranslate::Translate(hostEdge, Way::kToLocal, Protocol::AltarBatches({ told.altars[1] }, MT::kRemoteAltars).front()).kind == Kind::kDrop);
 }
 
-TEST("server: what lies on an altar goes to everyone, who said it too, and a joiner and one that asks hear all of it, their own too")
+TEST("server: what lies on an altar goes to everyone, who said it too, and one that asks hears all of it, their own too")
 {
 	Fixture    f;
 	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
@@ -1019,7 +1349,7 @@ TEST("server: what lies on an altar goes to everyone, who said it too, and a joi
 	CHECK(!news[0].last);
 	REQUIRE(news[0].altars.size() == 1);
 	CHECK(news[0].altars[0].playerId == ada->playerId);
-	CHECK((news[0].altars[0].things == std::vector<Protocol::AltarThing>{ { MASK, 1, 0, ada->playerId } }));
+	CHECK((news[0].altars[0].things == std::vector<Protocol::AltarThing>{ { MASK, 1, 0, ada->playerId, 1 } }));
 	REQUIRE(f.fake->Settle());
 	CHECK(Heard(f.fake->Take(1)).size() == 1);
 
@@ -1031,21 +1361,32 @@ TEST("server: what lies on an altar goes to everyone, who said it too, and a joi
 	REQUIRE(whose.size() == 1);
 	CHECK(whose[0].altars[0].things == news[0].altars[0].things);
 
-	const auto cy = f.Join(3, Fixture::MakeHello("Cy"));
-	REQUIRE(cy);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::AltarAsk{ 3, {} }));
 	REQUIRE(f.fake->Settle());
-	const auto caught = Heard(f.fake->Take(3));
-	REQUIRE(caught.size() == 1);
-	CHECK(caught[0].last);
-	REQUIRE(caught[0].altars.size() == 1);
-
-	f.fake->Deliver(1, { Fixture::Type(MT::kAskAltars) });
-	REQUIRE(f.fake->Settle());
-	const auto again = Heard(f.fake->Take(1));
+	auto again = Heard(f.fake->Take(2));
 	REQUIRE(again.size() == 1);
 	CHECK(again[0].last);
+	CHECK(again[0].ask == 3);
+	const auto session = again[0].session;
+	CHECK(session != 0);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::AltarAsk{ 4, { { session, 1 } } }));
+	REQUIRE(f.fake->Settle());
+	again = Heard(f.fake->Take(1));
+	REQUIRE(again.size() == 1);
 	REQUIRE(again[0].altars.size() == 1);
 	CHECK(again[0].altars[0].playerId == ada->playerId);
+
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::AltarAsk{ 5, {} }));  // a world from before they laid it
+	REQUIRE(f.fake->Settle());
+	again = Heard(f.fake->Take(1));
+	REQUIRE(again.size() == 1);
+	CHECK(again[0].altars.at(0).things.empty());
+	CHECK(again[0].handed.empty());
+	const auto off = Heard(f.fake->Take(2));  // the others hear so
+	REQUIRE(off.size() == 1);
+	CHECK(!off[0].all);
+	CHECK(off[0].altars.at(0).things.empty());
 }
 
 TEST("server: past its budget a player's words on altars are dropped, said in the log once")
@@ -1079,16 +1420,16 @@ TEST("server: a word that takes something off an altar counts only from a player
 		const auto heard = Heard(f.fake->Take(a_who));
 		return heard.size() == 1 ? static_cast<int>(heard[0].altars.at(0).things.size()) : -1;
 	};
-	f.fake->Deliver(2, SayTook(ALTAR, { { MASK, 1, 0, 1 } }));  // nobody knows where Bo is
+	f.fake->Deliver(2, SayTook(ALTAR, { { MASK, 1, 0, 1, 1 } }));  // nobody knows where Bo is
 	REQUIRE(f.fake->Settle());
 	CHECK(left(2) == 1);
 	CHECK(left(1) == -1);
 	f.fake->Deliver(2, StandsIn(CELL + 1, 1));
-	f.fake->Deliver(2, SayTook(ALTAR, { { MASK, 1, 0, 1 } }));
+	f.fake->Deliver(2, SayTook(ALTAR, { { MASK, 1, 0, 1, 1 } }));
 	REQUIRE(f.fake->Settle());
 	CHECK(left(2) == 1);
 	f.fake->Deliver(2, StandsIn(CELL, 2));
-	f.fake->Deliver(2, SayTook(ALTAR, { { MASK, 1, 0, 1 } }));
+	f.fake->Deliver(2, SayTook(ALTAR, { { MASK, 1, 0, 1, 1 } }));
 	REQUIRE(f.fake->Settle());
 	CHECK(left(2) == 0);
 	CHECK(left(1) == 0);

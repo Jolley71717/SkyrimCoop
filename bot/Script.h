@@ -108,10 +108,12 @@
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
-//   altar HEX undone|ITEM:COUNT|-ITEM:COUNT[:PLAYER] ...   says its player laid those on that altar, or (-) took them off, as a
-//                          game does after its player's use (kAltars), in the cell the bot is in. PLAYER laid what is taken (else the
-//                          bot itself). undone: a load took back its last changes there
-//   askaltars              asks for all the session has on altars again, as a game does after a load
+//   altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ...   says its player laid those on that altar, or (-) took them off, as a game does
+//                          after its player's use (kAltars), in the cell the bot is in. What is taken is the one the session has
+//                          there; own: one of the bot's own that it does not count
+//   askaltars [N]          asks for all the session has on altars again, as a game does after a load: of a save from before its
+//                          player's last N changes to altars since it last asked, else of one that holds them all. The first ask
+//                          tells the bot which session it is in, so one goes before any with an N
 //   rolllevel N [own]      its player is level N (kMyLevel), which the session's enemies are rolled at with the others'; own:
 //                          its game can't roll the session's way
 //   rolled HEX BASE PICK [LIFE]   its game rolled that levelled NPC, placed as BASE, as PICK (kRolls), in its life LIFE (0)
@@ -819,8 +821,7 @@ namespace BotScript
 		} else if (verb == "altar") {
 			a.verb = Verb::kAltar;
 			bool ok = n >= 2 && n <= 1 + Protocol::MAX_ALTAR_THINGS && Hex(a_words[1], a.ref);
-			a.on = n == 2 && a_words[2] == "undone";
-			for (std::size_t i = 2; ok && !a.on && i < a_words.size(); ++i) {
+			for (std::size_t i = 2; ok && i < a_words.size(); ++i) {
 				std::string_view word = a_words[i];
 				if (!word.starts_with('-')) {
 					ok = Lent(word, a.lent.emplace_back());
@@ -828,9 +829,9 @@ namespace BotScript
 				}
 				word.remove_prefix(1);
 				auto& took = a.took.emplace_back();
-				if (const auto whose = word.find(':', word.find(':') + 1); word.find(':') != std::string_view::npos && whose != std::string_view::npos) {
-					ok = Replay::detail::Number(word.substr(whose + 1), took.playerId);
-					word = word.substr(0, whose);
+				if (word.ends_with(":own")) {
+					took.stamp = Protocol::NO_ALTAR_STAMP;
+					word.remove_suffix(4);
 				}
 				Protocol::LentItem item;
 				ok = ok && Lent(word, item);
@@ -838,12 +839,13 @@ namespace BotScript
 				took.count = item.count;
 			}
 			if (!ok) {
-				return bad("altar HEX undone|ITEM:COUNT|-ITEM:COUNT[:PLAYER] ...");
+				return bad("altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ...");
 			}
 		} else if (verb == "askaltars") {
 			a.verb = Verb::kAskAltars;
-			if (n != 0) {
-				return bad("askaltars");
+			a.on = n == 1;
+			if (n > 1 || (n == 1 && !Replay::detail::Number(a_words[1], a.count))) {
+				return bad("askaltars [N]");
 			}
 		} else if (verb == "piece") {
 			a.verb = Verb::kPiece;

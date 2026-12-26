@@ -625,7 +625,7 @@ TEST("bot script: a walk into a trigger area")
 TEST("bot script: what it laid on an altar and took off it, and asking for it all")
 {
 	using V = BotScript::Verb;
-	const auto p = BotScript::Parse("0 altar F8486 61CAB:1 F:2\n1 altar F8486 -61CAB:1 -F:2:12\n1 altar F8486 undone\n2 askaltars\n");
+	const auto p = BotScript::Parse("0 altar F8486 61CAB:1 F:2\n1 altar F8486 -61CAB:1 -F:2:own\n1 askaltars 5\n2 askaltars\n");
 	CHECK(p.error.empty());
 	REQUIRE(p.actions.size() == 4);
 	CHECK(p.actions[0].verb == V::kAltar);
@@ -634,12 +634,12 @@ TEST("bot script: what it laid on an altar and took off it, and asking for it al
 	CHECK(p.actions[0].lent[1].count == 2);
 	CHECK(p.actions[1].verb == V::kAltar);
 	CHECK(p.actions[1].lent.empty());
-	CHECK((p.actions[1].took == std::vector<Protocol::AltarThing>{ { 0x61CAB, 1 }, { 0xF, 2, 0, 12 } }));
-	CHECK(!p.actions[1].on);
-	CHECK(p.actions[2].on);
-	CHECK(p.actions[2].took.empty());
+	CHECK((p.actions[1].took == std::vector<Protocol::AltarThing>{ { 0x61CAB, 1 }, { 0xF, 2, 0, 0, Protocol::NO_ALTAR_STAMP } }));
+	CHECK(p.actions[2].verb == V::kAskAltars);
+	CHECK((p.actions[2].on && p.actions[2].count == 5));
+	CHECK(!p.actions[3].on);
 	CHECK(p.actions[3].verb == V::kAskAltars);
-	for (const auto* bad : { "0 altar F8486\n", "0 altar undone\n", "0 altar F8486 undone 61CAB:1\n", "0 altar F8486 -\n", "0 altar F8486 -F:1:x\n", "0 askaltars now\n" }) {
+	for (const auto* bad : { "0 altar F8486\n", "0 altar 61CAB:1\n", "0 altar F8486 -\n", "0 altar F8486 -F:1:x\n", "0 askaltars x\n", "0 askaltars now\n" }) {
 		CHECK(!BotScript::Parse(bad).error.empty());
 	}
 }

@@ -170,7 +170,7 @@ TEST("altar wiring: a load, a new world, the host's world and the co-save all re
 	CHECK(main.contains("Altars::ReadCoSave(a_intf, version, length);"));
 }
 
-TEST("altar wiring: runs a save caught halfway go on as nobody's, a load's undoing is told, and one thing given in nobody's run is handed over itself")
+TEST("altar wiring: runs a save caught halfway go on as nobody's, a load is told of, and one thing given in nobody's run is handed over itself")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
@@ -186,9 +186,17 @@ TEST("altar wiring: runs a save caught halfway go on as nobody's, a load's undoi
 	REQUIRE(begins != std::string::npos);
 	CHECK(forgets < begins);
 	CHECK(after.contains("uses.Begin(one.altar,one.user,named,held,true);"));
-	CHECK(after.contains("loaded=true;"));
-	CHECK(Body(altars, "void Heard(").contains("laid.Undone(altar.ref)"));
-	CHECK(Body(altars, "void Frame(").contains(".undone=true"));
+	CHECK(after.contains("laid.LeaveSession(active);"));
+	CHECK(after.contains("askDue=active;"));
+	CHECK(Body(altars, "void Welcomed(").contains("askDue=true;"));
+	const auto heard = Body(altars, "void Heard(");
+	CHECK(heard.contains("if(a_batch.ask!=asks||!laid.Awaiting()){return;"));
+	CHECK(heard.contains("laid.Answered(a_batch.stamp);"));
+	CHECK(heard.contains("for(constauto&one:a_batch.handed){toHand.push_back({one.base,one.count});"));
+	const auto frame = Body(altars, "void Frame(");
+	const auto asks = frame.find("question={++asks,laid.Known()};");
+	REQUIRE(asks != std::string::npos);
+	CHECK(frame.contains("a_send(Protocol::Encode(question));"));
 	CHECK(Body(altars, "std::optional<Verdict> Judge(").contains("if(nobody&&a_call.act==Act::kGive){for(constautoref:RefsOf(a_call.form)){toHand.push_back({ref,1});"));
 	CHECK(Body(altars, "void Settle(").contains("thing?Keeps::HandOver(thing):Keeps::Hand(base,one.count,nullptr)"));
 }

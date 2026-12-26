@@ -993,7 +993,8 @@ namespace FormTranslate
 					kept.push_back(std::move(altar));
 				}
 			}
-			const auto left = msg->altars.size() - kept.size();
+			const auto handed = std::erase_if(msg->handed, [&](Protocol::AltarThing& a_t) { return !a_ctx.Key(a_t.base); });
+			const auto left = msg->altars.size() - kept.size() + handed;
 			msg->altars = std::move(kept);
 			a_ctx.out.entries += static_cast<std::uint32_t>(left);
 			if (msg->altars.empty() && !msg->last) {

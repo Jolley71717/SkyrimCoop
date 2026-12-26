@@ -86,7 +86,7 @@ namespace Altars
 
 	// The co-save: what lies on each altar, what is owed, and which altars' scripts were running for a friend or for nobody.
 	inline constexpr std::uint32_t COSAVE_ALTARS = 0x4C414B53;  // "SKAL"
-	inline constexpr std::uint32_t COSAVE_ALTARS_VERSION = 2;
+	inline constexpr std::uint32_t COSAVE_ALTARS_VERSION = 3;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

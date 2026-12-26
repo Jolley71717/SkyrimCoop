@@ -232,9 +232,9 @@ TEST("hostile server: the messages with nothing in them are answered, and not wi
 	say(FRIEND, Protocol::Encode(Protocol::RefState{ .refId = REF, .open = Protocol::RefState::kYes, .cell = CELL }, MT::kRefState));
 	say(FRIEND, Protocol::Encode(Protocol::PickupBatch{ false, { { REF, BASE, Protocol::Pickup::kTaken, 0, 1.0f } } }, MT::kPickups));
 	say(FRIEND, Protocol::Encode(Protocol::TrapBatch{ false, { { REF, BASE, Protocol::TrapKind::kBearTrap, Protocol::Trap::kFired, 0, CELL } } }, MT::kTraps));
-	say(FRIEND, Protocol::AltarBatches({ { .ref = REF, .things = { { .base = BASE, .count = 1 } }, .cell = CELL } }, MT::kAltars).front());
+	say(FRIEND, Protocol::AltarBatches({ { .ref = REF, .things = { { .base = BASE, .count = 1 } }, .cell = CELL, .stamp = 1 } }, MT::kAltars).front());
 	const std::map<MT, MT> asks{ { MT::kAskRefStates, MT::kRemoteRefState }, { MT::kAskQuests, MT::kRemoteQuests }, { MT::kAskPickups, MT::kRemotePickups },
-		{ MT::kAskTraps, MT::kRemoteTraps }, { MT::kAskAltars, MT::kRemoteAltars }, { MT::kAskTriggers, MT::kTriggersDone } };
+		{ MT::kAskTraps, MT::kRemoteTraps }, { MT::kAskTriggers, MT::kTriggersDone } };
 	for (const auto& [ask, answer] : asks) {
 		for (const bool longer : { true, false }) {
 			f.fake->Take(PLAYER);

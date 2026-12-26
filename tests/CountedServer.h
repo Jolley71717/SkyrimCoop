@@ -92,6 +92,7 @@ namespace CountedProtocol
 	COUNTED(DecodeActivation)
 	COUNTED(DecodeAllies)
 	COUNTED(DecodeAltarBatch)
+	COUNTED(DecodeAltarAsk)
 	COUNTED(DecodeApart)
 	COUNTED(DecodeAskObjectRests)
 	COUNTED(DecodeBlowDamage)
@@ -212,7 +213,7 @@ namespace
 
 	// The types that are nothing but their type, which no decoder reads: the last test in
 	// HostileServerTests.cpp looks at what each brings.
-	const std::set<MT> BARE{ MT::kAskRefStates, MT::kAskQuests, MT::kAskPickups, MT::kAskTraps, MT::kAskAltars, MT::kAskTriggers, MT::kQuestResetSeen };
+	const std::set<MT> BARE{ MT::kAskRefStates, MT::kAskQuests, MT::kAskPickups, MT::kAskTraps, MT::kAskTriggers, MT::kQuestResetSeen };
 
 	// The server's own word, never taken from a game: its handler does nothing.
 	const std::set<MT> TAKEN_FOR_NOTHING{ MT::kNpcMadeAnswers };

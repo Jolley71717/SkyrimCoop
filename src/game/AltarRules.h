@@ -244,9 +244,13 @@ namespace AltarRules
 	// script is run once more here by nobody, told of what is missing (it takes it) or of nothing (it gives it back).
 	//
 	// Two players may each have a mask of the same kind on this altar, each in their own game, and the session counts one. So a
-	// thing here is the group's (shared) only when a friend laid it, or when our player laid it and the session's word says that
-	// theirs is the one it counts. Any other is our player's own: what they laid while the session counted a friend's, what nobody
+	// thing here is the group's only when a friend laid it, or when our player laid it and the session's word has named that very
+	// one (by our player, and the number of the change that laid it). Any other is our player's own: what they laid while the session counted a friend's, what nobody
 	// was told of, what lay there before anybody looked, and what the altar hands out of its own (Konahrik).
+	//
+	// Our player's changes are numbered, and a save holds the newest number (Known). After a load, or a join, nothing is told and
+	// nothing is run here until the session has answered that (Answered): it takes off what the loaded world has in the bag again,
+	// and hands our player what they had and the world has not.
 	//
 	// Nothing of our player's is lost by it. A friend's use here that takes a thing out of our altar owes it back to the altar, the
 	// group's too until the session says it is gone; a run by nobody that gives our player's own back gives it to our player.
@@ -283,7 +287,8 @@ namespace AltarRules
 		struct Told
 		{
 			Held          thing;
-			std::uint32_t by = 0;  // who laid it; 0: our player
+			std::uint32_t by = 0;     // who laid it; 0: our player
+			std::uint32_t stamp = 0;  // ... by which change of theirs
 
 			bool operator==(const Told&) const = default;
 		};
@@ -295,6 +300,7 @@ namespace AltarRules
 			std::vector<Told> took;
 			std::uint32_t     via = 0;
 			std::uint32_t     cell = 0;
+			std::uint32_t     stamp = 0;
 
 			bool operator==(const Change&) const = default;
 		};
@@ -315,10 +321,12 @@ namespace AltarRules
 				return;
 			}
 			if (a_who == Who::kNobody) {
-				if (const auto it = std::ranges::find(altar->back, a_thing.base, [](const Back& a_b) { return a_b.thing.base; }); it != altar->back.end()) {
+				if (const auto it = std::ranges::find(altar->back, a_thing.base, Base); it != altar->back.end()) {
 					const auto n = (std::min)(it->thing.count, a_thing.count);
 					if (it->laid) {
-						Lay(*altar, { a_thing.base, n, it->thing.via }, it->ours, it->shared);  // as it lay there
+						Lies again = *it;  // as it lay there
+						again.thing.count = n;
+						Lay(*altar, again);
 					}
 					it->thing.count -= n;
 					if (it->thing.count == 0) {
@@ -332,19 +340,25 @@ namespace AltarRules
 			}
 			altar->via = a_thing.via;
 			if (a_who != Who::kOurs) {
-				Lay(*altar, a_thing, false, true);
+				// Laid for the word: our player's when it says so. What a friend's use lays is theirs.
+				const auto word = std::ranges::find(altar->word, a_thing.base, Base);
+				const bool ours = a_who == Who::kNobody && word != altar->word.end() && word->by == 0;
+				Lay(*altar, { a_thing, ours, ours, false, ours ? word->stamp : 0 });
 				return;
 			}
-			if (const auto it = std::ranges::find(altar->took, a_thing.base, [](const Told& a_t) { return a_t.thing.base; }); it != altar->took.end()) {
-				Lay(*altar, a_thing, it->by == 0, true);  // the group's, taken and laid back before anybody was told
+			if (const auto it = std::ranges::find(altar->took, a_thing.base, Base); it != altar->took.end()) {
+				// the group's, taken and laid back before anybody was told
+				Lay(*altar, { a_thing, it->by == 0, it->by == 0 && !it->sent, it->sent, it->stamp });
 				altar->took.erase(it);
 				return;
 			}
-			Lay(*altar, a_thing, true, false);
+			Lies lies{ a_thing, true };
 			// The session counts one of a kind on an altar: with a friend's there already, or our player's before it, this is their own.
-			if (!Counted(*altar, a_thing.base) && std::ranges::find(altar->laid, a_thing.base, &Held::base) == altar->laid.end() && altar->laid.size() < MAX_LAID) {
-				altar->laid.push_back(a_thing);
+			if (!Counted(*altar, a_thing.base) && !Pending(*altar, a_thing.base) && altar->laid.size() < MAX_LAID) {
+				lies.stamp = altar->stamp = Number();
+				altar->laid.push_back({ a_thing, 0, lies.stamp });
 			}
+			Lay(*altar, lies);
 		}
 
 		struct Gives
@@ -363,11 +377,11 @@ namespace AltarRules
 			if (!altar) {
 				return { a_who == Who::kOurs ? Goes::kGame : Goes::kOurs };  // not known whose: never lost
 			}
-			const auto it = std::ranges::find(altar->here, a_thing.base, [](const Lies& a_l) { return a_l.thing.base; });
+			const auto it = std::ranges::find(altar->here, a_thing.base, Base);
 			const bool lay = it != altar->here.end();
-			const bool ours = lay && it->ours;
-			const bool shared = lay && it->shared;
-			const auto by = lay ? it->thing.via : a_thing.via;  // it is laid again as it was laid
+			Lies       lies = lay ? *it : Lies{ a_thing };  // it is laid again as it was laid
+			lies.thing.count = a_thing.count;
+			const bool shared = lay && Shared(lies);
 			if (lay) {
 				it->thing.count -= (std::min)(it->thing.count, a_thing.count);
 				if (it->thing.count == 0) {
@@ -376,9 +390,16 @@ namespace AltarRules
 				altar->via = a_thing.via;
 			}
 			if (a_who == Who::kOurs) {
-				const auto word = std::ranges::find(altar->word, a_thing.base, [](const Told& a_t) { return a_t.thing.base; });
-				if (!Drop(altar->laid, a_thing.base) && shared && word != altar->word.end() && altar->took.size() < MAX_LAID && CountOf(altar->took, a_thing.base) == 0) {
-					altar->took.push_back({ a_thing, word->by });  // our player's own, never the session's, is no news to it
+				// Our player's own, never the session's, is no news to it. One it was told of and has not answered yet may be.
+				if (!Drop(altar->laid, a_thing.base) && lay && altar->took.size() < MAX_LAID && CountOf(altar->took, a_thing.base) == 0) {
+					const auto word = std::ranges::find(altar->word, a_thing.base, Base);
+					if (shared && word != altar->word.end()) {
+						altar->took.push_back({ { a_thing, word->by, word->stamp }, false });
+						altar->stamp = Number();
+					} else if (!shared && lies.sent) {
+						altar->took.push_back({ { a_thing, 0, lies.stamp }, true });
+						altar->stamp = Number();
+					}
 				}
 				return { Goes::kGame, lay };
 			}
@@ -390,13 +411,14 @@ namespace AltarRules
 			}
 			// A friend whose own altar has none on it lays one there, and ours gives in turn. So the group's is gone from here only
 			// once the session says so: until then it is owed back.
-			if (shared && (!Counted(*altar, a_thing.base) || altar->back.size() >= MAX_LAID)) {
+			if (shared && ((!Counted(*altar, a_thing.base) && !awaiting) || altar->back.size() >= MAX_LAID)) {
 				return { Goes::kNobody, lay };
 			}
 			if (altar->back.size() >= MAX_LAID) {
+				Drop(altar->laid, a_thing.base);
 				return { Goes::kOurs, lay };
 			}
-			altar->back.push_back({ { a_thing.base, a_thing.count, by }, lay, ours, shared });
+			altar->back.push_back({ lies, lay });
 			return { Goes::kNobody, lay, true };
 		}
 
@@ -437,66 +459,91 @@ namespace AltarRules
 			return out;
 		}
 
-		// The session is told now: what is to be said, none when a friend's word has come before ours and says it already. What our
-		// player laid is the group's from here on.
+		// The session is told now: what is to be said, none when a friend's word has come before ours and says it already, or while an
+		// answer is awaited. What our player laid stays their own until the session names it.
 		std::optional<Change> Tell(std::uint32_t a_altar)
 		{
 			const auto it = altars.find(a_altar);
-			if (it == altars.end()) {
+			if (it == altars.end() || awaiting) {
 				return std::nullopt;
 			}
 			auto&  altar = it->second;
-			Change out{ std::exchange(altar.laid, {}), std::exchange(altar.took, {}), altar.via, altar.cell };
+			const auto laid = std::exchange(altar.laid, {});
+			Change     out{ {}, {}, altar.via, altar.cell, altar.stamp };
+			for (const auto& one : laid) {
+				out.laid.push_back(one.thing);
+			}
+			for (const auto& one : std::exchange(altar.took, {})) {
+				out.took.push_back(one);
+			}
 			if (altar.cell == 0 || (out.laid.empty() && out.took.empty())) {
 				return std::nullopt;
 			}
 			for (const auto& one : out.took) {
-				const auto word = std::ranges::find(altar.word, one.thing.base, [](const Told& a_t) { return a_t.thing.base; });
-				word->thing.count -= (std::min)(word->thing.count, one.thing.count);
-				if (word->thing.count == 0) {
+				if (const auto word = std::ranges::find(altar.word, one.thing.base, Base); word != altar.word.end() && word->by == one.by && word->stamp == one.stamp) {
 					altar.word.erase(word);
 				}
 			}
-			for (const auto& one : out.laid) {
-				altar.word.push_back({ one, 0 });
-				Share(altar, one.base, true);
+			for (const auto& one : laid) {
+				Ours(altar, one.thing.base, [&](Lies& a_l) {
+					if (a_l.named || a_l.sent || a_l.stamp != one.stamp) {
+						return false;
+					}
+					a_l.sent = true;
+					a_l.stamp = altar.stamp;
+					return true;
+				});
 			}
-			altar.wordVia = altar.via;
-			altar.heard = true;
 			altar.tries.clear();
 			return out;
 		}
 
-		// The session's word on an altar, the newest.
-		void Heard(std::uint32_t a_altar, std::uint32_t a_via, std::vector<Told> a_word)
+		// The session's word on an altar, the newest. a_answer: one of all it has (Begin). While that is awaited any other is of
+		// before the load, and is let go of.
+		void Heard(std::uint32_t a_altar, std::uint32_t a_via, std::vector<Told> a_word, bool a_answer = false)
 		{
 			std::erase_if(a_word, [](const Told& a_t) { return a_t.thing.base == 0 || a_t.thing.count == 0; });
 			if (a_word.size() > MAX_LAID) {
 				a_word.resize(MAX_LAID);
 			}
-			const auto altar = At(a_altar);
+			const auto altar = awaiting && !a_answer ? nullptr : At(a_altar);
 			if (!altar) {
 				return;
 			}
 			altar->word = std::move(a_word);
 			altar->wordVia = a_via;
-			const bool first = !std::exchange(altar->heard, true);
+			altar->heard = true;
 			altar->tries.clear();
 			// What it says already of our player's changes is not to be told any more: one lies there, or the one they took is gone.
-			std::erase_if(altar->laid, [&](const Held& a_h) { return Counted(*altar, a_h.base); });
-			std::erase_if(altar->took, [&](const Told& a_t) {
-				return std::ranges::none_of(altar->word, [&](const Told& a_w) { return a_w.thing.base == a_t.thing.base && a_w.by == a_t.by; });
-			});
-			// It counts a friend's: then ours is our own. Which of ours it counts is known here from what was told (Tell), as a word
-			// may be older than that; only the first one after a load says it.
+			std::erase_if(altar->laid, [&](const Told& a_t) { return Counted(*altar, a_t.thing.base); });
+			std::erase_if(altar->took, [&](const Taken& a_t) { return !a_t.sent && !Names(*altar, a_t.thing.base, a_t.by, a_t.stamp); });
+			// What it named and names no more is gone: what lies here in its place is a friend's, or nobody's.
+			for (auto& one : altar->here) {
+				Gone(*altar, one);
+			}
+			for (auto& one : altar->back) {
+				Gone(*altar, one);
+			}
 			for (const auto& one : altar->word) {
-				if (one.by != 0 || first) {
-					Share(*altar, one.thing.base, one.by == 0);
+				if (one.by != 0) {
+					continue;
+				}
+				const auto name = [&](Lies& a_l) {
+					a_l.ours = a_l.named = true;
+					a_l.sent = false;
+					a_l.stamp = one.stamp;
+					return true;
+				};
+				if (!Ours(*altar, one.thing.base, [&](Lies& a_l) { return a_l.stamp == one.stamp && name(a_l); })) {
+					// it is ours, and what lies here is in its place
+					if (const auto here = std::ranges::find(altar->here, one.thing.base, Base); here != altar->here.end() && !here->ours) {
+						name(*here);
+					}
 				}
 			}
 			// The group's that a friend's use took out of ours is gone when the session has it no more, or lies here again.
 			for (auto& one : altar->back) {
-				if (one.shared && one.laid) {
+				if (one.laid && Shared(one)) {
 					const auto there = CountOf(altar->word, one.thing.base);
 					const auto here = CountOf(altar->here, one.thing.base);
 					one.thing.count = (std::min)(one.thing.count, there > here ? there - here : 0);
@@ -505,29 +552,58 @@ namespace AltarRules
 			std::erase_if(altar->back, [](const Back& a_b) { return a_b.thing.count == 0; });
 		}
 
-		// After a load, once Heard, of a word whose last change was our player's: whether the load took that change back (what they
-		// laid is not here, or something lies here that it lacks). The session is to put back the word before it; until it has, what
-		// our player laid here is their own.
-		[[nodiscard]] bool Undone(std::uint32_t a_altar)
+		// What to ask the session with: which changes of our player's this world holds.
+		[[nodiscard]] std::vector<Protocol::AltarAsk::Known> Known() const { return known; }
+		// Its answer begins. What another session named is our player's own.
+		void Begin(std::uint64_t a_session)
 		{
-			const auto it = altars.find(a_altar);
-			if (it == altars.end()) {
-				return false;
+			if (!known.empty() && known.back().session == a_session) {
+				return;
 			}
-			auto&      altar = it->second;
-			const bool lacks = std::ranges::any_of(altar.word, [&](const Told& a_t) {
-				return a_t.by == 0 && CountOf(altar.here, a_t.thing.base) == 0 && CountOf(altar.back, a_t.thing.base) == 0;
-			});
-			const bool more = std::ranges::any_of(altar.here, [&](const Lies& a_l) { return !Counted(altar, a_l.thing.base); });
-			if (!lacks && !more) {
-				return false;
+			std::erase_if(known, [&](const auto& a_k) { return a_k.session == a_session; });
+			if (known.size() >= Protocol::MAX_ALTAR_SESSIONS) {
+				known.erase(known.begin());
 			}
-			for (const auto& one : altar.here) {
-				Share(altar, one.thing.base, false);
+			known.push_back({ a_session, 0 });
+			for (auto& [ref, altar] : altars) {
+				for (auto& one : altar.here) {
+					one.named = false;
+					one.stamp = 0;
+				}
+				for (auto& one : altar.back) {
+					one.named = false;
+					one.stamp = 0;
+				}
 			}
-			altar.heard = false;  // nothing is done here until it has
-			return true;
 		}
+		// ... and is whole: our player's next change is numbered above a_stamp. What they did meanwhile is numbered now.
+		void Answered(std::uint32_t a_stamp)
+		{
+			if (known.empty()) {
+				return;
+			}
+			awaiting = false;
+			known.back().stamp = (std::max)(known.back().stamp, a_stamp);
+			for (auto& [ref, altar] : altars) {
+				if (!altar.laid.empty() || !altar.took.empty()) {
+					altar.stamp = Number();
+					for (auto& one : altar.laid) {
+						Ours(altar, one.thing.base, [&](Lies& a_l) {
+							if (a_l.named || a_l.stamp != one.stamp) {
+								return false;
+							}
+							a_l.stamp = altar.stamp;
+							return true;
+						});
+						one.stamp = altar.stamp;
+					}
+				}
+				if (!altar.heard) {
+					std::erase_if(altar.back, [](const Back& a_b) { return a_b.laid && !a_b.ours; });  // the session knows nothing of it
+				}
+			}
+		}
+		[[nodiscard]] bool Awaiting() const { return awaiting; }
 
 		// The run that brings this game nearer to what it is to be. None: all agrees, there is no word, or it was tried as often as
 		// it may be. First what a friend's use took out of our altar, then what is too much (told of nothing), then what is missing.
@@ -557,16 +633,16 @@ namespace AltarRules
 		{
 			Things     out;
 			const auto it = altars.find(a_altar);
-			if (it != altars.end()) {
+			if (it != altars.end() && !awaiting) {
 				auto& altar = it->second;
 				std::erase_if(altar.back, [&](const Back& a_b) {
-					const bool told = std::ranges::find(altar.laid, a_b.thing.base, &Held::base) == altar.laid.end();
-					const bool none = altar.heard && told && !Counted(altar, a_b.thing.base);
-					const bool off = a_b.laid && !a_b.shared && (none || CountOf(altar.here, a_b.thing.base) != 0);
+					const bool shared = a_b.laid && Shared(a_b);
+					const bool none = altar.heard && !Pending(altar, a_b.thing.base) && !Counted(altar, a_b.thing.base);
+					const bool off = a_b.laid && !shared && (none || CountOf(altar.here, a_b.thing.base) != 0);
 					if (!off && a_b.tries < MOST_TRIES) {
 						return false;
 					}
-					if (!a_b.shared) {
+					if (!shared || (a_b.ours && !altar.heard)) {  // out of a session what our player laid is theirs, named or not
 						out.push_back(a_b.thing);
 						Drop(altar.laid, a_b.thing.base);
 					}
@@ -595,7 +671,8 @@ namespace AltarRules
 		{
 			std::vector<std::uint32_t> out;
 			for (const auto& [ref, altar] : altars) {
-				if (!altar.heard && !altar.here.empty() && altar.cell != 0) {
+				const bool told = std::ranges::any_of(altar.here, [](const Lies& a_l) { return a_l.stamp != 0; });
+				if (!altar.heard && !told && !altar.here.empty() && altar.cell != 0) {
 					out.push_back(ref);
 				}
 			}
@@ -603,9 +680,11 @@ namespace AltarRules
 			return out;
 		}
 
-		// The session's words go with it, and what our player laid is theirs again; what lies here stays this world's.
-		void LeaveSession()
+		// The session's words go with it, and what our player did and nobody was told of; what lies here stays this world's.
+		// a_ask: in a session, and it is asked for them again.
+		void LeaveSession(bool a_ask)
 		{
+			awaiting = a_ask;
 			std::erase_if(altars, [](auto& a_a) {
 				auto& altar = a_a.second;
 				altar.word.clear();
@@ -614,25 +693,33 @@ namespace AltarRules
 				altar.heard = false;
 				altar.tries.clear();
 				for (auto& one : altar.here) {
-					one.shared = !one.ours;
+					one.sent = false;
 				}
 				for (auto& one : altar.back) {
-					one.shared = one.laid && !one.ours;
+					one.sent = false;
 				}
 				return altar.here.empty() && altar.back.empty();
 			});
 		}
 
 		[[nodiscard]] std::size_t Size() const { return altars.size(); }
-		void                      Clear() { altars.clear(); }
+		// Whether a save has anything to keep.
+		[[nodiscard]] bool Empty() const { return altars.empty() && known.empty(); }
+		void               Clear()
+		{
+			altars.clear();
+			known.clear();
+			awaiting = false;
+		}
 
 		// Runs for one word by one reference's use. Two may be needed where a mask lay there in this save before anybody looked: the
 		// first run gives it back, the second lays it. One more for a word that both takes away and lays.
 		static constexpr std::uint8_t MOST_TRIES = 3;
 
-		// For the save: a count, then each altar: ref, via, cell, how many lie there and how many it is owed, each: base, count, via,
-		// flags (1: our player laid it; 2, of what is owed: it was laid at all).
-		static constexpr std::size_t MAX_BYTES = 4 + MAX_ALTARS * (20 + 2 * MAX_LAID * 16);
+		// For the save: how many sessions, each: its two halves, our player's newest number there. Then a count, then each altar: ref,
+		// via, cell, how many lie there and how many it is owed, each: base, count, via, number, flags (1: our player laid it; 2, of
+		// what is owed: it was laid at all; 4: the newest session named it).
+		static constexpr std::size_t MAX_BYTES = 8 + Protocol::MAX_ALTAR_SESSIONS * 12 + MAX_ALTARS * (20 + 2 * MAX_LAID * 20);
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
 			std::vector<std::uint8_t> out;
@@ -641,12 +728,19 @@ namespace AltarRules
                     out.push_back(static_cast<std::uint8_t>(a_n >> (8 * i)));
                 }
 			};
-			const auto thing = [&](const Held& a_h, std::uint32_t a_flags) {
-				put(a_h.base);
-				put(a_h.count);
-				put(a_h.via);
-				put(a_flags);
+			const auto thing = [&](const Lies& a_l, std::uint32_t a_flags) {
+				put(a_l.thing.base);
+				put(a_l.thing.count);
+				put(a_l.thing.via);
+				put(a_l.stamp);
+				put(a_flags | (a_l.ours ? 1 : 0) | (a_l.named ? 4 : 0));
 			};
+			put(static_cast<std::uint32_t>(known.size()));
+			for (const auto& one : known) {
+				put(static_cast<std::uint32_t>(one.session));
+				put(static_cast<std::uint32_t>(one.session >> 32));
+				put(one.stamp);
+			}
 			std::vector<std::uint32_t> kept;
 			for (const auto& [ref, altar] : altars) {
 				if (!altar.here.empty() || !altar.back.empty()) {
@@ -663,10 +757,10 @@ namespace AltarRules
 				put(static_cast<std::uint32_t>(altar.here.size()));
 				put(static_cast<std::uint32_t>(altar.back.size()));
 				for (const auto& one : altar.here) {
-					thing(one.thing, one.ours ? 1 : 0);
+					thing(one, 0);
 				}
 				for (const auto& one : altar.back) {
-					thing(one.thing, (one.ours ? 1 : 0) | (one.laid ? 2 : 0));
+					thing(one, one.laid ? 2 : 0);
 				}
 			}
 			return out;
@@ -691,8 +785,16 @@ namespace AltarRules
                 return n;
 			};
 			const auto now = [&](std::uint32_t a_id) -> std::uint32_t { return a_id != 0 ? a_now(a_id) : 0; };
+			std::vector<Protocol::AltarAsk::Known>   sessions;
 			std::unordered_map<std::uint32_t, Altar> read;
-			const auto                               count = get();
+			const auto                               many = get();
+			good = good && many <= Protocol::MAX_ALTAR_SESSIONS;
+			for (std::uint32_t i = 0; good && i < many; ++i) {
+				const std::uint64_t low = get();
+				const std::uint64_t high = get();
+				sessions.push_back({ high << 32 | low, get() });
+			}
+			const auto count = get();
 			good = good && count <= MAX_ALTARS;
 			for (std::uint32_t i = 0; good && i < count; ++i) {
 				const auto ref = get();
@@ -706,18 +808,18 @@ namespace AltarRules
 				Altar altar{ .via = now(via), .cell = now(cell) };
 				for (std::uint32_t k = 0; k < here + back; ++k) {
 					Held       held{ get(), get(), get() };
+					const auto stamp = get();
 					const auto flags = get();
 					held.base = now(held.base);
 					held.via = now(held.via);
 					if (!good || held.base == 0 || held.count == 0) {
 						continue;
 					}
-					const bool ours = (flags & 1) != 0;
-					const bool was = (flags & 2) != 0;
+					const Lies lies{ held, (flags & 1) != 0, (flags & 4) != 0, false, stamp };
 					if (k < here) {
-						Lay(altar, held, ours, !ours);
+						Lay(altar, lies);
 					} else {
-						altar.back.push_back({ held, was, ours, was && !ours });
+						altar.back.push_back({ lies, (flags & 2) != 0 });
 					}
 				}
 				if (const auto to = now(ref); to != 0) {
@@ -728,23 +830,27 @@ namespace AltarRules
 				return false;
 			}
 			altars = std::move(read);
+			known = std::move(sessions);
 			return true;
 		}
 
 	private:
 		struct Lies
 		{
-			Held thing;
-			bool ours = false;    // our player laid it
-			bool shared = false;  // the group's: the one the session counts
+			Held          thing;
+			bool          ours = false;   // our player laid it
+			bool          named = false;  // ... and it is the one the session counts, as its word said
+			bool          sent = false;   // ... or told of, and not answered yet
+			std::uint32_t stamp = 0;      // ... by which of their changes
 		};
-		struct Back
+		struct Back : Lies
 		{
-			Held         thing;
 			bool         laid = false;  // it was laid: it lies there again once the altar took it. Else the altar's own
-			bool         ours = false;
-			bool         shared = false;
 			std::uint8_t tries = 0;
+		};
+		struct Taken : Told
+		{
+			bool sent = false;  // what our player laid, told of and not answered yet
 		};
 		struct Altar
 		{
@@ -755,8 +861,9 @@ namespace AltarRules
 			std::vector<Told>                     word;
 			std::uint32_t                         wordVia = 0;
 			bool                                  heard = false;
-			Things                                laid;   // our player's changes, not told yet
-			std::vector<Told>                     took;
+			std::vector<Told>                     laid;   // our player's changes, not told yet
+			std::vector<Taken>                    took;
+			std::uint32_t                         stamp = 0;  // ... by which number
 			std::map<std::uint32_t, std::uint8_t> tries;  // of the word's runs, by whose use
 		};
 		struct Step
@@ -765,35 +872,50 @@ namespace AltarRules
 			std::optional<std::size_t> back;  // it is for this one of the altar's owed things
 		};
 
+		static constexpr auto Base = [](const auto& a_t) { return a_t.thing.base; };
 		template <class T>
 		[[nodiscard]] static std::uint32_t CountOf(const std::vector<T>& a_in, std::uint32_t a_base)
 		{
-			const auto it = std::ranges::find(a_in, a_base, [](const T& a_t) { return a_t.thing.base; });
+			const auto it = std::ranges::find(a_in, a_base, Base);
 			return it != a_in.end() ? it->thing.count : 0;
 		}
 		[[nodiscard]] static bool Counted(const Altar& a_altar, std::uint32_t a_base) { return CountOf(a_altar.word, a_base) != 0; }
-		static bool               Drop(Things& a_in, std::uint32_t a_base) { return std::erase_if(a_in, [&](const Held& a_h) { return a_h.base == a_base; }) != 0; }
-		// Whether what our player laid is the one the session counts. A friend's here is the group's whatever is said.
-		static void Share(Altar& a_altar, std::uint32_t a_base, bool a_shared)
+		[[nodiscard]] static bool Names(const Altar& a_altar, std::uint32_t a_base, std::uint32_t a_by, std::uint32_t a_stamp)
 		{
-			bool here = false;
+			return std::ranges::any_of(a_altar.word, [&](const Told& a_t) { return a_t.thing.base == a_base && a_t.by == a_by && a_t.stamp == a_stamp; });
+		}
+		[[nodiscard]] static bool Pending(const Altar& a_altar, std::uint32_t a_base) { return CountOf(a_altar.laid, a_base) != 0; }
+		[[nodiscard]] static bool Shared(const Lies& a_lies) { return !a_lies.ours || a_lies.named; }
+		static bool               Drop(std::vector<Told>& a_in, std::uint32_t a_base) { return std::erase_if(a_in, [&](const Told& a_t) { return a_t.thing.base == a_base; }) != 0; }
+		static void               Gone(const Altar& a_altar, Lies& a_lies)
+		{
+			if (a_lies.ours && a_lies.named && !Names(a_altar, a_lies.thing.base, 0, a_lies.stamp)) {
+				a_lies.ours = a_lies.named = false;
+				a_lies.stamp = 0;
+			}
+		}
+		// The first of what our player laid of a form, here or owed back, that a_does says yes to.
+		template <class Does>
+		static bool Ours(Altar& a_altar, std::uint32_t a_base, Does&& a_does)
+		{
 			for (auto& one : a_altar.here) {
-				if (one.thing.base == a_base && one.ours) {
-					one.shared = a_shared;
-					here = true;
+				if (one.ours && one.thing.base == a_base && a_does(one)) {
+					return true;
 				}
 			}
 			for (auto& one : a_altar.back) {
-				if (one.thing.base == a_base && one.ours) {
-					one.shared = a_shared && !here;  // it counts one of them
-					here = true;
+				if (one.ours && one.laid && one.thing.base == a_base && a_does(one)) {
+					return true;
 				}
 			}
+			return false;
 		}
+		// Our player's next change; none is numbered out of a session, or before it answered.
+		std::uint32_t Number() { return awaiting || known.empty() ? 0 : ++known.back().stamp; }
 		[[nodiscard]] std::optional<Step> Next(std::uint32_t a_altar) const
 		{
 			const auto it = altars.find(a_altar);
-			if (it == altars.end()) {
+			if (it == altars.end() || awaiting) {
 				return std::nullopt;
 			}
 			const auto& altar = it->second;
@@ -839,20 +961,24 @@ namespace AltarRules
 			return a_altar != 0 && altars.size() < MAX_ALTARS ? &altars[a_altar] : nullptr;
 		}
 		// Onto one of its kind there: the two are the group's only if both are.
-		static void Lay(Altar& a_altar, const Held& a_thing, bool a_ours, bool a_shared)
+		static void Lay(Altar& a_altar, const Lies& a_lies)
 		{
 			auto&      here = a_altar.here;
-			const auto it = std::ranges::lower_bound(here, a_thing.base, {}, [](const Lies& a_l) { return a_l.thing.base; });
-			if (it != here.end() && it->thing.base == a_thing.base) {
-				it->thing.count += (std::min)(a_thing.count, (std::numeric_limits<std::uint32_t>::max)() - it->thing.count);
-				it->thing.via = a_thing.via;
-				it->ours = it->ours || a_ours;
-				it->shared = it->shared && a_shared;
+			const auto it = std::ranges::lower_bound(here, a_lies.thing.base, {}, Base);
+			if (it != here.end() && it->thing.base == a_lies.thing.base) {
+				it->thing.count += (std::min)(a_lies.thing.count, (std::numeric_limits<std::uint32_t>::max)() - it->thing.count);
+				it->thing.via = a_lies.thing.via;
+				const bool shared = Shared(*it) && Shared(a_lies);
+				it->ours = it->ours || a_lies.ours;
+				it->named = it->ours && shared && it->named == a_lies.named && it->stamp == a_lies.stamp;
+				it->stamp = a_lies.stamp;
 			} else if (here.size() < MAX_LAID) {
-				here.insert(it, { a_thing, a_ours, a_shared });
+				here.insert(it, a_lies);
 			}
 		}
 
+		std::vector<Protocol::AltarAsk::Known>   known;             // our player's newest number in each session, the last one's last
+		bool                                     awaiting = false;  // in a session, and its answer is not here
 		std::unordered_map<std::uint32_t, Altar> altars;
 	};
 }
