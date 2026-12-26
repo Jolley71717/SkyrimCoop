@@ -67,11 +67,14 @@ struct Fixture
 
 	// Connects a_peer and says hello as it. The welcome, or nothing when the server did not send one in time
 	// (a refusal stays queued for the test to read).
-	std::optional<Protocol::Welcome> Join(PeerId a_peer, const Protocol::Hello& a_hello, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
+	std::optional<Protocol::Welcome> Join(PeerId a_peer, const Protocol::Hello& a_hello, std::chrono::milliseconds a_timeout = std::chrono::seconds(30), bool a_houses = true)
 	{
 		fake->Connect(a_peer);
 		fake->Deliver(a_peer, Protocol::Encode(a_hello));
 		const auto packet = fake->WaitFor(a_peer, Type(MT::kWelcome), a_timeout);
+		if (packet && a_houses) {
+			fake->Deliver(a_peer, Protocol::Encode(Protocol::HouseClaim{}));  // as each game does: no house, before it hears of any loot
+		}
 		return packet ? Protocol::DecodeWelcome(*packet) : std::nullopt;
 	}
 

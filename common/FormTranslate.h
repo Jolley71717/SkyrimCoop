@@ -129,6 +129,9 @@ namespace FormTranslate
 		case MT::kLoot:
 		case MT::kRemoteLoot:
 		case MT::kLootAnswer:
+		case MT::kHouses:
+		case MT::kHouseChests:
+		case MT::kHouseRights:
 		case MT::kReportDrop:
 		case MT::kDropPlaced:
 		case MT::kDropList:
@@ -237,6 +240,7 @@ namespace FormTranslate
 		case MT::kPluginTable:
 		case MT::kPlayerMods:
 		case MT::kHostCommand:
+		case MT::kHouseDefault:
 		case MT::kRemoved:
 		case MT::kHostInfo:
 		case MT::kJoinRule:
@@ -629,6 +633,7 @@ namespace FormTranslate
 				for (auto entry : msg->entries) {
 					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
 					if ((entry.spawner != 0 || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
+						a_ctx.Detail(entry.house);
 						a_ctx.Detail(entry.stolenFrom);  // someone this game lacks: the item comes all the same, unmarked
 						kept.push_back(entry);
 					}
@@ -652,6 +657,7 @@ namespace FormTranslate
 				}
 				a_ctx.Detail(entry.itemId);
 				a_ctx.Detail(entry.stolenFrom);
+				a_ctx.Detail(entry.house);
 			}
 			if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
@@ -1490,6 +1496,29 @@ namespace FormTranslate
 				ctx.Detail(a_trip.destination);
 				ctx.Place(a_trip.fromCell, a_trip.fromWorld);
 			});
+			break;
+		// Houses: one of a plugin the other side lacks is nowhere there.
+		case MT::kHouses:
+			detail::Apply<Protocol::HouseClaim>(a_packet, ctx, Protocol::DecodeHouseClaim,
+				[&](Protocol::HouseClaim& a_msg) {
+					ctx.Entries(a_msg.houses, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+				});
+			break;
+		case MT::kHouseChests:
+			detail::Apply<Protocol::HouseChestList>(a_packet, ctx, Protocol::DecodeHouseChestList, [&](Protocol::HouseChestList& a_msg) {
+				if (!ctx.Key(a_msg.house)) {
+					a_msg.house = 0;
+				}
+				ctx.Entries(a_msg.chests, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+			});
+			break;
+		case MT::kHouseRights:
+			detail::Apply<Protocol::HouseRights>(a_packet, ctx, Protocol::DecodeHouseRights,
+				[&](Protocol::HouseRights& a_msg) {
+					ctx.Entries(a_msg.closed, [&](Protocol::HouseRights::Closed& a_one) { return ctx.Key(a_one.house); });
+					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+				});
 			break;
 		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.
 		case MT::kBring:

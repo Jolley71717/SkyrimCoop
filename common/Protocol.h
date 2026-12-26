@@ -274,7 +274,12 @@ namespace Protocol
 	//    The whole group down (docs/DESIGN.md "The whole group down"; message type 228): a downed player's game says where
 	//    they lie and the last safe spot it knows, and once nobody is left to help the server tells each of them where to start
 	//    again (kGroupDown); the host's rules say whether that is on (Rules::groupUp).
-	inline constexpr std::uint16_t VERSION = 50;
+	// 51: who may use a house's chests (docs/DESIGN.md "A house's chests"; message types 240-243): each game says which houses
+	//    its player owns and whom they let in (kHouses) and which chests are in them (kHouseChests), the server tells each game which are closed to its player
+	//    (kHouseRights), and the host changes the session's default as it plays (kHouseDefault). A move of loot says the house
+	//    its chest is in, and whether it undoes one of before a load (LootEntry::house, undo); one at a chest closed to its
+	//    player is not taken (kClosed). A container there that a quest of any game needs is open to everybody (HouseClaim::held, HouseRights::held).
+	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -447,7 +452,7 @@ namespace Protocol
 		kBring = 109,             // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 		kSkillShare = 110,        // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
 		kModLook = 111,           // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
-		// Protocol 50.
+		// Protocol 51.
 		kSneakSelf = 113,         // both ways, reliable: what the game's detection reads of a player; the server names the player
 		kSneakSeen = 114,         // runner -> server -> the sneaking player's game alone, reliable: how far NPCs have noticed them; the server names the runner
 		kGroupDown = 228,         // client -> server, reliable: where our downed player lies, and the safe spot our game knows; server -> that player alone: everyone is down, start again there
@@ -519,6 +524,10 @@ namespace Protocol
 		kDropsLent = 234,   // server -> one game, reliable: its drops others took that no save of theirs holds yet (after its kDropRecord)
 		kDropYours = 235,   // server -> one game, reliable: a drop it took, that its world lacks, and whose owner has left: into its own world
 		kChallenge = 236,         // server -> one who says hello to a session with a password: a salt and a nonce to answer (JoinProof.h)
+		kHouses = 240,            // client -> server, reliable: the houses our player owns, and who may use their chests (HouseClaim); after a welcome and at each change
+		kHouseRights = 241,       // server -> one game, reliable: the houses closed to its player, and its player's own rule as the server has it (HouseRights)
+		kHouseDefault = 242,      // the host's game -> server, reliable: who may use the chests of an owner who set nothing (HouseDefault)
+		kHouseChests = 243,       // client -> server, reliable: which containers are in a house its player owns (HouseChestList)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -840,6 +849,68 @@ namespace Protocol
 		std::vector<Ban> bans;
 
 		bool operator==(const HostInfo&) const = default;
+	};
+
+	// Who may use the chests of a player's houses (common/HouseBook.h).
+	enum class HouseRule : std::uint8_t
+	{
+		kSession = 0,   // as the host set it for the session
+		kEveryone = 1,
+		kChosen = 2,    // the friends the owner chose
+		kOwner = 3,     // nobody but the owner
+	};
+	inline constexpr std::uint8_t HOUSE_RULES = 4;
+	inline constexpr std::size_t  MAX_HOUSES = 32;          // one player's
+	inline constexpr std::size_t  MAX_HOUSE_CHOSEN = 64;
+	inline constexpr std::size_t  MAX_HOUSES_CLOSED = 256;  // said to one player
+	inline constexpr std::size_t  MAX_HOUSE_HELD = 64;      // one game's
+	inline constexpr std::size_t  MAX_HOUSES_HELD = 256;    // all games', said to one player
+
+	// kHouses: all of it each time. The chosen are player IDs of the session, one who left too.
+	struct HouseClaim
+	{
+		std::vector<std::uint32_t> houses;
+		HouseRule                  rule = HouseRule::kSession;
+		std::vector<std::uint32_t> chosen;
+		std::vector<std::uint32_t> held;  // the containers in anybody's houses that a quest of this game needs (HouseRules::HoldsOpen)
+
+		bool operator==(const HouseClaim&) const = default;
+	};
+
+	// kHouseChests: the containers in one cell of a house its player owns, each cell's as the player comes there.
+	inline constexpr std::size_t MAX_HOUSE_CHESTS = 512;
+	struct HouseChestList
+	{
+		std::uint32_t              house = 0;
+		std::vector<std::uint32_t> chests;
+
+		bool operator==(const HouseChestList&) const = default;
+	};
+
+	// kHouseRights: all of it each time.
+	struct HouseRights
+	{
+		struct Closed
+		{
+			std::uint32_t house = 0;
+			std::string   owner;  // the name of one who owns it
+
+			bool operator==(const Closed&) const = default;
+		};
+		HouseRule                  session = HouseRule::kEveryone;  // the host's default: everyone or the owner alone
+		HouseRule                  rule = HouseRule::kSession;      // the reader's own
+		std::vector<std::uint32_t> chosen;
+		std::vector<Closed>        closed;
+		std::vector<std::uint32_t> held;  // the containers there that a quest of any game needs: open to everybody (HouseClaim::held)
+
+		bool operator==(const HouseRights&) const = default;
+	};
+
+	struct HouseDefault
+	{
+		HouseRule rule = HouseRule::kEveryone;
+
+		bool operator==(const HouseDefault&) const = default;
 	};
 
 	// What the host set for everyone in the session (SkyrimCoop.ini's iCatchUpXp and iShareCombatXp; common/CatchUpXp.h).
@@ -1588,8 +1659,9 @@ namespace Protocol
 			kBusy = 0,     // past that player's budget: report it again a little later
 			kFull = 1,     // the session's log holds MAX_LOOT_LOG moves already: it stays the reporter's game's own
 			kRefused = 2,  // no holder, no item, a runtime form, a count out of range: never taken
+			kClosed = 3,   // at a chest of a house that lets this player no longer in: what they did there is to be undone
 		};
-		static constexpr std::uint8_t ANSWER_MAX = kRefused;
+		static constexpr std::uint8_t ANSWER_MAX = kClosed;
 
 		std::uint32_t number = 0;    // kRemoteLoot: the session's number for it (1 up); 0 otherwise
 		std::uint32_t playerId = 0;  // kRemoteLoot: who made it; 0 otherwise
@@ -1604,6 +1676,11 @@ namespace Protocol
 		// Whom the items were stolen from (an NPC's or a faction's form ID, in the session's numbering), 0: nobody, or someone
 		// the other side lacks (protocol 49). A take's: the stack taken was marked so, and the others take that one.
 		std::uint32_t stolenFrom = 0;
+		// The house whose chest the holder is (protocol 51), 0: none, or the sender doesn't know one.
+		std::uint32_t house = 0;
+		// It tells the others that a load undid a move of before (Ledger::TakeBack): no hand of a player's made it. What was
+		// taken from a chest goes back into it, closed to that player by now or not.
+		bool          undo = false;
 		std::uint8_t  kind = kTake;
 		std::uint8_t  answer = kBusy;  // kLootAnswer only
 		// Which life of a levelled NPC the holder was in the game that made the move (Roll::life; 0 for any other holder;
@@ -3813,6 +3890,138 @@ namespace Protocol
 		return msg;
 	}
 
+	namespace detail
+	{
+		inline void WriteIds(Writer& w, const std::vector<std::uint32_t>& a_ids, std::size_t a_most)
+		{
+			const auto count = (std::min)(a_ids.size(), a_most);
+			w.U16(static_cast<std::uint16_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				w.U32(a_ids[i]);
+			}
+		}
+
+		inline bool ReadIds(Reader& r, std::vector<std::uint32_t>& a_ids, std::size_t a_most)
+		{
+			const auto count = r.U16();
+			if (!r.Ok() || count > a_most) {
+				return false;
+			}
+			for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+				a_ids.push_back(r.U32());
+			}
+			return r.Ok();
+		}
+	}
+
+	// kHouses: the rule, the houses, the chosen (each a count and the IDs).
+	inline std::vector<std::uint8_t> Encode(const HouseClaim& a_msg)
+	{
+		Writer w{ MessageType::kHouses };
+		w.U8(static_cast<std::uint8_t>(a_msg.rule));
+		detail::WriteIds(w, a_msg.houses, MAX_HOUSES);
+		detail::WriteIds(w, a_msg.chosen, MAX_HOUSE_CHOSEN);
+		detail::WriteIds(w, a_msg.held, MAX_HOUSE_HELD);
+		return w.Data();
+	}
+
+	inline std::optional<HouseClaim> DecodeHouseClaim(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto rule = r.U8();
+		HouseClaim msg;
+		if (rule >= HOUSE_RULES || !detail::ReadIds(r, msg.houses, MAX_HOUSES) || !detail::ReadIds(r, msg.chosen, MAX_HOUSE_CHOSEN) ||
+			!detail::ReadIds(r, msg.held, MAX_HOUSE_HELD) || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.rule = static_cast<HouseRule>(rule);
+		return msg;
+	}
+
+	// kHouseChests: the house, then a count and the chests.
+	inline std::vector<std::uint8_t> Encode(const HouseChestList& a_msg)
+	{
+		Writer w{ MessageType::kHouseChests };
+		w.U32(a_msg.house);
+		detail::WriteIds(w, a_msg.chests, MAX_HOUSE_CHESTS);
+		return w.Data();
+	}
+
+	inline std::optional<HouseChestList> DecodeHouseChestList(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HouseChestList msg{ .house = r.U32() };
+		if (!detail::ReadIds(r, msg.chests, MAX_HOUSE_CHESTS) || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kHouseRights: the session's rule, the reader's, their chosen, then a count and each closed house with its owner's name, and the containers held.
+	inline std::vector<std::uint8_t> Encode(const HouseRights& a_msg)
+	{
+		Writer w{ MessageType::kHouseRights };
+		w.U8(static_cast<std::uint8_t>(a_msg.session));
+		w.U8(static_cast<std::uint8_t>(a_msg.rule));
+		detail::WriteIds(w, a_msg.chosen, MAX_HOUSE_CHOSEN);
+		const auto count = (std::min)(a_msg.closed.size(), MAX_HOUSES_CLOSED);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.closed[i].house);
+			w.Str(a_msg.closed[i].owner, MAX_NAME_LENGTH);
+		}
+		detail::WriteIds(w, a_msg.held, MAX_HOUSES_HELD);
+		return w.Data();
+	}
+
+	inline std::optional<HouseRights> DecodeHouseRights(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto  session = r.U8();
+		const auto  rule = r.U8();
+		HouseRights msg;
+		if (session >= HOUSE_RULES || rule >= HOUSE_RULES || !detail::ReadIds(r, msg.chosen, MAX_HOUSE_CHOSEN)) {
+			return std::nullopt;
+		}
+		msg.session = static_cast<HouseRule>(session);
+		msg.rule = static_cast<HouseRule>(rule);
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_HOUSES_CLOSED) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			HouseRights::Closed closed;
+			closed.house = r.U32();
+			closed.owner = r.Str(MAX_NAME_LENGTH);
+			msg.closed.push_back(std::move(closed));
+		}
+		if (!r.Ok() || !detail::ReadIds(r, msg.held, MAX_HOUSES_HELD) || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HouseDefault& a_msg)
+	{
+		Writer w{ MessageType::kHouseDefault };
+		w.U8(static_cast<std::uint8_t>(a_msg.rule));
+		return w.Data();
+	}
+
+	inline std::optional<HouseDefault> DecodeHouseDefault(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto rule = static_cast<HouseRule>(r.U8());
+		if (!r.AtEnd() || (rule != HouseRule::kEveryone && rule != HouseRule::kOwner)) {
+			return std::nullopt;
+		}
+		return HouseDefault{ rule };
+	}
+
 	inline std::vector<std::uint8_t> Encode(const HostCommand& a_msg)
 	{
 		Writer w{ MessageType::kHostCommand };
@@ -5010,9 +5219,9 @@ namespace Protocol
 		return msg;
 	}
 
-	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, life, kind. kRemoteLoot: the ask it
+	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, life, house, undo, kind. kRemoteLoot: the ask it
 	// answers (0: none, moves passed on as they came), the count, then each: number, playerId, tag, holderId, itemId,
-	// count, spawner, stolenFrom, life, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
+	// count, spawner, stolenFrom, life, house, undo, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
 	// put of a count out of 1 to MAX_LOOT_COUNT (or of no item, in kRemoteLoot), an emptied marker that names an item,
 	// or a kRemoteLoot move with no number. Encode writes at most MAX_LOOT_BATCH moves (LootBatches splits).
 	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg, MessageType a_type)
@@ -5036,6 +5245,8 @@ namespace Protocol
 			w.U32(e.spawner);
 			w.U32(e.stolenFrom);
 			w.U32(e.life);
+			w.U32(e.house);
+			w.U8(e.undo ? 1 : 0);
 			w.U8(e.kind);
 			if (a_type == MessageType::kLootAnswer) {
 				w.U8(e.answer);
@@ -5102,6 +5313,8 @@ namespace Protocol
 			e.spawner = r.U32();
 			e.stolenFrom = r.U32();
 			e.life = r.U32();
+			e.house = r.U32();
+			e.undo = r.U8() != 0;
 			e.kind = r.U8();
 			if (type == MessageType::kLootAnswer) {
 				e.answer = r.U8();

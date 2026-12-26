@@ -1,0 +1,701 @@
+#include "game/HouseChests.h"
+
+#include "FormIds.h"
+#include "Text.h"
+#include "game/HouseRules.h"
+#include "game/Houses.h"
+#include "game/LocalPlayer.h"
+#include "game/LootSync.h"
+
+#include <format>
+#include <mutex>
+#include <vector>
+
+namespace HouseChests
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+		using LootEntry = Protocol::LootEntry;
+		using HouseRules::Kind;
+		using HouseRules::Stack;
+
+		constexpr RE::FormID  PLAYER_REF = 0x14;
+		constexpr auto        LOOK_EVERY = std::chrono::seconds(1);
+		constexpr auto        SAY_AGAIN = std::chrono::seconds(30);  // the server may not have known the house for ours yet
+		constexpr auto        READ_EVERY = std::chrono::seconds(5);  // an open house's chests, for what is gone from them
+		constexpr std::size_t MAX_MOVED = 2048;
+		constexpr std::size_t MAX_OWED = 1024;
+
+		// What one side owes the other: a thing to our player that the book has no room for, or a refused take to its chest.
+		struct Owed
+		{
+			RE::FormID chest = 0;
+			Stack      stack;
+		};
+
+		HouseRules::PutBook   book;
+		HouseRules::HandWatch watch;
+		bool                  touched = false;       // a move at the chest watched is not settled yet
+		bool                  openedClosed = false;  // the menu came up on a chest of a house closed already: a script's doing, or a quest needs it
+		bool                  openedHeld = false;    // ... a quest does
+		bool                  shutAsked = false;     // it closed since, and its menu is told to go
+		std::vector<Owed>     toPlayer;
+		std::vector<Owed>     toChest;
+		std::set<RE::FormID>  unplacedSaid;
+		Clock::time_point     nextLook{};
+		Clock::time_point     nextRead{};
+
+		HouseRules::Doubts    doubts;
+		std::map<RE::FormID, Clock::time_point> cellsSaid;  // when the server was last told of a cell's chests, on this connection
+		Clock::time_point     nextNews{};
+
+		std::mutex            pressLock;
+		HouseRules::LastPress lastPress;  // under pressLock
+
+		std::atomic<bool> remembers{ false };  // the book holds something: moves from chest to chest matter
+		thread_local bool givingBack = false;
+
+		struct Move
+		{
+			RE::FormID    from = 0;
+			RE::FormID    to = 0;
+			RE::FormID    item = 0;
+			std::uint32_t count = 0;
+		};
+		std::mutex        movedLock;
+		std::vector<Move> moved;  // under movedLock
+
+		struct Counts
+		{
+			std::uint64_t shut = 0;     // menus shut as the right went
+			std::uint64_t remembered = 0;
+			std::uint64_t handedBack = 0;
+			std::uint64_t putBack = 0;
+		};
+		Counts                     counts;
+		std::atomic<std::uint64_t> refusedPresses{ 0 };  // on whichever thread activates
+
+		RE::TESObjectREFR* Chest(RE::FormID a_id)
+		{
+			const auto ref = a_id != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id) : nullptr;
+			const auto base = ref ? ref->GetBaseObject() : nullptr;
+			return base && base->Is(RE::FormType::Container) ? ref : nullptr;
+		}
+
+		// The house a chest is in, 0 for one a game made as it ran (no other has it) and for anything but a container. All here ask this
+		// one, so one that no rule is to be for is left out here, and nowhere else.
+		RE::FormID HouseOf(RE::FormID a_chest)
+		{
+			return FormIds::IsRuntime(a_chest) ? 0 : Houses::Of(Chest(a_chest));
+		}
+
+		// Whether a chest is closed to our player, and whose it is. One a quest needs is open, but what is moved there stays our game's
+		// own as at any closed one (At), so its owner's copy keeps everything; the book gives ours back once it closes.
+		std::optional<std::string> Closed(RE::FormID a_chest)
+		{
+			auto owner = Houses::ClosedBy(HouseOf(a_chest));
+			return owner && !Houses::Held(a_chest) ? std::move(owner) : std::nullopt;
+		}
+
+		bool Loaded(RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref && !a_ref->IsDeleted() ? a_ref->GetParentCell() : nullptr;
+			return cell && cell->IsAttached();
+		}
+
+		// A made spell's effects, for one with no form ID that lasts; else its ID.
+		std::vector<std::uint32_t> Named(const RE::MagicItem* a_magic)
+		{
+			std::vector<std::uint32_t> out;
+			if (!a_magic) {
+				return out;
+			}
+			if (!FormIds::IsRuntime(a_magic->GetFormID())) {
+				out.push_back(a_magic->GetFormID());
+				return out;
+			}
+			out.push_back(0);
+			for (const auto effect : a_magic->effects) {
+				if (effect && effect->baseEffect) {
+					out.push_back(effect->baseEffect->GetFormID());
+					out.push_back(static_cast<std::uint32_t>(effect->effectItem.magnitude * 100.0f + 0.5f));
+					out.push_back(effect->effectItem.area);
+					out.push_back(effect->effectItem.duration);
+				}
+			}
+			return out;
+		}
+
+		struct Real
+		{
+			RE::TESBoundObject* item = nullptr;
+			RE::ExtraDataList*  list = nullptr;  // none: the stack without extras
+			Stack               stack;
+		};
+
+		// What a_ref holds, each stack by itself. a_item: of that item alone.
+		std::vector<Real> Holds(RE::TESObjectREFR* a_ref, RE::FormID a_item = 0)
+		{
+			std::vector<Real> out;
+			(void)a_ref->GetInventoryChanges();  // its roll, as this game makes it when the place loads
+			for (const auto& [object, value] : a_ref->GetInventory([&](RE::TESBoundObject& a_object) { return a_item == 0 || a_object.GetFormID() == a_item; })) {
+				std::int64_t left = value.first;
+				if (!object || left <= 0) {
+					continue;
+				}
+				if (value.second && value.second->extraLists) {
+					for (const auto list : *value.second->extraLists) {
+						if (!list || left <= 0) {
+							continue;
+						}
+						const auto n = (std::min)(left, static_cast<std::int64_t>((std::max)(list->GetCount(), 1)));
+						out.push_back({ object, list, { { object->GetFormID(), MarkOf(list) }, static_cast<std::uint32_t>(n) } });
+						left -= n;
+					}
+				}
+				if (left > 0) {
+					out.push_back({ object, nullptr, { { object->GetFormID(), 0 }, static_cast<std::uint32_t>(left) } });
+				}
+			}
+			return out;
+		}
+
+		std::vector<Stack> Stacks(RE::TESObjectREFR* a_ref, RE::FormID a_item = 0)
+		{
+			std::vector<Stack> out;
+			for (const auto& real : Holds(a_ref, a_item)) {
+				out.push_back(real.stack);
+			}
+			return out;
+		}
+
+		std::uint64_t CountOf(RE::TESObjectREFR* a_ref, const Kind& a_kind)
+		{
+			std::uint64_t n = 0;
+			for (const auto& stack : Stacks(a_ref, a_kind.item)) {
+				n += stack.kind == a_kind ? stack.count : 0;
+			}
+			return n;
+		}
+
+		// a_stack from one side to the other, as far as it is there. How many went. The engine's own move, which keeps all that
+		// tells the stack from others.
+		std::uint32_t Give(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to, const Stack& a_stack)
+		{
+			const auto before = CountOf(a_from, a_stack.kind);
+			auto       left = static_cast<std::uint32_t>((std::min)(before, static_cast<std::uint64_t>(a_stack.count)));
+			givingBack = true;
+			for (int tries = 0; left != 0 && tries < 64; ++tries) {  // read anew for each: a stack moved whole frees its list here
+				const auto holds = Holds(a_from, a_stack.kind.item);
+				const auto it = std::ranges::find(holds, a_stack.kind, [](const Real& a_real) { return a_real.stack.kind; });
+				if (it == holds.end()) {
+					break;
+				}
+				const auto n = (std::min)(left, it->stack.count);
+				a_from->RemoveItem(it->item, static_cast<std::int32_t>(n), RE::ITEM_REMOVE_REASON::kStoreInContainer, it->list, a_to);
+				left -= n;
+			}
+			givingBack = false;
+			const auto after = CountOf(a_from, a_stack.kind);
+			return after < before ? static_cast<std::uint32_t>(before - after) : 0;
+		}
+
+		void Remember(RE::FormID a_chest, const Stack& a_stack)
+		{
+			++counts.remembered;
+			if (!book.Put(a_chest, a_stack) && toPlayer.size() < MAX_OWED) {
+				toPlayer.push_back({ a_chest, a_stack });
+			}
+			remembers = true;
+		}
+
+		// What went from chest to chest since the last look, by scripts.
+		void Follow()
+		{
+			std::vector<Move> moves;
+			{
+				std::lock_guard guard{ movedLock };
+				moves = std::exchange(moved, {});
+			}
+			for (const auto& move : moves) {
+				if (const auto from = Chest(move.from)) {
+					const auto there = Stacks(from, move.item);
+					book.Followed(move.from, Chest(move.to) ? move.to : 0, move.item, move.count, there);
+				}
+			}
+		}
+
+		// The chest closed to our player as its menu is up: shut, once. What they moved until then is still told (Settle).
+		void ShutMenu(RE::FormID a_open)
+		{
+			if (a_open == 0 || shutAsked) {
+				return;
+			}
+			const HouseRules::MenuFacts facts{ .closedThen = openedClosed, .heldThen = openedHeld, .closedNow = Houses::ClosedBy(HouseOf(a_open)).has_value(), .heldNow = Houses::Held(a_open) };
+			if (!HouseRules::ShutsMenu(facts) || !LootSync::MenuOpenOn(a_open)) {
+				return;
+			}
+			shutAsked = true;
+			++counts.shut;
+			logs::info("Houses: the chest {:08X} our player has open is closed to them now: its menu shut", a_open);
+			LootSync::ShutMenuOn(a_open);  // and none of its rows can be pressed from now
+		}
+
+		// Both ways, whatever became of the right since: a_owed is cleared of what is done or can't be.
+		void PayOwed(RE::FormID a_open)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto pay = [&](std::vector<Owed>& a_owed, bool a_toChest) {
+				std::erase_if(a_owed, [&](const Owed& a_one) {
+					const auto chest = Chest(a_one.chest);
+					if (!chest) {
+						return true;
+					}
+					if (!Loaded(chest) || a_one.chest == a_open) {
+						return false;
+					}
+					const auto n = a_toChest ? Give(player, chest, a_one.stack) : Give(chest, player, a_one.stack);
+					(a_toChest ? counts.putBack : counts.handedBack) += n;
+					logs::info("Houses: {} of {} x {:08X} {} {:08X}", n, a_one.stack.count, a_one.stack.kind.item, a_toChest ? "put back into" : "handed back from", a_one.chest);
+					return true;
+				});
+			};
+			pay(toChest, true);
+			pay(toPlayer, false);
+		}
+
+		// Our player's own things in the chests of houses not theirs: handed back from a closed one, and in every one the book
+		// kept to what is really there.
+		void LookAtChests(RE::FormID a_open, bool a_readAll)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const bool awaited = LootSync::CatchingUp();  // what is in doubt the catch-up may have: it waits
+			for (const auto id : book.Chests()) {
+				const auto chest = Chest(id);
+				if (!chest || id == a_open || !Loaded(chest)) {
+					continue;
+				}
+				const auto house = HouseOf(id);
+				if (Houses::Ours(house)) {
+					logs::info("Houses: {:08X} is our player's own chest now; nothing in it is to come back", id);
+					book.Forget(id);
+					continue;
+				}
+				const bool closed = Closed(id).has_value();
+				if (!closed && !a_readAll) {
+					continue;
+				}
+				auto       there = Stacks(chest);
+				const auto unplaced = book.Read(id, there);
+				if (unplaced != 0 && closed && unplacedSaid.insert(id).second) {
+					logs::warn("Houses: {} thing(s) of our player's in {:08X} can't be told from others there; they stay remembered", unplaced, id);
+				}
+				if (!closed) {
+					continue;
+				}
+				for (const auto& stack : (awaited ? doubts.Without(book) : book).HandBack(id, there)) {
+					const auto n = Give(chest, player, stack);
+					if (n != 0) {
+						book.Took(id, { stack.kind, n });
+						counts.handedBack += n;
+						logs::info("Houses: {} x {:08X} of our player's handed back from {:08X}, a chest closed to them", n, stack.kind.item, id);
+					}
+				}
+			}
+			remembers = book.Size() != 0;
+		}
+
+		bool LinksTo(const RE::TESObjectREFR* a_ref, const RE::TESObjectREFR* a_chest)
+		{
+			const auto links = a_ref ? a_ref->extraList.GetByType<RE::ExtraLinkedRef>() : nullptr;
+			return links && std::ranges::any_of(links->linkedRefs, [&](const auto& a_link) { return a_link.refr == a_chest; });
+		}
+
+		// Whether our player's own press is what activates a_chest: it is under the crosshair, or what is there, or was as they
+		// pressed it just now, opens it (a bookshelf: its script opens a container linked to it). A script's doing otherwise.
+		bool Pressed(RE::TESObjectREFR* a_chest)
+		{
+			const auto pick = RE::CrosshairPickData::GetSingleton();
+			const auto at = pick ? pick->target.get() : nullptr;
+			if (at && (at.get() == a_chest || LinksTo(at.get(), a_chest))) {
+				return true;
+			}
+			RE::FormID pressed = 0;
+			{
+				std::lock_guard guard{ pressLock };
+				pressed = lastPress.Now(Clock::now());
+			}
+			return pressed != 0 && LinksTo(RE::TESForm::LookupByID<RE::TESObjectREFR>(pressed), a_chest);
+		}
+
+		// What our player presses: activated by them while it is under the crosshair (a script activates things for them too).
+		class PressSink : public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				const auto by = a_event ? a_event->actionRef.get() : nullptr;
+				const auto what = a_event ? a_event->objectActivated.get() : nullptr;
+				if (by && what && by->GetFormID() == PLAYER_REF) {
+					const auto pick = RE::CrosshairPickData::GetSingleton();
+					if (const auto at = pick ? pick->target.get() : nullptr; at && at.get() == what) {
+						std::lock_guard guard{ pressLock };
+						lastPress.Pressed(what->GetFormID(), Clock::now());
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		PressSink pressSink;
+
+		// TESObjectCONT::Activate (+281C10, ID 17887; 1.5.97 +22B6D0, ID 17485): false as for a container it won't open, which its
+		// caller takes as nothing done. A fish tank activates itself a second time: refused then as well.
+		struct ActivateHook
+		{
+			static bool Thunk(RE::TESObjectCONT* a_this, RE::TESObjectREFR* a_target, RE::TESObjectREFR* a_activator, std::uint8_t a_arg3, RE::TESBoundObject* a_object, std::int32_t a_count)
+			{
+				if (a_target && a_activator && a_activator->GetFormID() == PLAYER_REF) {
+					if (const auto owner = Closed(a_target->GetFormID()); owner && Pressed(a_target)) {
+						++refusedPresses;
+						RE::SendHUDMessage::ShowHUDMessage(Text::Format("notice.house_closed", { { "name", *owner } }).c_str());
+						return false;
+					}
+				}
+				return Original(a_this, a_target, a_activator, a_arg3, a_object, a_count);
+			}
+			static inline REL::Relocation<decltype(Thunk)> Original;
+		};
+	}
+
+	std::uint64_t MarkOf(RE::ExtraDataList* a_list)
+	{
+		HouseRules::Traits traits;
+		if (const auto text = a_list->GetExtraTextDisplayData(); text && text->IsPlayerSet() && !text->displayName.empty()) {
+			traits.name = text->displayName.c_str();
+			if (text->customNameLength > 0 && text->customNameLength < traits.name.size()) {
+				traits.name.resize(text->customNameLength);  // without the temper's word
+			}
+		}
+		if (const auto health = a_list->GetByType<RE::ExtraHealth>()) {
+			traits.health = health->health;
+		}
+		if (const auto enchantment = a_list->GetByType<RE::ExtraEnchantment>()) {
+			traits.enchantment = Named(enchantment->enchantment);
+		}
+		if (const auto poison = a_list->GetByType<RE::ExtraPoison>()) {
+			traits.poison = Named(poison->poison);
+		}
+		if (const auto soul = a_list->GetByType<RE::ExtraSoul>()) {
+			traits.soul = static_cast<std::uint8_t>(soul->soul.underlying());
+		}
+		traits.stolenFrom = LootSync::StolenFrom(a_list);
+		traits.quest = a_list->HasQuestObjectAlias();
+		return HouseRules::Mark(traits);
+	}
+
+	bool Install()
+	{
+		static bool installed = false;
+		if (!std::exchange(installed, true)) {
+			REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_TESObjectCONT[0] };
+			ActivateHook::Original = vtable.write_vfunc(0x37, ActivateHook::Thunk);
+			if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
+				events->AddEventSink<RE::TESActivateEvent>(&pressSink);
+			}
+			logs::info("Houses: a chest closed to our player doesn't open for them (TESObjectCONT::Activate)");
+		}
+		return true;
+	}
+
+	void Frame()
+	{
+		if (!LocalPlayer::InWorld()) {
+			return;
+		}
+		Follow();
+		const auto open = LootSync::MenuHolder();
+		ShutMenu(open);
+		const auto now = Clock::now();
+		if (now < nextLook || watch.Chest() != 0 || LootSync::Unread()) {  // a take not read yet: lowered to the chest first, the book wouldn't know it for ours
+			return;
+		}
+		nextLook = now + LOOK_EVERY;
+		PayOwed(open);
+		const bool readAll = now >= nextRead;
+		if (readAll) {
+			nextRead = now + READ_EVERY;
+		}
+		LookAtChests(open, readAll);
+	}
+
+	void Opened(RE::FormID a_chest)
+	{
+		const auto chest = Chest(a_chest);
+		const auto house = HouseOf(a_chest);
+		openedClosed = Houses::ClosedBy(house).has_value();
+		openedHeld = openedClosed && Houses::Held(a_chest);
+		shutAsked = false;
+		touched = false;
+		if (chest && house != 0) {
+			watch.Opened(a_chest, Stacks(chest));
+		} else {
+			watch.Shut();
+		}
+	}
+
+	void Touched(RE::FormID a_chest)
+	{
+		touched = touched || (a_chest != 0 && watch.Chest() == a_chest);
+	}
+
+	Where At(RE::TESObjectREFR* a_ref, bool a_byHand)
+	{
+		const auto house = a_ref ? HouseOf(a_ref->GetFormID()) : 0;
+		return { house, house == 0 || (a_byHand && !openedClosed) || !Houses::ClosedBy(house) };
+	}
+
+	void Reported(const LootEntry& a_move)
+	{
+		if (watch.Chest() == a_move.holderId && (a_move.kind == LootEntry::kPut || a_move.kind == LootEntry::kTake)) {
+			watch.Reported({ { a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) }, a_move.count }, a_move.kind == LootEntry::kTake);
+		}
+	}
+
+	std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, RE::FormID a_item, std::uint32_t a_from, std::uint32_t a_count, std::int64_t a_left)
+	{
+		const auto id = a_ref ? a_ref->GetFormID() : 0;
+		const auto house = remembers ? HouseOf(id) : 0;
+		if (house == 0 || Houses::Ours(house)) {
+			return 0;
+		}
+		const auto own = book.TookOwn(id, { { a_item, HouseRules::Mark({ .stolenFrom = a_from }) }, a_count }, a_left);
+		if (own != 0) {
+			logs::info("Houses: {} of the {} x {:08X} our player took from {:08X} were their own there: the session is not told of them", own, a_count, a_item, id);
+		}
+		return own;
+	}
+
+	void Settle()
+	{
+		const auto id = watch.Chest();
+		if (id == 0) {
+			return;
+		}
+		if (const auto chest = std::exchange(touched, false) ? Chest(id) : nullptr) {
+			const bool ours = Houses::Ours(HouseOf(id));
+			for (const auto& change : watch.Settle(Stacks(chest))) {
+				if (change.take) {
+					book.Took(id, change.stack);
+				} else if (HouseRules::Remembers(true, ours, false)) {
+					Remember(id, change.stack);
+				}
+			}
+			remembers = book.Size() != 0;
+		}
+		if (LootSync::MenuHolder() != id) {
+			watch.Shut();
+		}
+	}
+
+	bool Watching(RE::FormID a_chest)
+	{
+		return a_chest != 0 && watch.Chest() == a_chest;
+	}
+
+	bool MayBeMade(RE::TESObjectREFR* a_ref, const LootEntry& a_move, std::uint32_t a_ourId)
+	{
+		if ((a_move.kind != LootEntry::kTake && a_move.kind != LootEntry::kPick) || a_move.playerId == a_ourId) {
+			return true;
+		}
+		const auto house = a_ref ? HouseOf(a_ref->GetFormID()) : 0;
+		return HouseRules::MayBeMade(house, Houses::Ours(house), a_move.house, Houses::LetsIn(a_move.playerId));
+	}
+
+	HouseRules::ByOwner Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, const HouseRules::ByOwner& a_there, bool a_doubts)
+	{
+		HouseRules::ByOwner kept;
+		const auto          id = a_ref ? a_ref->GetFormID() : 0;
+		if (remembers && HouseOf(id) != 0) {
+			for (const auto& [from, there] : a_there) {
+				const Kind kind{ a_item, HouseRules::Mark({ .stolenFrom = from }) };
+				kept[from] = book.Count(id, kind) - (a_doubts ? 0 : doubts.Count(id, kind));
+			}
+		}
+		return kept;
+	}
+
+	void PutUnwatched(RE::TESObjectREFR* a_ref, const Stack& a_stack)
+	{
+		const auto id = a_ref ? a_ref->GetFormID() : 0;
+		const auto house = HouseOf(id);
+		if (a_stack.count != 0 && HouseRules::Remembers(house != 0, Houses::Ours(house), false)) {
+			logs::info("Houses: {} x {:08X} put into {:08X} by no hand in its menu: remembered as our player's", a_stack.count, a_stack.kind.item, id);
+			Remember(id, a_stack);
+			if (watch.Chest() == id) {
+				watch.Reported(a_stack, false);  // the watch sees it in the chest as well
+				touched = true;
+			}
+		}
+	}
+
+	void Unanswered(const std::vector<LootEntry>& a_moves)
+	{
+		std::size_t count = 0;
+		for (const auto& move : a_moves) {
+			if (move.kind != LootEntry::kPut || move.undo || move.house == 0 || Houses::Ours(move.house)) {
+				continue;
+			}
+			const Stack stack{ { move.itemId, HouseRules::Mark({ .stolenFrom = move.stolenFrom }) }, move.count };
+			if (doubts.Add(move.tag, move.holderId, stack)) {
+				Remember(move.holderId, stack);
+				++count;
+			}
+		}
+		if (count != 0) {
+			logs::info("Houses: {} put(s) of our player's the session never answered are remembered, in case no other game has them", count);
+		}
+	}
+
+	void Arrived(std::uint32_t a_tag)
+	{
+		(void)doubts.Answered(a_tag, true, book);
+		remembers = book.Size() != 0;
+	}
+
+	void Settled(const std::vector<LootEntry>& a_out)
+	{
+		if (doubts.Size() == 0) {
+			return;
+		}
+		std::set<std::uint32_t> tags;
+		for (const auto& move : a_out) {
+			tags.insert(move.tag);
+		}
+		doubts.Settle(tags);
+	}
+
+	std::optional<Protocol::HouseChestList> News()
+	{
+		const auto now = Clock::now();
+		if (now < nextNews) {
+			return std::nullopt;
+		}
+		nextNews = now + LOOK_EVERY;
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto cell = player ? player->GetParentCell() : nullptr;
+		const auto house = cell && cell->IsAttached() ? Houses::Of(player) : 0;
+		if (!Houses::Ours(house) || !Houses::Said(house)) {
+			return std::nullopt;
+		}
+		const auto [said, first] = cellsSaid.try_emplace(cell->GetFormID(), now);
+		if (!first && now - said->second < SAY_AGAIN) {
+			return std::nullopt;
+		}
+		said->second = now;
+		std::size_t count = 0;
+		Protocol::HouseChestList list{ .house = house };
+		cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+			const auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
+			if (base && base->Is(RE::FormType::Container) && HouseOf(a_ref->GetFormID()) == house && ++count <= Protocol::MAX_HOUSE_CHESTS) {
+				list.chests.push_back(a_ref->GetFormID());
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		if (first && count > Protocol::MAX_HOUSE_CHESTS) {
+			logs::warn("Houses: {} containers in the cell {:08X} of our player's house, and the session hears of {} at most", count, cell->GetFormID(), Protocol::MAX_HOUSE_CHESTS);
+		}
+		return list.chests.empty() ? std::nullopt : std::optional{ std::move(list) };
+	}
+
+	void Joined()
+	{
+		cellsSaid.clear();
+	}
+
+	void NotTaken(const LootEntry& a_move, std::uint8_t a_answer)
+	{
+		if (a_move.house == 0 || a_move.undo || (a_move.kind != LootEntry::kPut && a_move.kind != LootEntry::kTake)) {
+			return;
+		}
+		if (doubts.Answered(a_move.tag, false, book)) {
+			return;  // remembered already
+		}
+		const Stack stack{ { a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) }, a_move.count };
+		if (a_move.kind == LootEntry::kPut) {
+			if (HouseRules::Remembers(true, Houses::Ours(a_move.house), false)) {
+				Remember(a_move.holderId, stack);
+			}
+		} else if (a_answer == LootEntry::kClosed && toChest.size() < MAX_OWED) {
+			toChest.push_back({ a_move.holderId, stack });
+		}
+	}
+
+	bool GivingBack()
+	{
+		return givingBack;
+	}
+
+	void Moved(RE::FormID a_from, RE::FormID a_to, RE::FormID a_item, std::uint32_t a_count)
+	{
+		if (!remembers) {
+			return;
+		}
+		std::lock_guard guard{ movedLock };
+		if (moved.size() < MAX_MOVED) {
+			moved.push_back({ a_from, a_to, a_item, a_count });
+		}
+	}
+
+	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	{
+		const auto known = doubts.Without(book);
+		if (known.Size() == 0) {
+			return;
+		}
+		const auto bytes = known.Bytes();
+		if (!a_intf->OpenRecord(COSAVE_CHESTS, COSAVE_CHESTS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
+			logs::warn("Co-save: could not write what our player has in the chests of others' houses ({} kinds)", known.Size());
+		}
+	}
+
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::vector<std::uint8_t> bytes;
+		if (a_version == COSAVE_CHESTS_VERSION && a_length <= HouseRules::PutBook::MAX_BYTES) {
+			bytes.resize(a_length);
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
+		}
+		const auto now = [&](std::uint32_t a_saved) {
+			RE::FormID id = 0;
+			return a_intf->ResolveFormID(a_saved, id) ? id : 0;
+		};
+		if (!book.Load(bytes, now)) {
+			logs::warn("Co-save: the record of what our player has in the chests of others' houses can't be read (version {}, {} bytes): none of it comes back by itself", a_version, a_length);
+		} else {
+			logs::info("Co-save: {} kind(s) of our player's things in the chests of others' houses", book.Size());
+		}
+		remembers = book.Size() != 0;
+	}
+
+	void RevertCoSave()
+	{
+		book.Clear();
+		doubts.Clear();
+		cellsSaid.clear();
+		watch.Shut();
+		touched = openedClosed = openedHeld = shutAsked = false;
+		toPlayer.clear();
+		toChest.clear();
+		unplacedSaid.clear();
+		remembers = false;
+		std::lock_guard guard{ movedLock };
+		moved.clear();
+	}
+
+	std::string Describe()
+	{
+		return std::format("{} | remembered={} chests={} doubts={} owed={}/{} refused={} shut={} put={} handedBack={} putBack={}", Houses::Describe(), book.Size(), book.Chests().size(), doubts.Size(), toPlayer.size(),
+			toChest.size(), refusedPresses.load(), counts.shut, counts.remembered, counts.handedBack, counts.putBack);
+	}
+}

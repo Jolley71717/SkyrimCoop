@@ -86,6 +86,7 @@ namespace LootRules
 		bool       dead = false;     // an actor that is dead here
 		bool       raised = false;   // a body a spell has up: the engine calls it living, till it falls
 		bool       vendor = false;   // some faction's merchant container
+		bool       house = false;    // a container in a player's house, whosever (Houses::Of)
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
@@ -410,6 +411,24 @@ namespace LootRules
 		return any;
 	}
 
+	// Leaves a_ours of the plain ones out of what a take may come out of, by whom they were stolen from (0: nobody): only this game
+	// has those (HouseRules::PutBook), so no move of the session's was ever of them.
+	inline void Reserve(std::span<Stack> a_stacks, std::int64_t& a_unlisted, const std::map<std::uint32_t, std::int64_t>& a_ours)
+	{
+		for (auto [from, left] : a_ours) {
+			for (auto& stack : a_stacks) {
+				if (left > 0 && !stack.kept && stack.stolenFrom == from) {
+					const auto n = static_cast<std::uint32_t>((std::min)(left, static_cast<std::int64_t>(stack.count)));
+					stack.count -= n;
+					left -= n;
+				}
+			}
+			if (from == 0 && left > 0) {
+				a_unlisted -= left;
+			}
+		}
+	}
+
 	// What a game does with a move of the session's (another player's, or its own from a catch-up), by its own facts: the
 	// sender judged it shared in its game; this game judges again, so what an older build or another game's mods report
 	// anyway stays out.
@@ -442,8 +461,9 @@ namespace LootRules
 			return { Verdict::kSkip, holder };
 		}
 		if (a_emptied) {
-			// Storage keeps what each player put there: an emptied marker never takes from it (its moves are shared).
-			return a_holder.storage ? Judged{ Verdict::kSkip, Scope::kShared } : Judged{ Verdict::kMake, Scope::kShared };
+			// Storage keeps what each player put there, and so does a chest of any player's house (a friend's own things may lie
+			// in it): an emptied marker never takes from it (its moves are shared).
+			return a_holder.storage || a_holder.house ? Judged{ Verdict::kSkip, Scope::kShared } : Judged{ Verdict::kMake, Scope::kShared };
 		}
 		const auto item = ItemScope(a_item);
 		return { item == Scope::kShared ? Verdict::kMake : Verdict::kSkip, item };
@@ -617,6 +637,7 @@ namespace LootRules
 				auto& sum = undone[KeyOf(a_move)];
 				sum.of[a_move.stolenFrom] += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
 				sum.pocket = sum.pocket || a_move.Pocket();
+				sum.house = a_move.house != 0 ? a_move.house : sum.house;
 			}
 			return Heard::kUndone;
 		}
@@ -749,7 +770,7 @@ namespace LootRules
 					const auto kind = puts ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
 					for (const auto& [from, n] : sum.of) {
 						for (auto left = puts ? -n : n; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .kind = kind, .life = std::get<3>(key) });
+							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .house = sum.house, .undo = true, .kind = kind, .life = std::get<3>(key) });
 						}
 					}
 				}
@@ -892,6 +913,7 @@ namespace LootRules
 		{
 			std::map<std::uint32_t, std::int64_t> of;
 			bool                                  pocket = false;  // a living person's pockets
+			std::uint32_t                         house = 0;       // the one whose chest the holder is
 
 			[[nodiscard]] std::int64_t Count() const
 			{

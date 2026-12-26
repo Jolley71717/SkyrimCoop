@@ -78,7 +78,7 @@ namespace
 
 // ---- the messages ----
 
-TEST("dragon protocol: the four messages read back as written, as 155 to 158 of protocol 49, and carry forms")
+TEST("dragon protocol: the four messages read back as written, as 155 to 158 since protocol 49, and carry forms")
 {
 	static_assert(Protocol::VERSION >= 49);
 	CHECK(static_cast<int>(MT::kDragonAttacks) == 155);

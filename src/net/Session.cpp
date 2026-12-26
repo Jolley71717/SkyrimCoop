@@ -49,6 +49,8 @@
 #include "game/Downed.h"
 #include "game/GameThread.h"
 #include "game/HostRules.h"
+#include "game/HouseChests.h"
+#include "game/Houses.h"
 #include "game/Duels.h"
 #include "game/OutOfSight.h"
 #include "game/Pairs.h"
@@ -168,6 +170,7 @@ namespace Session
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
 		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
+		std::optional<Protocol::HouseRule>   saidHouses;  // hosting: who may use the chests of an owner who set nothing, as the server last heard it
 		std::optional<bool>                  saidAsk;   // hosting: whether we want to be asked, as the server last heard it
 		std::optional<bool>                  askOverride;  // the developer channel's word in place of the setting, until this session ends
 		std::vector<Request>                 requests;  // hosting: who waits for our answer (kJoinRequests)
@@ -285,6 +288,9 @@ namespace Session
 			waiting = false;
 			saidRules.reset();
 			saidAsk.reset();
+			saidHouses.reset();
+			Houses::Joined();
+			HouseChests::Joined();
 			othersApart.clear();
 			door = {};
 			playerId = 0;
@@ -518,6 +524,8 @@ namespace Session
 			QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
 			WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
 			Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
+			Houses::Joined();  // ... and whose the houses are: said again, back from our own opening too (the server forgot it), even when it is the same
+			HouseChests::Joined();
 			LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
 			DropSync::Welcomed(playerId, a_back);    // ... and its dropped items: this world's record told once their book has a name
 			Pairs::Started(playerId);
@@ -833,6 +841,11 @@ namespace Session
 			case Protocol::MessageType::kRules:
 				if (const auto msg = Protocol::DecodeRules(a_data)) {
 					HostRules::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kHouseRights:
+				if (const auto msg = Protocol::DecodeHouseRights(a_data)) {
+					Houses::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kDuelNews:
@@ -1418,6 +1431,10 @@ namespace Session
 					saidRules = rules;
 					Send(Protocol::Encode(rules), true);
 				}
+				if (const auto rule = Config::Get().houseDefault; rule != saidHouses) {
+					saidHouses = rule;
+					Send(Protocol::Encode(Protocol::HouseDefault{ rule }), true);
+				}
 				if (const auto ask = askOverride.value_or(Config::Get().askBeforeJoin); ask != saidAsk) {
 					saidAsk = ask;
 					Send(Protocol::Encode(Protocol::JoinRule{ ask }), true);
@@ -1427,6 +1444,12 @@ namespace Session
 
 		void SendOurs(Clock::time_point a_now)
 		{
+			if (const auto claim = Houses::News(Config::Get().houses)) {
+				Send(Protocol::Encode(*claim), true);
+			}
+			if (const auto chests = HouseChests::News()) {
+				Send(Protocol::Encode(*chests), true);
+			}
 			if (a_now >= nextState) {
 				// From the time the last was due, not when the tick came (about every 16 ms): 20 a second, not 15. One
 				// that fell far behind (a stall) starts over from now rather than sending a burst.
@@ -1572,6 +1595,7 @@ namespace Session
 			NewGame::Clear();  // the waiting room forgotten; an opening goes on
 			Chat::Clear();  // its lines and who is muted are kept for the same session
 			HostRules::Clear();
+			Houses::Clear();
 			SharedRolls::Busy(false);
 			Reset();
 			askOverride.reset();
@@ -1680,6 +1704,7 @@ namespace Session
 			.maxPlayers = config.maxPlayers,
 			.password = config.password,
 			.rules = { config.catchUpXp, config.shareCombatXp },
+			.houses = config.houseDefault,
 			.udpLoopbackOnly = steam || hostHere,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
 			.hostToken = hostToken,
@@ -1795,6 +1820,10 @@ namespace Session
 		GameThread::Stage("SharedRolls::Tend");
 		SharedRolls::Busy(role != Role::kNone);
 		SharedRolls::Tend();  // in a session or not: what one left harder is put back after it
+		GameThread::Stage("HouseChests::Frame");
+		Houses::Look();  // before anything is said or asked of this world
+		LootSync::Alone();
+		HouseChests::Frame();
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();

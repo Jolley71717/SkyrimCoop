@@ -39,6 +39,7 @@ namespace
 		a_f.fake->SetLocal(HOSTS);
 		REQUIRE(a_f.Join(HOSTS, HelloOf("Host", HOST)));
 		REQUIRE(a_f.Join(FRIEND, HelloOf("Friend", FRIEND)));
+		REQUIRE(a_f.fake->Settle());  // all they said as they came is looked at
 	}
 
 	// Every sample from one peer: whole, a byte short, which no decoder reads, and broken in two ways, which some still do (a

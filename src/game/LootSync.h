@@ -73,6 +73,8 @@ namespace LootSync
 	// written into the save (COSAVE_OUT) and remembered by its name (LootRules::SaveBook), as the save holds them.
 	void BeforeSave(std::string_view a_name);
 
+	// Whether the session's moves this world lacks are asked for and not here yet.
+	[[nodiscard]] bool CatchingUp();
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
 	[[nodiscard]] bool MenuShows(RE::FormID a_holder);
@@ -93,6 +95,15 @@ namespace LootSync
 	// copy of the holder), as this game reads the two: WorldObjects asks it of a lent item a stand-in's run of a
 	// mechanism's script put there, which the user's game reports as its own put (src/game/UseRules.h, LentWent).
 	[[nodiscard]] bool SharesPut(std::uint32_t a_holder, std::uint32_t a_item);
+
+	// The holder our player's container menu shows (0: none). Any thread but for the UI asked.
+	[[nodiscard]] RE::FormID MenuHolder();
+	// Whether moves of our player's wait to be read.
+	[[nodiscard]] bool Unread();
+	// Each frame with no session: our player's moves are read all the same, for a house's chests alone (HouseChests).
+	void Alone();
+	// Whom a stack is marked as stolen from (0: nobody another game would know).
+	[[nodiscard]] RE::FormID StolenFrom(RE::ExtraDataList* a_list);
 
 	// The co-save: the ledger (the log's id and the first number this world lacks) and the moves still waiting for their
 	// holder. Read before kPostLoadGame; a load whose save has none starts this world with no ledger.
