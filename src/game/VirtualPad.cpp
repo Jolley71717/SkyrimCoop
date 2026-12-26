@@ -496,6 +496,11 @@ namespace VirtualPad
 		}
 		if (command.kind == Kind::kStop) {
 			looking.reset();
+			{
+				// the stick too, now: held on for STEER_HOLD it would turn the view past what was aimed at as the next press comes
+				std::scoped_lock l{ lock };
+				pad.SetStick(true, 0.0f, 0.0f, std::nullopt);
+			}
 			lookAim = PadPlan::kAimNone;
 			return "stopped looking";
 		}

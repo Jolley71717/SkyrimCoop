@@ -311,6 +311,7 @@ dev horses
 expect reply ' loan=riding horse=$FRIEND:$THEIRS copy=[0-9A-F]{8} on=1 ' -- check: on that one
 wait until bot:lender 'horse $THEIRS of player $FRIEND is with player $US' 5 -- check: the friend's game hears so
 wait until bot:lender 'ride player $US on ' 10 -- happened: and that we ride
+wait 4 -- the getting on is over: the game takes no getting off before
 dev console player.dismountactor
 expect engine 14 mounted == 0 15 -- off it
 wait until game 'Horses: [0-9A-F]{8} goes back to player $FRIEND' 10 -- check: given back by itself
