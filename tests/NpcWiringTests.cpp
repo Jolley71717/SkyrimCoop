@@ -152,6 +152,74 @@ TEST("house wiring: whose the houses are is said anew each time our game comes i
 	CHECK(enters.contains("HouseChests::Joined();"));
 }
 
+TEST("altar wiring: a load, a new world, the host's world and the co-save all reach what lies on altars")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	const auto session = read("net/Session.cpp");
+	CHECK(Body(session, "void EnterWorld(").contains("Altars::Welcomed(playerId,playerId==hostId);"));
+	CHECK(Body(session, "void LeaveWorld(").contains("Altars::Clear();"));
+	CHECK(session.contains("Altars::HostWorldNew();"));
+	const auto main = read("main.cpp");
+	CHECK(Body(main, "void LoadedWorld(").contains("Altars::AfterLoad(a_worked);"));
+	CHECK(Body(main, "void NewWorld(").contains("Altars::RevertCoSave();Altars::AfterLoad(true);"));
+	CHECK(Body(main, "void OnSave(").contains("Altars::WriteCoSave(a_intf);"));
+	CHECK(Body(main, "void OnRevert(").contains("Altars::RevertCoSave();"));
+	CHECK(main.contains("Altars::BeforeLoad();"));
+	CHECK(main.contains("Altars::ReadCoSave(a_intf, version, length);"));
+}
+
+TEST("altar wiring: runs a save caught halfway go on as nobody's, a load is told of, and one thing given in nobody's run is handed over itself")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto altars = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Altars.cpp"));
+	CHECK(Body(altars, "void WriteCoSave(").contains("UnderWay(Clock::now())"));
+	CHECK(Body(altars, "void ReadCoSave(").contains("going=std::move(way);"));
+	const auto after = Body(altars, "void AfterLoad(");
+	const auto caught = after.find("std::exchange(going,{})");
+	const auto forgets = after.find("ForgetRuns();");
+	REQUIRE((caught != std::string::npos && forgets != std::string::npos));
+	CHECK(caught < forgets);
+	const auto begins = after.find("passed.Begin(one.altar,one.user,now);");
+	REQUIRE(begins != std::string::npos);
+	CHECK(forgets < begins);
+	CHECK(after.contains("uses.Begin(one.altar,one.user,named,held,true);"));
+	CHECK(after.contains("laid.LeaveSession(active);"));
+	CHECK(after.contains("laid.Restore(before);"));
+	CHECK(Body(altars, "void Welcomed(").contains("laid.Join(a_host);"));
+	// what is heard and what is said is the rules' to decide, which the unit tests' random orders play
+	const auto heard = Body(altars, "void Heard(");
+	const auto hears = heard.find("if(!laid.Hear(a_batch,ourId)){return;");
+	REQUIRE(hears != std::string::npos);
+	CHECK(hears < heard.find("AltarRules::Given(one.base,gear,one.count);count!=0"));
+	CHECK(heard.contains("toHand.push_back({one.base,count});"));
+	const auto frame = Body(altars, "void Frame(");
+	CHECK(frame.contains("says=laid.Say();"));
+	CHECK(frame.contains("a_send(Protocol::Encode(*says.ask));"));
+	CHECK(Body(altars, "std::optional<Verdict> Judge(").contains("if(nobody&&a_call.act==Act::kGive){for(constautoref:RefsOf(a_call.form)){toHand.push_back({ref,1});"));
+	CHECK(Body(altars, "void Settle(").contains("thing?Keeps::HandOver(thing):Keeps::Hand(base,one.count,nullptr)"));
+}
+
+TEST("altar wiring: a friend's use is told to the altars before the stand-in makes it, and an altar's run is judged before our player's gear is")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto use = Body(read("WorldObjects.cpp"), "void Use(const Protocol::Activation& a_use");
+	const auto told = use.find("Altars::FriendsUse(AltarsOf(ref),standIn->GetFormID(),a_use.lent);");
+	REQUIRE(told != std::string::npos);
+	CHECK(told < use.find("ref->ActivateRef(standIn"));
+	const auto keeps = read("Keeps.cpp");
+	CHECK(keeps.contains("\"GetItemCount\", Act::kCountItem"));
+	CHECK(Body(keeps, "bool FriendsRun(").contains("Altars::NotOurs(a_origin.giver,a_origin.by);"));
+	const auto judge = Body(keeps, "bool Judge(");
+	const auto asks = judge.find("Altars::Judge(call)");
+	REQUIRE(asks != std::string::npos);
+	CHECK(asks < judge.find("!FriendsUseTakes("));
+}
+
 // HouseChests::Frame comes before LootSync::Frame, which tells it of a menu that came up: until then nothing is shut.
 TEST("house wiring: a chest that opens is judged by its own opening, never by the one before")
 {

@@ -88,6 +88,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <type_traits>
 #include <utility>
 
@@ -184,6 +185,8 @@ namespace
 		case V::kCastAt:
 		case V::kSwing:
 		case V::kTrap:
+		case V::kAltar:
+		case V::kAskAltars:
 		case V::kRollLevel:
 		case V::kRolled:
 		case V::kTrigger:
@@ -266,6 +269,9 @@ int main(int argc, char* argv[])
 	std::optional<Protocol::PlayerFace>  mirrorFace;
 	std::uint32_t cell = 0;
 	std::uint32_t worldspace = 0x3C;  // Tamriel
+	std::uint32_t altarStamp = 0, altarAsks = 0;  // its player's changes to altars, and its asks for all of them
+	std::uint64_t altarSession = 0;
+	std::unordered_map<std::uint32_t, std::vector<Protocol::AltarThing>> altarWords;  // what lies on each, as last heard
 	std::uint32_t contentHash = 0;
 	std::uint64_t identity = 0;
 	std::vector<std::string> plugins;
@@ -1037,6 +1043,29 @@ int main(int argc, char* argv[])
 				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
 				Net::Send(peer, Protocol::Encode(batch), true);
 			}
+			break;
+		case V::kAltar:
+			{
+				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .stamp = ++altarStamp };
+				for (const auto& item : a_action.lent) {
+					altar.things.push_back({ .base = item.base, .count = item.count });
+				}
+				altar.took = a_action.took;
+				for (auto& took : altar.took) {
+					for (const auto& there : altarWords[altar.ref]) {
+						if (took.stamp == 0 && there.base == took.base) {
+							took.playerId = there.playerId;
+							took.stamp = there.stamp;
+						}
+					}
+				}
+				for (const auto& packet : Protocol::AltarBatches({ altar }, Protocol::MessageType::kAltars)) {
+					Net::Send(peer, packet, true);
+				}
+			}
+			break;
+		case V::kAskAltars:
+			Net::Send(peer, Protocol::Encode(Protocol::AltarAsk{ .ask = ++altarAsks, .known = { { altarSession, altarStamp - (std::min)(altarStamp, a_action.on ? a_action.count : 0) } } }), true);
 			break;
 		case V::kRollLevel:
 			Net::Send(peer, Protocol::Encode(Protocol::MyLevel{ static_cast<std::uint16_t>(a_action.count), a_action.on }), true);
@@ -2274,6 +2303,29 @@ int main(int argc, char* argv[])
 								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
 											 msg->catchUp ? " (kept)" : "")
 										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteAltars:
+						if (const auto msg = Protocol::DecodeAltarBatch(data)) {
+							if (msg->all) {
+								altarSession = msg->session;
+							}
+							if (msg->last) {
+								altarStamp = (std::max)(altarStamp, msg->stamp);
+								std::string handed;
+								for (const auto& one : msg->handed) {
+									handed += std::format(" {:08X}:{}", one.base, one.count);
+								}
+								std::cout << std::format("altars asked: number {}, handed{}", msg->stamp, handed.empty() ? " nothing" : handed) << std::endl;
+							}
+							for (const auto& altar : msg->altars) {
+								altarWords[altar.ref] = altar.things;
+								std::string things;
+								for (const auto& one : altar.things) {
+									things += std::format(" {:08X}:{}", one.base, one.count);
+								}
+								std::cout << std::format("altar {:08X} player {} has{}{}", altar.ref, altar.playerId, things.empty() ? " nothing" : things, msg->last ? " (kept)" : "") << std::endl;
 							}
 						}
 						break;

@@ -29,6 +29,7 @@
 #include "GiftBook.h"
 #include "PrintBook.h"
 #include "TrapBook.h"
+#include "AltarBook.h"
 #include "TriggerBook.h"
 #include "UseMarkBook.h"
 #include "QuestBook.h"
@@ -310,6 +311,14 @@ namespace
 		TokenBucket   triggerAskBudget{ 2.0, 0.2 };  // as trapAskBudget, for the trigger areas set off
 		bool          triggerAsksOwed = false;
 		std::uint64_t trapsDropped = 0;
+		// What lies on altars (docs/DESIGN.md, "Altars that take armor or weapons"): batches, as the traps'. Past the budget a word
+		// is dropped (said once, counted): the others' altar stays as it was until the next use of it.
+		TokenBucket   altarBudget{ 40.0, 4.0 };  // the host says all its world's at once: up to 32 batches
+		TokenBucket   altarAskBudget{ 2.0, 0.2 };
+		std::optional<Protocol::AltarAsk> altarAskOwed;
+		std::uint64_t altarsDropped = 0;
+		std::uint32_t place = 0;             // the interior cell the player is in, else their worldspace, as last told (0: not yet)
+		bool          toldElsewhere = false;  // a word that takes something off an altar somewhere else (said once)
 		bool        toldNotHost = false;       // a quest reset from a player not the host (said once)
 		bool        toldWorldNotHost = false;  // ... a quest world (said once)
 		// Hits on copies sent on (NpcFates.h): a burst of 64, then 60 a second (a flurry of daggers; a wall of flames and
@@ -680,6 +689,9 @@ void Server::Run()
 	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
 	TrapBook traps;
 	bool     trapsFullSaid = false;
+	// What lies on the altars that take armor or weapons (common/AltarBook.h), in the table's numbering: cleared with the doors.
+	AltarBook altars{ Protocol::MAX_ALTARS, sessionId };
+	bool      altarsFullSaid = false;
 	// The trigger areas the group set off (common/TriggerBook.h), in the table's numbering: cleared with the doors.
 	TriggerBook triggers;
 	// Which world the host's game last said it is in (kHostWorld): the doors, traps and areas above are that world's.
@@ -1194,6 +1206,26 @@ void Server::Run()
 		}
 	};
 
+	// What lies on every altar, once the game's own changes that its world does not hold (a load took them back) are put right, and
+	// what is its player's by that. The others hear of an altar that is another now.
+	const auto sendAltars = [&](const PeerKey& a_to, std::uint32_t a_player, const Protocol::AltarAsk& a_ask) {
+		auto                         since = altars.Since(a_player, a_ask.known);
+		std::vector<Protocol::Altar> news;
+		for (const auto ref : since.changed) {
+			news.push_back(*altars.Find(ref));
+		}
+		for (const auto& packet : Protocol::AltarBatches(news, MT::kRemoteAltars)) {
+			broadcast(packet, true, &a_to);
+		}
+		if (!since.handed.empty()) {
+			log(std::format("server: player {} has a world from before they took {} thing(s) off its altars: handed to them", a_player, since.handed.size()));
+		}
+		const Protocol::AltarBatch answer{ .ask = a_ask.ask, .session = altars.Session(), .stamp = since.stamp, .handed = std::move(since.handed) };
+		for (const auto& packet : Protocol::AltarBatches(altars.All(), MT::kRemoteAltars, false, &answer)) {
+			send(a_to, packet, true);
+		}
+	};
+
 	// The moves from a game's ledger on (its world holds the ones before), as a catch-up named by its ask, then the log's
 	// id and next number: the game makes the catch-up's moves its world lacks (a load took them from its world, its own
 	// among them), and takes the moves passed on after it as they come.
@@ -1396,6 +1428,8 @@ void Server::Run()
 		pickups.Clear();       // nor what was taken from its world
 		pickupsFullSaid = false;
 		traps.Clear();         // nor what became of its traps
+		altars.Clear();        // nor what lay on its altars
+		altarsFullSaid = false;
 		trapsFullSaid = false;
 		triggers.Clear();      // nor the areas walked into
 		triggersFullSaid = false;
@@ -2043,6 +2077,7 @@ void Server::Run()
 				}
 				a_peer.anyState = true;
 				a_peer.lastSequence = state->sequence;
+				a_peer.place = state->cell != 0 ? state->cell : state->worldspace;
 				broadcast(Protocol::Encode(Protocol::RemoteState{ a_peer.playerId, *state }), false, &a_key);
 			}
 			break;
@@ -2242,6 +2277,70 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kAltars:
+			// What lies on each altar is kept, and goes to everyone, the sayer too: what others said at the same time is in it. One
+			// that changed nothing is answered with what lies there. The host's record fills only what has no word yet.
+			if (const auto batch = Protocol::DecodeAltarBatch(a_data)) {
+				if (batch->record && (a_peer.playerId != hostId || hostId == 0)) {
+					if (!std::exchange(a_peer.toldNotRecordHost, true)) {
+						log(std::format("server: player {} is not the host: its world's record is ignored", a_peer.playerId));
+					}
+					break;
+				}
+				if (!a_peer.altarBudget.Take(Clock::now())) {
+					if (a_peer.altarsDropped++ == 0) {
+						log(std::format("server: player {} says what lies on its altars faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::Altar> news;
+				std::vector<Protocol::Altar> back;
+				const auto                   answer = [&](std::uint32_t a_ref) {
+                    if (const auto word = altars.Find(a_ref)) {
+                        back.push_back(*word);
+                    }
+				};
+				for (const auto& altar : batch->altars) {
+					switch (batch->record ? altars.Fill(altar, a_peer.playerId) : altars.Report(altar, a_peer.playerId, a_peer.place)) {
+					case AltarBook::Take::kNews:
+						news.push_back(*altars.Find(altar.ref));
+						break;
+					case AltarBook::Take::kElsewhere:
+						if (!std::exchange(a_peer.toldElsewhere, true)) {
+							log(std::format("server: player {} says they took something off altar {:08X}, which is not where they are; refused", a_peer.playerId, altar.ref));
+						}
+						answer(altar.ref);
+						break;
+					case AltarBook::Take::kSame:
+						answer(altar.ref);
+						break;
+					case AltarBook::Take::kFull:
+						if (!std::exchange(altarsFullSaid, true)) {
+							log(std::format("server: the session keeps {} altars, its most; a new one is not kept or passed on", altars.Size()));
+						}
+						break;
+					case AltarBook::Take::kRefused:
+						break;
+					}
+				}
+				for (const auto& packet : Protocol::AltarBatches(news, MT::kRemoteAltars)) {
+					broadcast(packet, true, nullptr);
+				}
+				for (const auto& packet : Protocol::AltarBatches(back, MT::kRemoteAltars)) {
+					send(a_key, packet, true);
+				}
+			}
+			break;
+		case MT::kAskAltars:
+			if (const auto ask = Protocol::DecodeAltarAsk(a_data)) {
+				if (a_peer.altarAskBudget.Take(Clock::now())) {
+					a_peer.altarAskOwed.reset();
+					sendAltars(a_key, a_peer.playerId, *ask);
+				} else {
+					a_peer.altarAskOwed = ask;  // the newest is answered from the loop, as the traps
+				}
+			}
+			break;
 		case MT::kAskTriggers:
 			if (a_data.size() == 1) {
 				if (a_peer.triggerAskBudget.Take(Clock::now())) {
@@ -2277,6 +2376,8 @@ void Server::Run()
 					refsFullSaid = false;
 					traps.Clear();
 					trapsFullSaid = false;
+					altars.Clear();
+					altarsFullSaid = false;
 					triggers.Clear();
 					triggersFullSaid = false;
 					otherWorld = true;
@@ -3132,6 +3233,7 @@ void Server::Run()
 						a_peer.looksOwed = a_peer.faceOwed = a_peer.statusOwed = a_peer.waypointOwed = false;
 						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
 						a_peer.lootAskOwed.reset();
+						a_peer.altarAskOwed.reset();
 						a_peer.housesOwed.reset();
 						a_peer.housesHeard = false;
 						a_peer.dropRecordOwed.reset();
@@ -4663,10 +4765,10 @@ void Server::Run()
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;
 			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "
-							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} triggers={} map={} made={} rolls={} zones={} sits={}",
+							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} altars={} triggers={} map={} made={} rolls={} zones={} sits={}",
 				countPlayers(), peers.size(), knownIds.size(), refs.Size(), npcs.Size(), npcGear.size(), fates.Size(), rides.Count(), talks.Size(), loot.Size(),
 				drops.LyingCount(), drops.OfferCount(), drops.TakenCount(), quests.Quests(), quests.Entries(), questRuns.Quests(), objects.Places(), objects.Moves(),
-				bodies.Size(), pickups.Size(), traps.Size(), triggers.Size(), mapBook.Size(), made.Size(), rolls.Size(), zoneLevels.Size(), sits.Count()));
+				bodies.Size(), pickups.Size(), traps.Size(), altars.Size(), triggers.Size(), mapBook.Size(), made.Size(), rolls.Size(), zoneLevels.Size(), sits.Count()));
 		}
 		for (std::size_t index = 0; index < transports.size(); ++index) {
 			events.clear();
@@ -4767,6 +4869,10 @@ void Server::Run()
 			if (peer.joined && peer.triggerAsksOwed && peer.triggerAskBudget.Take(now)) {
 				peer.triggerAsksOwed = false;
 				sendTriggers(key);
+			}
+			if (peer.joined && peer.altarAskOwed && peer.altarAskBudget.Take(now)) {
+				const auto ask = *std::exchange(peer.altarAskOwed, std::nullopt);
+				sendAltars(key, peer.playerId, ask);
 			}
 			if (peer.joined && peer.trapAsksOwed && peer.trapAskBudget.Take(now)) {
 				peer.trapAsksOwed = false;

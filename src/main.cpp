@@ -17,6 +17,7 @@
 #include "game/ArrowLandings.h"
 #include "game/DropSync.h"
 #include "game/Beasts.h"
+#include "game/Altars.h"
 #include "game/Bodies.h"
 #include "game/Chat.h"
 #include "game/Damage.h"
@@ -235,6 +236,7 @@ namespace
 		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 		MapShare::AfterLoad();            // no read of our map across the load is news
 		WorldRecord::BeforeLoad();        // a load that fails even so leaves this world's record standing
+		Altars::BeforeLoad();             // ... and what lies on its altars
 		SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
 		LootSync::BeforeLoad(load.Name());  // which of our moves were on their way as it was made is known by its name
 		QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
@@ -262,6 +264,7 @@ namespace
 		MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 		Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 		Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
+		Altars::AfterLoad(a_worked);  // ... and its altars
 	}
 
 	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
@@ -314,6 +317,8 @@ namespace
 		MapShare::AfterLoad();
 		Pickups::NewGame();
 		Traps::AfterLoad(other);
+		Altars::RevertCoSave();  // nothing lies on a new world's altars
+		Altars::AfterLoad(true);
 		CheckSteam();
 	}
 
@@ -652,7 +657,8 @@ namespace
 	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
-	// player has in the chests of others' houses that no other game has there (HouseChests). Nothing else of a
+	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
+	// take armor or weapons, and whose it is (Altars). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -665,6 +671,7 @@ namespace
 		Keeps::WriteCoSave(a_intf);
 		LootSync::WriteKept(a_intf);
 		HouseChests::WriteCoSave(a_intf);
+		Altars::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
 	}
@@ -703,6 +710,8 @@ namespace
 				LootSync::ReadKept(a_intf, version, length);
 			} else if (type == HouseChests::COSAVE_CHESTS) {
 				HouseChests::ReadCoSave(a_intf, version, length);
+			} else if (type == Altars::COSAVE_ALTARS) {
+				Altars::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
@@ -740,6 +749,7 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		HouseChests::RevertCoSave();
+		Altars::RevertCoSave();
 		Houses::ForgetWorld();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();

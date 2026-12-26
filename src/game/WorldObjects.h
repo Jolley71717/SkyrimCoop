@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/Altars.h"
 
 #include <cstdint>
 #include <functional>
@@ -77,6 +78,13 @@ namespace WorldObjects
 	// Whether a script's run that a friend's stand-in began may take a_form from our player: an item, a reference of one, or a
 	// list of them, none of it of a kind that is never lent (UseRules::MayTakeOurs). Any thread.
 	[[nodiscard]] bool FriendsUseMayTake(const RE::TESForm* a_form);
+
+	// The altars a use of a_ref reaches (docs/DESIGN.md, "Altars that take armor or weapons"): itself, when a script of its own
+	// takes armor, weapons or ammunition from its user, and the references its use passes on to, by the game's own list or by its
+	// link: those are named with none taken too, as a run of theirs names a_ref as its user. Any thread.
+	[[nodiscard]] std::vector<Altars::Place> AltarsOf(RE::TESObjectREFR* a_ref);
+	// ... a_ref alone.
+	[[nodiscard]] Altars::Place AltarOf(RE::TESObjectREFR* a_ref);
 
 	// a_count of a_base left our player's inventory (the container event's sinks, any thread): how many of them were their
 	// own, which the session hears of as it does of any move of our player's, and how many were lent, which it never does
