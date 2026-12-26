@@ -677,6 +677,8 @@ namespace
 				RemotePlayers::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_LOOT) {
 				LootSync::ReadCoSave(a_intf, version, length);
+			} else if (type == LootSync::COSAVE_HOUSES) {
+				LootSync::ReadCoSaveHouses(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_OUT) {
 				LootSync::ReadCoSaveOut(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {

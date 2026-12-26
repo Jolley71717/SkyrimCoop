@@ -470,6 +470,22 @@ TEST("house: a take at our own house's chest is made unless it leaves out the ho
 	CHECK(!HouseRules::MayBeMade(BREEZEHOME, true, HJERIM, false));
 }
 
+TEST("house: a friend's take that waits over a load keeps its house, so a rule changed since does not leave it out")
+{
+	const std::vector<Protocol::LootEntry> held{ { .number = 7, .holderId = CHEST, .itemId = 0x12EB7, .count = 1, .house = BREEZEHOME }, { .number = 8, .holderId = 0x1A332, .itemId = 0xF, .count = 5 } };
+	const auto                             written = LootRules::HousesOf(held);
+	CHECK((written == std::vector<LootRules::MoveHouse>{ { 7, BREEZEHOME } }));
+
+	auto read = held;
+	for (auto& move : read) {
+		move.house = 0;  // as the moves' own record gives them back
+	}
+	CHECK(!HouseRules::MayBeMade(BREEZEHOME, true, read[0].house, false));
+	LootRules::NameHouses(read, written);
+	CHECK(HouseRules::MayBeMade(BREEZEHOME, true, read[0].house, false));
+	CHECK(read[1].house == 0);
+}
+
 TEST("house: a put the session never answered is remembered until its word comes, and not in the save beside it")
 {
 	PutBook            book;

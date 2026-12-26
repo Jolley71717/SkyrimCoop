@@ -455,7 +455,7 @@ namespace Protocol
 		kBring = 109,             // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 		kSkillShare = 110,        // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
 		kModLook = 111,           // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
-		// Protocol 51.
+		// Protocol 50.
 		kSneakSelf = 113,         // both ways, reliable: what the game's detection reads of a player; the server names the player
 		kSneakSeen = 114,         // runner -> server -> the sneaking player's game alone, reliable: how far NPCs have noticed them; the server names the runner
 		kGroupDown = 228,         // client -> server, reliable: where our downed player lies, and the safe spot our game knows; server -> that player alone: everyone is down, start again there

@@ -117,6 +117,10 @@ namespace LootSync
 	// runs): a container is each player's own from then on (LootRules::KeptBook), kept in a co-save record of its own.
 	// Any thread.
 	void TookAll(RE::TESObjectREFR* a_holder);
+	// The house each waiting move's chest is in (LootRules::MoveHouse), written right after COSAVE_LOOT and read after it.
+	inline constexpr std::uint32_t COSAVE_HOUSES = 0x484C4B53;  // "SKLH"
+	inline constexpr std::uint32_t COSAVE_HOUSES_VERSION = 1;
+	void ReadCoSaveHouses(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	inline constexpr std::uint32_t COSAVE_OUT = 0x4F4C4B53;  // "SKLO"; its layout and version: common/LootSaveRecord.h
 	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
