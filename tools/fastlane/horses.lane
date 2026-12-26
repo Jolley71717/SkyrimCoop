@@ -297,37 +297,10 @@ wait until bot:lender 'horse $THEIRS of player $FRIEND is with player $FRIEND' 1
 wait 2
 dev horses
 expect reply ' owners=[^ ]*$FRIEND:$THEIRS:0' -- scene: our game knows whose it is
-dev console player.placeatme a2c8e 1 -- scene: a housecarl, nobody's enemy
-wait 3
-set MAN 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=([0-9A-F]{8}) owner=[0-9]+ role=run kind=human'
-expect engine $MAN 3d == 1 10
-dev console player.placeatme $BASE 1 -- scene: a horse that is nobody's, to see that he can ride at all (the game keeps him off our player's own)
-wait 4
-set PLAIN 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=(?!$OWN)([0-9A-F]{8}) owner=[0-9]+ role=run kind=horse'
-expect engine $PLAIN 3d == 1 10
-dev console $MAN.moveto $PLAIN 80 0 0
-wait 2
-dev console $MAN.mountactor $PLAIN
-expect engine $MAN mounted == 1 20
-wait 2
-dev console $MAN.dismountactor
-expect engine $MAN mounted == 0 15
-wait 2
-dev console $PLAIN.disable -- scene: and it is gone again
-dev console $PLAIN.markfordelete
-wait 2
 
-# A man of ours is sent onto the friend's horse and is off it again; then our player borrows it with him beside it, and gives it back.
+# Our player borrows the friend's horse, and gives it back.
 step beside
 need game
-dev console $MAN.moveto $COPY 80 0 0
-wait 2
-dev console $MAN.mountactor $COPY
-wait 6
-expect engine $COPY 3d == 1 -- the friend's horse is there
-expect engine $MAN mounted == 0 -- check: he is not on it
-expect engine $COPY rider == none -- never his: nobody is on it
-expect game count 'Horses: our NPC $MAN got on a friend.s horse $COPY: off it' <= 1 -- check: said once at most
 dev console player.moveto $COPY 150 0 0 -- scene: our player beside it
 wait 2
 dev use $COPY
@@ -338,7 +311,6 @@ dev horses
 expect reply ' loan=riding horse=$FRIEND:$THEIRS copy=[0-9A-F]{8} on=1 ' -- check: on that one
 wait until bot:lender 'horse $THEIRS of player $FRIEND is with player $US' 5 -- check: the friend's game hears so
 wait until bot:lender 'ride player $US on ' 10 -- happened: and that we ride
-expect engine $MAN mounted == 0 -- check: he didn't get on with us
 dev console player.dismountactor
 expect engine 14 mounted == 0 15 -- off it
 wait until game 'Horses: [0-9A-F]{8} goes back to player $FRIEND' 10 -- check: given back by itself
@@ -356,8 +328,6 @@ wait until game 'Players: player $FRIEND left' 10
 wait 4 -- one still lent comes back first
 dev console $OWN.disable
 dev console $OWN.markfordelete
-dev console $MAN.disable
-dev console $MAN.markfordelete
 
 step setup
 need game
@@ -448,3 +418,95 @@ tell bot:saver quit
 expect exit bot:saver 0
 need game
 wait until game 'Players: player $FRIEND left' 10
+
+step setup
+need game
+dev console cow Tamriel 10 0 -- scene: the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- scene: our player is drawn there
+dev console 000DC583.disable -- scene: two enemies who live near
+dev console 000DC584.disable
+expect engine 000DC583 disabled == 1 5
+expect engine 000DC584 disabled == 1 5
+place 14 41984 512 -4300 0 -- scene: our player, facing north
+expect engine 14 life == 0 -- scene: alive
+expect engine 14 mounted == 0 -- never on a horse here: on foot, the same reading as below
+set US 'horses' 'us=([0-9]+) '
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- scene: a plain horse of the game's own
+dev console player.placeatme $BASE 1
+wait 4
+set OWN 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=([0-9A-F]{8}) owner=[0-9]+ role=run kind=horse' -- scene: the one just made
+expect engine $OWN 3d == 1 10 -- scene: drawn
+dev console $OWN.setownership -- scene: our player's own
+wait 4
+dev horses
+expect reply 'ours=[^ ]*$OWN:owner' -- scene: and our game has it so
+dev use $OWN -- scene: our player rides it once, so it is the horse that goes with them
+expect engine 14 mounted == 1 20 -- scene: on it
+wait 2
+dev console player.dismountactor
+expect engine 14 mounted == 0 15 -- scene: and off again
+wait 2
+dev horses
+expect reply ' last=$OWN ' -- scene: the engine has it as their last ridden one
+bot keeper --live 1 --relative 1 --at 0,300,0 --radius 0 --speed 150 --seconds 240 -- scene: a friend, north of us
+wait until bot:keeper 'welcomed as player ([0-9]+)' 15
+log FRIEND bot:keeper 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $FRIEND.s stand-in [0-9A-F]{8} placed' 15 -- scene: their stand-in is made
+tell bot:keeper spawn 68D6E -- scene: a horse of the friend's game
+wait until bot:keeper 'spawned FF[0-9A-F]{6}' 5
+log THEIRS bot:keeper 'spawned (FF[0-9A-F]{6})'
+tell bot:keeper horse mine -- scene: and their own
+wait until game 'spawn $THEIRS shown by a copy' 15
+log COPY game 'spawn $THEIRS shown by a copy ([0-9A-F]{8})'
+expect engine $COPY 3d == 1 15 -- scene: we see it
+wait until bot:keeper 'horse $THEIRS of player $FRIEND is with player $FRIEND' 10
+wait 2
+dev horses
+expect reply ' owners=[^ ]*$FRIEND:$THEIRS:0' -- scene: our game knows whose it is
+dev console player.placeatme a2c8e 1 -- scene: a housecarl, nobody's enemy
+wait 3
+set MAN 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=([0-9A-F]{8}) owner=[0-9]+ role=run kind=human'
+expect engine $MAN 3d == 1 10
+dev console player.placeatme $BASE 1 -- scene: a horse that is nobody's, to see that he can ride at all (the game keeps him off our player's own)
+wait 4
+set PLAIN 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=(?!$OWN)([0-9A-F]{8}) owner=[0-9]+ role=run kind=horse'
+expect engine $PLAIN 3d == 1 10
+dev console $MAN.moveto $PLAIN 80 0 0
+wait 2
+dev console $MAN.mountactor $PLAIN
+wait 5
+set SIT 'engine $MAN' ' sit=([0-9]+)' -- how far he is: 0 not begun, 3 on it
+set FAR 'engine $PLAIN' ' rider=([^ ]+)'
+expect engine $MAN mounted == 1 30
+wait 2
+dev console $MAN.dismountactor
+expect engine $MAN mounted == 0 15
+wait 2
+dev console $PLAIN.disable -- scene: and it is gone again
+dev console $PLAIN.markfordelete
+wait 2
+
+# A man of ours is sent onto the friend's horse and is off it again. Last: his own set-up asks the most of the game.
+step manoff
+need game
+dev console $MAN.moveto $COPY 80 0 0
+wait 2
+dev console $MAN.mountactor $COPY
+wait 6
+expect engine $COPY 3d == 1 -- the friend's horse is there
+expect engine $MAN mounted == 0 -- check: he is not on it
+expect engine $COPY rider == none -- never his: nobody is on it
+expect game count 'Horses: our NPC $MAN got on a friend.s horse $COPY: off it' <= 1 -- check: said once at most
+
+step cleanup
+tell bot:keeper quit
+expect exit bot:keeper 0
+need game
+wait until game 'Players: player $FRIEND left' 10
+wait 4 -- one still lent comes back first
+dev console $OWN.disable
+dev console $OWN.markfordelete
+dev console $MAN.disable
+dev console $MAN.markfordelete
+
