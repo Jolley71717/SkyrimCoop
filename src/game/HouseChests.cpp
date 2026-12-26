@@ -229,10 +229,15 @@ namespace HouseChests
 		// The chest closed to our player as its menu is up: shut, once. What they moved until then is still told (Settle).
 		void ShutMenu(RE::FormID a_open)
 		{
+			if (a_open != 0 && watch.Chest() == 0 && !LootSync::MenuUnread() && HouseOf(a_open) != 0) {
+				HouseChests::Opened(a_open);  // the open event named no chest, the menu does now: judged from the next frame
+				return;
+			}
 			if (a_open == 0 || shutAsked) {
 				return;
 			}
-			const HouseRules::MenuFacts facts{ .closedThen = openedClosed, .heldThen = openedHeld, .closedNow = Houses::ClosedBy(HouseOf(a_open)).has_value(), .heldNow = Houses::Held(a_open) };
+			const HouseRules::MenuFacts facts{ .closedThen = openedClosed, .heldThen = openedHeld, .closedNow = Houses::ClosedBy(HouseOf(a_open)).has_value(), .heldNow = Houses::Held(a_open),
+				.unread = watch.Chest() != a_open || LootSync::MenuUnread() };
 			if (!HouseRules::ShutsMenu(facts) || !LootSync::MenuOpenOn(a_open)) {
 				return;
 			}

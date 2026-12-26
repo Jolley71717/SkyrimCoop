@@ -152,6 +152,15 @@ TEST("house wiring: whose the houses are is said anew each time our game comes i
 	CHECK(enters.contains("HouseChests::Joined();"));
 }
 
+// HouseChests::Frame comes before LootSync::Frame, which tells it of a menu that came up: until then nothing is shut.
+TEST("house wiring: a chest that opens is judged by its own opening, never by the one before")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto chests = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "HouseChests.cpp"));
+	CHECK(chests.contains(".unread = watch.Chest() != a_open || LootSync::MenuUnread()"));
+}
+
 TEST("npc wiring: a player who left takes what was on their spawns' minds along")
 {
 	const auto root = SourceTree::Root();

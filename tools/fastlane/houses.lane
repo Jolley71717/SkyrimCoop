@@ -25,6 +25,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -67,7 +68,6 @@ press 00102A75 pad button a
 wait 2
 dev loot
 expect reply ' menu=00102A59 ' -- check: the bookshelf's container opens
-wait 2 -- the shelf still swings open
 dev pad button b
 wait 2
 dev loot
@@ -99,7 +99,10 @@ expect reply ' closed=0001F86F .* heldByAny=000F3922 ' -- happened: our game hea
 place 14 -241 -166 319 157 -- scene: our player before it
 aim 000F3922 10
 press 000F3922 pad button a
-wait 2
+wait 1
+dev boxes -- which menus are open, if the check below fails
+wait 1
+dev boxes
 dev loot
 expect reply ' menu=000F3922 ' -- check: that one opens
 dev pad button b
@@ -140,7 +143,7 @@ dev loot
 expect reply ' menu=00000000 ' -- scene: shut again
 
 step cleanup
-tell bot:owner house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:owner house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:owner quit
 expect exit bot:owner 0
@@ -151,6 +154,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -174,7 +178,7 @@ wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
 tell bot:host at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:host drop 1397E 1 1.6
+tell bot:host drop 1397E 1 1.6 49BB7 500 Lanesedge
 wait until bot:host 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
@@ -217,7 +221,7 @@ expect reply ' refused=[0-9]+ .* handedBack=[1-9][0-9]* ' -- check
 expect reply ' remembered=0 ' -- check: nothing is owed any more
 
 step cleanup
-tell bot:host house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:host house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:host quit
 expect exit bot:host 0
@@ -228,6 +232,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -251,7 +256,7 @@ wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
 tell bot:lender at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:lender drop 1397E 1 1.6
+tell bot:lender drop 1397E 1 1.6 49BB7 500 Lanesedge
 wait until bot:lender 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
@@ -289,7 +294,7 @@ dev loot marks 000F3922 1397E
 expect reply '^count=3 marked=0' -- check: and no tempered one with them
 
 step cleanup
-tell bot:lender house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:lender house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:lender quit
 expect exit bot:lender 0
@@ -300,6 +305,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -323,7 +329,7 @@ wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
 tell bot:keeper at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:keeper drop 1397E 1 1.6
+tell bot:keeper drop 1397E 1 1.6 49BB7 500 Lanesedge
 wait until bot:keeper 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
@@ -355,9 +361,9 @@ expect reply '0001397E:3:' -- check: the three stay in the chest
 dev loot marks 000F3922 1397E
 expect reply '^count=3 marked=0' -- check: and no tempered one with them
 dev console load SkyrimCoopLaneHouses -- the world in which it is still in the chest
+wait until game 'Co-save: 1 kind.s. of our player.s things in the chests of others. houses' 60 -- check: remembered with the save
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
-wait until game 'Co-save: 1 kind.s. of our player.s things in the chests of others. houses' 5 -- check: remembered with the save
 wait 10
 expect game count 'Houses: 1 x 0001397E of our player.s handed back from 000F3922,' == 2 -- check: handed back in this world too
 wait until game 'Houses: 1 x 0001397E of our player.s handed back from 000F3922, a chest closed to them' 10 -- check
@@ -380,7 +386,7 @@ dev loot
 expect reply ' menu=00000000 ' -- check: still closed after the load
 
 step cleanup
-tell bot:keeper house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:keeper house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:keeper quit
 expect exit bot:keeper 0
@@ -391,6 +397,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -437,7 +444,7 @@ dev house
 expect reply ' mine=[^ ]*0001F86F[^ ]* ' -- check: ours in the save
 
 step cleanup
-tell bot:guest house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:guest house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:guest quit
 expect exit bot:guest 0
@@ -472,7 +479,7 @@ dev house
 expect reply ' closed=$HJERIM .* held=(?![^ ]*000E0E51)' -- check: no longer needed
 
 step cleanup
-tell bot:seller house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:seller house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:seller quit
 expect exit bot:seller 0
