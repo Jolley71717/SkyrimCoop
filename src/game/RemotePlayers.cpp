@@ -1569,6 +1569,15 @@ namespace RemotePlayers
 		// heal: its friend is not here; what is meant for them goes to their game, PlayerHits); a stand-in's own on itself, of
 		// a kind MagicKept keeps, holds. Counted on its stand-in. On whatever thread the game adds effects; the lock is
 		// taken only when one of the two is a stand-in or on its way out (watchedIds, read with no lock).
+		// Whether an effect takes hold on a_target by its own conditions, which the engine asks after this (+5D1DA0, by +5D1C10). A
+		// cloak's is tried on everybody near its bearer each second (+5C41B0), and its harm asks whether that one is an enemy
+		// (IsHostileToActor): a friend's flame atronach strikes nobody by walking past. Asked on the engine's own thread for it.
+		bool EffectHolds(const RE::Effect& a_effect, RE::Actor* a_target, RE::Actor* a_caster)
+		{
+			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
+			return (!a_effect.baseEffect || holds(a_effect.baseEffect->conditions)) && holds(a_effect.conditions);
+		}
+
 		bool LetMagic(RE::MagicTarget* a_this, const RE::MagicTarget::AddTargetData& a_data)
 		{
 			if (!a_this || Effects::Applying() || PlayerHits::Applying()) {
@@ -1604,7 +1613,7 @@ namespace RemotePlayers
 				alliesSpared.fetch_add(1, std::memory_order_relaxed);
 				return false;
 			}
-			if (harmful) {
+			if (harmful && caster && target && Allies::IsFriends(caster->GetFormID()) && EffectHolds(*a_data.effect, target, caster)) {
 				StandInPeace::Struck(caster, target);
 			}
 			// Our player's on a copy of an NPC another game runs: what that game deals (all but an absorb and what makes or moves

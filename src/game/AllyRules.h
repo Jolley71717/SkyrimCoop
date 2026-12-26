@@ -198,7 +198,8 @@ namespace AllyRules
 	public:
 		static constexpr auto FOR = 10s;
 
-		void Note(std::uint32_t a_victim, std::uint32_t a_by, Clock::time_point a_now) noexcept
+		// a_handle: the struck one's handle, for its comrades to be told by (LatelyBy); 0: none of them is asked about it.
+		void Note(std::uint32_t a_victim, std::uint32_t a_by, Clock::time_point a_now, std::uint32_t a_handle = 0) noexcept
 		{
 			if (a_victim == 0 || a_by == 0) {
 				return;
@@ -215,6 +216,7 @@ namespace AllyRules
 				}
 			}
 			at->when.store(Ticks(a_now), std::memory_order_release);
+			at->handle.store(a_handle, std::memory_order_release);  // anew each time: it may have changed hands since
 			at->pair.store(pair, std::memory_order_release);
 		}
 
@@ -229,13 +231,17 @@ namespace AllyRules
 			return false;
 		}
 
-		// Whether a_by struck anybody lately: the struck one's comrades are asked too, for a combat group takes a target only if
-		// each of its members may attack it (+818D90, SE +76A720), and one who joins is asked of each target (+818F00, SE +76A890).
-		[[nodiscard]] bool LatelyBy(std::uint32_t a_by, Clock::time_point a_now) const noexcept
+		// Whether a_by lately struck one a_comrade(id, handle) says yes to, of those noted with a handle: the struck one's
+		// comrades are asked too, for a combat group takes a target only if each of its members may attack it (+818D90, SE
+		// +76A720), and one who joins is asked of each target (+818F00, SE +76A890).
+		template <class Comrade>
+		[[nodiscard]] bool LatelyBy(std::uint32_t a_by, Clock::time_point a_now, Comrade&& a_comrade) const
 		{
 			return std::ranges::any_of(slots, [&](const Slot& a_slot) {
 				const auto pair = a_slot.pair.load(std::memory_order_acquire);
-				return pair != 0 && static_cast<std::uint32_t>(pair) == a_by && Ticks(a_now) - a_slot.when.load(std::memory_order_acquire) < Ticks(Clock::time_point{ FOR });
+				const auto handle = a_slot.handle.load(std::memory_order_acquire);
+				return pair != 0 && static_cast<std::uint32_t>(pair) == a_by && handle != 0 &&
+				       Ticks(a_now) - a_slot.when.load(std::memory_order_acquire) < Ticks(Clock::time_point{ FOR }) && a_comrade(static_cast<std::uint32_t>(pair >> 32), handle);
 			});
 		}
 
@@ -244,6 +250,7 @@ namespace AllyRules
 			for (auto& slot : slots) {
 				slot.pair.store(0, std::memory_order_release);
 				slot.when.store(0, std::memory_order_release);
+				slot.handle.store(0, std::memory_order_release);
 			}
 		}
 
@@ -254,6 +261,7 @@ namespace AllyRules
 		{
 			std::atomic<std::uint64_t> pair{ 0 };
 			std::atomic<std::int64_t>  when{ 0 };
+			std::atomic<std::uint32_t> handle{ 0 };
 		};
 		std::array<Slot, N> slots{};
 	};

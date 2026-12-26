@@ -281,12 +281,29 @@ namespace StandInPeace
 			RE::NiPointer<RE::Actor> standIn;
 		};
 
+		// Whether that companion lately struck a comrade of a_asker's that this game runs (PeaceRules::Comrades). Any thread: the
+		// engine's judge asks the same reaction of the same actor in the same question (+68C170), and the group is only told
+		// from another's, never read into.
+		bool ComradeStruck(RE::Actor* a_asker, std::uint32_t a_companion, Clock::time_point a_now)
+		{
+			return struck.LatelyBy(a_companion, a_now, [&](std::uint32_t a_victim, std::uint32_t a_handle) {
+				RE::NiPointer<RE::Actor> victim;
+				if (!RE::LookupReferenceByHandle(a_handle, victim) || !victim || victim->GetFormID() != a_victim) {
+					return false;
+				}
+				using ReactionFn = std::uint32_t (*)(RE::Actor*, RE::Actor*, bool);  // FIGHT_REACTION, by factions and relationship
+				static REL::Relocation<ReactionFn> reaction{ REL::RelocationID(36659, 37667) };  // +69CAD0; SE +5F7200
+				const auto                         group = a_asker->GetCombatGroup();
+				return PeaceRules::Comrades(group && group == victim->GetCombatGroup(), reaction(a_asker, victim.get(), false));
+			});
+		}
+
 		// Two actors the engine asks about, when one may be a friend's companion (Allies::MayBeFriends, asked before this). a_groups:
 		// the asker's own combat group is read too. Not from CanAttack: the engine asks that while it holds that very group
 		// (+818D90, +819430), and reads only the target's there itself (+68C170 asks Actor::IsCombatTarget of the target).
-		// CanAttack's yes to one struck is a yes to all: his group takes the companion as a target only if each of its members
-		// may attack it (+818D90; SE +76A720), and one who joins or brings a group along is asked the same (+818F00, +8198E0;
-		// SE +76A890, +76B160). That begins no fight: whose enemy it is (IsHostile) stays between it and the one struck, and those in that fight.
+		// CanAttack's yes to one struck is a yes to his comrades: his group takes the companion as a target only if each of its
+		// members may attack it (+818D90; SE +76A720), and one who joins or brings a group along is asked the same (+818F00,
+		// +8198E0; SE +76A890, +76B160). That begins no fight: whose enemy it is (IsHostile) stays between it and the one struck, and those in that fight.
 		Meeting Meet(RE::Actor* a_asker, RE::Actor* a_other, bool a_groups)
 		{
 			Meeting    out;
@@ -316,7 +333,7 @@ namespace StandInPeace
 					return a_one && a_foe && (a_groups || a_one != a_asker) && a_one->IsCombatTarget(a_foe);
 				};
 				const auto now = Clock::now();
-				fighting = struck.Lately(against->GetFormID(), theirs.actor, now) || (!a_groups && !asker && struck.LatelyBy(theirs.actor, now)) ||
+				fighting = struck.Lately(against->GetFormID(), theirs.actor, now) || (!a_groups && !asker && ComradeStruck(a_asker, theirs.actor, now)) ||
 				           (target && (target.get() == companion || target.get() == standIn)) ||
 				           inFight(companion, against) || inFight(standIn, against) || inFight(against, companion) || inFight(against, standIn);
 				foe = foes.Contains(against->GetFormID());
@@ -685,7 +702,8 @@ namespace StandInPeace
 			return;
 		}
 		if (SideOf(a_target, Allies::IsFriends(a_target->GetFormID())) == PeaceRules::Side::kOther) {
-			struck.Note(a_target->GetFormID(), a_attacker->GetFormID(), Clock::now());
+			// A copy's fight is its own game's: ours have no part in it for its sake.
+			struck.Note(a_target->GetFormID(), a_attacker->GetFormID(), Clock::now(), NpcSync::OthersCopy(a_target) ? 0u : a_target->GetHandle().native_handle());
 			strikes.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
