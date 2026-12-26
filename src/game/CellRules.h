@@ -50,6 +50,13 @@ namespace CellRules
 		std::unordered_map<std::uint32_t, std::uint64_t> since;
 	};
 
+	// Whether an actor may be moved from one cell's list to another's now: the game is done with the cell it goes into, and with
+	// the one it is in, too, while that is attached. One already detached holds nothing up: it goes next, and takes the actor.
+	[[nodiscard]] constexpr bool MayMove(bool a_fromAttached, std::uint64_t a_fromTicks, std::uint64_t a_toTicks)
+	{
+		return a_toTicks >= SETTLE_TICKS && (!a_fromAttached || a_fromTicks >= SETTLE_TICKS);
+	}
+
 	// For how many ticks a reference's cell has been the same one in the same state, attached or not. A dropped item's copy
 	// may lie in a cell that is not in memory, or with the world and in no cell, and may be deleted there: what matters is
 	// that nothing is being done to its cell.

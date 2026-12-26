@@ -1,0 +1,92 @@
+# A friend's spawn whose copy goes with its cell and comes back with it (docs/DESIGN.md, "NPCs"). Played once, before the waits for a load
+# and a cell only just attached came in: both ways held, and the checks that failed then were the lane's own, mended since.
+#
+# CLAIM    A friend's summon or horse that ended while our player was away does not stand there as they come back; one that lives
+#          is there once.
+# COVERS   src/game/CopyBack.h, NpcSync's TakeAwaySpawn, TakeUp and Scan, RemotePlayers' SendOutReturned (Retire::Lost).
+# ENGINE   The unload takes each actor made at run time and keeps its change record; the cell's next load makes it again, id and
+#          all (read in its code, and seen in a game). `3d`, `disabled` and `dead` are the engine's own.
+# SCENE    The plain east of Whiterun (cell Tamriel 10,0), its two enemies gone. A scripted friend stands 300 units north and stays.
+# HAPPENED The log says the copy left with its cell, and that it came back with it: without the second line nothing was tested.
+# ELSE     A copy that never came back is gone too: so each way back waits for the line that it did.
+# BREAK    Unit tests with planted faults (tests/CopyBackTests.cpp, NpcWiringTests.cpp). The game before this had the fault: its log
+#          has the copy shared as our spawn, the line that `ended` says is not there.
+# BACK     The friend and its spawns go. Nothing is saved; load a save again after.
+#   tools\fastlane\fastlane.ps1 copyback
+# Stand anywhere outdoors. About three minutes.
+title a friend's spawn that went with its cell is no stray as our player comes back
+
+step setup
+need game
+dev console cow Tamriel 10 0 -- scene: the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- scene: our player is drawn there
+dev console 000DC583.disable -- scene: two enemies who live near
+dev console 000DC584.disable
+expect engine 000DC583 disabled == 1 5
+expect engine 000DC584 disabled == 1 5
+place 14 41984 512 -4300 0 -- scene: our player, facing north
+expect engine 14 life == 0 -- scene: alive
+bot friend --live 1 --relative 1 --at 0,300,0 --radius 0 --speed 0 --seconds 300 -- scene: a friend, north of us
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $FRIEND.s stand-in [0-9A-F]{8} placed' 15 -- scene: their stand-in is made
+
+# The spawn ends while our player is in the city: the body that comes back with the plain goes, and is never said as ours.
+step ended
+need game
+tell bot:friend spawn 68D6E
+wait until bot:friend 'spawned FF[0-9A-F]{6}' 5
+log SPAWN bot:friend 'spawned (FF[0-9A-F]{6})'
+wait until game 'spawn $SPAWN shown by a copy' 15
+log COPY game 'spawn $SPAWN shown by a copy ([0-9A-F]{8})'
+expect engine $COPY 3d == 1 15 -- happened: we see it
+dev npcs list
+expect reply ' local=$COPY ' -- happened: and our game lists it
+dev console coc WhiterunOrigin -- scene: inside the walls
+wait until game 'the copy $COPY of player .* left with its cell' 60 -- happened: put by, not ended
+expect engine 14 3d == 1 60
+tell bot:friend despawn
+wait until bot:friend 'gone $SPAWN' 10
+wait until game 'spawn $SPAWN was deleted in its game' 10 -- happened: its end is heard here, with our player away
+expect game count 'spawn $SPAWN shown by a copy' == 1 -- happened: one was placed, before our player went
+dev console cow Tamriel 10 0 -- scene: out again
+wait until game 'old copy of an NPC $COPY came back with its cell: sent out' 60 -- happened: the game made it again; check: it goes
+expect engine 14 3d == 1 60
+wait 8 -- disabled, then deleted; and the scan has looked many times
+dev npcs list
+expect reply '^npcs=[0-9]+(?!.* local=$COPY )' -- check: no NPC of the session's
+expect game none 'our made NPC $COPY ' -- check: never shared as ours
+expect game count 'spawn $SPAWN shown by a copy' == 1 -- check: and no new one is placed: still that one
+
+# The spawn lives on: the same copy shows it again, one body and no more, and it goes as its friend's game ends it.
+step alive
+need game
+tell bot:friend spawn 68D6E
+wait until bot:friend 'spawned FF[0-9A-F]{6}' 5
+log SECOND bot:friend 'spawned (FF[0-9A-F]{6})'
+wait until game 'spawn $SECOND shown by a copy' 15
+log AGAIN game 'spawn $SECOND shown by a copy ([0-9A-F]{8})'
+expect engine $AGAIN 3d == 1 15 -- happened: we see it
+dev console coc WhiterunOrigin -- scene: inside the walls
+wait until game 'the copy $AGAIN of player .* left with its cell' 60 -- happened: put by
+expect engine 14 3d == 1 60
+wait 3
+dev console cow Tamriel 10 0 -- scene: out again
+wait until game 'the copy $AGAIN came back with its cell: it shows player $FRIEND.s spawn $SECOND again' 60 -- check: the same one
+expect engine 14 3d == 1 60
+wait 8 -- one on its way out would be gone by now
+set BACK 'npcs list' ' $SECOND spawner=$FRIEND local=([0-9A-F]{8}) owner=$FRIEND role=copy ' -- the game made the actor anew under its old id: named again, as it is now
+expect engine $BACK 3d == 1 20 -- check: drawn
+expect engine $BACK disabled == 0 -- never on its way out: it stays
+expect engine $BACK dead == 0 -- never dead: alive
+dev npcs list
+expect reply ' $SECOND spawner=$FRIEND local=$AGAIN owner=$FRIEND role=copy ' -- check: the friend's, moved by their game
+expect game count 'spawn $SECOND shown by a copy' == 1 -- check: one was placed in all, before our player went
+expect game none 'our made NPC $AGAIN ' -- check: never shared as ours
+tell bot:friend despawn
+wait until game 'the copy $AGAIN of player .* taken away .deleted in its runner.s game' 15 -- check: and it goes with its friend's
+
+step cleanup
+tell bot:friend quit
+expect exit bot:friend 0

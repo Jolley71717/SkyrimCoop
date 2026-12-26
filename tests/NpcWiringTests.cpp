@@ -93,7 +93,7 @@ namespace
 		{ "void TendCopyHealth(", "if(!one.key.IsSpawn()){copy.ShownBy(one.id);}" },
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
 		{ "void KillPlaced(", "NpcRules::DeadCountKept(before[i],*count)" },
-		{ "RE::BSEventNotifyControl ScriptsHook(", "if(made&&!NpcRules::TakesScripts(placing,placedCopyIds.Contains(made->GetFormID()))){" },
+		{ "RE::BSEventNotifyControl ScriptsHook(", "if(made&&!NpcRules::TakesScripts(placing,placedCopyIds.Contains(made->GetFormID())||RemotePlayers::MadeAgainBare(made->GetFormID()))){" },
 		// A spawn's end, ours and a friend's: what was on its mind is not the next one's under its key.
 		{ "void OurIdGone(", "Minds::SpawnGone({a_id,ourId});" },
 		{ "void EndedSince(", "OurIdGone(a_key.id);" },
@@ -334,4 +334,67 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	const auto may = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "bool FriendsUseMayTake(");
 	CHECK(may.contains("UseRules::MayTakeOurs(true,"));
 	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));
+}
+
+TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ours, taken up again or sent out as it is back")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto npcs = read("NpcSync.cpp");
+	const auto away = Body(npcs, "void TakeAwaySpawn(");
+	// Only one the game says has ended is let go of; the id it asks after is the copy's, by the engine's own two questions.
+	CHECK(away.contains(".held=IdHeld(a_copy.actorId)})==CopyBack::Went::kEnded){"));
+	CHECK(away.contains("}else{RemotePlayers::PutBy(a_copy.actorId,a_copy.placedBase,bare);a_copy.leftId=a_copy.actorId;"));
+	// One placed without scripts is made again without them, whichever way it went with its cell.
+	CHECK(away.contains("constboolbare=NpcRules::OfLoadOrder(a_key)||a_copy.asBody;"));
+	CHECK(away.find("constboolbare=") < away.find("a_copy.asBody=false;"));
+	CHECK(away.contains("RemotePlayers::TakeOut(actor.get(),a_copy.placedAt,bare);"));
+	CHECK(npcs.contains("copy.takenUp = copy.takenUp && !mirror;"));
+	CHECK(npcs.contains("want && !actor && !comes && a_now >= copy.placeAfter"));
+	CHECK(npcs.contains("RemotePlayers::TakeOut(actor, a_now, bare);"));
+	CHECK(!npcs.contains("RemotePlayers::TakeOut(actor, a_now);"));  // one just placed: it says whether with scripts
+	// A far one placed at its runner's is moved into the cell under it as soon as that may be, not asked once.
+	CHECK(npcs.contains("it->second.cellOwed = waits;"));
+	CHECK(npcs.contains("if (copy.cellOwed && a_now >= copy.nextCellCheck) {"));
+	CHECK(npcs.contains("(it->second.mirror || it->second.cellOwed)"));
+	CHECK(npcs.contains("copy.bodyBack, copy.takenUp))"));
+	CHECK(Body(npcs, "void Scan(").contains("||RemotePlayers::IsPutBy(id)){continue;"));
+	CHECK(Body(npcs, "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
+	CHECK(Body(npcs, "void ForgetWorld(").contains("copy.NoBody();"));
+	CHECK(npcs.contains("copy.leftId = 0;"));
+	const auto up = Body(npcs, "bool TakeUp(");
+	const auto judged = up.find("if(then!=CopyBack::Then::kTakeUp){returnfalse;}");
+	REQUIRE(judged != std::string::npos);
+	CHECK(up.find("copy.leftId=0;") < judged);
+	for (const auto done : { "BlockActivation(a_actor);", "copy.actorId=id;", "copy.takenUp=true;" }) {
+		const auto at = up.find(done);
+		CHECK(at != std::string::npos);  // one that is not there is after everything, too
+		CHECK(judged < at);
+	}
+	const auto players = read("RemotePlayers.cpp");
+	const auto back = Body(players, "void SendOutReturned(");
+	CHECK(Body(players, "Retire::Lost::Look LookAtLost(").contains(".cellLoading=cell&&!cell->IsAttached(),"));
+	CHECK(Body(players, "void AfterLoad(").contains(":std::views::reverse(namedByLoad)){"));
+	// Nothing is looked at during a load.
+	CHECK(back.starts_with("{if(!LocalPlayer::InWorld()){return;}"));
+	CHECK(back.contains("NoteBare();"));
+	CHECK(back.find("bareIds.Contains(id)") < back.find("NoteBare();"));
+	CHECK(Body(players, "void Tend(").contains("Remember(a_grave.id,a_grave.base,a_grave.bare);"));
+	CHECK(Body(players, "void SendOut(").contains(".bare=a_bare"));
+	CHECK(Body(players, "void ForgetStandIns(").contains("bareIds.Assign({});lost.Clear();"));
+	CHECK(Body(players, "void Remember(").contains("if(constautodropped=lost.Add(a_id,a_base,a_bare)){logs::warn("));
+	CHECK(Body(players, "void BeforeSave(").contains("Retire::NameWithLost(takenForSave,lost.All())"));
+	const auto recell = Body(read("CellKeep.cpp"), "std::optional<Moved> Recell(");
+	const auto settled = recell.find("if(!CellRules::MayMove(parent->IsAttached(),CellLists::AttachedTicks(parent),CellLists::AttachedTicks(under))){");
+	REQUIRE(settled != std::string::npos);
+	CHECK(recell.contains("MoveInto("));
+	CHECK(recell.contains("*a_waits=true;"));
+	CHECK(settled < recell.find("MoveInto("));
+	const auto asked = back.find("if(NpcSync::TakeUp(actor)){continue;}");
+	REQUIRE(asked != std::string::npos);
+	CHECK(back.contains("SendOut(actor,Clock::now(),bareIds.Contains(id));"));
+	CHECK(asked < back.find("SendOut(actor,Clock::now(),"));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(main.find("RemotePlayers::SendOutReturned();") < main.find("Session::Frame();"));  // before the scan
 }

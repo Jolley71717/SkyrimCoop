@@ -496,11 +496,33 @@ namespace RemotePlayers
 			Clock::time_point            replacedAt{};
 			std::uint32_t                nextTicks = 0;  // ticks in a row that one was to be seen
 			bool                         looks = false;  // it still has its friend's looks from RaceMenu and what they have out (LooksGo)
+			bool                         bare = false;   // placed without its base's scripts (Retire::Lost::Body::bare)
 		};
 		std::vector<Grave> graveyard;
 		// The bodies the game took back with their cell, which it makes again when the cell loads (main thread).
 		Retire::Lost  lost;
 		std::uint64_t lostBack = 0;  // of them, those that came back and were sent out
+		PeaceRules::IdSet<Retire::Lost::MOST> bareIds;  // of them, those to be made again without scripts: the hook on any thread asks
+
+		void NoteBare()
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& body : lost.All()) {
+				if (body.bare) {
+					ids.push_back(body.id);
+				}
+			}
+			bareIds.Assign(ids);
+		}
+
+		void Remember(RE::FormID a_id, RE::FormID a_base = 0, bool a_bare = false)
+		{
+			if (const auto dropped = lost.Add(a_id, a_base, a_bare)) {
+				logs::warn("Players: more than {} bodies put by with their cells: {:08X} (made of {:08X}) is forgotten, and would be taken for this game's own if it came back",
+					Retire::Lost::MOST, dropped->id, dropped->base);
+			}
+			NoteBare();
+		}
 
 		// Actors this game placed (stand-ins, and copies of other games' spawns) taken out of the world for the save being
 		// written, for the co-save: each one's form id and its base's; and those the co-save of a loaded save named,
@@ -2147,7 +2169,7 @@ namespace RemotePlayers
 
 		// Sent on its way out of the world (Retire.h): disabled at the next tend, deleted once that is done. a_placedAt:
 		// when it was placed (one whose 3D is still loading waits for it); long ago for one this game did not place.
-		void SendOut(RE::Actor* a_actor, Clock::time_point a_placedAt)
+		void SendOut(RE::Actor* a_actor, Clock::time_point a_placedAt, bool a_bare = false)
 		{
 			const auto id = a_actor->GetFormID();
 			if (InGraveyard(id)) {
@@ -2177,7 +2199,8 @@ namespace RemotePlayers
 				.copy = preset ? base->As<RE::TESNPC>() : nullptr,
 				.leave = leave,
 				.rideFree = rideFree,
-				.listed = !leave.OurPlayer() });
+				.listed = !leave.OurPlayer(),
+				.bare = a_bare });
 			if (leave.OurPlayer()) {
 				return;  // listed as retiring once our player is off (Tend)
 			}
@@ -2208,13 +2231,14 @@ namespace RemotePlayers
 			const auto form = RE::TESForm::LookupByID(a_body.id);
 			const auto actor = form ? form->As<RE::Actor>() : nullptr;
 			const auto changes = RE::BGSSaveLoadGame::GetSingleton();
+			const auto cell = actor ? actor->GetParentCell() : nullptr;
 			return Retire::Lost::Judge({
-				.standIn = a_body.base == 0 || IsStandInBase(RE::TESForm::LookupByID<RE::TESNPC>(a_body.base)),
 				.form = form != nullptr,
 				.idInUse = changes && changes->IsFormIDInUse(a_body.id),
 				.ours = actor && IsBodyBase(actor->GetObjectReference(), a_body.base),
 				.held = actor && (IsCurrentStandIn(actor) || actor->IsDeleted() || InGraveyard(a_body.id)),
-				.here = actor && actor->IsHandleValid() && actor->GetParentCell(),
+				.here = actor && actor->IsHandleValid() && cell,
+				.cellLoading = cell && !cell->IsAttached(),
 			});
 		}
 
@@ -2329,7 +2353,7 @@ namespace RemotePlayers
 					LooksGo(a_grave, nullptr);
 					LetGo(a_grave);
 					if (!a_grave.deleted) {
-						lost.Add(a_grave.id, a_grave.base);  // its cell's changes may have it: it would come back with the cell
+						Remember(a_grave.id, a_grave.base, a_grave.bare);  // its cell's changes may have it: it would come back with the cell
 					}
 					return true;
 				}
@@ -2504,7 +2528,7 @@ namespace RemotePlayers
 				}
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			} else {
-				lost.Add(a_remote.standInId);
+				Remember(a_remote.standInId);
 			}
 			if (!stands) {
 				std::scoped_lock held{ drawnLock };
@@ -2737,6 +2761,7 @@ namespace RemotePlayers
 				actor->formFlags |= RE::TESForm::RecordFlags::kDisableFade;  // engine-direct: the game sets this bit directly too, +365360
 			}
 			lost.Forget(actor->GetFormID());
+			NoteBare();
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
 			ActorEngine::NotePlaced(actor);
 			actor->SetHeading(a_at.heading);
@@ -3575,12 +3600,23 @@ namespace RemotePlayers
 
 	void SendOutReturned()
 	{
-		for (const auto id : lost.Returned(LookAtLost)) {
+		if (!LocalPlayer::InWorld()) {
+			return;  // a load is under way, which may be making them now: they stay on the list, and the scan passes over them
+		}
+		const auto before = lost.All().size();
+		const auto returned = lost.Returned(LookAtLost);
+		for (const auto id : returned) {
 			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+				if (NpcSync::TakeUp(actor)) {
+					continue;  // it shows its friend's spawn again
+				}
 				++lostBack;
 				logs::info("Players: old {} {:08X} came back with its cell: sent out ({} so far)", IsStandInBase(actor->GetObjectReference()) ? "stand-in" : "copy of an NPC", id, lostBack);
-				SendOut(actor, Clock::now());
+				SendOut(actor, Clock::now(), bareIds.Contains(id));
 			}
+		}
+		if (lost.All().size() != before) {
+			NoteBare();  // last: one sent out is still bare, should it go with its cell once more
 		}
 	}
 
@@ -3648,6 +3684,7 @@ namespace RemotePlayers
 			std::scoped_lock held{ drawnLock };
 			drawnIds.Clear();
 		}
+		bareIds.Assign({});
 		lost.Clear();  // the loaded save's own are named by its co-save (AfterLoad)
 		CountWatched();
 	}
@@ -3718,10 +3755,8 @@ namespace RemotePlayers
 		// save, and the co-save names them all, so a load of this save removes any it kept.
 		Tend(true);
 		// And those put by with an unloaded cell: the save keeps them there, and they would come back with it.
-		for (const auto& body : lost.All()) {
-			if (std::ranges::find(takenForSave, body.id, &Taken::id) == takenForSave.end()) {
-				takenForSave.push_back({ body.id, body.base });
-			}
+		if (const auto left = Retire::NameWithLost(takenForSave, lost.All()); left > 0) {
+			logs::warn("Save: {} placed actor(s) too many for the co-save's list of {}: a load of this save may bring them back", left, Retire::SAVED_MOST);
 		}
 		if (taken > 0 || !takenForSave.empty() || !players.empty()) {
 			logs::info("Save: {} stand-in(s) stay in the world through the save, kept out of it; {} taken out (placed again after); {} named in the co-save; {} form(s) with the temporary flag until the next frame",
@@ -3757,7 +3792,7 @@ namespace RemotePlayers
 		const std::uint32_t each = a_version == 1 ? sizeof(RE::FormID) : 2 * sizeof(RE::FormID);
 		std::uint32_t       count = 0;
 		if ((a_version != 1 && a_version != COSAVE_STANDINS_VERSION) || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) ||
-			count > 1024 || a_length != sizeof(count) + count * each) {
+			count > Retire::SAVED_MOST || a_length != sizeof(count) + count * each) {
 			logs::warn("Co-save: a stand-ins record that can't be read (version {}, {} bytes); the load's sweep still runs", a_version, a_length);
 			return;
 		}
@@ -3776,7 +3811,8 @@ namespace RemotePlayers
 	void AfterLoad()
 	{
 		std::size_t named = 0;
-		for (const auto& taken : namedByLoad) {
+		// Backwards: the save names those put by the newest first, and past Lost::MOST the first remembered is the one forgotten.
+		for (const auto& taken : std::views::reverse(namedByLoad)) {
 			// Only an actor of the base it was placed from (a record of version 1: any preset base): the save's form ids
 			// are its own, and one this game placed holds the id it was saved with.
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(taken.id);
@@ -3786,7 +3822,7 @@ namespace RemotePlayers
 				SendOut(actor, {});
 				++named;
 			} else if (!actor) {
-				lost.Add(taken.id, taken.base);  // in no loaded cell, if the save kept it at all: sent out when its cell loads
+				Remember(taken.id, taken.base);  // in no loaded cell, if the save kept it at all: sent out when its cell loads
 			}
 		}
 		std::size_t swept = 0;
@@ -4146,23 +4182,34 @@ namespace RemotePlayers
 		}
 	}
 
-	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt)
+	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt, bool a_bare)
 	{
 		LootSync::ShutMenuOn(a_actor->GetFormID());
 		drive.Erase(a_actor);
-		SendOut(a_actor, a_placedAt);
+		SendOut(a_actor, a_placedAt, a_bare);
 	}
 
-	void PutBy(RE::FormID a_id, RE::FormID a_base)
+	void PutBy(RE::FormID a_id, RE::FormID a_base, bool a_bare)
 	{
 		if (a_base != 0) {
-			lost.Add(a_id, a_base);
+			Remember(a_id, a_base, a_bare);
 		}
 	}
 
 	void NotPutBy(RE::FormID a_id)
 	{
 		lost.Forget(a_id);
+		NoteBare();
+	}
+
+	bool MadeAgainBare(RE::FormID a_id)
+	{
+		return bareIds.Contains(a_id);
+	}
+
+	bool IsPutBy(RE::FormID a_id)
+	{
+		return lost.Has(a_id);
 	}
 
 	std::string DescribeHeads()

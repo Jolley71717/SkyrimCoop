@@ -2145,6 +2145,11 @@ TEST("npc rules: a spawn's body placed again after a save stays until it dies, o
 	CHECK(!SpawnLeaves(Mode::kFar, BODY_BACK_WAIT - 1ms, true));
 	CHECK(SpawnLeaves(Mode::kSilent, BODY_BACK_WAIT, true));        // the kill never came
 	CHECK(SpawnLeaves(Mode::kSilent, 48ms, false));
+	// One that came back with its cell, its runner's states on their way: as long as one just placed. Far, they have come.
+	CHECK(!SpawnLeaves(Mode::kSilent, 0ms, false, true));
+	CHECK(!SpawnLeaves(Mode::kSilent, SPAWN_LEAVE_AFTER - 1ms, false, true));
+	CHECK(SpawnLeaves(Mode::kSilent, SPAWN_LEAVE_AFTER, false, true));
+	CHECK(SpawnLeaves(Mode::kFar, 0ms, false, true));
 }
 
 TEST("npc rules: a spawn's key run again after its end was said is another NPC's: the copy placed for the old one goes")
