@@ -2931,6 +2931,7 @@ TEST("loot: what a load undid at the body of one life is taken back at that one'
 	auto first = Put(0x1A332, 0xF, 5);
 	auto next = Take(0x1A332, 0xF, 3);
 	next.life = 1;
+	first.undo = next.undo = true;  // a load undid them, no hand of a player's
 	CHECK(std::ranges::find(back, first) != back.end());
 	CHECK(std::ranges::find(back, next) != back.end());
 }
