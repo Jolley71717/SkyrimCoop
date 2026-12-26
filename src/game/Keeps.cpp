@@ -534,7 +534,7 @@ namespace Keeps
 				if (quest) {
 					std::lock_guard guard{ lock };
 					if (const auto whose = WhoseIs(origin); whose != KeepRules::Whose::kOurs) {
-						if (!KeepRules::MayBegin(whose, QuestSync::EachPlayersOwn(quest), quest->IsEnabled())) {
+						if (!KeepRules::MayBegin(whose, QuestSync::OnlyItsPlayerBegins(quest), quest->IsEnabled())) {
 							++counts.notBegun;
 							last = std::format("{}: {} not begun", QuestName(origin.quest), QuestName(quest->GetFormID()));
 							logs::info("Keeps: {} (a stage another player set) would begin {}, which each player plays for themselves: not begun here", QuestName(origin.quest),

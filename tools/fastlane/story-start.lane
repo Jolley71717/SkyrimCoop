@@ -17,6 +17,8 @@ dev quest MQ101
 expect reply 'enabled=0 ' -- the opening never started in this game
 dev quest MQ102
 expect reply 'enabled=0 completed=0 .*current=0 ' -- nor what follows it
+dev quest 000A7B33
+need reply 'quest=HousePurchase .* enabled=0 ' -- scene: nor the stewards' offer of a house, which that one's start-up begins
 
 step join
 need game
@@ -32,6 +34,8 @@ wait 5
 dev quests
 dev quest MQ102
 expect reply 'completed=1 ' -- done in our game too (engine state)
+dev quest 000A7B33
+expect reply 'quest=HousePurchase .* enabled=1 ' -- check: the stewards sell our player a house too (engine state)
 dev quest MQ103
 expect reply 'completed=1 '
 dev quest MQ104

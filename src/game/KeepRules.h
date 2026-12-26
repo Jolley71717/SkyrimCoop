@@ -179,7 +179,7 @@ namespace KeepRules
 	[[nodiscard]] constexpr bool MaySetRace(Whose a_whose) { return a_whose == Whose::kOurs; }
 
 	// Whether a fragment may start another quest, or set a stage of it. One that each player plays for themselves
-	// (a_own: QuestRules::Class::kOwn) begins by its own player's doing alone. Harkon's lesson, which DLC1VQ02 40 begins, locks
+	// (a_own: QuestRules::OnlyItsPlayerBegins) begins by its own player's doing alone. Harkon's lesson, which DLC1VQ02 40 begins, locks
 	// a door and lets nobody speak to Harkon until the one he bit has finished it as a vampire lord: a friend could never end
 	// it, nor go on in the vampires' story. One that runs here is moved on and ended as ever (MQ102 160 ends MQ102A).
 	[[nodiscard]] constexpr bool MayBegin(Whose a_whose, bool a_own, bool a_runs) { return a_whose == Whose::kOurs || !a_own || a_runs; }

@@ -172,7 +172,7 @@ TEST("keep past: a story quest finished before us is told from one a friend play
 TEST("keep rules: a friend's stage does not begin a quest that each player plays for themselves")
 {
 	// Harkon's lesson as its record has it: DLC1VQ02 40 sets its stage 10
-	const bool lesson = QuestRules::Classify({ .type = 6, .editorId = "DLC1VampireTutorial" }) == QuestRules::Class::kOwn;
+	const bool lesson = QuestRules::OnlyItsPlayerBegins({ .type = 6, .editorId = "DLC1VampireTutorial" });
 	CHECK(lesson);
 	CHECK(MayBegin(Whose::kOurs, lesson, false));  // our player was bitten
 	CHECK(!MayBegin(Whose::kSession, lesson, false));
@@ -180,10 +180,25 @@ TEST("keep rules: a friend's stage does not begin a quest that each player plays
 	CHECK(MayBegin(Whose::kSession, lesson, true));  // one that runs here goes on, and ends (MQ102 160 sets MQ102A 200)
 	CHECK(MayBegin(Whose::kPast, lesson, true));
 	// what 180 begins next is the session's, and comes
-	const bool next = QuestRules::Classify({ .type = 10, .editorId = "DLC1VampireBaseIntro" }) == QuestRules::Class::kOwn;
+	const bool next = QuestRules::OnlyItsPlayerBegins({ .type = 10, .editorId = "DLC1VampireBaseIntro" });
 	CHECK(!next);
 	CHECK(MayBegin(Whose::kSession, next, false));
 	CHECK(MayBegin(Whose::kPast, next, false));
+}
+
+// MQ102's start-up stage 5 sets MQ00 5, which starts HousePurchase: nothing else in the game does.
+TEST("keep rules: the stewards' offer of a house begins with a story made here, and stays each player's own")
+{
+	const QuestRules::Facts offer{ .type = 6, .flags = 0x0008, .editorId = "HousePurchase", .objective = true, .told = true };  // as its record has it
+	CHECK(QuestRules::Classify(offer) == QuestRules::Class::kOwn);
+	const bool own = QuestRules::OnlyItsPlayerBegins(offer);
+	CHECK(MayBegin(Whose::kPast, own, false));
+	CHECK(MayBegin(Whose::kSession, own, false));
+	CHECK(MayBegin(Whose::kOurs, own, false));
+	// it is the only one of the list that does
+	for (const auto& quest : QuestRules::OWN_QUESTS) {
+		CHECK(quest.offers == (quest.editorId == "HousePurchase"));
+	}
 }
 
 // The rule is asked before the call is noted as the session's and made, for a stage set and for a start.
@@ -194,7 +209,7 @@ TEST("keep rules: the script engine's calls ask whether a quest may begin")
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp"));
 	const auto whose = code.find("if (const auto whose = WhoseIs(origin); whose != KeepRules::Whose::kOurs) {");
 	REQUIRE(whose != std::string::npos);
-	const auto asked = code.find("if (!KeepRules::MayBegin(whose, QuestSync::EachPlayersOwn(quest), quest->IsEnabled())) {", whose);
+	const auto asked = code.find("if (!KeepRules::MayBegin(whose, QuestSync::OnlyItsPlayerBegins(quest), quest->IsEnabled())) {", whose);
 	REQUIRE(asked != std::string::npos);
 	const auto refused = code.find("return false;", asked);
 	const auto noted = code.find("marks.Stage(quest->GetFormID()", whose);

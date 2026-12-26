@@ -100,6 +100,9 @@ namespace QuestRules
 		std::string_view editorId;
 		std::string_view why;
 		bool             extra = false;  // a Creation's, not the base game's: not in the audit
+		// It only offers: begun, it does nothing until its own player takes it up, and the story begins it for everyone once. So a
+		// friend's stage may begin it here too (OnlyItsPlayerBegins).
+		bool             offers = false;
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
@@ -117,7 +120,9 @@ namespace QuestRules
 		OwnQuest{ "DialogueCidhnaMine", "a term in Cidhna Mine is the prisoner's own" },
 		OwnQuest{ "FreeformCidhnaMineA", "a term in Cidhna Mine is the prisoner's own" },
 		OwnQuest{ "DialogueFollower", "who follows a player is that player's own" },
-		OwnQuest{ "HousePurchase", "a house is bought and furnished by its owner" },
+		// The stewards' offers. MQ102's start-up stage 5 sets MQ00 5, which starts it, and nothing else does: not begun with a
+		// story made here, no steward ever sells our player a house. Buying one is its stage 10, set by their own talk.
+		OwnQuest{ "HousePurchase", "a house is bought and furnished by its owner", false, true },
 		OwnQuest{ "BYOHHouseBuilding", "a homestead is built by its owner" },
 		OwnQuest{ "BYOHHouseFalkreath", "a homestead is built by its owner" },
 		OwnQuest{ "BYOHHouseHjaalmarch", "a homestead is built by its owner" },
@@ -926,6 +931,12 @@ namespace QuestRules
 			}
 		}
 		return nullptr;
+	}
+
+	// Whether only its own player's doing begins a quest: one each player plays for themselves, but for those that only offer.
+	[[nodiscard]] inline bool OnlyItsPlayerBegins(const Facts& a_facts)
+	{
+		return Classify(a_facts) == Class::kOwn && !OwnQuestOf(a_facts.editorId)->offers;
 	}
 
 	// What this game reads of a quest a script is about to set a stage of, for SetsOffAgain.
