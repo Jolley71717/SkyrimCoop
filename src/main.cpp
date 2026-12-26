@@ -51,6 +51,7 @@
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
 #include "game/QuitCrosshair.h"
+#include "game/QuitFaces.h"
 #include "game/QuitPairs.h"
 #include "game/QuitSearches.h"
 #include "game/QuestSync.h"
@@ -360,6 +361,7 @@ namespace
 			logs::error("Quit: the stand-ins' looks were not taken back: {}", e.what());
 		}
 		QuitCrosshair::LetGo();  // while the game still has its data. SKSE tells every plugin that nobody is there
+		QuitFaces::LetGo();  // after the stand-ins and whom the crosshair held: the last to hold a face may be the game's list of them
 		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 

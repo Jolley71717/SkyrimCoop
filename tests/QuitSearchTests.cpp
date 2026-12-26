@@ -115,6 +115,11 @@ TEST("quit searches: the quit puts them on hold, as its last step, and the call 
 	REQUIRE(hold != std::string::npos);
 	CHECK(hold > body.find("QuitPairs::End();"));
 	CHECK(hold > body.find("QuitCrosshair::LetGo();"));
+	const auto faces = body.find("QuitFaces::LetGo();");
+	REQUIRE(faces != std::string::npos);
+	CHECK(faces > body.find("QuitCrosshair::LetGo();"));  // who goes with these may leave their face to the list
+	CHECK(faces > body.find("RaceMenu::AtQuit("));
+	CHECK(hold > faces);
 
 	const auto engine = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "QuitSearches.cpp"));
 	CHECK(engine.contains("QuitSearchRules::Hold(engine)"));
