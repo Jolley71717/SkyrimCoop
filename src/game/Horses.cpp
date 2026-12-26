@@ -302,7 +302,7 @@ namespace Horses
 		bool Busy(RE::PlayerCharacter* a_player)
 		{
 			const auto state = a_player->AsActorState();
-			return a_player->IsOnMount() || (state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) || a_player->GetCurrentScene() || a_player->IsInKillMove() ||
+			return a_player->IsOnMount() || (state && (state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal || state->GetLifeState() != RE::ACTOR_LIFE_STATE::kAlive)) || a_player->GetCurrentScene() || a_player->IsInKillMove() ||
 			       a_player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) || Pairs::Held(a_player);
 		}
 

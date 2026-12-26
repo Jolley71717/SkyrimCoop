@@ -89,12 +89,12 @@ dev menu press to:player:$FRIEND select
 expect reply 'page=player .*housefriend:Off' -- check: the switch is there
 dev menu press to:housefriend select
 expect reply 'housefriend:On'
-wait 3
+wait until bot:owner 'houses closed=none' 8 -- check: chosen, and their game is told it is open to them
 dev house
 expect reply ' chosen=1 ' -- check
 dev menu press to:housefriend select
 expect reply 'housefriend:Off'
-wait 3
+wait until bot:owner 'houses closed=0001F86F' 8 -- check: and closed again
 dev house
 expect reply ' chosen=0 '
 dev menu close

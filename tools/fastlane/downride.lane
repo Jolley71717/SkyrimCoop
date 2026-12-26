@@ -1,0 +1,77 @@
+# Our player goes down on a horse, with the whole group down: off the horse, at the new start, and able to walk.
+# CLAIM    Nobody who goes down while riding is left stuck on, or tied to, their horse by the group's new start.
+# COVERS   src/game/Downed.cpp (MoveToGoal).
+# ENGINE   `mounted` and `y` are the engine's own; `life` 0 is up.
+# SCENE    The plain east of Whiterun, a plain horse, and a bot that hosts and lies down too: the group is the two of them.
+# HAPPENED On the horse before the blow, and a start 3000 units back after it.
+# ELSE     The engine throws our player off as they go down (seen on 1.7.104), before anything of ours runs.
+# BREAK    Never seen to fail in a game.
+# BACK     It takes its horse and its friend away. Load a save after it.
+#
+#   tools\fastlane\fastlane.ps1 downride
+# Stand anywhere outdoors. About a minute and a half.
+title down on a horse, and the group starts again
+server --host-identity B075
+
+step setup
+need game
+dev console cow Tamriel 10 0 -- the plain east of Whiterun
+wait 6
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- scene: two enemies who live near
+dev console 000DC584.disable
+place 14 41984 512 -4300 0
+bot plain --identity B075 --live 1 --relative 1 --at 100,3300,0 --speed 0 --seconds 400
+wait until bot:plain 'welcomed as player ([0-9]+) .a host is in the session' 15
+tell bot:plain level 20
+tell bot:plain rules off 45 own
+wait until game 'HostRules: friendlyFire=0 downSeconds=45 ' 5
+dev console player.setav healrate 0
+dev console player.setav health 1000
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 5
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- a plain horse of the game's own
+set US 'horses' 'us=([0-9]+) '
+dev walkto 41984 3900 1 40 30
+expect engine 14 y > 3820 25 -- scene: a way behind them, so that the new start is far back
+dev walkto stop
+wait 1
+dev console player.placeatme $BASE 1
+wait 4
+set HORSE 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=([0-9A-F]{8}) owner=[0-9]+ role=run kind=horse'
+expect engine $HORSE 3d == 1 10
+dev console $HORSE.setownership
+dev use $HORSE
+expect engine 14 mounted == 1 20 -- scene: on it
+wait 4
+
+step down
+need game
+tell bot:plain down waiting
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5 -- happened
+set ON0 'describe 14' ' mounted=([01])'
+wait 1
+set ON1 'describe 14' ' mounted=([01])'
+wait 2
+set ON3 'describe 14' ' mounted=([01])'
+wait until game 'Downed: everybody is down: our player starts again at .*1 in a row' 15 -- happened: and moved
+set ONM 'describe 14' ' mounted=([01])'
+expect engine 14 life == 0 20 -- check: up again
+expect engine 14 mounted == 0 -- check: on no horse
+expect engine 14 y < 920 -- check: at the new start, 3000 units back
+wait 3
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev downed
+dev walkto 41984 1200 1 40 10
+wait 6
+dev walkto stop
+expect engine 14 pos != $AT 100 -- check: and they can walk
+
+step cleanup
+tell bot:plain quit
+expect exit bot:plain 0
+dev console $HORSE.disable
+dev console $HORSE.markfordelete
