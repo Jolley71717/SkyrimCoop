@@ -1,0 +1,199 @@
+# Whose enemy a friend's summon and raised body is here. The bot is the friend and hosts, friendly fire off. With `allies off`
+# our game does not know them for the friend's, and has them for enemies by their records, as it did up to 0.6.0; with `allies
+# on` they are no enemies of our player and follower, a stray blow of ours included. A wolf, an enemy of the players, may still
+# fight them; a soldier may when one struck him, and so may his comrade; neither may because it struck the wolf. About two
+# minutes. docs/DESIGN.md, "Combat".
+#   tools\fastlane\fastlane.ps1 companions
+# Stand anywhere: it jumps to level ground on the plain east of Whiterun. Load the save again after.
+# The bot's summons stand 110 north of our player, in front of them. The copy's blow on the wolf and the soldier is a spell cast by the
+# console, one that is put on its target itself: the engine takes the target it was given (+5CA500), and a ball that a copy
+# throws by itself is ended here (Shots).
+# Gaps: no real friend's game fights; the soldiers are told to fight, which begins by the same questions as a blow does.
+title a friend's atronach, familiar and raised body are no enemies here, and whom one struck may fight back with his comrades
+server --host-identity B076
+
+step join
+need game
+dev console cow Tamriel 10 0 -- set-up: walk.lane's clear ground, the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- set-up: two enemies who live near
+dev console 000DC584.disable
+place 14 41984 512 -4300 0 -- set-up: our player on it
+bot friend --identity B076 --live 1 --relative 1 --at -90,110,0 --face 180 --draw 1 --seconds 400 -- a friend a step away, who hosts
+wait until bot:friend 'welcomed as player ([0-9]+) .a host is in the session' 15 -- the bot is the host
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 10 -- drawn
+tell bot:friend rules off 45 2
+wait until game 'HostRules: friendlyFire=0 downSeconds=45 difficulty=2 ' 5
+dev console player.setav healrate 0
+dev console player.setav health 1000
+dev console player.additem 00012EB7 1
+dev console player.equipitem 00012EB7 -- an iron sword
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 2
+dev pad trigger r 1 100 -- hands that are away come out by this, and hands that are out stay so
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
+
+step follower
+need game
+dev console player.placeatme 000A2C8E 1 -- Lydia, made here
+wait 4
+set FOL 'describe name:lydia' 'id=(FF[0-9A-F]{6})'
+dev console $FOL.setplayerteammate 1
+dev console $FOL.setrestrained 1 -- she stays where she is put
+dev console $FOL.moveto player 250 0 0
+place 14 41984 512 -4300 0 -- set-up: our player back in place, before anything stands in front of them
+wait 1
+dev allies
+expect reply 'ours=([0-9A-F]{8},)*$FOL' -- our game has her as our player's
+
+step friends-atronach
+need game
+tell bot:friend at -90 110 0 180
+tell bot:friend spawn 000204C0 -- a flame atronach of theirs, in front of our player; not said to be the friend's yet (allies off)
+wait 4
+set ATR 'peace find 204C0 600' '^actor id=([0-9A-F]{8}) '
+expect engine $ATR 3d == 1 10
+dev peace hostile $ATR 14
+expect reply '^hostile=1 mayAttack=1 by=engine ' -- the fault: by its own record it is our player's enemy
+dev peace hostile $ATR $FOL
+expect reply '^hostile=1 ' -- and our follower's
+aim $ATR 10
+dev pad trigger r 1 150 -- a stray blow of ours
+wait until bot:friend 'npc [0-9A-F]{8} hit by player [0-9]+ points' 6 -- it lands
+wait 1
+dev peace hostile $ATR $FOL -- for the reader: aCombat=1, the blow began a fight; bCombat=1, our follower joined it
+dev console $ATR.startcombat player -- set-up: that fight, whether or not the blow began it
+dev console $FOL.startcombat $ATR
+expect engine $ATR combat == 1 5 -- set-up: no word on the mod
+expect engine $FOL combat == 1 5 -- set-up
+tell bot:friend allies on
+wait 2
+dev allies
+expect reply 'friends=[^ ]*$ATR' -- our game has it as the friend's now
+dev peace hostile $ATR 14
+expect reply '^hostile=0 mayAttack=0 by=no ' -- no enemy of our player's
+dev peace hostile $ATR $FOL
+expect reply '^hostile=0 mayAttack=0 by=no ' -- nor of our follower's
+dev peace hostile $FOL $ATR
+expect reply '^hostile=0 mayAttack=0 by=no ' -- nor our follower its enemy
+expect engine $ATR combat == 0 8 -- a fight from before is over
+expect engine $FOL combat == 0 8
+aim $ATR 10
+dev pad trigger r 1 150 -- the same stray blow
+wait until bot:friend 'player [0-9]+ does [A-Za-z]*ttack' 5
+wait 2
+expect engine $ATR combat == 0 -- begins no fight
+expect engine $FOL combat == 0 -- and our follower joins none
+dev peace hostile $ATR 14
+expect reply '^hostile=0 mayAttack=0 by=no '
+dev console player.placeatme 00023ABE 1 -- a wolf, an enemy of every player
+wait 3
+set WOLF 'peace find 23ABE 1500' '^actor id=([0-9A-F]{8}) '
+dev console $WOLF.setrestrained 1
+dev console $WOLF.setav health 1000 -- our follower does not kill it meanwhile
+dev console $WOLF.moveto player -250 -150 0 -- off our player, who is pushed by what stands on them
+dev console $WOLF.startcombat player
+expect engine $WOLF combat == 1 10 -- it fights our player
+wait 2
+dev peace hostile $WOLF $ATR
+expect reply '^hostile=1 mayAttack=1 by=yes ' -- and may fight the friend's atronach as it may the friend
+dev console player.placeatme 0001713E 1 -- two Imperial soldiers of one faction, no enemies of players: the one it will strike
+dev console player.placeatme 0001713F 1 -- and a comrade beside him
+wait 3
+set MAN 'peace find 1713E 1500' '^actor id=([0-9A-F]{8}) '
+set MATE 'peace find 1713F 1500' '^actor id=([0-9A-F]{8}) '
+dev console $MAN.setrestrained 1
+dev console $MATE.setrestrained 1
+dev console $MAN.moveto player 0 -250 0 -- behind our player, side by side
+dev console $MATE.moveto player 120 -250 0
+expect engine $MAN 3d == 1 10
+expect engine $MATE 3d == 1 10
+dev console $MAN.setav health 1000
+dev peace hostile $MAN $ATR
+expect reply '^hostile=0 mayAttack=0 by=standin ' -- as they are to the friend: no enemies, though they stood in reach of its burning cloak, which burns only enemies
+dev peace hostile $MATE $ATR
+expect reply '^hostile=0 mayAttack=0 by=standin '
+set BITES 'peace' 'companionStrikes=([0-9]+)'
+dev console $ATR.cast 000F650A $WOLF instant -- the copy's harmful spell at the wolf first
+wait 1
+dev peace
+expect reply 'companionStrikes=(?!$BITES\b)[0-9]' -- it struck the wolf. Red: the set-up's spell did not take hold, no word on the mod
+dev peace hostile $MAN $ATR
+expect reply '^hostile=0 mayAttack=0 by=standin ' -- which is no soldier's business
+dev peace hostile $MATE $ATR
+expect reply '^hostile=0 mayAttack=0 by=standin '
+dev console $WOLF.disable
+set STRIKES 'peace' 'companionStrikes=([0-9]+)'
+dev console $ATR.cast 000F650A $MAN instant -- the copy's harmful spell at one of them, put on its target with no ball to fly
+wait 1
+dev peace
+expect reply 'companionStrikes=(?!$STRIKES\b)[0-9]' -- it struck him. Red: the set-up's spell did not take hold, no word on the mod
+dev peace hostile $MAN $ATR
+expect reply '^hostile=1 mayAttack=1 by=yes ' -- he may fight it
+dev peace hostile $MATE $ATR
+expect reply '^hostile=[01] mayAttack=1 ' -- and so may the comrade it never struck, or his group would not take it
+dev console $MAN.startcombat $ATR -- set-up: that fight, whether or not the blow began it
+dev console $MATE.startcombat $ATR
+expect engine $MAN combat == 1 5
+expect engine $MATE combat == 1 5 -- both fight it
+dev peace hostile $MATE $ATR
+expect reply '^hostile=1 mayAttack=1 by=yes ' -- in that fight it is the comrade's enemy too
+dev console $MAN.disable
+dev console $MATE.disable
+wait 1
+
+step friends-familiar
+need game
+tell bot:friend despawn
+tell bot:friend allies off
+wait 2
+tell bot:friend spawn 000640B5 -- a familiar: unaggressive, but it goes for who comes near
+wait 4
+set FAM 'peace find 640B5 600' '^actor id=([0-9A-F]{8}) '
+expect engine $FAM 3d == 1 10
+dev peace hostile $FAM 14 -- for the reader: what the engine says by its record
+tell bot:friend allies on
+wait 2
+dev peace hostile $FAM 14
+expect reply '^hostile=0 mayAttack=0 by=no '
+tell bot:friend despawn
+
+step friends-raised
+need game
+dev console 000DC584.enable -- set-up: one of the two enemies, killed
+wait 2
+dev console 000DC584.moveto player 0 -300 0
+expect engine 000DC584 3d == 1 10
+dev console 000DC584.kill
+expect engine 000DC584 dead == 1 10
+wait 3
+tell bot:friend raise DC584
+tell bot:friend keep DC584 1E7A1
+wait until game 'NPCs: 000DC584, which player [0-9]+.s spell raised, stands here' 15
+expect engine 000DC584 life == 4 5 -- up as the engine has a raised body
+dev console 000DC584.setav aggression 2 -- set-up: as fierce as a bandit's record is
+dev peace hostile 000DC584 14
+expect reply '^hostile=1 mayAttack=1 by=engine ' -- the fault: an enemy, as it was alive
+tell bot:friend ally DC584
+wait 2
+dev peace hostile 000DC584 14
+expect reply '^hostile=0 mayAttack=0 by=no ' -- known for the friend's: none
+dev peace hostile 000DC584 $FOL
+expect reply '^hostile=0 mayAttack=0 by=no '
+tell bot:friend fell DC584
+wait until game 'NPCs: 000DC584, raised by a friend, lies again here' 15
+dev console 000DC584.disable
+dev peace -- for the reader: companionNo=, companionYes=, companionAsStandIn=
+
+step over
+need game
+dev session leave
+wait 2
+dev allies
+expect reply 'friends=none ' -- nobody's any more once the session is over

@@ -412,7 +412,9 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	CHECK(Body(peace, "Meeting Meet(").contains("(a_groups||a_one!=a_asker)&&a_one->IsCombatTarget(a_foe)"));
 	CHECK(Body(peace, "Meeting Meet(").contains("standIn&&Duels::Harms(standIn->GetFormID()),fighting,foe)"));
 	// The comrades of one struck may attack it, for his group asks each of them; nobody is its enemy for that.
-	CHECK(Body(peace, "Meeting Meet(").contains("||(!a_groups&&!asker&&struck.LatelyBy(theirs.actor,now))||"));
+	CHECK(Body(peace, "Meeting Meet(").contains("||(!a_groups&&!asker&&ComradeStruck(a_asker,theirs.actor,now))||"));
+	CHECK(Body(peace, "bool ComradeStruck(").contains("returnPeaceRules::Comrades(group&&group==victim->GetCombatGroup(),reaction(a_asker,victim.get(),false));"));
+	CHECK(Body(peace, "void Struck(").contains("NpcSync::OthersCopy(a_target)?0u:a_target->GetHandle().native_handle()"));
 	// With no stand-in here nobody is kept as the players' enemy, and a fight between a companion and our side still ends.
 	const auto frame = Body(peace, "void Frame(");
 	const auto alone = frame.find("if(!RemotePlayers::AnyStandIn()){");
@@ -423,6 +425,10 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	// Their friend's stand-in is what they are judged by: looked for as soon as it is placed.
 	CHECK(read("RemotePlayers.cpp").contains("a_remote.aim = 0.0f;\n\t\t\t}\n\t\t\tAllies::LookSoon();"));
 	CHECK(Body(read("PlayerHits.cpp"), "void HitMe(").contains("StandInPeace::Struck(a_attacker,a_target);originalHitMe("));
+	// A cloak is tried on everybody near: it struck one only if its effect's own conditions hold.
+	const auto players = read("RemotePlayers.cpp");
+	CHECK(Body(players, "bool LetMagic(").contains("if(harmful&&caster&&target&&Allies::IsFriends(caster->GetFormID())&&EffectHolds(*a_data.effect,target,caster)){StandInPeace::Struck(caster,target);}"));
+	CHECK(Body(players, "bool EffectHolds(").contains("holds(a_effect.baseEffect->conditions))&&holds(a_effect.conditions);"));
 	CHECK(Body(read("NpcSync.cpp"), "void Raised(").contains("Allies::LookSoon();"));
 	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));
 }

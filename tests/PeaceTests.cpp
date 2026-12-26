@@ -469,27 +469,62 @@ TEST("ally companions: one that stays is never missing while they are written (t
 	CHECK(missed == 0);
 }
 
-TEST("ally struck: a comrade the companion never struck may join the struck one's fight, for as long as it strikes somebody")
+namespace
 {
-	AllyRules::Struck<4>    struck;
+	// Whether a_who may attack that companion, as StandInPeace puts it together. The guards are two comrades; nobody else is
+	// anybody's. A handle here is the id itself.
+	constexpr std::uint32_t GUARDS_MATE = GUARD + 1;
+	template <std::size_t N>
+	PeaceRules::Judged MayAttack(const AllyRules::Struck<N>& a_struck, std::uint32_t a_who, std::uint32_t a_companion, Steady::time_point a_now)
+	{
+		const auto comrade = [&](std::uint32_t a_victim, std::uint32_t a_handle) {
+			const bool guards = (a_victim == GUARD || a_victim == GUARDS_MATE) && (a_who == GUARD || a_who == GUARDS_MATE);
+			return a_handle == a_victim && PeaceRules::Comrades(false, guards ? 2 : 0);
+		};
+		return PeaceRules::JudgeCompanion(PeaceRules::Side::kOther, PeaceRules::Side::kFriends, false,
+			a_struck.Lately(a_who, a_companion, a_now) || a_struck.LatelyBy(a_companion, a_now, comrade), false);
+	}
+}
+
+TEST("ally struck: a comrade the companion never struck may join the struck one's fight, for as long as it strikes them")
+{
+	using enum PeaceRules::Judged;
+	constexpr std::uint32_t  BANDIT = 0xFF000B01;  // the companion
+	AllyRules::Struck<4>     struck;
 	const Steady::time_point t{ 1000s };
-	constexpr std::uint32_t  COMRADE = GUARD + 1;
-	const auto               asked = [&](std::uint32_t a_who, std::uint32_t a_companion, Steady::time_point a_now) {  // may that one attack it
-		return PeaceRules::JudgeCompanion(PeaceRules::Side::kOther, PeaceRules::Side::kFriends, false, struck.Lately(a_who, a_companion, a_now) || struck.LatelyBy(a_companion, a_now), false);
-	};
-	CHECK(!struck.LatelyBy(WOLF, t));
-	CHECK(!struck.LatelyBy(0, t));  // an empty place is nobody's blow
-	CHECK(asked(COMRADE, WOLF, t) == PeaceRules::Judged::kAsStandIn);
-	struck.Note(GUARD, WOLF, t);
-	CHECK(asked(GUARD, WOLF, t + 9s) == PeaceRules::Judged::kYes);
-	CHECK(asked(COMRADE, WOLF, t + 9s) == PeaceRules::Judged::kYes);
-	CHECK(!struck.Lately(COMRADE, WOLF, t));                                  // whose enemy it is stays between the two
-	CHECK(asked(COMRADE, WOLF + 1, t) == PeaceRules::Judged::kAsStandIn);     // another companion struck nobody
-	CHECK(asked(COMRADE, WOLF, t + 10s) == PeaceRules::Judged::kAsStandIn);
-	struck.Note(GUARD + 2, WOLF, t + 8s);                                     // somebody else since
-	CHECK(asked(COMRADE, WOLF, t + 17s) == PeaceRules::Judged::kYes);
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t) == kAsStandIn);
+	struck.Note(GUARD, BANDIT, t, GUARD);
+	CHECK(MayAttack(struck, GUARD, BANDIT, t + 9s) == kYes);
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t + 9s) == kYes);
+	CHECK(!struck.Lately(GUARDS_MATE, BANDIT, t));                             // whose enemy it is stays between the two
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT + 1, t) == kAsStandIn);        // another companion struck nobody
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t + 10s) == kAsStandIn);
+	struck.Note(GUARD, BANDIT, t + 8s, GUARD);                                 // again
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t + 17s) == kYes);
 	struck.Clear();
-	CHECK(asked(COMRADE, WOLF, t + 9s) == PeaceRules::Judged::kAsStandIn);
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t + 9s) == kAsStandIn);
+}
+
+TEST("ally struck: a companion that struck only an enemy, or only a copy, leaves a bystander as they were")
+{
+	using enum PeaceRules::Judged;
+	constexpr std::uint32_t  BANDIT = 0xFF000B01;
+	AllyRules::Struck<4>     struck;
+	const Steady::time_point t{ 1000s };
+	struck.Note(WOLF, BANDIT, t, WOLF);  // a wolf near the guards
+	CHECK(MayAttack(struck, WOLF, BANDIT, t) == kYes);  // it may fight back
+	CHECK(MayAttack(struck, GUARD, BANDIT, t) == kAsStandIn);
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t) == kAsStandIn);
+	struck.Note(GUARD, BANDIT, t);  // a guard another game runs: no handle
+	CHECK(MayAttack(struck, GUARD, BANDIT, t) == kYes);
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t) == kAsStandIn);
+	struck.Note(GUARD, BANDIT, t, GUARD);  // struck again, ours now
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t) == kYes);
+	struck.Note(GUARD, BANDIT, t);  // and another game's again
+	CHECK(MayAttack(struck, GUARDS_MATE, BANDIT, t) == kAsStandIn);
+	CHECK(PeaceRules::Comrades(true, 0));  // one combat group, no ties of faction
+	CHECK(PeaceRules::Comrades(false, 3));
+	CHECK(!PeaceRules::Comrades(false, 0) && !PeaceRules::Comrades(false, 1));
 }
 
 TEST("ally struck: whom a companion struck may fight that one back for a while, and the oldest makes room")

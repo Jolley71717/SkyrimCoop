@@ -277,11 +277,19 @@ namespace PeaceRules
 		}
 	}
 
+	// Whether an actor is a comrade of one a friend's companion struck: of the same combat group, whose members are asked
+	// before it takes a target, or its ally or friend by the engine's own reaction (+69CAD0; SE +5F7200: 0 neutral, 1 enemy,
+	// 2 ally, 3 friend). Nobody else: a raised bandit that strikes a wolf near guards is no more the guards' to fight for it.
+	[[nodiscard]] constexpr bool Comrades(bool a_sameGroup, std::uint32_t a_reaction)
+	{
+		return a_sameGroup || a_reaction == 2 || a_reaction == 3;
+	}
+
 	// Whether a_asker is an enemy of a_other, one of them a friend's companion. a_mayHarm: that friend and our player may harm
 	// each other (Duels::Harms). a_fighting: the two, or the companion's friend and the other, are in a fight already, or the
 	// companion struck the other lately: the engine's first rule, so whoever is struck may fight back, a guard angry with our
-	// player alone too. Asked whether one may attack it, a companion that struck anybody lately is in a fight with everybody
-	// (AllyRules::Struck::LatelyBy), or the struck one's comrades would keep their combat group from it. a_foe: the other is an enemy of the players, not of ours alone (Foe). A stand-in has no factions, so
+	// player alone too. Asked whether one may attack it, a companion that struck a comrade of theirs lately (Comrades) is in a
+	// fight with them too, or they would keep the struck one's combat group from it. a_foe: the other is an enemy of the players, not of ours alone (Foe). A stand-in has no factions, so
 	// that is asked before the stand-in is.
 	[[nodiscard]] constexpr Judged JudgeCompanion(Side a_asker, Side a_other, bool a_mayHarm, bool a_fighting, bool a_foe)
 	{

@@ -51,7 +51,7 @@ namespace StandInPeace
 	// True when it was told to.
 	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn);
 	// a_attacker strikes a_target here, a blow, a shot or a harmful spell: noted when it is a friend's companion's on anyone but
-	// us, before the engine has the struck one react, so that it may fight back (PeaceRules::JudgeCompanion). Any thread, no lock.
+	// us, before the engine has the struck one react, so that it and its comrades may fight back (PeaceRules::JudgeCompanion). Any thread, no lock.
 	void Struck(RE::Actor* a_attacker, RE::Actor* a_target);
 	// The session ended: the book of actors told to stop is emptied.
 	void Clear();
