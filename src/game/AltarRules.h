@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -238,6 +239,14 @@ namespace AltarRules
 	// The most forms one altar's word names, and altars kept.
 	inline constexpr std::size_t MAX_LAID = Protocol::MAX_ALTAR_THINGS;
 	inline constexpr std::size_t MAX_ALTARS = Protocol::MAX_ALTARS;
+	inline constexpr std::uint32_t MOST_HANDED = 1000;  // of one kind at once
+
+	// How many of a thing the session hands our player are given: gear alone (a weapon, armor or ammunition of the load order), and
+	// no more than an altar could hold. 0: none.
+	inline std::uint32_t Given(std::uint32_t a_base, bool a_gear, std::uint32_t a_count)
+	{
+		return a_gear && a_base != 0 && a_base < 0xFF000000 ? (std::min)(a_count, MOST_HANDED) : 0;
+	}
 
 	// What lies on each altar as this game's own scripts have it, and as the session has it: the word is what lies there after
 	// the use, not the use, so a friend who joins later, or was elsewhere, gets it too. Where the two differ, the altar's own
@@ -464,7 +473,7 @@ namespace AltarRules
 		std::optional<Change> Tell(std::uint32_t a_altar)
 		{
 			const auto it = altars.find(a_altar);
-			if (it == altars.end() || awaiting) {
+			if (it == altars.end() || awaiting || !in) {
 				return std::nullopt;
 			}
 			auto&  altar = it->second;
@@ -552,6 +561,65 @@ namespace AltarRules
 			std::erase_if(altar->back, [](const Back& a_b) { return a_b.thing.count == 0; });
 		}
 
+		// What this game says to the session now: what it asks, or what our player changed, and once the session has said all it
+		// has, what the host's world holds that it has no word on.
+		struct Says
+		{
+			std::vector<Protocol::Altar>      news;
+			std::vector<Protocol::Altar>      record;
+			std::optional<Protocol::AltarAsk> ask;
+		};
+		[[nodiscard]] Says Say()
+		{
+			Says out;
+			if (std::exchange(askDue, false)) {
+				out.ask = Protocol::AltarAsk{ ++asks, known };
+			}
+			const auto named = [](const Held& a_h) { return Protocol::AltarThing{ a_h.base, a_h.count, a_h.via }; };
+			for (const auto ref : Untold()) {
+				if (const auto change = Tell(ref)) {
+					Protocol::Altar one{ .ref = ref, .via = change->via, .cell = change->cell, .stamp = change->stamp };
+					std::ranges::transform(change->laid, std::back_inserter(one.things), named);
+					for (const auto& took : change->took) {
+						one.took.push_back({ took.thing.base, took.thing.count, took.thing.via, took.by, took.stamp });
+					}
+					out.news.push_back(std::move(one));
+				}
+			}
+			if (std::exchange(recordDue, false)) {
+				for (const auto ref : Unsaid()) {
+					Protocol::Altar one{ .ref = ref, .via = Via(ref), .cell = Cell(ref) };
+					std::ranges::transform(Here(ref), std::back_inserter(one.things), named);
+					out.record.push_back(std::move(one));
+				}
+			}
+			return out;
+		}
+
+		// What the session says. False: it is let go of, as what it is about is of before a load or a join. That is any answer but the
+		// last ask's, one that comes while the next is still to be asked, and any other word while an answer is awaited (it is in that).
+		bool Hear(const Protocol::AltarBatch& a_batch, std::uint32_t a_ourId)
+		{
+			if (!in || (a_batch.all ? askDue || !awaiting || a_batch.ask != asks : awaiting)) {
+				return false;
+			}
+			if (a_batch.all) {
+				Begin(a_batch.session);
+			}
+			for (const auto& altar : a_batch.altars) {
+				std::vector<Told> word;
+				for (const auto& one : altar.things) {
+					word.push_back({ { one.base, one.count, one.via }, one.playerId == a_ourId ? 0 : one.playerId, one.stamp });
+				}
+				Heard(altar.ref, altar.via, std::move(word), a_batch.all);
+			}
+			if (a_batch.last) {
+				Answered(a_batch.stamp);
+				recordDue = host;
+			}
+			return true;
+		}
+
 		// What to ask the session with: which changes of our player's this world holds.
 		[[nodiscard]] std::vector<Protocol::AltarAsk::Known> Known() const { return known; }
 		// Its answer begins. What another session named is our player's own.
@@ -560,11 +628,18 @@ namespace AltarRules
 			if (!known.empty() && known.back().session == a_session) {
 				return;
 			}
-			std::erase_if(known, [&](const auto& a_k) { return a_k.session == a_session; });
+			std::uint32_t holds = 0;  // the session was left and is come back to: a save before the answer is whole holds this still
+			std::erase_if(known, [&](const auto& a_k) {
+				if (a_k.session != a_session) {
+					return false;
+				}
+				holds = a_k.stamp;
+				return true;
+			});
 			if (known.size() >= Protocol::MAX_ALTAR_SESSIONS) {
 				known.erase(known.begin());
 			}
-			known.push_back({ a_session, 0 });
+			known.push_back({ a_session, holds });
 			for (auto& [ref, altar] : altars) {
 				for (auto& one : altar.here) {
 					one.named = false;
@@ -681,10 +756,12 @@ namespace AltarRules
 		}
 
 		// The session's words go with it, and what our player did and nobody was told of; what lies here stays this world's.
-		// a_ask: in a session, and it is asked for them again.
-		void LeaveSession(bool a_ask)
+		// a_in: in a session (joined, or one goes on after a load), and it is asked for them again.
+		void LeaveSession(bool a_in)
 		{
-			awaiting = a_ask;
+			in = awaiting = askDue = a_in;
+			host = host && a_in;
+			recordDue = false;
 			std::erase_if(altars, [](auto& a_a) {
 				auto& altar = a_a.second;
 				altar.word.clear();
@@ -702,6 +779,19 @@ namespace AltarRules
 			});
 		}
 
+		// Let into a session, as the one whose world it is or not.
+		void Join(bool a_host)
+		{
+			LeaveSession(true);
+			host = a_host;
+		}
+		// A load that did not work: what lay there before it. What was asked stays asked.
+		void Restore(const Laid& a_before)
+		{
+			altars = a_before.altars;
+			known = a_before.known;
+		}
+
 		[[nodiscard]] std::size_t Size() const { return altars.size(); }
 		// Whether a save has anything to keep.
 		[[nodiscard]] bool Empty() const { return altars.empty() && known.empty(); }
@@ -709,7 +799,8 @@ namespace AltarRules
 		{
 			altars.clear();
 			known.clear();
-			awaiting = false;
+			awaiting = askDue = in;
+			recordDue = false;
 		}
 
 		// Runs for one word by one reference's use. Two may be needed where a mask lay there in this save before anybody looked: the
@@ -911,7 +1002,7 @@ namespace AltarRules
 			return false;
 		}
 		// Our player's next change; none is numbered out of a session, or before it answered.
-		std::uint32_t Number() { return awaiting || known.empty() ? 0 : ++known.back().stamp; }
+		std::uint32_t Number() { return !in || awaiting || known.empty() ? 0 : ++known.back().stamp; }
 		[[nodiscard]] std::optional<Step> Next(std::uint32_t a_altar) const
 		{
 			const auto it = altars.find(a_altar);
@@ -978,7 +1069,12 @@ namespace AltarRules
 		}
 
 		std::vector<Protocol::AltarAsk::Known>   known;             // our player's newest number in each session, the last one's last
-		bool                                     awaiting = false;  // in a session, and its answer is not here
+		bool                                     in = false;        // in a session
+		bool                                     awaiting = false;  // ... and its answer is not here
+		bool                                     askDue = false;    // ... nor is it asked
+		std::uint32_t                            asks = 0;          // only the last one's answer is waited for
+		bool                                     host = false;      // the session's world is ours
+		bool                                     recordDue = false;
 		std::unordered_map<std::uint32_t, Altar> altars;
 	};
 }

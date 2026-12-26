@@ -187,16 +187,17 @@ TEST("altar wiring: runs a save caught halfway go on as nobody's, a load is told
 	CHECK(forgets < begins);
 	CHECK(after.contains("uses.Begin(one.altar,one.user,named,held,true);"));
 	CHECK(after.contains("laid.LeaveSession(active);"));
-	CHECK(after.contains("askDue=active;"));
-	CHECK(Body(altars, "void Welcomed(").contains("askDue=true;"));
+	CHECK(after.contains("laid.Restore(before);"));
+	CHECK(Body(altars, "void Welcomed(").contains("laid.Join(a_host);"));
+	// what is heard and what is said is the rules' to decide, which the unit tests' random orders play
 	const auto heard = Body(altars, "void Heard(");
-	CHECK(heard.contains("if(a_batch.ask!=asks||!laid.Awaiting()){return;"));
-	CHECK(heard.contains("laid.Answered(a_batch.stamp);"));
-	CHECK(heard.contains("for(constauto&one:a_batch.handed){toHand.push_back({one.base,one.count});"));
+	const auto hears = heard.find("if(!laid.Hear(a_batch,ourId)){return;");
+	REQUIRE(hears != std::string::npos);
+	CHECK(hears < heard.find("AltarRules::Given(one.base,gear,one.count);count!=0"));
+	CHECK(heard.contains("toHand.push_back({one.base,count});"));
 	const auto frame = Body(altars, "void Frame(");
-	const auto asks = frame.find("question={++asks,laid.Known()};");
-	REQUIRE(asks != std::string::npos);
-	CHECK(frame.contains("a_send(Protocol::Encode(question));"));
+	CHECK(frame.contains("says=laid.Say();"));
+	CHECK(frame.contains("a_send(Protocol::Encode(*says.ask));"));
 	CHECK(Body(altars, "std::optional<Verdict> Judge(").contains("if(nobody&&a_call.act==Act::kGive){for(constautoref:RefsOf(a_call.form)){toHand.push_back({ref,1});"));
 	CHECK(Body(altars, "void Settle(").contains("thing?Keeps::HandOver(thing):Keeps::Hand(base,one.count,nullptr)"));
 }

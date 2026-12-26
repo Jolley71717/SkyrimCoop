@@ -277,26 +277,20 @@ namespace
 		{
 			int held = 0;
 		};
-		struct Answer
-		{
-			std::uint32_t                  ask = 0;
-			std::uint64_t                  session = 0;
-			AltarBook::Answer              since;
-			std::optional<Protocol::Altar> word;
-		};
-		using Said = std::variant<Use, Protocol::Altar, Protocol::AltarAsk, Answer>;
+		using Said = std::variant<Use, Protocol::AltarBatch, Protocol::AltarAsk>;
 		struct World
 		{
-			Laid book;
-			Bust bust;
+			std::vector<std::uint8_t> book;  // as the co-save has it
+			Bust                      bust;
 		};
-		struct Game : World
+		struct Game
 		{
+			Laid               book;
+			Bust               bust;
 			std::deque<Said>   up;
 			std::deque<Said>   down;
 			std::vector<World> saves;
-			std::uint32_t      asks = 0;
-			bool               askDue = false;
+			bool               in = false;  // in the session; else the save is played alone
 		};
 		AltarBook         server;
 		std::vector<Game> games;
@@ -306,13 +300,13 @@ namespace
 			for (const auto count : a_masks) {
 				auto& game = games.emplace_back();
 				game.bust.ours = count;
-				game.saves.push_back(game);  // from before they joined
-				game.book.LeaveSession(true);
-				game.askDue = true;
+				Saves(games.size() - 1);  // from before they joined
 			}
 			for (std::size_t who = 0; who < games.size(); ++who) {
+				Joins(who);
 				Tells(who);
 				ServerHears(who);
+				GameHears(who);
 				GameHears(who);
 			}
 		}
@@ -320,45 +314,68 @@ namespace
 		void Uses(std::size_t a_who)
 		{
 			auto& game = games[a_who];
-			game.up.push_back(Use{ game.bust.ours });
+			if (game.in) {
+				game.up.push_back(Use{ game.bust.ours });
+			}
 			game.bust.Run(game.book, { { MASK, static_cast<std::uint32_t>((std::max)(game.bust.ours, 0)) } }, Who::kOurs);
 		}
-		void Saves(std::size_t a_who) { games[a_who].saves.push_back(games[a_who]); }
+		// ... and lays a thing of their own on another altar, and takes it back.
+		void UsesAnother(std::size_t a_who)
+		{
+			games[a_who].book.Took(OTHER_ALTAR, { OTHER_MASK, 1 }, Who::kOurs);
+			games[a_who].book.Gave(OTHER_ALTAR, { OTHER_MASK, 1 }, Who::kOurs);
+		}
+		void Saves(std::size_t a_who) { games[a_who].saves.push_back({ games[a_who].book.Save(), games[a_who].bust }); }
 		void Loads(std::size_t a_who, std::size_t a_save)
 		{
-			auto& game = games[a_who];
-			static_cast<World&>(game) = World{ game.saves[a_save] };
-			game.book.LeaveSession(true);
-			game.askDue = true;
+			auto&      game = games[a_who];
+			const auto save = game.saves[a_save];
+			game.book.Clear();
+			CHECK(game.book.Load(save.book, [](std::uint32_t a_id) { return a_id; }));
+			game.bust = save.bust;
+			game.book.LeaveSession(game.in);
 		}
-		// Their game is gone with all that was on its way, and is back with a save.
+		// Their game is out of the session with all that was on its way. The first player's is its host's, as the session's world.
+		void Leaves(std::size_t a_who)
+		{
+			auto& game = games[a_who];
+			game.in = false;
+			game.up.clear();
+			game.down.clear();
+			game.book.LeaveSession(false);
+		}
+		void Joins(std::size_t a_who)
+		{
+			games[a_who].in = true;
+			games[a_who].book.Join(a_who == 0);
+		}
+		// Their game is gone, and is back with a save.
 		void Crashes(std::size_t a_who, std::size_t a_save)
 		{
-			games[a_who].up.clear();
-			games[a_who].down.clear();
+			Leaves(a_who);
 			Loads(a_who, a_save);
 		}
 		void Tells(std::size_t a_who)
 		{
 			auto& game = games[a_who];
-			if (std::exchange(game.askDue, false)) {
-				game.up.push_back(Protocol::AltarAsk{ ++game.asks, game.book.Known() });
+			if (!game.in) {
+				return;
 			}
-			if (const auto change = game.book.Tell(ALTAR)) {
-				Protocol::Altar said{ .ref = ALTAR, .cell = change->cell, .stamp = change->stamp };
-				for (const auto& one : change->laid) {
-					said.things.push_back({ one.base, one.count });
-				}
-				for (const auto& one : change->took) {
-					said.took.push_back({ one.thing.base, one.thing.count, 0, one.by, one.stamp });
-				}
-				game.up.push_back(said);
+			const auto says = game.book.Say();
+			if (!says.news.empty()) {
+				game.up.push_back(Protocol::AltarBatch{ .altars = says.news });
+			}
+			if (!says.record.empty()) {
+				game.up.push_back(Protocol::AltarBatch{ .record = true, .altars = says.record });
+			}
+			if (says.ask) {
+				game.up.push_back(*says.ask);
 			}
 		}
 		void Others(std::size_t a_who, const Said& a_said)
 		{
 			for (std::size_t i = 0; i < games.size(); ++i) {
-				if (i != a_who) {
+				if (i != a_who && games[i].in) {
 					games[i].down.push_back(a_said);
 				}
 			}
@@ -375,32 +392,24 @@ namespace
 			if (std::holds_alternative<Use>(said)) {
 				Others(a_who, said);
 			} else if (const auto ask = std::get_if<Protocol::AltarAsk>(&said)) {
-				Answer     answer{ .ask = ask->ask, .session = server.Session(), .since = server.Since(id, ask->known) };
-				const auto word = server.Find(ALTAR);
-				if (word) {
-					answer.word = *word;
+				const auto since = server.Since(id, ask->known);
+				if (!since.changed.empty()) {
+					Others(a_who, Protocol::AltarBatch{ .altars = { *server.Find(ALTAR) } });
 				}
-				if (!answer.since.changed.empty()) {
-					Others(a_who, *word);
-				}
-				game.down.push_back(answer);
+				// in two: a game may save, load or crash between them
+				game.down.push_back(Protocol::AltarBatch{ .altars = server.All(), .all = true, .ask = ask->ask, .session = server.Session() });
+				game.down.push_back(Protocol::AltarBatch{ .last = true, .all = true, .ask = ask->ask, .session = server.Session(), .stamp = since.stamp, .handed = since.handed });
 			} else {
-				const auto took = server.Report(std::get<Protocol::Altar>(said), id, CELL);
+				const auto& batch = std::get<Protocol::AltarBatch>(said);
+				const auto  took = batch.record ? server.Fill(batch.altars[0], id) : server.Report(batch.altars[0], id, CELL);
 				if (const auto word = server.Find(ALTAR)) {
-					game.down.push_back(*word);
+					const Protocol::AltarBatch news{ .altars = { *word } };
+					game.down.push_back(news);
 					if (took == AltarBook::Take::kNews) {
-						Others(a_who, *word);
+						Others(a_who, news);
 					}
 				}
 			}
-		}
-		void Word(std::size_t a_who, const Protocol::Altar& a_word, bool a_answer)
-		{
-			std::vector<Laid::Told> word;
-			for (const auto& one : a_word.things) {
-				word.push_back({ { one.base, one.count }, one.playerId == a_who + 1 ? 0 : one.playerId, one.stamp });
-			}
-			games[a_who].book.Heard(ALTAR, 0, std::move(word), a_answer);
 		}
 		void GameHears(std::size_t a_who)
 		{
@@ -412,20 +421,13 @@ namespace
 			game.down.pop_front();
 			if (const auto use = std::get_if<Use>(&said)) {
 				game.bust.Run(game.book, { { MASK, static_cast<std::uint32_t>((std::max)(use->held, 0)) } }, Who::kFriend);
-			} else if (const auto answer = std::get_if<Answer>(&said)) {
-				if (answer->ask != game.asks || game.askDue) {
-					return;
-				}
-				game.book.Begin(answer->session);
-				if (answer->word) {
-					Word(a_who, *answer->word, true);
-				}
-				game.book.Answered(answer->since.stamp);
-				for (const auto& one : answer->since.handed) {
+				return;
+			}
+			const auto& batch = std::get<Protocol::AltarBatch>(said);
+			if (game.book.Hear(batch, static_cast<std::uint32_t>(a_who + 1))) {
+				for (const auto& one : batch.handed) {
 					game.bust.ours += static_cast<int>(one.count);
 				}
-			} else {
-				Word(a_who, std::get<Protocol::Altar>(said), false);
 			}
 		}
 		// All that was said is heard, and then each bust is brought to the session's word.
@@ -445,6 +447,11 @@ namespace
 		// Each player takes what lies there for them until nothing does. What they have then, all of them.
 		int TakeAll()
 		{
+			for (std::size_t who = 0; who < games.size(); ++who) {
+				if (!games[who].in) {
+					Joins(who);
+				}
+			}
 			Quiet();
 			for (int i = 0; i < 4; ++i) {
 				for (std::size_t who = 0; who < games.size(); ++who) {
@@ -468,7 +475,7 @@ namespace
 		int  lost = 0;
 		int  twice = 0;
 	};
-	// Games of random uses, words and answers that cross, with a_players who have none or one each (or a_most), saving and loading.
+	// Games of random uses, words and answers that cross, with a_players who have none or one each (or a_most), saving, loading, playing alone and joining again.
 	Crossing Cross(std::uint32_t a_players, bool a_loads, int a_games, std::uint32_t a_seed, std::uint32_t a_most = 1)
 	{
 		std::uint32_t seed = a_seed;
@@ -488,7 +495,8 @@ namespace
 			for (std::uint32_t k = 0, steps = 4 + roll(40); k < steps; ++k) {
 				const auto who = roll(a_players);
 				auto&      game = group.games[who];
-				switch (roll(a_loads ? 14 : 10)) {
+				const auto any = [&] { return roll(static_cast<std::uint32_t>(game.saves.size())); };
+				switch (roll(a_loads ? 16 : 10)) {
 				case 0:
 				case 1:
 					group.Uses(who);
@@ -520,10 +528,31 @@ namespace
 					group.Saves(who);
 					break;
 				case 12:
-					group.Loads(who, roll(static_cast<std::uint32_t>(game.saves.size())));
+					group.Loads(who, any());
+					break;
+				case 13:
+					if (game.in) {
+						group.Leaves(who);
+					} else {
+						group.Joins(who);
+					}
+					break;
+				case 14:  // two loads in a row, and the first one's answer may come after the second
+					group.Loads(who, any());
+					group.Tells(who);
+					for (std::uint32_t n = roll(4); n != 0; --n) {
+						group.ServerHears(who);
+					}
+					group.Loads(who, any());
 					break;
 				default:
-					group.Crashes(who, roll(2) == 0 ? game.saves.size() - 1 : roll(static_cast<std::uint32_t>(game.saves.size())));
+					group.Crashes(who, roll(2) == 0 ? game.saves.size() - 1 : any());
+					if (roll(2) == 0) {
+						group.UsesAnother(who);
+					}
+					if (roll(4) != 0) {
+						group.Joins(who);
+					}
 					break;
 				}
 			}
@@ -692,10 +721,11 @@ TEST("altar: a player takes their own never-shared mask, and the one the host la
 	group.games[1].bust.laid = true;  // the second player's, from before
 	group.games[1].book.Clear();
 	group.games[1].book.Took(ALTAR, { MASK, 1 }, Who::kOurs);
-	group.games[1].saves.push_back(group.games[1]);  // of no session's, as it was laid out of one
+	group.Saves(1);  // of no session's, as it was laid out of one
 	group.Loads(1, 1);
 	group.Tells(1);
 	group.ServerHears(1);
+	group.GameHears(1);
 	group.GameHears(1);
 	group.Uses(0);
 	group.Tells(0);
@@ -750,12 +780,120 @@ TEST("altar: however two or three players' uses and words cross, no mask is lost
 	CHECK(Cross(3, false, 3000, 2).lost == 0);
 }
 
-TEST("altar: ... nor when they save and load at any point, or their games crash")
+TEST("altar: ... nor when they save and load at any point, their games crash, or they play alone and join again")
 {
 	CHECK(Cross(1, true, 2000, 3).lost == 0);
 	CHECK(Cross(2, true, 5000, 4).lost == 0);
 	CHECK(Cross(3, true, 5000, 5).lost == 0);
 	CHECK(Cross(3, true, 3000, 6, 2).lost == 0);
+}
+
+TEST("altar: a friend's mask from the last session, which the host took and lost to a load, is handed back though the host's record had it")
+{
+	Group group{ { 0, 1 } };
+	auto& host = group.games[0];
+	group.Uses(1);
+	group.Quiet();
+	CHECK(host.bust.laid);
+	group.Saves(0);
+	group.Leaves(0);
+	group.Leaves(1);
+	group.server = AltarBook{ Protocol::MAX_ALTARS, group.server.Session() + 1 };
+	group.Joins(0);
+	group.Quiet();
+	group.Quiet();
+	REQUIRE(group.server.Find(ALTAR));  // its record
+	group.Uses(0);
+	group.Quiet();
+	CHECK(host.bust.ours == 1);
+	group.Loads(0, 1);
+	group.Quiet();
+	CHECK(host.bust.ours == 1);
+}
+
+TEST("altar: what a player does alone is no change of the session's: a mask they took there and lost to a crash is handed back")
+{
+	Group group{ { 1, 0 } };
+	auto& friends = group.games[1];
+	group.Uses(0);
+	group.Quiet();
+	group.Saves(1);
+	friends.saves.back().bust.laid = false;  // as at the door, but that it is a save of a later number
+	friends.saves.back().book = [&] {
+		Laid book;
+		REQUIRE(book.Load(friends.saves.back().book, [](std::uint32_t a_id) { return a_id == ALTAR ? 0u : a_id; }));
+		return book.Save();
+	}();
+	group.Uses(1);
+	group.Quiet();
+	CHECK(friends.bust.ours == 1);
+	group.Crashes(1, 1);
+	friends.bust.ours = 1;  // one of their own, that they lay and take back
+	group.Uses(1);
+	group.Uses(1);
+	const auto known = friends.book.Known();
+	group.Joins(1);
+	CHECK(friends.book.Known() == known);
+	group.Quiet();
+	CHECK(friends.bust.ours == 2);
+}
+
+TEST("altar: the answer to a load's ask is not taken for the next load's")
+{
+	Laid book;
+	Join(book);
+	const Protocol::AltarBatch word{ .altars = { { .ref = ALTAR, .things = { { MASK, 1, 0, 9, 1 } } } } };
+	book.LeaveSession(true);
+	const auto first = book.Say().ask;
+	REQUIRE(first);
+	Protocol::AltarBatch answer{ .last = true, .altars = word.altars, .all = true, .ask = first->ask, .session = 1, .stamp = 50 };
+	book.LeaveSession(true);  // the next load, and nothing asked yet
+	CHECK(!book.Hear(word, 1));
+	CHECK(!book.Hear(answer, 1));
+	const auto second = book.Say().ask;
+	REQUIRE(second);
+	CHECK(!book.Say().ask);
+	CHECK(!book.Hear(answer, 1));
+	answer.ask = second->ask;
+	CHECK(book.Hear(answer, 1));
+	CHECK(!book.Hear(answer, 1));  // once
+	CHECK(book.Hear(word, 1));
+	CHECK(book.Known().back().stamp == 50);
+	const auto before = book;
+	book.LeaveSession(true);
+	REQUIRE(book.Say().ask);
+	book.Clear();  // a load begins: what comes now is of the world before
+	CHECK(!book.Hear(word, 1));
+	book.Restore(before);  // and it did not work
+	book.LeaveSession(true);
+	CHECK(!book.Hear(answer, 1));
+	const auto third = book.Say().ask;
+	REQUIRE(third);
+	CHECK(third->ask > second->ask + 1);
+	book.LeaveSession(false);
+	answer.ask = third->ask;
+	CHECK(!book.Hear(answer, 1));  // out of the session
+	CHECK(!book.Say().ask);
+}
+
+TEST("altar: a session come back to is held as it was until its answer is whole")
+{
+	Laid book;
+	Join(book, 1);
+	book.Answered(40);
+	Join(book, 2);
+	book.LeaveSession(true);
+	book.Begin(1);
+	CHECK((book.Known() == std::vector<Protocol::AltarAsk::Known>{ { 2, 0 }, { 1, 40 } }));
+}
+
+TEST("altar: what the session hands over is checked before it is given")
+{
+	CHECK(AltarRules::Given(MASK, true, 2) == 2);
+	CHECK(AltarRules::Given(MASK, true, 0xFFFFFFFF) == AltarRules::MOST_HANDED);
+	CHECK(AltarRules::Given(MASK, false, 1) == 0);
+	CHECK(AltarRules::Given(0, true, 1) == 0);
+	CHECK(AltarRules::Given(0xFF000801, true, 1) == 0);
 }
 
 TEST("altar: a mask taken and lost to a load of a save from before the altar here had caught up is handed back, and once")
