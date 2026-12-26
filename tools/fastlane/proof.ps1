@@ -169,11 +169,16 @@ function Get-ProofFaults($lines, [string]$repo, [string[]]$known, [bool]$fromMen
 	$names = @{}; foreach ($n in $known) { $names[$n] = $true }
 	if ($fromMenu) { $somethings['reply|mainMenu'] = $true; $names.Remove('HASH') }
 	$shown = @{}; $checks = 0
+	$bound = @{}      # who a line above restrained and none let go since
 	for ($i = 0; $i -lt $proofs.Count; $i++) {
 		$t = [string[]]$lines[$i].Words; $p = $proofs[$i]; $at = $lines[$i].At
 		if ($t[0] -eq 'step') { $shown = @{}; continue }
 		if ($p.Check) { $checks++ }
 		$command = switch ($t[0]) { 'dc' { $t[1..($t.Count - 1)] -join ' ' } 'set' { $t[2] } 'press' { $t[2..($t.Count - 1)] -join ' ' } default { '' } }
+		# Actor::StartCombat refuses an asker whose life state is restrained (6) before it asks anything (+6C93B0 ID 38561, SE
+		# +6251B0 ID 37608): "ran", and no fight.
+		if ($command -match '^console\s+(\S+)\.setrestrained\s+([01])') { if ($Matches[2] -eq '1') { $bound[$Matches[1].TrimStart('0')] = $true } else { $bound.Remove($Matches[1].TrimStart('0')) } }
+		elseif ($command -match '^console\s+(\S+)\.startcombat\b' -and $bound.ContainsKey($Matches[1].TrimStart('0'))) { [void]$faults.Add("$at`: the engine starts no fight for a restrained actor: let $($Matches[1]) go first (setrestrained 0), and slow them instead (setav speedmult 1)") }
 		$going = Get-Going $command
 		if ($going -and $going.Why) { [void]$faults.Add("$at`: $($going.Why)") }
 		elseif ($going -and $t[0] -ne 'dc') { [void]$faults.Add("$at`: a coc or cow goes on a dev line of its own: only there is the arrival checked") }

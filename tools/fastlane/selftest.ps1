@@ -604,6 +604,7 @@ expect game none 'Late: ' -- none sees it
 		@('clear ground shows the ground, and no friend on it', "need clear 300,0`nexpect game none 'boom'", 'shows game at work', "need clear 300,0`nexpect engine FF000801 3d == 1`nexpect game none 'boom'"),
 		@('a sample field wanted 0 that nothing wants otherwise', "expect rules 14 body`nexpect samples last swimming == 0", 'swimming to be anything but nothing', "expect rules 14 body`nexpect samples some swimming == 1`nexpect samples last swimming == 0"),
 		@('a never in samples no rules recorded', "expect samples all hurt == 0 -- never hurt", 'hurt to be anything but nothing', "expect rules 14 body`nexpect samples all hurt == 0 -- never hurt"),
+		@('a fight wanted of one who is restrained', "set WHO 'where' 'id=([0-9A-F]+)'`ndev console `$WHO.setrestrained 1`nstep two`nneed game`ndev console `$WHO.startcombat player`nexpect engine `$WHO combat == 1", 'the engine starts no fight for a restrained actor', "set WHO 'where' 'id=([0-9A-F]+)'`ndev console `$WHO.setrestrained 1`nstep two`nneed game`ndev console `$WHO.setrestrained 0`ndev console `$WHO.startcombat player`nexpect engine `$WHO combat == 1"),
 		@('no check at all', "wait 1", 'the lane checks nothing', "expect game has 'fine'"))
 	foreach ($r in $refusals) {
 		$n = $refusals.IndexOf($r)

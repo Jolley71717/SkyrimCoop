@@ -90,6 +90,8 @@ starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it,
 - in a lane that starts with `menu`, `$HASH` (which a bot with no `--content-hash` says too) is used before the lane has read it
   with `log`: the runner joined nothing, so it has none. `menu` shows that the game was at its main menu, so a later
   `mainMenu=0` is a check; it shows no line of the game's log;
+- a `startcombat` is for somebody a line above it restrained and none let go: the engine answers "ran" and starts no fight.
+  `setrestrained 0` first; `setav speedmult 1` keeps them near their place;
 - a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed;
 - a `console coc` names no cell of `tools/rig/places.sh`, or a `console cow` no worldspace the runner knows. The game answers
   "ran" to any name and leaves the player where they were. For a new place, look the cell up in the game's data and add its row.
