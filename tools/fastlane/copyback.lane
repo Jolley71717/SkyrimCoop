@@ -1,4 +1,5 @@
-# A friend's spawn whose copy goes with its cell and comes back with it (docs/DESIGN.md, "NPCs"). Not played yet.
+# A friend's spawn whose copy goes with its cell and comes back with it (docs/DESIGN.md, "NPCs"). Played once, before the waits for a load
+# and a cell only just attached came in: both ways held, and the checks that failed then were the lane's own, mended since.
 #
 # CLAIM    A friend's summon or horse that ended while our player was away does not stand there as they come back; one that lives
 #          is there once.
@@ -48,6 +49,7 @@ expect engine 14 3d == 1 60
 tell bot:friend despawn
 wait until bot:friend 'gone $SPAWN' 10
 wait until game 'spawn $SPAWN was deleted in its game' 10 -- happened: its end is heard here, with our player away
+expect game count 'spawn $SPAWN shown by a copy' == 1 -- happened: one was placed, before our player went
 dev console cow Tamriel 10 0 -- scene: out again
 wait until game 'old copy of an NPC $COPY came back with its cell: sent out' 60 -- happened: the game made it again; check: it goes
 expect engine 14 3d == 1 60
@@ -55,7 +57,7 @@ wait 8 -- disabled, then deleted; and the scan has looked many times
 dev npcs list
 expect reply '^npcs=[0-9]+(?!.* local=$COPY )' -- check: no NPC of the session's
 expect game none 'our made NPC $COPY ' -- check: never shared as ours
-expect game none 'shown by a copy' -- check: and no new one is placed
+expect game count 'spawn $SPAWN shown by a copy' == 1 -- check: and no new one is placed: still that one
 
 # The spawn lives on: the same copy shows it again, one body and no more, and it goes as its friend's game ends it.
 step alive
@@ -73,10 +75,11 @@ wait 3
 dev console cow Tamriel 10 0 -- scene: out again
 wait until game 'the copy $AGAIN came back with its cell: it shows player $FRIEND.s spawn $SECOND again' 60 -- check: the same one
 expect engine 14 3d == 1 60
-expect engine $AGAIN 3d == 1 20 -- check: drawn
-wait 8
-expect engine $AGAIN disabled == 0 -- never on its way out: it stays
-expect engine $AGAIN dead == 0 -- never dead: alive
+wait 8 -- one on its way out would be gone by now
+set BACK 'npcs list' ' $SECOND spawner=$FRIEND local=([0-9A-F]{8}) owner=$FRIEND role=copy ' -- the game made the actor anew under its old id: named again, as it is now
+expect engine $BACK 3d == 1 20 -- check: drawn
+expect engine $BACK disabled == 0 -- never on its way out: it stays
+expect engine $BACK dead == 0 -- never dead: alive
 dev npcs list
 expect reply ' $SECOND spawner=$FRIEND local=$AGAIN owner=$FRIEND role=copy ' -- check: the friend's, moved by their game
 expect game count 'spawn $SECOND shown by a copy' == 1 -- check: one was placed in all, before our player went
