@@ -11,19 +11,20 @@
 namespace SkillXpRules
 {
 	// PlayerCharacter::UseSkill (+7499E0, AE ID 40488; SE +6A2540, ID 39413) up to its call of the function that adds the XP:
-	// points above 0 (0F 2F D0, 76) go on with the player's skills (+9C0; SE +9B0) and the word that it is a use (1 at
+	// points above 0 (0F 2F D0, 76) go on with the player's skills (at a_skills in the player: +9C0 on
+	// 1.7.104, +9B8 from 1.6.629 on, +9B0 before and on SE) and the word that it is a use (1 at
 	// [rsp+28]). Another function in its place (a new game version, an address table gone wrong) is not hooked.
 	inline constexpr std::size_t CODE_SIZE = 38;
-	[[nodiscard]] constexpr std::array<std::uint8_t, CODE_SIZE> UseSkillCode(bool a_se)
+	[[nodiscard]] constexpr std::array<std::uint8_t, CODE_SIZE> UseSkillCode(std::size_t a_skills)
 	{
 		return { 0x48, 0x83, 0xEC, 0x48, 0x0F, 0x57, 0xC0, 0x0F, 0x2F, 0xD0, 0x76, 0x1E, 0x8B, 0x44, 0x24, 0x70, 0x48, 0x8B, 0x89,
-			static_cast<std::uint8_t>(a_se ? 0xB0 : 0xC0), 0x09, 0x00, 0x00, 0xC6, 0x44, 0x24, 0x30, 0x00, 0xC6, 0x44, 0x24, 0x28, 0x01, 0x89, 0x44, 0x24, 0x20, 0xE8 };
+			static_cast<std::uint8_t>(a_skills), static_cast<std::uint8_t>(a_skills >> 8), 0x00, 0x00, 0xC6, 0x44, 0x24, 0x30, 0x00, 0xC6, 0x44, 0x24, 0x28, 0x01, 0x89, 0x44, 0x24, 0x20, 0xE8 };
 	}
 
 	// The first byte of a_code that is not UseSkillCode's, or none when all are as they should be.
-	[[nodiscard]] constexpr std::optional<std::size_t> Differs(std::span<const std::uint8_t> a_code, bool a_se)
+	[[nodiscard]] constexpr std::optional<std::size_t> Differs(std::span<const std::uint8_t> a_code, std::size_t a_skills)
 	{
-		const auto expected = UseSkillCode(a_se);
+		const auto expected = UseSkillCode(a_skills);
 		for (std::size_t i = 0; i < expected.size(); ++i) {
 			if (i >= a_code.size() || a_code[i] != expected[i]) {
 				return i;

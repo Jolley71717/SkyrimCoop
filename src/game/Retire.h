@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/CellRules.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -33,6 +35,11 @@
 // The graveyard no longer queues that task: it runs the reference's own disable, +2F2D70, at once (RemotePlayers'
 // DisableNow), so no load can come between the disable and its work.
 //
+// And neither is done while its cell is only just attached: a cell our player comes back to is attached over some frames,
+// and its list is worked on as that goes on (+2D6F80). It waits until the cell has been attached for
+// CellRules::SETTLE_TICKS. That is a mend of a risky order, not of a proven cause (CellRules.h). It is hidden meanwhile,
+// so it is not seen beside its friend's next one.
+//
 // No game here, so it is unit-tested.
 namespace Retire
 {
@@ -61,14 +68,27 @@ namespace Retire
 		std::uint64_t           ticksSinceDisabled = 0;
 		bool                    cellAttached = true;  // its parent cell is attached (no cell: not)
 		bool                    inWorld = true;       // our player is in the world: no load under way
+		std::uint64_t           cellTicks = CellRules::SETTLE_TICKS;  // for how many ticks its cell has been attached
 		bool                    stands = false;       // the next body of its friend is not to be seen yet (Stands)
 		bool                    inOurMenu = false;    // our container menu still shows it: its rows point into its things
 	};
 
+	// Whether its cell has been attached for long enough.
+	[[nodiscard]] constexpr bool Settled(const Facts& a_facts)
+	{
+		return a_facts.cellAttached && a_facts.cellTicks >= CellRules::SETTLE_TICKS;
+	}
+
 	// Whether the world lets a stand-in be disabled or deleted now (see the top).
 	[[nodiscard]] constexpr bool MayTouch(const Facts& a_facts)
 	{
-		return a_facts.cellAttached && a_facts.inWorld;
+		return a_facts.inWorld && Settled(a_facts);
+	}
+
+	// Whether one that waits for its cell to settle is hidden: it would go now, and could be seen where it was left.
+	[[nodiscard]] constexpr bool Hides(const Facts& a_facts)
+	{
+		return a_facts.inWorld && a_facts.cellAttached && !Settled(a_facts) && !a_facts.sinceDisabled && !a_facts.stands;
 	}
 
 	// A friend whose body or face changed gets another stand-in, and the old one stands until the new one is to be seen:

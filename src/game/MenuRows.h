@@ -55,10 +55,13 @@ namespace MenuRows
 		{ "bFriendlyFire", "set.friendlyfire", "set.friendlyfire.what", Kind::kChoice, Applies::kNow },
 		{ "bDuels", "set.duels", "set.duels.what", Kind::kChoice, Applies::kNow },
 		{ "iDownSeconds", "set.downtime", "set.downtime.what", Kind::kChoice, Applies::kNow },
+		{ "bGroupRestart", "set.grouprestart", "set.grouprestart.what", Kind::kChoice, Applies::kNow },
 		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
 		{ "bAskBeforeJoin", "set.askjoin", "set.askjoin.what", Kind::kChoice, Applies::kNow },
 		{ "iCatchUpXp", "set.catchup", "set.catchup.what", Kind::kChoice, Applies::kNextSession },
 		{ "iShareCombatXp", "set.sharexp", "set.sharexp.what", Kind::kChoice, Applies::kNextSession },
+		{ "sHouseDefault", "set.housedefault", "set.housedefault.what", Kind::kChoice, Applies::kNow },
+		{ "sHouses", "set.houses", "set.houses.what", Kind::kChoice, Applies::kNow },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
 		{ "bShareMap", "set.sharemap", "set.sharemap.what", Kind::kChoice, Applies::kNow },
 		{ "bShowPings", "set.showpings", "set.showpings.what", Kind::kChoice, Applies::kNow },
@@ -150,6 +153,12 @@ namespace MenuRows
 			return { { "own", Text::Get("value.each_own") }, { "novice", Text::Get("value.novice") }, { "apprentice", Text::Get("value.apprentice") },
 				{ "adept", Text::Get("value.adept") }, { "expert", Text::Get("value.expert") }, { "master", Text::Get("value.master") }, { "legendary", Text::Get("value.legendary") } };
 		}
+		if (a_row.key == "sHouseDefault") {
+			return { { "everyone", Text::Get("value.everyone") }, { "owner", Text::Get("value.only_owner") } };
+		}
+		if (a_row.key == "sHouses") {
+			return { { "session", Text::Get("value.as_host") }, { "everyone", Text::Get("value.everyone") }, { "chosen", Text::Get("value.friends_chosen") }, { "owner", Text::Get("value.only_me") } };
+		}
 		if (IsPercent(a_row.key)) {
 			std::vector<Option> out{ { "0", Text::Get("value.off") } };
 			for (const auto percent : a_row.key == "iCatchUpXp" ? std::vector{ 5, 10, 15, 20, 30, 50 } : std::vector{ 10, 25, 50, 75, 100 }) {
@@ -193,6 +202,12 @@ namespace MenuRows
 		if (a_key == "iShareCombatXp") {
 			return std::to_string(a_values.shareCombatXp);
 		}
+		if (a_key == "sHouseDefault") {
+			return std::string{ Settings::HOUSE_RULES[static_cast<std::size_t>(a_values.houseDefault)] };
+		}
+		if (a_key == "sHouses") {
+			return std::string{ Settings::HOUSE_RULES[static_cast<std::size_t>(a_values.houses)] };
+		}
 		if (a_key == "sPassword") {
 			return a_values.password;
 		}
@@ -225,6 +240,9 @@ namespace MenuRows
 		}
 		if (a_key == "iDownSeconds") {
 			return std::to_string(a_values.downSeconds);
+		}
+		if (a_key == "bGroupRestart") {
+			return yes(a_values.groupUp);
 		}
 		if (a_key == "sDifficulty") {
 			return a_values.difficulty;

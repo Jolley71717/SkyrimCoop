@@ -8,6 +8,7 @@
 #include "DevLine.h"
 #include "game/ContainerEvent.h"
 #include "game/GameThread.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/QuestSync.h"
@@ -88,6 +89,7 @@ namespace WorldObjects
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
 		bool                askAgain = false;
+		bool                ownLoad = false;  // a friend's game that loaded a save of its world in this session: its own quests may have opened a door too
 		std::uint32_t       listBehind = 0;  // the developer command `refs late`: the list with this area comes right behind our next walk into it
 		std::atomic<bool>   newWorld{ false };  // a save loaded or a new game begun, our player not in it yet (the walk hooks ask)
 		Clock::time_point   nextRetry{};
@@ -2195,7 +2197,7 @@ namespace WorldObjects
 		Forget();
 		words.Clear();
 		bookBefore.Clear();
-		askAgain = false;
+		askAgain = ownLoad = false;
 	}
 
 	void Frame(const SendFn& a_send)
@@ -2486,6 +2488,15 @@ namespace WorldObjects
 				pending.Remove(want.refId);
 				return;
 			}
+		} else if (ownLoad) {
+			// Our own load, as a friend: a door our quest opened, with nobody near, was never told, and the session's word from
+			// before the load would shut or lock it again. It only opens and unlocks, as in the host's game; the others are not
+			// told, for the world is the host's.
+			want = sinceLoad.Cut(want);
+			if (!want.Says()) {
+				pending.Remove(want.refId);
+				return;
+			}
 		}
 		const auto whole = std::exchange(want, RefRules::WithoutKeyLock(want, book.Known(a_state.refId).value_or(a_state).lockLevel));  // before it can wait, or be owed
 		if (want.locked != whole.locked) {
@@ -2677,6 +2688,7 @@ namespace WorldObjects
 		// words on what the script moves wait until it has run (RefRules::Settle). The stand-in holds what the user held
 		// that the mechanism's scripts name (a claw, a key) while it does, so a script that checks its user finds it.
 		NoteThread("a stand-in's use of a mechanism");
+		Keeps::BeforeUse();
 		Lend(standIn, a_use.lent);
 		ActionLog::Did("use", ref);
 		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
@@ -2726,6 +2738,20 @@ namespace WorldObjects
 				WorldRecord::Owe(mark);
 			}
 		}
+	}
+
+	bool FriendsUseMayTake(const RE::TESForm* a_form)
+	{
+		const auto may = [](const RE::TESForm* a_one) {
+			const auto ref = a_one ? a_one->As<RE::TESObjectREFR>() : nullptr;
+			return UseRules::MayTakeOurs(true, KindOf(ref ? ref->GetBaseObject() : a_one));
+		};
+		const auto list = a_form ? a_form->As<RE::BGSListForm>() : nullptr;
+		if (!list) {
+			return may(a_form);
+		}
+		return std::ranges::all_of(list->forms, may) &&
+		       (!list->scriptAddedTempForms || std::ranges::all_of(*list->scriptAddedTempForms, [&](RE::FormID a_id) { return may(RE::TESForm::LookupByID(a_id)); }));
 	}
 
 	bool LentToUs(std::uint32_t a_base)
@@ -2801,6 +2827,7 @@ namespace WorldObjects
 			words.NewWorld();
 		}
 		askAgain = ourId != 0 && !a_other;
+		ownLoad = askAgain;
 	}
 
 	void Clear()
@@ -2811,7 +2838,7 @@ namespace WorldObjects
 		Forget();
 		words.Clear();
 		bookBefore.Clear();
-		askAgain = false;
+		askAgain = ownLoad = false;
 	}
 
 	std::string Command(std::string_view a_args)
@@ -3051,6 +3078,10 @@ namespace WorldObjects
 							out += std::format(" {}={}", vars[i].name.c_str(), value->GetSInt());
 						} else if (value->IsBool()) {
 							out += std::format(" {}={}", vars[i].name.c_str(), value->GetBool() ? 1 : 0);
+						} else if (value->IsObject()) {
+							if (const auto form = value->Unpack<RE::TESForm*>()) {
+								out += std::format(" {}={:08X}", vars[i].name.c_str(), form->GetFormID());
+							}
 						}
 					}
 				}

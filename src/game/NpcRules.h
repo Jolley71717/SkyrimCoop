@@ -553,6 +553,10 @@ namespace NpcRules
 		}
 		return a_ours.drawn ? ShownBy::kOurs : a_changed ? ShownBy::kNobody : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
 	}
+	// Whether a_key is one of the load order, there once in each world: named by its reference alone, or with its owner (a player's
+	// own horse: docs/DESIGN.md, "Your own horse"). A copy of it takes no scripts, unlike one of an NPC made as a game ran.
+	[[nodiscard]] constexpr bool OfLoadOrder(const Protocol::NpcKey& a_key) { return !FormIds::IsRuntime(a_key.id); }
+
 	// Whether the game may give an actor its base's own scripts as it is made or made ready again (TESInitScriptEvent, sent in
 	// the placing call itself). Not a copy of a load-order NPC, while it is placed (a_placing) or since (a_placed): its base is
 	// one of a kind, its scripts tell its story (a quest's stage at its death, a global, a rented room, a body cleaned away),

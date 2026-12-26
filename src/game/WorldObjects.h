@@ -69,6 +69,10 @@ namespace WorldObjects
 	// own move, which their game says, and getting it is no reward. Any thread.
 	[[nodiscard]] bool LentToUs(std::uint32_t a_base);
 
+	// Whether a script's run that a friend's stand-in began may take a_form from our player: an item, a reference of one, or a
+	// list of them, none of it of a kind that is never lent (UseRules::MayTakeOurs). Any thread.
+	[[nodiscard]] bool FriendsUseMayTake(const RE::TESForm* a_form);
+
 	// a_count of a_base left our player's inventory (the container event's sinks, any thread): how many of them were their
 	// own, which the session hears of as it does of any move of our player's, and how many were lent, which it never does
 	// (UseRules::Loans::Left; a_byHand: a menu our player moved it in was open). PutByUs also sees to the lent ones in the

@@ -41,11 +41,12 @@ namespace Config
 		}
 		Log::SetLevel(values.logLevel);
 		// Never the password or the address: players attach this log to public bug reports.
-		logs::info("Config: host {}, transport {}, port {}, up to {} players, password {}, address {}, language {}, log level {}, run in background {}, share the map {}, follow key {}, bring key {}, chat key {}, ping key {}, rest key {}, agree to rest {}, friends' pings {}, friends' waypoints {}, our waypoint shared {}, catch-up XP {}%, shared combat XP {}%, dev channel {}",
+		logs::info("Config: host {}, transport {}, port {}, up to {} players, password {}, address {}, language {}, log level {}, run in background {}, share the map {}, follow key {}, bring key {}, chat key {}, ping key {}, rest key {}, agree to rest {}, friends' pings {}, friends' waypoints {}, our waypoint shared {}, catch-up XP {}%, shared combat XP {}%, house chests {} (session {}), dev channel {}",
 			values.host ? "yes" : "no", values.transport, values.port, values.maxPlayers, values.password.empty() ? "none" : "set",
 			values.serverAddress.empty() ? "none" : "set", values.language.empty() ? "the game's" : values.language, Log::Level(),
 			values.runInBackground ? "yes" : "no", values.shareMap ? "yes" : "no", values.followKey, values.bringKey, values.chatKey, values.pingKey, values.restKey, values.agreeToRest ? "yes" : "no", values.showPings ? "yes" : "no",
-			values.showWaypoints ? "yes" : "no", values.shareWaypoint ? "yes" : "no", values.catchUpXp, values.shareCombatXp, values.devChannel ? std::format("on (port {})", values.devChannelPort) : std::string{ "off" });
+			values.showWaypoints ? "yes" : "no", values.shareWaypoint ? "yes" : "no", values.catchUpXp, values.shareCombatXp, Settings::HOUSE_RULES[static_cast<std::size_t>(values.houses)],
+			Settings::HOUSE_RULES[static_cast<std::size_t>(values.houseDefault)], values.devChannel ? std::format("on (port {})", values.devChannelPort) : std::string{ "off" });
 	}
 
 	const Settings::Values& Get()

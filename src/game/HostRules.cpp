@@ -13,6 +13,7 @@ namespace HostRules
 		std::atomic<bool>          friendlyFire{ false };
 		std::atomic<bool>          duels{ false };
 		std::atomic<std::uint16_t> downSeconds{ Protocol::Rules{}.downSeconds };
+		std::atomic<bool>          groupUp{ Protocol::Rules{}.groupUp };
 		std::uint8_t               difficulty = Protocol::Rules::OWN_DIFFICULTY;  // main thread
 		bool                       difficultySet = false;                         // the field holds ours
 		std::uint64_t              difficultySets = 0;
@@ -52,6 +53,7 @@ namespace HostRules
 			RE::SendHUDMessage::ShowHUDMessage(notice.c_str());
 		}
 		downSeconds = a_rules.downSeconds;
+		groupUp = a_rules.groupUp;
 		difficulty = a_rules.difficulty;
 		if (difficulty == Protocol::Rules::OWN_DIFFICULTY) {
 			OwnBack();
@@ -78,6 +80,7 @@ namespace HostRules
 		friendlyFire = false;
 		duels = false;
 		downSeconds = Protocol::Rules{}.downSeconds;
+		groupUp = Protocol::Rules{}.groupUp;
 		difficulty = Protocol::Rules::OWN_DIFFICULTY;
 		OwnBack();
 	}
@@ -92,6 +95,11 @@ namespace HostRules
 		return duels.load(std::memory_order_relaxed);
 	}
 
+	bool GroupUp()
+	{
+		return groupUp.load(std::memory_order_relaxed);
+	}
+
 	std::chrono::seconds DownFor()
 	{
 		return std::chrono::seconds{ downSeconds.load(std::memory_order_relaxed) };
@@ -101,8 +109,8 @@ namespace HostRules
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto own = OwnDifficulty();
-		return std::format("friendlyFire={} downSeconds={} difficulty={} playing={} ownDifficulty={} sets={} duels={}", FriendlyFire() ? 1 : 0, DownFor().count(),
+		return std::format("friendlyFire={} downSeconds={} difficulty={} playing={} ownDifficulty={} sets={} duels={} groupUp={}", FriendlyFire() ? 1 : 0, DownFor().count(),
 			difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "own" } : std::to_string(difficulty),
-			player ? std::to_string(player->GetGameStatsData().difficulty) : std::string{ "none" }, own ? std::to_string(*own) : std::string{ "unknown" }, difficultySets, Duels() ? 1 : 0);
+			player ? std::to_string(player->GetGameStatsData().difficulty) : std::string{ "none" }, own ? std::to_string(*own) : std::string{ "unknown" }, difficultySets, Duels() ? 1 : 0, GroupUp() ? 1 : 0);
 	}
 }

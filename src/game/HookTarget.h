@@ -103,6 +103,22 @@ namespace HookTarget
 		return found;
 	}
 
+	// The calls of a_first whose next call, at most a_within bytes on, is of a_second: a place in a function known by what
+	// it does, for a version of the game whose offsets nobody read. By their offsets.
+	[[nodiscard]] inline std::vector<std::size_t> FindCallsBefore(std::uintptr_t a_base, std::span<const std::uint8_t> a_code, std::uintptr_t a_first, std::uintptr_t a_second,
+		std::size_t a_within)
+	{
+		const auto               firsts = FindCalls(a_base, a_code, [&](std::uintptr_t a_target) { return a_target == a_first; });
+		const auto               seconds = FindCalls(a_base, a_code, [&](std::uintptr_t a_target) { return a_target == a_second; });
+		std::vector<std::size_t> found;
+		for (const auto at : firsts) {
+			if (std::ranges::any_of(seconds, [&](std::size_t a_then) { return a_then > at && a_then - at <= a_within; })) {
+				found.push_back(at);
+			}
+		}
+		return found;
+	}
+
 	// Which of a function's calls to hook: a_exact are the ones that call the game's function as they should, a_chained the
 	// ones that call code outside the game (another plugin's hook of a call, by its look), a_wanted how many there must be.
 	// The exact ones when they are all there; with the chained ones when those make up the number; else none: the function

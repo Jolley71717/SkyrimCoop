@@ -1,0 +1,69 @@
+# A door that takes weapons from "the player" takes none of ours when a friend uses it (docs/DESIGN.md, "Never our player's
+# own"): the ceremonial axe and sword the door of Volunruud asks for. Our own use of it takes them as ever. The counts are the
+# engine's inventory. About two minutes.
+#   tools\fastlane\fastlane.ps1 friendsuse
+# Stand anywhere, in a game that has not opened that door. It writes and loads a save of its own, SkyrimCoopLaneFriendsUse, and
+# no other. Load a save after it.
+title a friend's use of Volunruud's door leaves our player's ceremonial weapons alone
+
+step setup
+need game
+dev console tgm -- set-up: god mode on
+dev console coc Volunruud01 -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console player.moveto 000CDDA4 -- set-up: to the door
+wait 4
+dev console player.moveto 000CDDA4 -- again: right after a load the first may be undone
+wait 4
+set QUEST 'script 000CDDA4' '::myQuest_var=([0-9A-F]{8})' -- the quest its script asks
+set ONE 'script 000CDDA4' '::relic01base_var=([0-9A-F]{8})'
+set TWO 'script 000CDDA4' '::relic02base_var=([0-9A-F]{8})'
+dev console setstage $QUEST 10 -- set-up: from here on the door takes them
+wait 2
+dev console player.additem $ONE 1 -- set-up: our player's own
+dev console player.additem $TWO 1
+wait 1
+dev drops count $ONE
+need reply 'count=1$'
+dev drops count $TWO
+need reply 'count=1$'
+dev console save SkyrimCoopLaneFriendsUse -- for our own use of it after the friend's: the door counts them as laid then
+wait until game 'Save: saving .SkyrimCoopLaneFriendsUse' 15
+wait 5
+
+step friend
+need game
+bot user --x 300 --y -500 --z 242 --radius 0 --use 000CDDA4:5 --seconds 25 -- beside the door, which lies at 233 -401 242 (our own player stays at the way in)
+wait until bot:user 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ used 000CDDA4 ' 20 -- the friend's stand-in uses it here
+wait 8
+dev drops count $ONE
+expect reply 'count=1$' -- ours is still ours (engine inventory)
+dev drops count $TWO
+expect reply 'count=1$'
+expect game has 'Keeps: the object 000CDDA4, used by a friend, would take ' -- its script did ask for them
+expect exit bot:user 0
+
+step own
+need game
+dev session leave -- alone
+wait 3
+dev console load SkyrimCoopLaneFriendsUse -- the door as it was before the friend
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops count $ONE
+need reply 'count=1$'
+dev script 000CDDA4
+dev use 000CDDA4 -- our own use
+wait 8
+dev drops count $ONE
+expect reply 'count=0$' -- takes them as the game does
+dev drops count $TWO
+expect reply 'count=0$'
+
+step out
+need game
+dev console tgm -- god mode off again

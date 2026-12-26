@@ -2,6 +2,7 @@
 
 #include "SourceTree.h"
 #include "Text.h"
+#include "game/DownRules.h"
 
 #include <algorithm>
 #include <cctype>
@@ -427,6 +428,21 @@ TEST("text: every message fits the HUD's one line in every language")
 		}
 	}
 	CHECK(messages > 100 * std::size(LANGUAGES));
+}
+
+TEST("text: the group's start is two sentences in every language, so the second can be shown alone")
+{
+	const English back;
+	const auto    root = SourceTree::Root();
+	REQUIRE(root);
+	for (const auto language : LANGUAGES) {
+		Text::Use(std::string{ language }, Text::Parse(SourceTree::Read(*root / "dist" / "lang" / (std::string{ language } + ".txt"))));
+		for (const auto key : { "down.group", "down.group_here" }) {
+			if (DownRules::Sentences(Text::Get(key)).size() != 2) {
+				Test::Fail(__FILE__, __LINE__, std::format("dist/lang/{}.txt: {} is not two sentences", language, key));
+			}
+		}
+	}
 }
 
 TEST("text: the messages about a report and about a new game name the menu's own words, in every language")

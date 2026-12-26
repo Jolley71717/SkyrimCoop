@@ -152,6 +152,7 @@ namespace
 		case V::kHold:
 		case V::kMount:
 		case V::kDismount:
+		case V::kHorse:
 		case V::kHit:
 		case V::kHitPlayer:
 		case V::kHealPlayer:
@@ -194,6 +195,7 @@ namespace
 		case V::kChat:
 		case V::kPing:
 		case V::kPingWord:
+		case V::kHouse:
 		case V::kWaypoint:
 		case V::kNoWaypoint:
 		case V::kFailQuest:
@@ -459,6 +461,7 @@ int main(int argc, char* argv[])
 	std::size_t                      nextAction = 0;
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
+	std::map<std::uint32_t, std::uint32_t> lives;       // which life each levelled NPC is in, by the session's rolls (kSessionRolls)
 	std::map<std::uint32_t, std::string> heardLines;    // each NPC's lines heard, their texts' hashes
 	std::map<std::uint32_t, int>         chatsHeard;    // each player's chat lines so far
 	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
@@ -499,6 +502,9 @@ int main(int argc, char* argv[])
 	Protocol::RestWord  restAll = Protocol::RestWord::kNone;  // answers each ask so (none: by the script only)
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
+	Protocol::HouseClaim             houseClaim;      // whose the houses are, as its game says it (house own|rule|needs)
+	std::uint32_t                    houseAt = 0;     // house at: the house its moves of loot are in
+	bool                             housesSaid = false;  // since it came into the world: the session sends no loot before
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
 	std::map<std::uint32_t, Protocol::Body> heardRests;  // the last rest heard of each body (layas)
@@ -512,6 +518,8 @@ int main(int argc, char* argv[])
 	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::set<std::uint32_t>                lentOut;  // horse mine: those of its spawns that others ride, no states of them
+	std::vector<Protocol::HorseOwner>      horseBook;
 	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
@@ -530,6 +538,7 @@ int main(int argc, char* argv[])
 	bool                    itsAllies = false;  // allies: its spawns follow it, besides those of ally
 	float                   healsBack = 0.0f;  // the share it says each heal on it restored; 0: it says nothing
 	bool                    isDown = false;
+	std::uint32_t           downs = 0;  // the number of its down (GroupDown::down)
 	auto                    nextDown = started;
 	// --live: lines read on a thread of their own, run in the loop
 	std::mutex              liveLock;
@@ -647,6 +656,7 @@ int main(int argc, char* argv[])
 	};
 	const auto goApart = [&](bool a_on) {
 		apart = a_on;
+		housesSaid = false;  // the server forgets it as we go
 		Net::Send(peer, Protocol::Encode(Protocol::Apart{ 0, a_on, ++apartTurn }), true);
 		std::cout << (a_on ? "apart: in its own opening" : "back in the world") << std::endl;
 		if (!a_on) {
@@ -801,10 +811,11 @@ int main(int argc, char* argv[])
 		case V::kMount:
 		case V::kDismount:
 			{
-				const auto what = a_action.verb == V::kMount ? a_action.ref : mount;
-				mountOwner = a_action.verb == V::kMount ? a_action.item : mountOwner;
+				const bool own = a_action.verb == V::kMount && a_action.ref == 0;
+				const auto what = own ? (spawns.empty() ? 0 : spawns.rbegin()->first) : a_action.verb == V::kMount ? a_action.ref : mount;
+				mountOwner = own ? playerId : a_action.verb == V::kMount ? a_action.item : mountOwner;
 				if (what == 0) {
-					std::cout << "dismount: not mounted" << std::endl;
+					std::cout << (own ? "error: mount spawn: it made none" : "dismount: not mounted") << std::endl;
 					break;
 				}
 				Protocol::Rides rides;
@@ -812,6 +823,25 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(rides), true);
 				mount = a_action.verb == V::kMount ? what : 0;
 				watched.insert(what);
+			}
+			break;
+		case V::kHorse:
+			if (a_action.event == "ask") {
+				Net::Send(peer, Protocol::Encode(Protocol::HorseAsk{ a_action.player, a_action.ref }), true);
+			} else if (a_action.event == "back") {
+				Net::Send(peer, Protocol::Encode(Protocol::HorseAsk{}), true);
+			} else if (a_action.event == "call") {
+				for (const auto id : lentOut) {
+					Net::Send(peer, Protocol::Encode(Protocol::HorseAsk{ playerId, id }), true);
+				}
+			} else {
+				Protocol::Horses said{ .anew = a_action.on };
+				if (a_action.event == "mine") {
+					for (const auto& [id, base] : spawns) {
+						said.ids.push_back(id);
+					}
+				}
+				Net::Send(peer, Protocol::Encode(said), true);
 			}
 			break;
 		case V::kHit:
@@ -946,7 +976,7 @@ int main(int argc, char* argv[])
 					spawnBodies.insert(who.id);
 				}
 				kept.erase(a_action.ref);
-				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0 } } }), true);
+				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0, who.IsSpawn() ? 0 : lives[who.id] } } }), true);
 			}
 			break;
 		case V::kLayAs:
@@ -1023,6 +1053,7 @@ int main(int argc, char* argv[])
 				move.itemId = a_action.item;
 				move.count = a_action.count;
 				move.stolenFrom = a_action.ammo;
+				move.house = houseAt;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
@@ -1088,6 +1119,7 @@ int main(int argc, char* argv[])
 					Net::Send(peer, Protocol::Encode(claims), true);
 				}
 				spawns.clear();
+				lentOut.clear();
 				spawnBodies.clear();
 			}
 			break;
@@ -1251,6 +1283,23 @@ int main(int argc, char* argv[])
 		case V::kPingWord:
 			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref) }), true);
 			break;
+		case V::kHouse:
+			if (a_action.event == "at") {
+				houseAt = a_action.ref;
+			} else if (a_action.event == "chests") {
+				Net::Send(peer, Protocol::Encode(Protocol::HouseChestList{ a_action.ref, a_action.ids }), true);
+			} else {
+				if (a_action.event == "own") {
+					houseClaim.houses = a_action.ids;
+				} else if (a_action.event == "needs") {
+					houseClaim.held = a_action.ids;
+				} else {
+					houseClaim.rule = static_cast<Protocol::HouseRule>(a_action.index);
+					houseClaim.chosen = a_action.ids;
+				}
+				Net::Send(peer, Protocol::Encode(houseClaim), true);
+			}
+			break;
 		case V::kWaypoint:
 			{
 				const auto at = a_action.points.empty() ? BotScript::Point{ walker.at.x, walker.at.y, walker.at.z } : a_action.points.front();
@@ -1325,7 +1374,7 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Hover{ .hovers = a_action.on }), true);
 			break;
 		case V::kRaise:
-			Net::Send(peer, Protocol::Encode(Protocol::NpcUp{ .key = key(a_action.ref), .what = Protocol::UpWhat::kUp, .share = a_action.value }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::NpcUp{ .key = key(a_action.ref), .what = Protocol::UpWhat::kUp, .share = a_action.value, .life = key(a_action.ref).IsSpawn() ? 0 : lives[key(a_action.ref).id] }), true);
 			break;
 		case V::kFell:
 			kept.erase(a_action.ref);
@@ -1374,6 +1423,15 @@ int main(int argc, char* argv[])
 			isDown = a_action.flags == 1;  // said again as it goes on, below
 			nextDown = a_now + std::chrono::seconds(5);
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0), .sentMs = Protocol::SentMs(Clock::now()) }), true);
+			if (isDown) {
+				// where it lies, and the safe spot its line names; none: a new start with everybody down is at a friend's, or here
+				Protocol::GroupDown lies{ .cell = cell, .world = cell ? 0 : worldspace, .lies = { walker.at.x, walker.at.y, walker.at.z }, .shut = a_action.on, .down = ++downs };
+				if (!a_action.points.empty()) {
+					lies.spot = true;
+					lies.at = { a_action.points.front().x, a_action.points.front().y, a_action.points.front().z };
+				}
+				Net::Send(peer, Protocol::Encode(lies), true);
+			}
 			break;
 		case V::kHelp:
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
@@ -1382,7 +1440,7 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Bring{ .kind = Protocol::Bring::kAsk, .cell = cell, .world = cell ? 0 : worldspace, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z }), true);
 			break;
 		case V::kRules:
-			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .duels = a_action.flags != 0, .downSeconds = static_cast<std::uint16_t>(a_action.count), .difficulty = a_action.index }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .duels = a_action.flags == 1, .downSeconds = static_cast<std::uint16_t>(a_action.count), .groupUp = a_action.flags != 2, .difficulty = a_action.index }), true);
 			break;
 		case V::kDuel:
 			Net::Send(peer, Protocol::Encode(Protocol::DuelSay{ static_cast<Protocol::DuelWord>(a_action.index), a_action.player }), true);
@@ -1484,6 +1542,7 @@ int main(int argc, char* argv[])
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
 							std::cout << std::format("rules: catch-up XP {} % a level, combat XP shared {} %", msg->rules.catchUpXp, msg->rules.shareCombatXp) << std::endl;
+							housesSaid = false;
 							apart = false;  // a new connection is in the world until it says otherwise
 							room = {};
 							saidReady.reset();
@@ -1770,7 +1829,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kNpcDeaths:
 						if (const auto msg = Protocol::DecodeNpcDeaths(data)) {
 							for (const auto& death : msg->deaths) {
-								std::cout << std::format("npc {:08X} died killer {}", death.key.id, death.killer) << std::endl;
+								std::cout << std::format("npc {:08X} died killer {}{}", death.key.id, death.killer, death.life != 0 ? std::format(" life {}", death.life) : "") << std::endl;
 							}
 						}
 						break;
@@ -1793,6 +1852,43 @@ int main(int argc, char* argv[])
 									std::cout << std::format("ride player {} {} {:08X}", ride.player, ride.on ? "on" : "off", ride.mount.id) << std::endl;
 								}
 							}
+						}
+						break;
+					case Protocol::MessageType::kHorseOwners:
+						if (const auto msg = Protocol::DecodeHorseOwners(data)) {
+							for (const auto& one : msg->horses) {
+								if (std::ranges::find(horseBook, one) == horseBook.end()) {
+									std::cout << std::format("horse {:08X} of player {} is with player {}", one.id, one.player, one.by != 0 ? one.by : one.player) << std::endl;
+								}
+							}
+							for (const auto& one : horseBook) {
+								if (std::ranges::none_of(msg->horses, [&](const Protocol::HorseOwner& a_now) { return a_now.player == one.player && a_now.id == one.id; })) {
+									std::cout << std::format("horse {:08X} of player {} is no more", one.id, one.player) << std::endl;
+								}
+							}
+							horseBook = msg->horses;
+							// Its own that others ride are let go of, and run again once they are back, as a game does.
+							const auto was = std::exchange(lentOut, {});
+							for (const auto& one : horseBook) {
+								if (one.player == playerId && one.by != 0 && spawns.contains(one.id)) {
+									lentOut.insert(one.id);
+								}
+							}
+							Protocol::NpcClaims claims;
+							for (const auto& [id, base] : spawns) {
+								if (was.contains(id) != lentOut.contains(id)) {
+									claims.claims.push_back({ { id, playerId }, lentOut.contains(id) ? Protocol::ClaimWhy::kRelease : Protocol::ClaimWhy::kHave });
+								}
+							}
+							if (!claims.claims.empty()) {
+								Net::Send(peer, Protocol::Encode(claims), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kHorseAnswer:
+						if (const auto msg = Protocol::DecodeHorseAnswer(data)) {
+							constexpr std::array<std::string_view, Protocol::HORSE_WORD_COUNT> WORDS{ "lent", "unknown", "own", "ridden", "taken", "ended" };
+							std::cout << std::format("horse answer {}: {:08X} of player {}", WORDS[static_cast<std::size_t>(msg->word)], msg->id, msg->owner) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kDropPlaced:
@@ -1831,6 +1927,16 @@ int main(int argc, char* argv[])
 							if (helps && msg->state == 1 && msg->player != playerId) {
 								Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ msg->player }), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kGroupDown:
+						if (const auto msg = Protocol::DecodeGroupDown(data); msg && msg->kind == Protocol::GroupDown::kStart && isDown && msg->down == downs) {
+							std::cout << (msg->spot ? std::format("everybody is down: starts again at {:.0f} {:.0f} {:.0f}", msg->at.x, msg->at.y, msg->at.z) : std::string{ "everybody is down: gets up where it lies" }) << std::endl;
+							if (msg->spot) {
+								walker.Put({ msg->at.x, msg->at.y, msg->at.z }, 0);
+							}
+							isDown = false;
+							Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = 0, .sentMs = Protocol::SentMs(now) }), true);
 						}
 						break;
 					case Protocol::MessageType::kRestState:
@@ -1889,7 +1995,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeRules(data)) {
 							std::cout << std::format("rules friendly fire {} down {} s difficulty {}", msg->friendlyFire ? "on" : "off", msg->downSeconds,
 											 msg->difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "own" } : std::to_string(msg->difficulty))
-									  << (msg->duels ? " duels" : "") << std::endl;
+									  << (msg->duels ? " duels" : "") << (msg->groupUp ? "" : " no new start") << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kBring:
@@ -2057,6 +2163,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kSessionRolls:
 						if (const auto msg = Protocol::DecodeRolls(data)) {
 							for (const auto& roll : msg->rolls) {
+								lives[roll.ref] = roll.life;
 								std::cout << std::format("roll {:08X} base {:08X} pick {:08X} life {}{}", roll.ref, roll.original, roll.pick, roll.life,
 											 (roll.flags & Protocol::kRollDead) != 0 ? " dead" : "")
 										  << std::endl;
@@ -2136,6 +2243,29 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kLootAnswer:
+						if (const auto msg = Protocol::DecodeLootBatch(data)) {
+							constexpr std::array<std::string_view, 4> WHY{ "busy", "full", "refused", "closed" };
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("loot not taken, {}: {:08X} {} {:08X} x{}", WHY[e.answer], e.holderId, e.Puts() ? "put" : "take", e.itemId, e.count) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kHouseRights:
+						if (const auto msg = Protocol::DecodeHouseRights(data)) {
+							std::string closed, held;
+							for (const auto& one : msg->closed) {
+								closed += std::format("{}{:08X}", closed.empty() ? "" : ",", one.house);
+							}
+							for (const auto id : msg->held) {
+								held += std::format("{}{:08X}", held.empty() ? "" : ",", id);
+							}
+							std::cout << std::format("houses closed={} held={}", closed.empty() ? "none" : closed, held.empty() ? "none" : held) << std::endl;
+							if (!std::exchange(housesSaid, true)) {
+								Net::Send(peer, Protocol::Encode(houseClaim), true);  // as each game does, before it hears of any loot
+							}
+						}
+						break;
 					case Protocol::MessageType::kRemoteCrimeNews:
 						if (const auto msg = Protocol::DecodeCrimeNews(data)) {
 							std::cout << std::format("crime player {} {} {:08X} gold {}", msg->player,
@@ -2168,6 +2298,8 @@ int main(int argc, char* argv[])
 					makers.clear();
 					mount = 0;
 					spawns.clear();
+					lentOut.clear();
+					horseBook.clear();
 					spawnBodies.clear();
 					itsAllies = false;
 					itsSights.clear();
@@ -2304,7 +2436,7 @@ int main(int argc, char* argv[])
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}
-			// Its spawns and the NPCs it keeps stand beside it, on foot, in a row; while it swims they do.
+			// Its spawns and the NPCs it keeps stand beside it, on foot, in a row; while it swims they do. The one it rides is under it.
 			if (!spawns.empty() || !kept.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
@@ -2312,13 +2444,20 @@ int main(int argc, char* argv[])
 				const auto stand = [&](const Protocol::NpcKey& a_key, std::uint32_t a_base) {
 					auto at = state;
 					at.sequence = spawnSequence;
+					if (mount != 0 && mountOwner == playerId && a_key == Protocol::NpcKey{ mount, playerId }) {
+						at.flags = 0;
+						states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
+						return;
+					}
 					at.flags = state.flags & (Protocol::kSwimming | Protocol::kWeaponDrawn);  // draw on: theirs are out too
 					beside += 90.0f;
 					at.x += beside;
 					states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
 				};
 				for (const auto& [id, base] : spawns) {
-					stand({ id, playerId }, base);
+					if (!lentOut.contains(id)) {
+						stand({ id, playerId }, base);
+					}
 				}
 				for (const auto& [id, base] : kept) {
 					stand({ id, 0 }, base);

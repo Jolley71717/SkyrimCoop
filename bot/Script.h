@@ -34,6 +34,14 @@
 //   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
+//   mount spawn            rides the last its game made (spawn), which goes along under it
+//   horse ask PLAYER HEX   asks to borrow that player's horse (kHorseAsk); the answer and the book of whose each is are printed.
+//                          Lent one, its game makes a mount of its own to ride: spawn the horse's base, then mount spawn
+//   horse back             gives back what it borrowed: dismount and despawn come before
+//   horse mine [anew]      its spawns are its player's own horses (kHorses), for others to borrow; one lent to somebody is
+//                          let go of until it is back. anew: its game has just loaded a world
+//   horse none             it has none
+//   horse call             calls its lent horses back
 //   dismount               gets off
 //   hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]   hits that NPC (NpcHits): POINTS off its health in its
 //                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing;
@@ -118,6 +126,12 @@
 //                          (a comma is a blank in a script: --say keeps it)
 //   chat TEXT...           types a line of the text chat (kChat), sent as it stands: one that breaks the rules is refused
 //                          (a comma is a blank in a script: --chat keeps it)
+//   house own HEX...       its player owns those houses (their locations: kHouses), or none: house own none
+//   house rule session|everyone|chosen|owner [ID...]   who may use their chests (chosen: those players)
+//   house needs HEX...|none   its game's quests need those containers in houses, whoever's they are
+//   house chests HOUSE HEX...   the containers of a house its player owns (kHouseChests)
+//   house at HEX|none      its takes and puts from now on say they are at a chest of that house, as a game does. What may be
+//                          of the houses, and a move the session did not take, are printed; it owns none until it says so
 //   ping [HEX]             points out where the bot is, or HEX there (kPing)
 //   pingplayer ID          points out that player, where the bot is
 //   pingword WORD          of its last ping: enemy, going, look or gone, or a number (kPingWord)
@@ -144,12 +158,14 @@
 //   knock push|paralysis   it is knocked down where it is (Knocks, the bot's own player)
 //   getup                  gets up: from the furniture it sits in (Sits), from its knock (Knocks), from both when it is in
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
-//   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
+//   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed); with everybody down it starts again where
+//                          the server says (GroupDown), and is up; waiting spot X Y Z [shut]: its game knows that safe spot (on
+//                          the inner side of something that shut)
 //   help ID                helps that downed player up (HelpUp)
 //   bring                  asks the others to come to where it stands (Bring); each one's answer is printed: "player ID answers
 //                          bring NUMBER" (BringRules::Answer)
 //   duel ask|yes|no ID     asks that player for a duel, or answers theirs; duel stop: takes it back, or ends it (kDuel)
-//   rules on|off SECONDS DIFFICULTY|own [duels]   the host's rules (Rules: friendly fire, how long one who is down waits, the
+//   rules on|off SECONDS DIFFICULTY|own [duels|norestart]   the host's rules (Rules: friendly fire, how long one who is down waits, the
 //                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
 //                          (SkyrimCoopServer --host-identity HEX, the bot's --identity the same)
 //   blows RIGHT LEFT       what its blows do with each hand (BlowDamage), as a game says it with friendly fire on
@@ -178,6 +194,7 @@
 #include "Replay.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -223,6 +240,7 @@ namespace BotScript
 		kDepth,
 		kMount,
 		kDismount,
+		kHorse,
 		kHit,
 		kHitPlayer,
 		kHealPlayer,
@@ -276,6 +294,7 @@ namespace BotScript
 		kChat,
 		kPing,
 		kPingWord,
+		kHouse,
 		kWaypoint,
 		kNoWaypoint,
 		kFailQuest,
@@ -338,7 +357,7 @@ namespace BotScript
 		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes); rolllevel: rolls the session's way; takedrops, helpall, door; level: in the opening; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis; respawn: said; died: a player is named
 		bool               under = false;  // swim under
-		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
+		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds. mount: ref 0: its last spawn. horse: event what, player and ref whose and which, on: anew
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
 		std::uint32_t      ref = 0;     // hold: its right hand's; mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, respawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; take, put: whose spawn's body; pingplayer: who is pointed out
@@ -352,6 +371,7 @@ namespace BotScript
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
 		std::uint64_t      print = 0;   // questlooks
+		std::vector<std::uint32_t> ids;  // house: the houses, containers or players (event what, index the rule, ref the house of chests and at)
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
@@ -640,8 +660,19 @@ namespace BotScript
 			}
 		} else if (verb == "mount") {
 			a.verb = Verb::kMount;
-			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
-				return bad("mount HEX [PLAYER]");
+			if (n == 1 && a_words[1] == "spawn") {
+				a.ref = 0;
+			} else if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
+				return bad("mount HEX [PLAYER], or mount spawn");
+			}
+		} else if (verb == "horse") {
+			a.verb = Verb::kHorse;
+			const auto what = n >= 1 ? a_words[1] : std::string_view{};
+			a.event = what;
+			a.on = what == "mine" && n == 2 && a_words[2] == "anew";
+			const bool ask = what == "ask" && n == 3 && Replay::detail::Number(a_words[2], a.player) && a.player != 0 && Hex(a_words[3], a.ref) && a.ref != 0;
+			if (!ask && !a.on && (n != 1 || (what != "back" && what != "mine" && what != "none" && what != "call"))) {
+				return bad("horse ask PLAYER HEX, or horse back|mine [anew]|none|call");
 			}
 		} else if (verb == "release" || verb == "talk" || verb == "untalk" || verb == "failquest" || verb == "endquest") {
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
@@ -669,6 +700,34 @@ namespace BotScript
 			a.ref = word == "enemy" ? 1 : word == "going" ? 2 : word == "gone" ? Protocol::PingWord::kGone : 0;
 			if (n != 1 || (a.ref == 0 && word != "look" && !Replay::detail::Number(word, a.ref)) || a.ref > 0xFF) {
 				return bad("pingword enemy|going|look|gone|NUMBER");
+			}
+		} else if (verb == "house") {
+			a.verb = Verb::kHouse;
+			const auto what = n >= 1 ? a_words[1] : std::string_view{};
+			a.event = what;
+			constexpr std::array<std::string_view, Protocol::HOUSE_RULES> RULES{ "session", "everyone", "chosen", "owner" };
+			const auto rule = n >= 2 ? std::ranges::find(RULES, a_words[2]) : RULES.end();
+			const auto read = [&](std::size_t a_from, bool a_hex) {
+				for (std::size_t i = a_from; i <= n; ++i) {
+					if (std::uint32_t id = 0; a_hex ? Hex(a_words[i], id) : Replay::detail::Number(a_words[i], id) && id != 0) {
+						a.ids.push_back(id);
+					} else {
+						return false;
+					}
+				}
+				return true;
+			};
+			const bool none = n == 2 && a_words[2] == "none";
+			const bool ok = what == "own" || what == "needs" ? none || (n >= 2 && read(2, true)) :
+			                what == "rule"                   ? rule != RULES.end() && (n == 2 || a_words[2] == "chosen") && read(3, false) :
+			                what == "chests"                 ? n >= 3 && Hex(a_words[2], a.ref) && read(3, true) :
+			                what == "at"                     ? none || (n == 2 && Hex(a_words[2], a.ref)) :
+			                                                   false;
+			if (!ok) {
+				return bad("house own|needs HEX...|none, house rule session|everyone|chosen|owner [ID...], house chests HOUSE HEX..., or house at HEX|none");
+			}
+			if (what == "rule") {
+				a.index = static_cast<std::uint8_t>(rule - RULES.begin());
 			}
 		} else if (verb == "waypoint") {
 			a.verb = Verb::kWaypoint;
@@ -1050,10 +1109,12 @@ namespace BotScript
 			a.on = a_words[1] == "paralysis";
 		} else if (verb == "down") {
 			a.verb = Verb::kDown;
-			const auto what = n == 1 ? a_words[1] : std::string_view{};
-			if (what != "waiting" && what != "gettingup" && what != "up") {
-				return bad("down waiting|gettingup|up");
+			const auto what = n >= 1 ? a_words[1] : std::string_view{};
+			const bool spot = what == "waiting" && (n == 5 || (n == 6 && a_words[6] == "shut")) && a_words[2] == "spot" && Points({ a_words.begin() + 2, a_words.begin() + 6 }, 1, a.points);
+			if ((what != "waiting" && what != "gettingup" && what != "up") || (n != 1 && !spot)) {
+				return bad("down waiting|gettingup|up, or down waiting spot X Y Z [shut]");
 			}
+			a.on = n == 6;
 			a.flags = what == "up" ? 0 : what == "waiting" ? 1 : 2;  // DownRules::Said
 		} else if (verb == "help") {
 			a.verb = Verb::kHelp;
@@ -1069,14 +1130,15 @@ namespace BotScript
 			using R = Protocol::Rules;
 			a.verb = Verb::kRules;
 			const bool    duels = n == 4 && a_words[4] == "duels";
-			const auto    on = n == 3 || duels ? OnOff(a_words[1]) : std::nullopt;
+			const bool    alone = n == 4 && a_words[4] == "norestart";
+			const auto    on = n == 3 || duels || alone ? OnOff(a_words[1]) : std::nullopt;
 			std::uint32_t difficulty = R::OWN_DIFFICULTY;
 			if (!on || !Replay::detail::Number(a_words[2], a.count) || a.count < R::MIN_DOWN || a.count > R::MAX_DOWN ||
 				(a_words[3] != "own" && (!Replay::detail::Number(a_words[3], difficulty) || difficulty > R::MAX_DIFFICULTY))) {
-				return bad("rules on|off SECONDS DIFFICULTY|own [duels] (15 to 600 s, 0 to 5)");
+				return bad("rules on|off SECONDS DIFFICULTY|own [duels|norestart] (15 to 600 s, 0 to 5)");
 			}
 			a.on = *on;
-			a.flags = duels ? 1 : 0;
+			a.flags = duels ? 1 : alone ? 2 : 0;
 			a.index = static_cast<std::uint8_t>(difficulty);
 		} else if (verb == "duel") {
 			using W = Protocol::DuelWord;

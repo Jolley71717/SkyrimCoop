@@ -7,6 +7,7 @@
 #include "PoolGuard.h"
 #include "RefWatch.h"
 #include "game/EntryHook.h"
+#include "game/GameThread.h"
 
 #include <array>
 #include <charconv>
@@ -65,12 +66,56 @@ namespace MemoryGuard
 			return guard.InPages(a_block) ? static_cast<std::uint16_t>(guard.PageSize()) : originalSize(a_pool, a_block);
 		}
 
+		// The main thread's time in the heaps' and the references' part, one call in SAMPLE of it. The heaps' own work is in it, so
+		// it is more than the guard costs, never less. The pool's part times itself (PoolGuard.h).
+		std::atomic<std::uint64_t> widerTicks{ 0 };
+		struct Cost
+		{
+			static constexpr std::uint32_t SAMPLE = 16;
+
+			Cost()
+			{
+				static std::uint32_t calls = 0;  // the main thread's alone
+				if (::GetCurrentThreadId() == mainThread && ++calls % SAMPLE == 0) {
+					from = Clock();
+				}
+			}
+			~Cost()
+			{
+				if (from != 0) {
+					widerTicks.fetch_add(static_cast<std::uint64_t>(Clock() - from) * SAMPLE, std::memory_order_relaxed);
+				}
+			}
+			Cost(const Cost&) = delete;
+			Cost& operator=(const Cost&) = delete;
+
+			static LONGLONG Clock()
+			{
+				LARGE_INTEGER now{};
+				::QueryPerformanceCounter(&now);
+				return now.QuadPart;
+			}
+
+			LONGLONG from = 0;
+		};
+		double WiderSeconds()
+		{
+			LARGE_INTEGER frequency{};
+			::QueryPerformanceFrequency(&frequency);
+			return static_cast<double>(widerTicks.load()) / static_cast<double>(frequency.QuadPart);
+		}
+
 		template <std::size_t WAY>
 		void* HeapAlloc(void* a_heap, std::size_t a_size, std::uint32_t a_align)
 		{
+			const Cost cost;
 			return heaps.Alloc(a_heap, a_size, a_align, originalHeap[WAY], _AddressOfReturnAddress());
 		}
-		void HeapFree(void* a_heap, void* a_block, std::uint64_t a_3) { heaps.Free(a_heap, a_block, a_3, originalHeapFree, _AddressOfReturnAddress()); }
+		void HeapFree(void* a_heap, void* a_block, std::uint64_t a_3)
+		{
+			const Cost cost;
+			heaps.Free(a_heap, a_block, a_3, originalHeapFree, _AddressOfReturnAddress());
+		}
 
 		// --- whole references ---
 
@@ -134,7 +179,10 @@ namespace MemoryGuard
 
 		void* Made(void* a_reference)
 		{
-			refs.Made(reinterpret_cast<std::uintptr_t>(a_reference), _AddressOfReturnAddress());
+			{
+				const Cost cost;
+				refs.Made(reinterpret_cast<std::uintptr_t>(a_reference), _AddressOfReturnAddress());
+			}
 			return originalMade(a_reference);
 		}
 
@@ -144,8 +192,11 @@ namespace MemoryGuard
 		{
 			const auto at = reinterpret_cast<std::uintptr_t>(a_reference);
 			const auto bits = Read<std::uint32_t>(at + 0x28);  // the count in ten of them, whether it has a handle, which one
-			if (!refs.Ends(at, Read<std::uint32_t>(at + 0x14), Read<std::uint8_t>(at + 0x1A), bits & 0x3FF, a_from)) {
-				return;
+			{
+				const Cost cost;
+				if (!refs.Ends(at, Read<std::uint32_t>(at + 0x14), Read<std::uint8_t>(at + 0x1A), bits & 0x3FF, a_from)) {
+					return;
+				}
 			}
 			a_end();
 			if ((bits >> 10 & 1) != 0 && HandleLeads(bits >> 11 & 0xFFFFF, at)) {
@@ -166,6 +217,7 @@ namespace MemoryGuard
 		{
 			const auto result = originalListed(a_list, a_reference);
 			if (const auto at = *a_reference) {
+				const Cost cost;
 				refs.Listed(a_list - CELL_LIST, at, Read<std::uint32_t>(at + 0x14), Read<std::uint8_t>(at + 0x1A));
 			}
 			return result;
@@ -571,6 +623,10 @@ namespace MemoryGuard
 	namespace
 	{
 		std::uint64_t Found() { return guard.Count().found + heaps.Count().found + refs.Count().found; }
+		// The main thread's seconds in the guard and its frames, at the last `memguard mark`.
+		double        markSeconds = 0;
+		std::uint64_t markFrames = 0;
+		double        MainSeconds() { return guard.Count().mainSeconds + WiderSeconds(); }
 		bool          SeenAll() { return guard.Count().made != 0 && heaps.Count().made != 0 && refs.Count().made != 0; }
 	}
 
@@ -693,9 +749,11 @@ namespace MemoryGuard
 			const auto count = guard.Count();
 			const auto big = heaps.Count();
 			const auto ref = refs.Count();
-			return std::format("wanted={} in={} seen={} found={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={}{}",
+			const auto frames = GameThread::Ticks() - markFrames;
+			return std::format("wanted={} in={} seen={} found={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={} frames={} frame_us={:.1f}{}",
 				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
 				count.seconds, count.mainSeconds, in ? Now() : 0, ActionLog::actions.Count(), big.made, big.freed, big.noRoom, ref.made, ref.ended, ref.listed,
+				frames, frames != 0 ? (MainSeconds() - markSeconds) * 1e6 / static_cast<double>(frames) : 0.0,
 				whyNot.empty() ? "" : " why=" + whyNot);
 		}
 		if (!in) {
@@ -703,6 +761,11 @@ namespace MemoryGuard
 		}
 		if (a_args == "dump") {
 			return dump.Ask(0xE0534347, &DumpTold) ? "ok: asked for; the log says when it is written" : "error: not ready, or one is being written";
+		}
+		if (a_args == "mark") {
+			markSeconds = MainSeconds();
+			markFrames = GameThread::Ticks();
+			return "ok: frames and frame_us count from here";
 		}
 		const auto before = Found();
 		planting = true;
@@ -720,7 +783,7 @@ namespace MemoryGuard
 			PlantListed();
 		} else {
 			planting = false;
-			return "error: memguard [plant twice | plant wrong | plant write | plant heap | plant ended | plant listed | dump]";
+			return "error: memguard [plant twice | plant wrong | plant write | plant heap | plant ended | plant listed | mark | dump]";
 		}
 		planting = false;
 		return std::format("ok: planted, found={}", Found() - before);

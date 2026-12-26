@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/CellRules.h"
 #include "game/DeleteRules.h"
 
 #include <cstddef>
@@ -25,6 +26,16 @@ namespace RE
 // - GarbageCollector::Add (+64DAB0; SE +5AA050) says that end, once, takes the reference out of its cell, takes its id and
 //   its handle away, and lists it for the collector, which frees it a little at a time (+64E8A0, +64F7D0).
 //
+// The script Delete only queues that last step (+9DAE10), and the queue is run on the main thread a little before our tick
+// (+9D8520, called in Main::Update at +6593F7), the next frame. Ours is called from the tick and not through the queue:
+// it is the same thread at the same point of the frame, after the frame's jobs were waited for (+60EB80), so the queue
+// would only put it off. It would also be worse: a queued one is held while the scripts are, asks nothing but whether the
+// reference is there and not persistent (+A42DA0), and so could run once its cell is being taken away. What the
+// queue's delay gives is had by asking again at a later tick, with every condition looked at in the tick it is done in.
+//
+// Add takes a reference out of its parent cell's list and no other, so the cells' lists are looked at first (CellRules.h):
+// an actor not listed once, in its parent alone, is not given to the collector; nor is an item, but for one in no cell.
+//
 // It may still be held by someone when that is called. Whoever has its handle (a combat target, a projectile's shooter, a
 // package's location) finds nothing from then on: Add clears the handle's entry, and the next reference to use the entry
 // has another age in it (+17E640). Whoever holds the object itself keeps it alive: the collector frees only what nobody
@@ -36,13 +47,16 @@ namespace EngineDelete
 
 	enum class Done
 	{
-		kWait,       // nothing was done: a save, a load or the temporary bit; ask again at a later tick
+		kWait,       // nothing was done: a save, a load, the temporary bit or the cells' lists; ask again at a later tick
 		kMarked,     // deleted and marked, and left to its cell's unload to free
 		kCollected,  // given to the collector: its id is gone and may be the next placed one's (+1BD9F0), so forget it now
 	};
 
+	// How the cells list a_ref, as Delete looks at it (CellRules::MayCollect).
+	[[nodiscard]] CellRules::Listing ListingOf(const RE::TESObjectREFR* a_ref);
+
 	// Whether Delete would do anything now (not kWait), for a caller with something to put right first.
-	[[nodiscard]] bool MayNow(RE::TESObjectREFR* a_ref, bool a_saving);
+	[[nodiscard]] bool MayNow(RE::TESObjectREFR* a_ref, Kind a_kind, bool a_saving);
 
 	// a_ref (disabled, its 3D gone where it had any) deleted; the caller holds it. a_saving: from a save being written.
 	// a_mayWait: false for a caller that will not ask again (never kWait).

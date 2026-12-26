@@ -43,7 +43,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 220, 221 | Beast forms | `kHover`, `kNpcRace` |
 | 222 to 224 | free | |
 | 225 | Changed targets | `kNpcChanged` |
-| 226 to 229 | free | |
+| 226, 227 | free | |
+| 228 | The whole group down (protocol 50) | `kGroupDown`; 229 kept for it. The third bit of the first byte of `kRules` is its switch |
 | 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
 | 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
 | 236 | The password, proved | `kChallenge` (the rounds, a salt and a nonce; the answer is in the hello, said again); 237 to 239 kept for joining |
@@ -68,6 +69,11 @@ Every new type is either the session's or the world's: a player in their own ope
 | `PlayerStatus` flags | `1 << 3` `kStatusInMenu` | NPCs of a player whose world a menu has stand still |
 | `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |
 | `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
+| `NpcDeath` | `life` and `ago` (4 bytes each at its end, from protocol 50): which life of a levelled NPC ended, as `Roll::life`, and how many game hours ago (from the host's game and the server; else 0) | Shared enemy rolls |
+| `LootEntry` | `life` (4 bytes before its kind, from protocol 50): which life of a levelled NPC the holder was in; 0 for any other holder, 0xFFFFFFFF not known (read from a save) | Shared enemy rolls |
+| `Roll` | `wait` (4 bytes at its end, from protocol 50): for a life that follows a death, the game hours the engine waits before it brings one back; 0xFFFFFFFF not known | Shared enemy rolls |
+| `Rolls` | `day` (4 bytes before the count, from protocol 50): from a game, its `GameDaysPassed`; at most 56 rolls a message | Shared enemy rolls |
+| `NpcUp`, `Body` | `life` (4 bytes, at the end and after the kind, from protocol 50): which life of a levelled NPC the body is of | Shared enemy rolls |
 
 `CLAIM_WHY_COUNT` is 8. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.
 
@@ -94,7 +100,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 
 ## The trampoline
 
-Every hook put in the game's code takes room from one trampoline, made once (`src/main.cpp`: 1280 bytes). A call or a jump takes 14; an entry hook takes its function's first instructions and 28 (`src/game/EntryHook.h`). Hooks of virtual tables take none.
+Every hook put in the game's code takes room from one trampoline, made once (`src/TrampolineRoom.h`: 1408 bytes, of which at least 128 stay free; the log says at each start how many are left, and it is an error when there are fewer). A call or a jump takes 14; an entry hook takes its function's first instructions and 28 (`src/game/EntryHook.h`). Hooks of virtual tables take none.
 
 | Part | Hooks | Bytes |
 | --- | --- | --- |
@@ -114,12 +120,13 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | WorldRecord | one entry: 15 + 28 | 43 |
 | OutOfSight | three entries: 5, 5 and 6 bytes, and 28 each; a call | 33 + 33 + 34 + 14 = 114 |
 | Followers | a call | 14 |
-| Pairs | three calls | 42 |
+| Pairs | five calls | 70 |
 | SaveCall | a call | 14 |
 | LoadCall | a call | 14 |
 | Sneaking | five calls | 70 |
 | LootSync | two calls | 28 |
-| **All** | | **943** |
-| MemoryGuard, in test runs only | four entries: 5, 5, 6 and 6 bytes, and 28 each; with `sMemoryGuard = page` one more of 7 | 33 + 33 + 34 + 34 = 134 (+ 35) |
+| ArrowLandings | one entry: 15 + 28 | 43 |
+| MemoryGuard | in test runs only, four entries: 5, 5, 6 and 6 bytes, and 28 each; with `sMemoryGuard = page` one more of 7 | 33 + 33 + 34 + 34 + 35 = 169 |
+| **All** | | **1183** |
 
-Each is the most either version of the game takes.
+Each is the most either version of the game takes. Every call is counted, though calls that go to the same function of ours share one jump: the log can say a little less.

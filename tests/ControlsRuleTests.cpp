@@ -126,6 +126,7 @@ TEST("controls: the giving stage still to come is the quest's own: nothing")
 	CHECK(!play.Run(300).has_value());
 	auto council = Council();
 	council.heres[RowOf("MQ302")].given = false;
+	council.heres[RowOf("MQ302")].scene = true;  // its talks go on
 	CHECK(!council.Run(300).has_value());
 }
 
@@ -389,12 +390,65 @@ TEST("controls: taken for the peace council while our player is not in its hall:
 	play.Run(5);
 	here.taken = true;
 	play.player.canMove = false;
+	here.scene = true;
 	CHECK(!play.Run(300).has_value());
 	here.inHall = false;
 	const auto back = play.Run(60);
 	REQUIRE(back.has_value());
 	CHECK(ROWS[back->row].quest == "MQ302");
 	CHECK(back->why == Why::kNotThere);
+}
+
+TEST("controls: the peace council's talks stop with our player at the table: given back two minutes later, not while they go on")
+{
+	const auto at = [] {
+		Play play;
+		auto& here = play.heres[RowOf("MQ302")];
+		here.running = true;
+		play.Run(5);
+		here.taken = true;
+		here.scene = true;
+		here.current = 60;
+		play.player.canMove = false;
+		return play;
+	};
+	{  // whoever began them left: no scene plays any more
+		auto play = at();
+		auto& here = play.heres[RowOf("MQ302")];
+		CHECK(!play.Run(200).has_value());
+		here.scene = false;
+		int  looks = 0;
+		const auto back = play.Run(300, seconds{ 1 }, &looks);
+		REQUIRE(back.has_value());
+		CHECK(ROWS[back->row].quest == "MQ302");
+		CHECK(back->why == Why::kSceneOver);
+		CHECK(looks >= 115);
+		CHECK(looks <= 125);
+	}
+	{  // the pause between two scenes, and a question put to our player
+		auto play = at();
+		auto& here = play.heres[RowOf("MQ302")];
+		for (int k = 0; k < 10; ++k) {
+			here.scene = false;
+			CHECK(!play.Run(80).has_value());
+			play.player.busy = true;
+			CHECK(!play.Run(400).has_value());
+			play.player.busy = false;
+			here.scene = true;
+			CHECK(!play.Run(5).has_value());
+		}
+	}
+	{  // a scene that waits for good: new stages keep it, none for ten minutes does not
+		auto play = at();
+		auto& here = play.heres[RowOf("MQ302")];
+		for (std::uint16_t stage = 61; stage < 66; ++stage) {
+			here.current = stage;
+			CHECK(!play.Run(500).has_value());
+		}
+		const auto back = play.Run(200);
+		REQUIRE(back.has_value());
+		CHECK(back->why == Why::kSceneOver);
+	}
 }
 
 TEST("controls: still off after they were given back, they are given again, 30 s later")

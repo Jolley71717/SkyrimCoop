@@ -4,6 +4,8 @@
 $SOAK_LIMITS = @{
 	# One frame, outside the loads the soak itself asks for. A frame this long is a hitch every player notices.
 	FrameMs = 1000
+	# Of a burst of arrows shot at the ground, the least part that must have stuck, by the game's own list.
+	StuckShare = 0.5
 	# A load the soak asked for (coc, fast travel, a save) that has not ended by now is a hang.
 	LoadSeconds = 90
 	# No answer from the game's main thread for this long, outside a load, is a hang (the channel itself gives up at 12 s).
@@ -36,11 +38,13 @@ $SOAK_LIMITS = @{
 }
 
 # The friends of each cycle and the order of the actions, all from the seed: a deck of every action, shuffled and dealt,
-# shuffled again when it runs out, so each comes up as often as any other and none waits longer than two decks.
+# shuffled again when it runs out, so each comes up as often as any other and none waits longer than two decks. The `weather` cards go
+# before and after a `session` in turn, one put in if the cycle has none: once our game came back after its friends, one of
+# them keeps the clock. A whole soak must see both (Test-WeatherSeen), whatever the deck deals.
 function New-SoakPlan([int]$seed, [string[]]$actions, [int]$cycles, [int]$perCycle, [int]$mostFriends) {
 	$rng = New-Object Random($seed)
 	$deck = New-Object System.Collections.Generic.Queue[string]
-	$plan = @()
+	$plan = @(); $skies = 0
 	for ($c = 0; $c -lt $cycles; $c++) {
 		$dealt = @()
 		while ($dealt.Count -lt $perCycle) {
@@ -49,6 +53,16 @@ function New-SoakPlan([int]$seed, [string[]]$actions, [int]$cycles, [int]$perCyc
 				while ($left.Count) { $i = $rng.Next($left.Count); $deck.Enqueue($left[$i]); $left.RemoveAt($i) }
 			}
 			$dealt += $deck.Dequeue()
+		}
+		if ($actions -contains 'session') {
+			$order = New-Object System.Collections.Generic.List[string]
+			foreach ($d in $dealt) {
+				$back = $order.IndexOf('session')
+				if ($d -ne 'weather') { $order.Add($d) }
+				elseif (++$skies % 2) { if ($back -ge 0) { $order.Insert($back, $d) } else { $order.Add($d) } }
+				else { if ($back -lt 0) { $order.Add('session') }; $order.Add($d) }
+			}
+			$dealt = $order.ToArray()
 		}
 		# the first cycle is a full house (every place on the server taken), the others from two friends up
 		$friends = if ($c -eq 0) { $mostFriends } else { $rng.Next(2, $mostFriends + 1) }
@@ -125,8 +139,29 @@ function Test-WeatherSeen([int]$ours, [int]$friends) {
 }
 
 # Lines of the game's log that end a run at once: an error the mod logs ([E] and [C]), and the warnings of its own
-# watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not.
-$SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)'
+# watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not. A cell that still lists
+# an actor the game freed (CellLists.cpp) crashes it later, so that line is red whatever its level. So is one the game's
+# collector did not take (EngineDelete.cpp): it is neither freed nor waited for, and the next load would hide it.
+$SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)|STALE ENTRY|given to the game''s collector and not listed'
+# How many others the game knows in the session, by `standins` (players=N), wherever they are: a copy that is not here may only
+# be in another place. A reply that does not say it is never the number wanted.
+function Test-OthersIn([string]$standins, [int]$want) { return $standins -match '(^| )players=(\d+)( |$)' -and [int]$Matches[2] -eq $want }
+
+# How many projectiles came on the game's list of what stuck, and how many of them while another was being added, as `shots` says
+# it (landed adds=N met=M). -1 for a reply that does not say it: never enough.
+function Get-Landed([string]$shots) {
+	if ($shots -match '\| landed adds=(\d+) met=(\d+)( |$)') { return [pscustomobject]@{ Adds = [int]$Matches[1]; Met = [int]$Matches[2] } }
+	return [pscustomobject]@{ Adds = -1; Met = -1 }
+}
+# The arrows each friend looses at once: no more in all than the mod flies at a time (64), and a handful at most.
+function Get-Volley([int]$friends) { return [Math]::Min(9, [Math]::Floor(64 / [Math]::Max(1, $friends))) }
+# Whether a burst's arrows did stick: a part of them (SOAK_LIMITS.StuckShare), as some hit water, wood or a friend and break or bounce.
+function Test-Landed($was, $now, [int]$shot) { return $was.Adds -ge 0 -and $now.Adds -ge 0 -and $now.Adds - $was.Adds -ge $shot * $SOAK_LIMITS.StuckShare }
+
+# Whether our player is at home: the same world, and near where the soak began. No place read is not at home.
+function Test-AtHome($at, $home0, [double]$within) {
+	return [bool]($at -and $home0 -and $at.World -eq $home0.World -and [Math]::Abs($at.X - $home0.X) -lt $within -and [Math]::Abs($at.Y - $home0.Y) -lt $within)
+}
 function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
 
 # A spawn of our own (an id made as the game ran: a friend's is a copy here, never one of ours to kill) that this game
