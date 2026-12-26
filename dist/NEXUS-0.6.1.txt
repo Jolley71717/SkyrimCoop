@@ -2,5 +2,5 @@
 A friend's summoned creatures, raised dead and followers are no longer taken for enemies in your game. You and your own companions leave them alone.
 Real enemies can still fight them, and whoever they strike can fight back.
 With friendly fire on, or in a duel, they count as your friend does.
-Made and tested on Skyrim Special Edition 1.7.104. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0. Other older versions are experimental.
+Made and tested on Skyrim Special Edition 1.7.104. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0, and this fix now. Other older versions are experimental.
 All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
