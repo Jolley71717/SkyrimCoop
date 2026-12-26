@@ -201,7 +201,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Exclusive choices.** Some choices close another path: the Stormcloaks or the Legion, the Dawnguard or the vampires, the Dark Brotherhood or its destruction, some Daedric quests. The group lives with the choice made in the host's world.
 
-*How:* shared stages carry the choice; a stage that turns a faction hostile waits until no player stands among that faction (the Fallout 4 mod's hostile hold). Who may make such a choice is an open question.
+*How:* shared stages carry the choice; a stage that turns a faction hostile waits until no player stands among that faction (the Fallout 4 mod's hostile hold). Of the civil war, Dawnguard and Thirsk the group takes one side, the first a player chooses, and who is on the other keeps that story to themselves (DESIGN.md, "One side for the group"; not run in a game yet). The Dark Brotherhood's fate and Paarthurnax's have no such rule yet.
 
 **What stays each player's own.** The Helgen opening (played alone; join after it), word walls, standing stones and shrine blessings, skill books, diseases, vampirism and lycanthropy as a condition, marriage and adoption, a console quickstart, and quests from mods only one player has. Each is a player's own because it is about that character, not the world.
 
