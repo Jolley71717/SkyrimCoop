@@ -2630,6 +2630,8 @@ namespace QuestSync
 		return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, EditorId(a_quest), a_stage, { QuestRules::Classify(FactsOf(a_quest)) == Class::kShared, false, true, Current(a_quest), done });
 	}
 
+	bool EachPlayersOwn(const RE::TESQuest* a_quest) { return a_quest && QuestRules::Classify(FactsOf(a_quest)) == Class::kOwn; }
+
 	bool SharesQuest(std::uint32_t a_questId)
 	{
 		const auto quest = QuestOf(a_questId);

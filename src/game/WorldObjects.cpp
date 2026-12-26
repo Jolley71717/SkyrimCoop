@@ -3044,10 +3044,12 @@ namespace WorldObjects
 					   }());
 		}
 		if (words[0] == "is") {
-			// One reference as the engine has it: here (its cell attached), enabled, and what it is as a trigger area.
-			const auto id = words.size() == 2 ? DevLine::Hex(words[1]) : std::nullopt;
-			if (!id) {
-				return "error: usage: refs is <hex form id>";
+			// One reference as the engine has it: here (its cell attached), enabled, what it is as a trigger area, open, locked
+			// and shut to our player's hand (blocked=, a script's BlockActivation); an actor also whether it is in a faction.
+			const auto id = words.size() == 2 || words.size() == 3 ? DevLine::Hex(words[1]) : std::nullopt;
+			const auto factionId = words.size() == 3 ? DevLine::Hex(words[2]) : std::nullopt;
+			if (!id || (words.size() == 3 && !factionId)) {
+				return "error: usage: refs is <hex form id> [<hex id of a faction>]";
 			}
 			const auto ref = Find(*id);
 			if (!ref) {
@@ -3056,10 +3058,13 @@ namespace WorldObjects
 			const auto  cell = ref->GetParentCell();
 			std::string scripts;
 			const auto  does = AnswerOf(ref, &scripts).does;
-			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={} locked={}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
+			const auto actor = factionId ? ref->As<RE::Actor>() : nullptr;
+			const auto faction = factionId ? RE::TESForm::LookupByID<RE::TESFaction>(*factionId) : nullptr;
+			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={} locked={} blocked={}{}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
 				TriggerRules::ClassName(TriggerClassOf(ref)), scripts.empty() ? "-" : scripts,
 				scripts.empty() ? "-" : TriggerScripts::VerdictName(TriggerScripts::Judge(does)),
-				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }), static_cast<int>(Read(ref).locked));
+				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }), static_cast<int>(Read(ref).locked), ref->IsActivationBlocked() ? 1 : 0,
+				factionId ? std::format(" faction={}", !actor || !faction ? "-" : actor->IsInFaction(faction) ? "1" : "0") : "");
 		}
 		if (words[0] == "late") {
 			// The host's game: the session's list, with this area, is heard right behind our player's next walk into it, as when

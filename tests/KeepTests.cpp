@@ -2,6 +2,7 @@
 
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
+#include "game/QuestRules.h"
 #include "SourceTree.h"
 
 #include <algorithm>
@@ -166,6 +167,43 @@ TEST("keep past: a story quest finished before us is told from one a friend play
 	CHECK(PastGives(0x000990DF));  // the key to Delphine's secret room
 	CHECK(!PastGives(0x000139BD));
 	CHECK(!PastGives(0));
+}
+
+TEST("keep rules: a friend's stage does not begin a quest that each player plays for themselves")
+{
+	// Harkon's lesson as its record has it: DLC1VQ02 40 sets its stage 10
+	const bool lesson = QuestRules::Classify({ .type = 6, .editorId = "DLC1VampireTutorial" }) == QuestRules::Class::kOwn;
+	CHECK(lesson);
+	CHECK(MayBegin(Whose::kOurs, lesson, false));  // our player was bitten
+	CHECK(!MayBegin(Whose::kSession, lesson, false));
+	CHECK(!MayBegin(Whose::kPast, lesson, false));
+	CHECK(MayBegin(Whose::kSession, lesson, true));  // one that runs here goes on, and ends (MQ102 160 sets MQ102A 200)
+	CHECK(MayBegin(Whose::kPast, lesson, true));
+	// what 180 begins next is the session's, and comes
+	const bool next = QuestRules::Classify({ .type = 10, .editorId = "DLC1VampireBaseIntro" }) == QuestRules::Class::kOwn;
+	CHECK(!next);
+	CHECK(MayBegin(Whose::kSession, next, false));
+	CHECK(MayBegin(Whose::kPast, next, false));
+}
+
+// The rule is asked before the call is noted as the session's and made, for a stage set and for a start.
+TEST("keep rules: the script engine's calls ask whether a quest may begin")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp"));
+	const auto whose = code.find("if (const auto whose = WhoseIs(origin); whose != KeepRules::Whose::kOurs) {");
+	REQUIRE(whose != std::string::npos);
+	const auto asked = code.find("if (!KeepRules::MayBegin(whose, QuestSync::EachPlayersOwn(quest), quest->IsEnabled())) {", whose);
+	REQUIRE(asked != std::string::npos);
+	const auto refused = code.find("return false;", asked);
+	const auto noted = code.find("marks.Stage(quest->GetFormID()", whose);
+	REQUIRE(noted != std::string::npos);
+	CHECK(asked < refused);
+	CHECK(refused < noted);
+	const auto branch = code.rfind("if (a_asked.act == ", whose);
+	REQUIRE(branch != std::string::npos);
+	CHECK(code.substr(branch).starts_with("if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {"));
 }
 
 TEST("keep calls: the scan's list holds both gifts of vampire blood and the script that makes a vampire")
