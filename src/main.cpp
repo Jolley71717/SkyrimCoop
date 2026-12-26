@@ -42,6 +42,7 @@
 #include "game/Menu.h"
 #include "game/TextShow.h"
 #include "game/MapShare.h"
+#include "game/MemoryGuard.h"
 #include "game/Bring.h"
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
@@ -355,6 +356,7 @@ namespace
 	// a process whose threads and Steam were gone: the friends heard no goodbye and waited for the connection to time out.
 	void OnQuit()
 	{
+		MemoryGuard::AtQuit();
 		Session::Quit();
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
@@ -461,6 +463,7 @@ namespace
 		CrashWatch::OnDataReady();  // every plugin is in: a crash logger is known, and ours goes back in front of the game's filter
 		HangWatch::Start();
 		BugReport::OnDataReady();
+		MemoryGuard::OnDataReady();
 		const auto plugins = LoadOrder::Read();
 		logs::info("Game data loaded ({} plugins read)", plugins.full.size() + plugins.light.size());
 		if (Config::Get().steam) {
@@ -812,7 +815,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 1014 bytes today, by part in
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 1183 bytes today, by part in
 	// docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables need none. Here and once only: CommonLib heeds the first
 	// call alone (InitTrampoline is under std::call_once), so a second one adds nothing and a hook that finds no room ends
 	// the game at its start.
@@ -864,6 +867,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	}
 
 	CrashWatch::Install();  // after the ini (bCrashReport) and the log
+	MemoryGuard::Install(Config::Get().devChannel, Config::Get().memoryGuard, Config::Get().memoryGuardSize, REL::Module::get().version() == SKSE::RUNTIME_SSE_1_7_104);
 	{
 		const auto skse = a_skse->SKSEVersion();  // packed as SKSE packs it: major, minor, build in its top 8, 8 and 12 bits
 		BugReport::Install(std::format("{}, SKSE {}.{}.{}", a_skse->RuntimeVersion().string("."), skse >> 24, (skse >> 16) & 0xFF, (skse >> 4) & 0xFFF));

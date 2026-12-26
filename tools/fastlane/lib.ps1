@@ -340,6 +340,18 @@ function Get-GuardFault([bool]$untouched) {
 	return $why
 }
 
+# The memory guard of a test run (src/game/MemoryGuard.h; docs/DESIGN.md, "The memory guard"): why a run is not to be judged,
+# or ''. The game's ini wanted it and it is not in, or it has seen none of the game's memory: then no fault found says nothing.
+# One that is off by the ini, and a build from before it, wanted none; $script:guardSays is what the run's log says of it.
+function Get-MemoryGuardFault {
+	$says = "$(Dev 'memguard' | Select-Object -Last 1)"
+	if ($says -like 'error: unknown command*') { $script:guardSays = 'this build has no memory guard'; return '' }
+	$script:guardSays = "the memory guard: $says"
+	if ($says -match '(^| )wanted=off ') { return '' }
+	if ($says -match '(^| )in=1 seen=1 ') { return '' }
+	return "the memory guard was wanted (sMemoryGuard) and is not at work: $says"
+}
+
 # ---- a scene of the lane's own ----------------------------------------------------------------------------------------------------------
 # The game rolls travellers, thieves and dragons onto the player's road: a trigger box there (its script WETriggerScript)
 # sends a story event as the player steps in, and the story manager starts one of the encounter quests (WERJ02's thief asks

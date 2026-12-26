@@ -1,5 +1,6 @@
 #include "game/StandInPeace.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "game/Crime.h"
 #include "game/Duels.h"
@@ -488,6 +489,7 @@ namespace StandInPeace
 		for (const auto& standIn : standInsInCombat) {
 			switch (book.Seen(standIn->GetFormID(), now)) {
 			case PeaceRules::Calm::kStop:
+				ActionLog::Did("stop the combat of", standIn);
 				standIn->StopCombat();
 				++standInsStopped;
 				lastStandInStopped = standIn->GetFormID();
@@ -511,6 +513,7 @@ namespace StandInPeace
 			}
 			switch (book.Seen(fighter.actor->GetFormID(), now)) {
 			case PeaceRules::Calm::kStop:
+				ActionLog::Did("stop the combat of", fighter.actor);
 				fighter.actor->StopCombat();
 				++calmed;
 				lastCalmed = fighter.actor->GetFormID();

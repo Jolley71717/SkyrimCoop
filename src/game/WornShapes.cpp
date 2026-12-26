@@ -1,5 +1,6 @@
 #include "game/WornShapes.h"
 
+#include "ActionLog.h"
 #include "Config.h"
 #include "game/RaceMenu.h"
 
@@ -321,6 +322,7 @@ namespace WornShapes
 		if (!On() || a_theirs.empty()) {
 			mine.seen.clear();
 			if (std::exchange(mine.shaped, false)) {
+				ActionLog::Did("rebuild the 3D of", a_standIn);
 				a_standIn->DoReset3D(false);  // as this game's files have it again
 			}
 			return;

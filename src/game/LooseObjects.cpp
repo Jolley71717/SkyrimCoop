@@ -1,5 +1,6 @@
 #include "game/LooseObjects.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/ContainerEvent.h"
@@ -663,6 +664,7 @@ namespace LooseObjects
 				const auto refPose = ObjectRules::RefFor(lead, ObjectRules::OffsetOf(rootNow, *here));
 				const auto angles = ObjectRules::AnglesFor(ObjectRules::WorldOf(refPose.rot, senseOfBody), senseOfAngles);
 				if (ObjectRules::Writable(refPose, rootNow.at) && ObjectRules::Finite(angles)) {
+					ActionLog::Often("move", a_ref);
 					a_ref->SetPosition(RE::NiPoint3{ refPose.at.x, refPose.at.y, refPose.at.z });
 					a_ref->SetAngle(RE::NiPoint3{ angles.x, angles.y, angles.z });
 					a_ref->Update3DPosition(true);
@@ -684,6 +686,7 @@ namespace LooseObjects
 					if (it == a_parts->end()) {
 						// Its 3D made anew otherwise: whole or none, so its reference goes back where it was.
 						if (refMoved) {
+							ActionLog::Often("move", a_ref);
 							a_ref->SetPosition(refWas);
 							a_ref->SetAngle(anglesWas);
 							a_ref->Update3DPosition(true);
@@ -1327,6 +1330,7 @@ namespace LooseObjects
 					ObjectRules::CarryDue(SpaceOf(ref) == SpaceOf(standIn.get()), CellsApart(copyCell, standInCell))) {
 					if (!hold.carried || a_now - *hold.carried >= CARRY_EVERY) {
 						hold.carried = a_now;
+						ActionLog::Did("move to a reference", ref);
 						ref->MoveTo(standIn.get());
 						hold.reapply = hold.keyframed;  // still ours to put back as it was (Release), whatever its 3D now
 						hold.refWritten.reset();
@@ -1392,6 +1396,7 @@ namespace LooseObjects
 					Release(id, held->second);
 					friendHolds.erase(held);
 				}
+				ActionLog::Did("move to a reference", form);
 				form->MoveTo(a_player);
 				// It lands at our player's feet until it is put: our physics shoving it there is not ours to say.
 				quiet.Hush(id, a_now + ObjectRules::QUIET);

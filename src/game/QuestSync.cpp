@@ -1,5 +1,6 @@
 #include "game/QuestSync.h"
 
+#include "ActionLog.h"
 #include "Config.h"
 #include "MainThread.h"
 #include "Text.h"
@@ -2204,6 +2205,7 @@ namespace QuestSync
 					thing.done = true;
 					if (const auto player = Player()) {
 						NoteThread();
+						ActionLog::Did("give an item to", player);
 						player->AddObjectToContainer(thing.base, nullptr, 1, nullptr);
 						++counts.handedLate;
 						if (!thing.kind) {

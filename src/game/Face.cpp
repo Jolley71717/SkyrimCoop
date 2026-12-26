@@ -1,5 +1,6 @@
 #include "game/Face.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/FaceHook.h"
@@ -880,6 +881,7 @@ namespace Face
 			return;
 		}
 		++rebuilds;
+		ActionLog::Did("rebuild the 3D of", a_actor);
 		// Built again on the engine's next update of it, head included (a script's QueueNiNodeUpdate).
 		a_actor->DoReset3D(false);
 	}
@@ -897,6 +899,7 @@ namespace Face
 		}
 		++repairs;
 		logs::warn("Face: our own player's head is still gone after the stand-in that seemed to take it went; asked the engine for it again");
+		ActionLog::Did("rebuild the 3D of", player);
 		player->DoReset3D(false);
 		return true;
 	}
@@ -990,6 +993,7 @@ namespace Face
 			nudged = was;
 		}
 		player->UpdateHairColor();
+		ActionLog::Did("rebuild the 3D of", player);
 		player->DoReset3D(false);
 		const auto face = Read();
 		logs::info("Face: our face {} for the rig (dev faces nudge)", nudged ? "changed" : "put back");

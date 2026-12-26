@@ -1,5 +1,6 @@
 #include "game/HouseChests.h"
 
+#include "ActionLog.h"
 #include "FormIds.h"
 #include "Text.h"
 #include "game/HouseRules.h"
@@ -193,6 +194,7 @@ namespace HouseChests
 					break;
 				}
 				const auto n = (std::min)(left, it->stack.count);
+				ActionLog::Did("take an item from", a_from);
 				a_from->RemoveItem(it->item, static_cast<std::int32_t>(n), RE::ITEM_REMOVE_REASON::kStoreInContainer, it->list, a_to);
 				left -= n;
 			}

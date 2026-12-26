@@ -1,5 +1,6 @@
 #include "game/Altars.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/AltarRules.h"
@@ -255,6 +256,7 @@ namespace Altars
 					++counts.runs;
 					last = std::format("run {:08X}", ref);
 				}
+				ActionLog::Did("run the script of", altar);
 				const bool sent = Send(altar, user, place.scripts);
 				logs::info("Altars: {:08X} is run by nobody, to have on it what the session says (told of {}){}", ref, Listed(run->held), sent ? "" : ": the script engine took no call");
 			}

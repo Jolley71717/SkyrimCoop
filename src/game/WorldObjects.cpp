@@ -1,6 +1,7 @@
 #include "game/OldWords.h"
 #include "game/WorldObjects.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 #include "UseMarkBook.h"
 
@@ -1107,10 +1108,12 @@ namespace WorldObjects
 				if (!base || !UseRules::Lendable(KindOf(base))) {
 					continue;  // checked again here: a session's word never makes a stand-in hold a weapon
 				}
+				ActionLog::Did("give an item to", a_standIn);
 				a_standIn->AddObjectToContainer(base, nullptr, item.count, nullptr);
 				given.push_back(item);
 				if (const auto player = Player()) {
 					loans.LentToUs(item, Held(player, base), Clock::now());
+					ActionLog::Did("give an item to", player);
 					player->AddObjectToContainer(base, nullptr, item.count, nullptr);
 					useCounts.lentHere += item.count;
 				}
@@ -1137,6 +1140,7 @@ namespace WorldObjects
 				if (back > 0) {
 					NoteThread("an item lent for a friend's use taken back");
 					takingBack = true;
+					ActionLog::Did("take an item from", standIn);
 					standIn->RemoveItem(base, back, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 					RE::SendUIMessage::SendInventoryUpdateMessage(standIn, nullptr);  // as Papyrus' RemoveItem: a menu open on it makes its rows anew
 					takingBack = false;
@@ -1170,6 +1174,7 @@ namespace WorldObjects
 			const auto n = static_cast<std::int32_t>(std::clamp<std::int64_t>(Held(holder, base), 0, a_count));
 			if (n > 0) {
 				NoteThread("a lent item taken back out of the holder it went into");
+				ActionLog::Did("take an item from", holder);
 				holder->RemoveItem(base, n, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 				RE::SendUIMessage::SendInventoryUpdateMessage(holder, nullptr);  // as Papyrus' RemoveItem: a menu open on it makes its rows anew
 				useCounts.lentUndone += static_cast<std::uint64_t>(n);
@@ -1330,6 +1335,7 @@ namespace WorldObjects
 		bool PlayHere(RE::TESObjectREFR* ref, const Protocol::UseEffect& effect)
 		{
 			making = true;
+			ActionLog::Often("animation event to", ref);
 			const bool taken = ref->NotifyAnimationGraph(RE::BSFixedString{ effect.event.c_str() });
 			making = false;
 			animRing.Add(effect.ref, effect.event, true, Clock::now());
@@ -1600,6 +1606,7 @@ namespace WorldObjects
 				}
 				NoteThread("a friend's use's enable or disable made");
 				if (wantDisabled) {
+					ActionLog::Did("disable", ref);
 					ref->Disable();
 				} else {
 					ref->Enable(false);
@@ -1653,6 +1660,7 @@ namespace WorldObjects
 				} else {
 					NoteThread("a kept enable or disable made");
 					if (wantDisabled) {
+						ActionLog::Did("disable", ref);
 						ref->Disable();
 					} else {
 						ref->Enable(false);
@@ -2755,6 +2763,7 @@ namespace WorldObjects
 		Keeps::BeforeUse();
 		Lend(standIn, a_use.lent);
 		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
+		ActionLog::Did("use", ref);
 		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
 			++counts.usesRefused;
 			lastRefused = "the game refused it";
@@ -3164,6 +3173,7 @@ namespace WorldObjects
 		// all the same: +2F11B0 queues its activate event for the scripts (+2FA990) and returns false, having skipped
 		// only the game's own handling (an ore vein's, a harvest's). The rig counts what the event did (refs: uses=).
 		const bool blocked = ref->IsActivationBlocked();
+		ActionLog::Did("use", ref);
 		if (ref->ActivateRef(player, 0, nullptr, ref->extraList.GetCount(), false)) {
 			return "used";
 		}

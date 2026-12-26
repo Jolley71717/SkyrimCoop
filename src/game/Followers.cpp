@@ -1,5 +1,6 @@
 #include "game/Followers.h"
 
+#include "ActionLog.h"
 #include "FormIds.h"
 #include "MainThread.h"
 #include "Text.h"
@@ -91,6 +92,7 @@ namespace Followers
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kWaitingForPlayer, a_wait ? 1.0f : 0.0f);
+				ActionLog::Did("evaluate the package of", a_actor);
 				a_actor->EvaluatePackage(false, false);
 			}
 		}

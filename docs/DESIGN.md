@@ -163,6 +163,49 @@ The game ends, with or without this mod, when an NPC at middle distance is to tr
 
 **Arrows that land at once.** An arrow that sticks in something is added to a list of quivering ones, on one of the job threads the game updates its projectiles on, and nothing locks that list. Two arrows landing at the same moment could free the same block, and the game crashed. `src/game/ArrowLandings` lets one add in at a time, with a lock of its own; the only other user of the list is the projectile manager, on the main thread, once those jobs are done. It goes in only where the add starts as it was read in 1.7.104 or 1.5.97, else the log says it did not. `shots` says `landed adds=` and `met=` (how many had to wait for another).
 
+## The memory guard
+
+A crash report says where the game fell, not who broke what it fell over. So a test run (the developer channel on) has more; a player's game has none of it, and `src/game/MemoryGuard` does not touch it.
+
+**The pool.** The game takes its blocks of up to 512 bytes from one pool (`BSSmallBlockAllocator`, made by +CE9970, 1 GB of addresses). It holds pages of 8 KB, each cut into blocks of one size, back to back; a free block's first 8 bytes lead to the next free one. The allocate (+CEA730, ID 68432) and the free (+CEA5B0, ID 68430) check nothing. A block freed twice is on the list twice and is handed to two owners, and what falls later is whoever comes by. The memory manager calls both through the pool's function table (+1A22910) and nobody calls them otherwise, so three changed entries of that table see every block. The code is compared with what was read first; in another version, or with another plugin in the table, the guard stays out and the log says so.
+
+**What it does** (`src/PoolGuard.h`, its rules in `src/PoolRules.h`). Each block has a record: who made it and who freed it (thread, time, 12 callers), and how it stands. A freed block is kept back until 512 KB of its size have been freed after it, then compared with what it held and given to the pool. It finds:
+
+- a block freed twice, or freed by a wrong address: at that free;
+- a block written to after its free: when it is given to the pool or out again. The bytes, the maker and the one who freed it are known, **not who wrote**;
+- the pool's list written over, and a block given out while it is in use.
+
+The modes (`sMemoryGuard`): `copy`, the default, leaves a freed block as the pool would, so the game reads what a player's game reads; `mark` writes a value over it that is no address, so whoever uses the block after its free falls at once; `page` is `copy`, and gives each block of one size (`iMemoryGuardSize`) a page of its own that is taken away at the free, so that the writer itself falls, at its own instruction.
+
+**The game's heaps** (`src/HeapGuard.h`). Every block over 512 bytes lies in a heap (`MemoryHeap`), a whole Character (696 bytes) among them. All its ways in lead to one allocate (+CEC380) and one free (+CE8530), so four changed entries of its function table (+1A22590) see every block. A free is judged by the heap's own headers, under the heap's own lock: a block that is free already, or an address where no block begins, is reported and goes no further. Nothing is kept back or compared, so a write after the free is not found here.
+
+**Whole references** (`src/RefWatch.h`). Four hooks watch every character, thing and projectile: its making (+2DD7D0), its end (+2DD6E0, a plain one's +2F90E0) and the insert into a cell's list (+2DC2D0). A cell's list owns a count of what it holds, so none can end while it stands in one; if it does, the cell later lets go of a count that is not its own, and the game falls there. It finds:
+
+- one freed while a cell's list still holds it, the persistent cell's too;
+- one freed twice;
+- a new one whose address a cell's list holds already;
+- one freed while a handle still leads to it, with whether that handle is among the active actors'. A handle in their list that leads nowhere is no fault: the game takes it out in its next round.
+
+A finding names the form id, who made it and who let go of it, and the mod's last actions on it. The game gives the id of a reference that is gone to the next one it makes, so actions from before this one was made, or after its end, are listed apart as not its own.
+
+**One fault, one finding.** What only comes of a fault that was said already is said too, as "what came of a finding", and counted apart (`followed`): a handle that still leads to a reference freed out of a list, the next reference made at its address, and that one's end while the same list still holds the address.
+
+**Another plugin's own** (`src/GuardBlame.h`). One kind of finding is a warning, fails no lane and no soak, and is counted apart (`others`, and by plugin in `othersof`). All of this must hold: a block was written to after its free; it was found after the game's quit began; one thread made and freed it; the nearest caller outside the game, the C and the C++ runtime is the same plugin both times; our DLL is among neither's callers (the twelve nearest are known); no reference is known at that place. Whatever is missing or unclear is an error, and so is the same thing found during play. Who wrote is not known, and the line says so. The first three of each plugin are written out, then the count is said now and then. The rule knows no plugin by name. Seen so far: RaceMenu's, which lets go of each file's stream once more than it took it. A soak's verdict names the count each time; it looks while the game is still up, so what is found at the quit stands in the game's log alone.
+
+**How much is written.** The first 20 findings are written out whole, the next 180 are named in one line each, and more are only counted; the log says where each limit is reached. `memguard` says `found`, how many of them are `written` out and the most there can be (`writtenmost`).
+
+A second free goes no further, which heals the game. Therefore every finding but another plugin's own is an error in the log, and a lane or soak that wanted the guard and has none is not judged.
+
+**What it changes all the same.** Freed blocks come back into use later, so a fault can stay without its usual consequence (it is still found, if it is a free or a write; a *read* after the free is found by `mark` and `page` only). It costs time and memory, below. A function that ends in a call is not on the call stack, as in any optimised program.
+
+**What it costs.** Measured in the tests' own pool, optimised, on a test PC: about 0.15 to 0.2 µs for a block made and freed in `copy` and `mark` (0.03 without the guard), 3.5 to 4 µs in `page` for its one size. A game's callers are deeper and its caches colder, so the game's own figure is higher: `memguard` says what it is (`main_s`, seconds of the main thread's time in the pool's part since the start, by one call in 64; `frame_us`, microseconds of it in each frame since `memguard mark`, all parts, the heaps' own work with it, so rather too much than too little). Memory: up to 64 MB of blocks kept back and their copies, up to 60 MB of call stacks, 40 bytes a block; `page` takes 80 MB more and 4 KB for each live block of its size.
+
+**At a crash** the report also says, for the address and each register that points into the pool, what is known of that block, and lists the mod's last actions (`src/ActionLog.h`: what was disabled, deleted, moved, given, equipped, used, killed or placed, by which thread and from which line; what happens many times a second in a ring of its own). Not in it: console commands, quest stages, and hooks that only change an answer. Then the game's memory is written to `SkyrimCoop-dumps` next to the log (`src/CrashDump.h`): by the mod itself, from a snapshot, with no setting of Windows; gigabytes; the newest three stay, and only where the disk keeps 10 GB free. A dump holds everything the game held. It stays on that PC: no bug report takes it.
+
+The first finding of a launch that was not planted asks for such a dump too, and the game goes on: it stands still only for the snapshot. If Windows gives no snapshot, there is no dump, and the log says so: one written from the running game stops its other threads, and that could be for good.
+
+**Next:** the game's scrap heaps and its compacting store are not watched. Neither is 1.5.97, whose pool has not been read.
+
 ## Players
 
 The first stand-in (`src/game/RemotePlayers`), kept simple on purpose:

@@ -1,5 +1,6 @@
 #include "game/Keeps.h"
 
+#include "ActionLog.h"
 #include "game/Altars.h"
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
@@ -923,11 +924,13 @@ namespace Keeps
 		RE::BSTSmartPointer<IStackCallbackFunctor> none;
 		if (a_thing->IsDisabled()) {
 			auto thing = ObjectOf(a_thing, "ObjectReference");
+			ActionLog::Did("enable", a_thing);
 			if (!thing || !vm->DispatchMethodCall1(thing, "Enable", RE::MakeFunctionArguments(false), none)) {
 				return false;
 			}
 		}
 		// a reference: moved out of what holds it, one at most, nothing when our player has it already (+A415C0, +A564C0)
+		ActionLog::Did("give to our player", a_thing);
 		return vm->DispatchMethodCall1(object, "AddItem", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(a_thing), std::int32_t{ 1 }, false), none);
 	}
 
@@ -939,6 +942,7 @@ namespace Keeps
 			return false;
 		}
 		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		ActionLog::Did("give an item to", RE::PlayerCharacter::GetSingleton());
 		// the script engine's own AddItem: it draws from a leveled list as a stage's fragment does
 		if (!vm->DispatchMethodCall1(object, "AddItem", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(a_thing), static_cast<std::int32_t>(a_count), false), none)) {
 			return false;

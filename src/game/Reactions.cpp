@@ -1,5 +1,6 @@
 #include "game/Reactions.h"
 
+#include "ActionLog.h"
 #include "game/Allies.h"
 #include "game/EngineAction.h"
 #include "game/Furniture.h"
@@ -195,6 +196,7 @@ namespace Reactions
 					SetStagger(a_actor, *a_stagger);
 				}
 				++byName;
+				ActionLog::Often("animation event to", a_actor);
 				// engine-direct: a mod's own reaction event, which no idle of the engine's actions has: no action to do, +6DFBC0
 				return a_actor->NotifyAnimationGraph(RE::BSFixedString{ a_event });
 			}

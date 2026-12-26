@@ -1,5 +1,6 @@
 #include "game/Horses.h"
 
+#include "ActionLog.h"
 #include "FormIds.h"
 #include "game/ActorEngine.h"
 #include "game/FollowerRules.h"
@@ -374,6 +375,7 @@ namespace Horses
 			const bool on = there && OurMount().get() == horse.get();
 			if (there && loan.Now() == HorseRules::Loan::State::kGettingOn && !on && player && getOn.Tick(horse->GetPosition().GetDistance(player->GetPosition()), Busy(player), a_now)) {
 				logs::info("Horses: our player gets on {:08X}, lent by player {} (try {})", borrowed, loan.Horse().spawner, getOn.Tries());
+				ActionLog::Did("have our player use", horse);
 				horse->ActivateRef(player, 0, nullptr, 0, false);
 			}
 			if (const auto before = lastMount.Before(); before && *before != 0 && !ownPinned && LastRidden() == borrowed) {
@@ -436,6 +438,7 @@ namespace Horses
 			// land that is loaded, or our player's own place.
 			using MoveFn = void (*)(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&, const RE::NiPoint3&);
 			static REL::Relocation<MoveFn> move{ REL::RelocationID(56227, 56626) };  // +A5D370; SE +9AE5C0
+			ActionLog::Did("move", horse);
 			move(horse.get(), player->GetHandle(), cell, player->GetWorldspace(), to, RE::NiPoint3{ 0.0f, 0.0f, player->GetAngleZ() });
 			ActorEngine::NotePlaced(horse.get());
 			logs::info("Horses: our {:08X} is back, {}", a_id, back == HorseRules::Back::kToUs ? "at our side" : "where its rider got off");

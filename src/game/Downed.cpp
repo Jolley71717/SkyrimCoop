@@ -1,5 +1,6 @@
 #include "game/Downed.h"
 
+#include "ActionLog.h"
 #include "Text.h"
 #include "game/Bring.h"
 #include "game/Damage.h"
@@ -322,8 +323,10 @@ namespace Downed
 				enabledAtDown.reset();
 				logs::info("Downed: no help came: our player dies ({} kill(s) asked)", self.counts.kills);
 				if (self.counts.kills % 2 == 1) {
+					ActionLog::Did("kill", a_player);
 					a_player->KillImpl(nullptr, 0.0f, true, false);
 				} else {
+					ActionLog::Did("kill", a_player);
 					a_player->KillImmediate();
 				}
 			}

@@ -1,5 +1,6 @@
 #include "game/Dragons.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "game/Console.h"
 #include "game/DragonRules.h"
@@ -293,6 +294,7 @@ namespace Dragons
 					return;
 				}
 			}
+			ActionLog::Did("disable", dragon);
 			dragon->Disable();
 			++counts.stoodDown;
 			logs::info("Dragons: {:08X} of quest {:08X} is taken back: player {}'s attack is on here", a_word.key.id, a_word.quest, a_word.by);

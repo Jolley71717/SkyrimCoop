@@ -162,6 +162,13 @@ function Test-Landed($was, $now, [int]$shot) { return $was.Adds -ge 0 -and $now.
 function Test-AtHome($at, $home0, [double]$within) {
 	return [bool]($at -and $home0 -and $at.World -eq $home0.World -and [Math]::Abs($at.X - $home0.X) -lt $within -and [Math]::Abs($at.Y - $home0.Y) -lt $within)
 }
+# What the memory guard holds for other plugins' own (src/GuardBlame.h), by its `memguard`: they fail no run, so the verdict names
+# them each time. It takes only what it finds as the game closes for that, so a game still up says 0.
+function Get-GuardOthers([string]$says) {
+	if ($says -match '(^| )wanted=off ') { return 'the memory guard was off: nothing of other plugins'' own was looked for' }
+	if ($says -notmatch '(^| )others=(\d+) othersof=(\S+)( |$)') { return 'the memory guard did not say how many findings are other plugins'' own' }
+	return "the memory guard's findings that are other plugins' own, no fault of this run: $($Matches[2]) ($($Matches[3]))"
+}
 function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
 
 # A spawn of our own (an id made as the game ran: a friend's is a copy here, never one of ours to kill) that this game
