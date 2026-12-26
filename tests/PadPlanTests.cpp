@@ -150,9 +150,24 @@ TEST("virtual pad: button presses overlap")
 	PadPlan::Pad pad;
 	pad.PressButton(0x1000, START + 1s);
 	pad.PressButton(0x1000 | 0x2000, START + 100ms);
-	CHECK(pad.State(START + 50ms).buttons == (0x1000 | 0x2000));
+	CHECK(pad.Read(START + 50ms).buttons == (0x1000 | 0x2000));
+	CHECK(pad.Read(START + 60ms).buttons == (0x1000 | 0x2000));| 0x2000));
 	CHECK(pad.State(START + 500ms).buttons == 0x1000);
 	CHECK(pad.State(START + 1s).buttons == 0);
+}
+
+// A hitch longer than the tap: the press waits for the game, which reads it twice, then it is up.
+TEST("virtual pad: a press the game had no time to read stays down until it has")
+{
+	PadPlan::Pad pad;
+	pad.PressButton(0x1000, START + 100ms);
+	CHECK(pad.Read(START + 700ms).buttons == 0x1000);
+	CHECK(pad.Read(START + 716ms).buttons == 0x1000);
+	CHECK(pad.Read(START + 733ms).buttons == 0);
+	CHECK(pad.Stretched() == 2);
+	pad.PressButton(0x1000, START + 2s);
+	CHECK(pad.State(START + 11s).buttons == 0x1000);
+	CHECK(pad.State(START + 12s).buttons == 0);  // a game that reads nothing at all
 }
 
 TEST("virtual pad: neutral lets go of everything")

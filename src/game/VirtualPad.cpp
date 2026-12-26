@@ -65,7 +65,7 @@ namespace VirtualPad
 				const auto now = Clock::now();
 				{
 					std::scoped_lock l{ lock };
-					a_state->pad = pad.State(now);
+					a_state->pad = pad.Read(now);
 					a_state->packet = packets.Number(a_state->pad);
 				}
 				++answered;
@@ -350,13 +350,15 @@ namespace VirtualPad
 			const auto ago = last == 0 ? std::string{ "never" } :
 			                             std::format("{} ms ago", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - Clock::time_point{ Clock::duration{ last } }).count());
 			PadPlan::Gamepad state;
+			std::uint32_t    stretched = 0;
 			{
 				std::scoped_lock l{ lock };
 				state = pad.State(Clock::now());
+				stretched = pad.Stretched();
 			}
-			return std::format("plugged={} hooks=[{}] reads=[{},{},{},{}] answered={} lastRead={} caps={} gameSeesPad={} front={} {} walk={}",
+			return std::format("plugged={} hooks=[{}] reads=[{},{},{},{}] answered={} lastRead={} caps={} stretched={} gameSeesPad={} front={} {} walk={}",
 				plugged.load(), hooked.empty() ? "none" : hooked, reads[0].load(), reads[1].load(), reads[2].load(), reads[3].load(), answered.load(), ago,
-				capabilityReads.load(), input && input->IsGamepadConnected(), GameInFront(), PadPlan::Describe(state), walking ? "on" : lastWalk);
+				capabilityReads.load(), stretched, input && input->IsGamepadConnected(), GameInFront(), PadPlan::Describe(state), walking ? "on" : lastWalk);
 		}
 	}
 
