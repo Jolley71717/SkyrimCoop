@@ -1,6 +1,9 @@
 #include "GuardBlame.h"
+#include "SourceTree.h"
 #include "Test.h"
 
+#include <array>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -17,7 +20,39 @@ namespace
 	const Names FREED{ GAME, GAME, "skee64.dll", "skee64.dll", "skse64_1_7_104.dll", GAME };
 
 	Seen Others() { return { .what = Finding::kWrittenAfterFree, .closing = true, .madeThread = 7, .freedThread = 7, .made = MADE, .freed = FREED }; }
-	auto Judge(const Seen& a_seen) { return GuardBlame::Other(a_seen, GAME, OURS); }
+	std::optional<std::string_view> Judge(const Seen& a_seen)
+	{
+		const auto verdict = GuardBlame::Other(a_seen, GAME, OURS);
+		return verdict ? std::optional{ verdict->module } : std::nullopt;
+	}
+
+	// As seen in a game, long before its end: a plugin's stream lets go of its counted part once more after its free.
+	const Names OPENED{ GAME, GAME, GAME, GAME, GAME, "other.dll", "other.dll", "skse64_1_7_104.dll", GAME };
+	const Names CLOSED{ GAME, GAME, GAME, GAME, "other.dll", "other.dll", "skse64_1_7_104.dll", GAME };
+	Seen        Release() { return { .what = Finding::kWrittenAfterFree, .released = true, .plugins = true, .madeThread = 7, .freedThread = 7, .made = OPENED, .freed = CLOSED }; }
+
+	// A block of 64 bytes with a_count at 16, and what a_change makes of it.
+	template <class Change>
+	bool Shape(std::uint32_t a_count, Change&& a_change, std::uint32_t a_size = 64)
+	{
+		std::array<std::uint8_t, 64> was{};
+		for (std::size_t i = 0; i < was.size(); ++i) {
+			was[i] = static_cast<std::uint8_t>(i * 7 + 1);
+		}
+		std::memcpy(was.data() + 16, &a_count, 4);
+		auto is = was;
+		a_change(is);
+		return PoolRules::ReleasedOnceMore(is.data(), was.data(), a_size);
+	}
+	auto Minus(std::uint32_t a_by, std::size_t a_at = 16)
+	{
+		return [=](auto& a_block) {
+			std::uint32_t count = 0;
+			std::memcpy(&count, a_block.data() + a_at, 4);
+			count -= a_by;
+			std::memcpy(a_block.data() + a_at, &count, 4);
+		};
+	}
 }
 
 TEST("guard's blame: what a plugin made and freed, found written to as the game closes, is that plugin's own")
@@ -127,4 +162,135 @@ TEST("guard's blame: a few of each plugin are written out, the rest counted")
 	CHECK(book.Add("SKEE64.DLL") == 109);
 	CHECK(book.All() == 110);
 	CHECK(book.Names() == "skee64.dll:109,Other_Plugin.dll:1");
+}
+
+TEST("guard's blame: a plugin's own count, let go of once more after the free, is that plugin's own at any time")
+{
+	CHECK(Judge(Release()) == "other.dll");
+	CHECK(GuardBlame::Other(Release(), GAME, OURS)->released);
+	auto seen = Release();
+	seen.closing = true;
+	CHECK(GuardBlame::Other(seen, GAME, OURS)->released);  // told by its shape then too, so counted as one
+	seen.released = false;
+	CHECK(Judge(seen) == "other.dll");
+	CHECK(!GuardBlame::Other(seen, GAME, OURS)->released);
+}
+
+TEST("guard's blame: while the game is played, any other write than that one is an error")
+{
+	auto seen = Release();
+	seen.released = false;
+	CHECK(!Judge(seen));
+	seen = Release();
+	seen.what = Finding::kFreedTwice;
+	CHECK(!Judge(seen));
+}
+
+TEST("guard's blame: while the game is played, that write with us among the callers is an error")
+{
+	const Names behind{ GAME, "other.dll", GAME, "skyrimcoop.dll" };
+	const Names own{ GAME, OURS, GAME };
+	for (const auto& ours : { behind, own }) {
+		auto seen = Release();
+		seen.made = ours;
+		CHECK(!Judge(seen));
+		seen = Release();
+		seen.freed = ours;
+		CHECK(!Judge(seen));
+		seen.made = ours;
+		CHECK(!Judge(seen));
+	}
+}
+
+TEST("guard's blame: while the game is played, that write on two threads or one not known is an error")
+{
+	auto seen = Release();
+	seen.freedThread = 8;
+	CHECK(!Judge(seen));
+	seen.madeThread = seen.freedThread = 0;
+	CHECK(!Judge(seen));
+}
+
+TEST("guard's blame: while the game is played, that write to what two plugins made and freed is an error")
+{
+	const Names another{ GAME, "another.dll", "other.dll" };
+	auto        seen = Release();
+	seen.freed = another;
+	CHECK(!Judge(seen));
+}
+
+TEST("guard's blame: while the game is played, that write with any caller not known is an error")
+{
+	const Names behind{ GAME, "other.dll", "", GAME };  // behind the plugin: it could be anyone's
+	for (const auto& unclear : { Names{}, behind }) {
+		auto seen = Release();
+		seen.made = unclear;
+		CHECK(!Judge(seen));
+		seen = Release();
+		seen.freed = unclear;
+		CHECK(!Judge(seen));
+	}
+}
+
+TEST("guard's blame: while the game is played, that write where a reference is known is an error")
+{
+	auto seen = Release();
+	seen.reference = true;
+	CHECK(!Judge(seen));
+}
+
+TEST("guard's blame: while the game is played, that write to what SKSE or Windows made and freed is an error")
+{
+	auto        seen = Release();
+	const Names skse{ GAME, "skse64_1_7_104.dll", GAME };
+	seen.made = seen.freed = skse;
+	seen.plugins = false;  // as OfPlugins says of both
+	CHECK(!Judge(seen));
+	CHECK(GuardBlame::OfPlugins(L"\\Device\\HarddiskVolume3\\Skyrim Special Edition\\Data\\SKSE\\Plugins\\other.dll"));
+	CHECK(GuardBlame::OfPlugins(L"\\Device\\HarddiskVolume3\\mods\\Other\\skse\\plugins\\other.dll"));  // as a mod manager keeps it
+	CHECK(!GuardBlame::OfPlugins(L"\\Device\\HarddiskVolume3\\Skyrim Special Edition\\skse64_1_7_104.dll"));
+	CHECK(!GuardBlame::OfPlugins(L"\\Device\\HarddiskVolume3\\Windows\\System32\\d3d11.dll"));
+	CHECK(!GuardBlame::OfPlugins(L"\\Device\\HarddiskVolume3\\notskse\\plugins\\other.dll"));
+	CHECK(!GuardBlame::OfPlugins(L"other.dll"));
+	CHECK(!GuardBlame::OfPlugins(L""));
+}
+
+TEST("guard's blame: the shape is a count that held no reference, one reference less, and not a byte besides")
+{
+	CHECK(Shape(0x10, Minus(0x1000)));
+	CHECK(Shape(0, Minus(0x1000)));
+	CHECK(Shape(0xFFF, Minus(0x1000)));
+	CHECK(!Shape(0x10, [](auto&) {}));
+	CHECK(!Shape(0x10, Minus(0x2000)));  // released twice
+	CHECK(!Shape(0x10, Minus(0x1001)));
+	CHECK(!Shape(0x10, Minus(static_cast<std::uint32_t>(-0x1000))));  // taken, not released
+	CHECK(!Shape(0x1010, Minus(0x1000)));  // it still held one
+	CHECK(!Shape(0xFFFFF010, Minus(0x1000)));
+	for (const std::size_t at : { 0, 8, 12, 20, 24, 60 }) {
+		CHECK(!Shape(0x10, Minus(0x1000, at)));  // another place
+	}
+	for (std::size_t at = 0; at < 64; ++at) {  // one more byte, any
+		CHECK(!Shape(0x10, [&](auto& a_block) {
+			Minus(0x1000)(a_block);
+			a_block[at] ^= 1;
+		}));
+	}
+	CHECK(!Shape(0x10, Minus(0x1000), 16));  // too small to have a count there
+	CHECK(Shape(0x10, Minus(0x1000), 24));
+}
+
+TEST("guard's blame: every finding is judged before the limit of what is written out, and one judged asks for no dump")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root.has_value());
+	const auto source = SourceTree::Read(*root / "src/game/MemoryGuard.cpp");
+	const auto body = [&](std::string_view a_begin) {
+		const auto from = source.find(a_begin);
+		REQUIRE(from != std::string::npos);
+		return std::string_view{ source }.substr(from, source.find("\n\t\t}\n", from) - from);
+	};
+	const auto found = body("void OnFound(const PoolGuard::Report& a_report)");
+	CHECK(found.find("if (IsOther(a_report)) {\n\t\t\t\treturn;") < found.find("Say("));
+	CHECK(!body("void SayOther(").contains("AskForDump"));
+	CHECK(!body("bool IsOther(").contains("said"));
 }

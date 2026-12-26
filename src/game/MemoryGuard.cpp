@@ -60,6 +60,7 @@ namespace MemoryGuard
 		std::atomic<bool>          dumpAsked{ false };
 		std::atomic<bool>          closing{ false };   // the game's quit has begun
 		GuardBlame::Book&          others = *new GuardBlame::Book;  // other plugins' own; never ended, as refs
+		std::atomic<std::uint64_t> released{ 0 };       // ... of these, those told by the shape of the write (GuardBlame::Verdict)
 		std::atomic<bool>          planting{ false };  // a planted fault asks for no dump: it would push out a real one
 
 		void* Grow(void* a_pool, std::size_t a_size, std::uint32_t a_align) { return guard.Alloc(a_pool, a_size, a_align, originalGrow, _AddressOfReturnAddress()); }
@@ -340,16 +341,19 @@ namespace MemoryGuard
 		}
 
 		// Another plugin's own: said, and no error. No dump is asked for: it would be the launch's only one.
-		void SayOther(const PoolGuard::Report& a_report, std::string_view a_module)
+		void SayOther(const PoolGuard::Report& a_report, const GuardBlame::Verdict& a_verdict)
 		{
-			const auto number = others.Add(a_module);
+			const auto module = a_verdict.module;
+			const auto number = others.Add(module);
+			const auto shaped = released += a_verdict.released ? 1 : 0;
 			if (number <= GuardBlame::Book::WHOLE) {
 				CrashReport::Text<8192> text;
 				PoolGuard::AppendReport(text, a_report);
-				const auto what = std::format("another plugin's own, {}, {}: found as the game closed, who wrote is not known: ", a_module, number);
+				const auto what = std::format("another plugin's own, {}, {}: {}, who wrote is not known: ", module, number,
+					a_verdict.released ? "its own count, released once more after the free" : "found as the game closed");
 				WriteOut(spdlog::level::warn, "Memory guard: " + what, std::format("{} ms after the guard went in, {}", a_report.at, what), text.View());
 			} else if (GuardBlame::Book::Counted(number)) {
-				logs::warn("Memory guard: another plugin's own, {}: {} by now, of which the first {} are written out", a_module, number, GuardBlame::Book::WHOLE);
+				logs::warn("Memory guard: another plugin's own, {}: {} by now, of which the first {} are written out; of all plugins {} are a count released once too often", module, number, GuardBlame::Book::WHOLE, shaped);
 			}
 			Log::Flush();
 		}
@@ -358,7 +362,7 @@ namespace MemoryGuard
 		struct Callers
 		{
 			explicit Callers(const StackDepot::Stack& a_stack) :
-				count(a_stack.count)
+				stack(a_stack), count(a_stack.count)
 			{
 				for (std::uint32_t i = 0; i < count; ++i) {
 					modules[i] = PoolGuard::NameOf(a_stack.at[i], names[i]).module;
@@ -368,7 +372,20 @@ namespace MemoryGuard
 			Callers& operator=(const Callers&) = delete;
 
 			[[nodiscard]] std::span<const std::string_view> All() const { return { modules.data(), count }; }
+			// Whether the nearest one outside the game is a file of SKSE's plugins folder.
+			[[nodiscard]] bool OfPlugins(std::string_view a_game) const
+			{
+				const auto               at = GuardBlame::NearestAt(All(), a_game);
+				MEMORY_BASIC_INFORMATION info{};
+				wchar_t                  path[1024];
+				if (!at || ::VirtualQuery(reinterpret_cast<void*>(stack.at[*at]), &info, sizeof(info)) != sizeof(info)) {
+					return false;
+				}
+				const auto length = ::GetMappedFileNameW(::GetCurrentProcess(), info.AllocationBase, path, static_cast<DWORD>(std::size(path)));
+				return length != 0 && length < std::size(path) - 1 && GuardBlame::OfPlugins({ path, length });
+			}
 
+			const StackDepot::Stack&                               stack;
 			std::uint32_t                                          count;
 			std::array<std::array<char, 64>, StackDepot::FRAMES> names{};
 			std::array<std::string_view, StackDepot::FRAMES>     modules{};
@@ -376,25 +393,28 @@ namespace MemoryGuard
 
 		bool IsOther(const PoolGuard::Report& a_report)
 		{
-			if (!closing || a_report.what != PoolRules::Finding::kWrittenAfterFree) {
+			if (a_report.what != PoolRules::Finding::kWrittenAfterFree || !(closing || a_report.released)) {
 				return false;  // as GuardBlame says, and no names are looked up
 			}
 			const Callers        made{ a_report.seen.made };
 			const Callers        freed{ a_report.seen.freed };
 			std::array<char, 64> game{};
 			std::array<char, 64> ours{};
-			const auto           module = GuardBlame::Other({ .what = a_report.what,
-															   .closing = closing,
-															   .reference = refs.AboutNow(a_report.seen.block).has_value(),
-															   .madeThread = a_report.seen.madeThread,
-															   .freedThread = a_report.seen.freedThread,
-															   .made = made.All(),
-															   .freed = freed.All() },
-				PoolGuard::NameOf(REL::Module::get().base() + 0x1000, game).module, PoolGuard::NameOf(reinterpret_cast<std::uintptr_t>(&SayOther), ours).module);
-			if (module) {
-				SayOther(a_report, *module);
+			const auto           gameName = PoolGuard::NameOf(REL::Module::get().base() + 0x1000, game).module;
+			const auto           verdict = GuardBlame::Other({ .what = a_report.what,
+																.closing = closing,
+																.released = a_report.released,
+																.plugins = made.OfPlugins(gameName) && freed.OfPlugins(gameName),
+																.reference = refs.AboutNow(a_report.seen.block).has_value(),
+																.madeThread = a_report.seen.madeThread,
+																.freedThread = a_report.seen.freedThread,
+																.made = made.All(),
+																.freed = freed.All() },
+				gameName, PoolGuard::NameOf(reinterpret_cast<std::uintptr_t>(&SayOther), ours).module);
+			if (verdict) {
+				SayOther(a_report, *verdict);
 			}
-			return module.has_value();
+			return verdict.has_value();
 		}
 
 		// A block's: of the pool and of the heaps. If a reference lies there, or did last, it is named.
@@ -628,6 +648,21 @@ namespace MemoryGuard
 			planted = planted + 1;
 		}
 
+		// What is another plugin's own when a plugin does it to its own (GuardBlame), done by us: an error.
+		__declspec(noinline) void PlantRelease()
+		{
+			constexpr std::size_t SIZE = 64;
+			const auto            block = static_cast<std::uint8_t*>(RE::malloc(SIZE));
+			const auto            count = reinterpret_cast<volatile LONG*>(block + PoolRules::COUNT_AT);
+			*count = 0x10;  // flags, and no reference
+			RE::free(block);
+			::InterlockedExchangeAdd(count, -static_cast<LONG>(PoolRules::REFERENCE));  // the planted fault, as with PlantWrite
+			for (std::uint32_t i = 0; i <= PoolGuard::HOLD / SIZE; ++i) {
+				RE::free(RE::malloc(SIZE));
+			}
+			planted = planted + 1;
+		}
+
 		__declspec(noinline) void PlantHeap()
 		{
 			const auto block = RE::malloc(0x2B8);  // a Character's size
@@ -695,7 +730,11 @@ namespace MemoryGuard
 
 	namespace
 	{
-		std::uint64_t Found() { return guard.Count().found + heaps.Count().found + refs.Count().found - others.All(); }
+		std::uint64_t Found()
+		{
+			const auto theirs = others.All();  // first: each of them is among the findings already, one that comes between is not subtracted
+			return guard.Count().found + heaps.Count().found + refs.Count().found - theirs;
+		}
 		// The main thread's seconds in the guard and its frames, at the last `memguard mark`.
 		double        markSeconds = 0;
 		std::uint64_t markFrames = 0;
@@ -825,7 +864,13 @@ namespace MemoryGuard
 		}
 	}
 
-	void AtQuit() { closing = true; }
+	void AtQuit()
+	{
+		closing = true;
+		if (in) {
+			logs::info("Memory guard: up to the quit {} finding(s) and {} that are other plugins' own ({}), {} of these a count released once too often", Found(), others.All(), others.Names(), released.load());
+		}
+	}
 
 	std::string Command(std::string_view a_args)
 	{
@@ -834,8 +879,8 @@ namespace MemoryGuard
 			const auto big = heaps.Count();
 			const auto ref = refs.Count();
 			const auto frames = GameThread::Ticks() - markFrames;
-			return std::format("wanted={} in={} seen={} found={} followed={} written={} writtenmost={} others={} othersof={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={} frames={} frame_us={:.1f}{}",
-				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), ref.followed, (std::min)(said.load(), SAID_WHOLE), SAID_WHOLE, others.All(), others.Names(), count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
+			return std::format("wanted={} in={} seen={} found={} followed={} written={} writtenmost={} others={} othersof={} othersreleased={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={} frames={} frame_us={:.1f}{}",
+				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), ref.followed, (std::min)(said.load(), SAID_WHOLE), SAID_WHOLE, others.All(), others.Names(), released.load(), count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
 				count.seconds, count.mainSeconds, in ? Now() : 0, ActionLog::actions.Count(), big.made, big.freed, big.noRoom, ref.made, ref.ended, ref.listed,
 				frames, frames != 0 ? (MainSeconds() - markSeconds) * 1e6 / static_cast<double>(frames) : 0.0,
 				whyNot.empty() ? "" : " why=" + whyNot);
@@ -859,6 +904,8 @@ namespace MemoryGuard
 			PlantWrong();
 		} else if (a_args == "plant write") {
 			PlantWrite();
+		} else if (a_args == "plant release") {
+			PlantRelease();
 		} else if (a_args == "plant heap") {
 			PlantHeap();
 		} else if (a_args == "plant ended") {
@@ -867,7 +914,7 @@ namespace MemoryGuard
 			PlantListed();
 		} else {
 			planting = false;
-			return "error: memguard [plant twice | plant wrong | plant write | plant heap | plant ended | plant listed | mark | dump]";
+			return "error: memguard [plant twice | plant wrong | plant write | plant release | plant heap | plant ended | plant listed | mark | dump]";
 		}
 		planting = false;
 		return std::format("ok: planted, found={}", Found() - before);

@@ -340,11 +340,21 @@ function Get-GuardFault([bool]$untouched) {
 	return $why
 }
 
+# What the memory guard says. It counts a finding a moment before it has judged whose it is, so anything but found=0 is asked
+# for once more.
+function Read-MemoryGuard {
+	$says = "$(Dev 'memguard' | Select-Object -Last 1)"
+	if ($says -match ' found=0 ' -or $says -like 'error: unknown command*') { return $says }
+	Start-Sleep -Milliseconds 500
+	return "$(Dev 'memguard' | Select-Object -Last 1)"
+}
+
 # The memory guard of a test run (src/game/MemoryGuard.h; docs/DESIGN.md, "The memory guard"): why a run is not to be judged,
 # or ''. The game's ini wanted it and it is not in, or it has seen none of the game's memory: then no fault found says nothing.
-# One that is off by the ini, and a build from before it, wanted none; $script:guardSays is what the run's log says of it.
+# One that is off by the ini, and a build from before it, wanted none; $script:guardSays is what the run's log says of it, and
+# $script:guardReply the game's own words.
 function Get-MemoryGuardFault {
-	$says = "$(Dev 'memguard' | Select-Object -Last 1)"
+	$says = Read-MemoryGuard; $script:guardReply = $says
 	if ($says -like 'error: unknown command*') { $script:guardSays = 'this build has no memory guard'; return '' }
 	$script:guardSays = "the memory guard: $says"
 	if ($says -match '(^| )wanted=off ') { return '' }

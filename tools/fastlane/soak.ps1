@@ -1028,7 +1028,7 @@ $tally = @{}; foreach ($a in $names) { $tally[$a] = @{ Tried = 0; Landed = 0; Mi
 $hash = '0'; $home0 = $null; $ran = $false
 $serverAddress = if ($Server) { $Server } else { "127.0.0.1:$Port" }
 $savesBefore = @{}; $savesKept = Join-Path $logDir 'saves-before'
-$manifest = @{}; $started = 0.0; $guardAtEnd = ''
+$manifest = @{}; $started = 0.0; $guardAtEnd = ''; $guardWanted = $false
 Note "soak: seed $Seed, $Minutes minutes, actions $($names -join ' '); logs in $logDir"
 try {
 	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
@@ -1042,7 +1042,15 @@ try {
 	if (-not $game) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
 	if ($steam.On) { $no = Get-ReleaseFault | Select-Object -Last 1 } else { $no = Get-GuardFault $false | Select-Object -Last 1 }
 	if (-not $no) { $no = Get-MemoryGuardFault | Select-Object -Last 1 }
-	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; exit 2 }
+	$found = @()
+	if (-not $no) {
+		$guardWanted = $guardReply -notlike 'error: unknown command*' -and $guardReply -notmatch '(^| )wanted=off '
+		if ($guardWanted -and (Get-GuardFound $guardReply) -ne '0') {
+			[void](Dev 'log flush'); $found = Get-GuardLines (Read-Text (Dev 'log path'))
+			$no = if (Get-GuardFound $guardReply) { "the memory guard had found something before the start: $guardReply" } else { "the memory guard's counts cannot be read: $guardReply" }
+		}
+	}
+	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; foreach ($l in $found) { Write-Host "  $l" }; exit 2 }
 	$awards.Read++
 	Note $guardSays
 	$dll = @($game.Modules | Where-Object { $_.ModuleName -eq 'SkyrimCoop.dll' } | ForEach-Object { $_.FileName })
@@ -1164,7 +1172,7 @@ try {
 			if ($open) { Close-Open $open } elseif ($null -ne $status) {
 				$steam.Ended = $true
 				# a load after the last look at the log (a death's) is judged by this one too
-				[void](Get-MemoryGuardFault); $guardAtEnd = $guardSays; Note "at the end, $guardSays"
+				[void](Get-MemoryGuardFault); $guardAtEnd = $guardReply; Note "at the end, $guardSays"
 				$no = Get-AwardsFault $false | Select-Object -Last 1
 				if (-not $no) { $awards.Read++; $awards.Last = 'kept' }
 				elseif ($no -match $SOAK_NO_ANSWER) { $awards.Last = 'no answer'; Start-Sleep -Milliseconds 1500; if (-not $game.HasExited) { Fault "the game no longer answers at the end: $no" } }
@@ -1255,9 +1263,21 @@ $coverage = Test-Coverage $tally $names $full
 Note $coverage.Line
 Note (Get-GuardOthers $guardAtEnd)
 foreach ($c in $coverage.Fails) { if (-not $limit -and $c -notmatch 'did not take effect') { Fault $c } }  # those were said as they happened
+# The guard's own count: a red line is not enough, as one may have come before the run read the log, and after 200 there are none.
+$guardLines = @()
+if ($guardWanted) {
+	$found = Get-GuardFound $guardAtEnd
+	if ($found -and $found -ne '0') {
+		Fault "the memory guard has found something ($found): $guardAtEnd"
+		$guardLines = Get-GuardLines (Read-Text $gameLog)
+	} elseif (-not $found -and -not $limit -and -not $faults.Count) {
+		$limit = "what the memory guard found cannot be read at the end: $(if ($guardAtEnd) { $guardAtEnd } else { 'it was not asked' })"; $limitIs = "the memory guard's count was not read"
+	}
+}
 if ($faults.Count) {
 	Write-Host "soak: FAIL, $($faults.Count) fault(s), seed $Seed" -ForegroundColor Red
 	foreach ($x in $faults) { Write-Host "  $x" -ForegroundColor Red }
+	if ($guardLines.Count) { Write-Host "the memory guard's lines in the game's log:"; foreach ($l in $guardLines) { Write-Host "  $l" } }
 	Write-Host 'the last actions:'
 	Get-Content $actionLog | Where-Object { $_ -match '^\S+   ?(>|seen|NOT SEEN|friend|[a-z]+ with)' } | Select-Object -Last 15 | ForEach-Object { Write-Host "  $_" }
 	Write-Host "again: tools\fastlane\soak.ps1 -Minutes $Minutes -Seed $Seed$(if ($Only) { " -Only $($names -join ',')" }); logs in $logDir"
