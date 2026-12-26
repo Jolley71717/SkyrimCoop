@@ -23,6 +23,7 @@
 #include "game/DropSync.h"
 #include "game/Face.h"
 #include "game/Beasts.h"
+#include "game/Altars.h"
 #include "game/Bodies.h"
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
@@ -550,6 +551,7 @@ namespace Session
 			Pings::Started(playerId);
 			Pickups::Welcomed(playerId, a_back);  // ... and what players took from the world: the server sends what it holds
 			Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
+			Altars::Welcomed(playerId, playerId == hostId);  // ... and what lies on its altars
 			if (playerId == hostId) {
 				// The server has not heard which world this is yet: what it sends now may be of another, so it is asked for again
 				// once it has (WorldRecord::OldWorld).
@@ -632,6 +634,7 @@ namespace Session
 				Pickups::Clear();
 			}
 			Traps::Clear();     // what was made here stays made: this world's now
+			Altars::Clear();
 		}
 
 		// Another player is out of the world we share: they left, or their own opening began.
@@ -926,6 +929,7 @@ namespace Session
 					logs::info("Session: the host is in another world: its doors, traps and trigger areas are asked for afresh");
 					WorldObjects::HostWorldNew();
 					Traps::HostWorldNew();
+					Altars::HostWorldNew();
 				}
 				break;
 			case Protocol::MessageType::kRefRefused:
@@ -1437,6 +1441,11 @@ namespace Session
 					Traps::Heard(*msg);  // held back there too
 				}
 				break;
+			case Protocol::MessageType::kRemoteAltars:
+				if (const auto msg = Protocol::DecodeAltarBatch(a_data); msg && welcomed) {
+					Altars::Heard(*msg);  // ... and there
+				}
+				break;
 			case Protocol::MessageType::kHeartbeatAck:
 				if (const auto msg = Protocol::DecodeHeartbeat(a_data)) {
 					if (const auto it = beats.find(msg->token); it != beats.end()) {
@@ -1878,6 +1887,7 @@ namespace Session
 			GameThread::Stage("Downed::Frame");
 			WorldObjects::Alone();  // the world's record is kept outside a session too
 			Traps::Alone();
+			Altars::Alone();
 			QuestSync::Alone();
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
@@ -1911,6 +1921,7 @@ namespace Session
 		if (!welcomed || door.Shut()) {
 			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
 			Traps::Alone();
+			Altars::Alone();
 			QuestSync::Alone();
 		}
 		if (welcomed) {
@@ -2015,6 +2026,8 @@ namespace Session
 			Pickups::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("Traps::Frame");
 			Traps::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("Altars::Frame");
+			Altars::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the uses: what one left lying is said after it
 		} else {
 			GameThread::Stage("Downed::Frame");
 			Downed::Frame(0, {});

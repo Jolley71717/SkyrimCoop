@@ -231,6 +231,10 @@ namespace HouseChests
 		// The chest closed to our player as its menu is up: shut, once. What they moved until then is still told (Settle).
 		void ShutMenu(RE::FormID a_open)
 		{
+			if (a_open != 0 && watch.Chest() == 0 && !LootSync::MenuUnread() && HouseOf(a_open) != 0) {
+				HouseChests::Opened(a_open);  // the open event named no chest, the menu does now: judged from the next frame
+				return;
+			}
 			if (a_open == 0 || shutAsked) {
 				return;
 			}
@@ -364,6 +368,12 @@ namespace HouseChests
 						RE::SendHUDMessage::ShowHUDMessage(Text::Format("notice.house_closed", { { "name", *owner } }).c_str());
 						return false;
 					}
+					if (Houses::ClosedBy(HouseOf(a_target->GetFormID()))) {
+						const bool opens = Original(a_this, a_target, a_activator, a_arg3, a_object, a_count);
+						logs::info("Houses: the chest {:08X} of a house closed to our player is used for them ({}): the game {}", a_target->GetFormID(),
+							Houses::Held(a_target->GetFormID()) ? "a quest needs it" : "not their own press", opens ? "opens it" : "refuses");
+						return opens;
+					}
 				}
 				return Original(a_this, a_target, a_activator, a_arg3, a_object, a_count);
 			}
@@ -438,6 +448,9 @@ namespace HouseChests
 		const auto house = HouseOf(a_chest);
 		openedClosed = Houses::ClosedBy(house).has_value();
 		openedHeld = openedClosed && Houses::Held(a_chest);
+		if (openedClosed) {
+			logs::info("Houses: the menu of {:08X} is up, its house closed to our player{}", a_chest, openedHeld ? ", for a quest needs it" : "");
+		}
 		shutAsked = false;
 		touched = false;
 		if (chest && house != 0) {

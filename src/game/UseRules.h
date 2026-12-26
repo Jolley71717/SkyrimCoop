@@ -53,7 +53,8 @@ namespace UseRules
 		kBook,        // a note, a journal, an Elder Scroll
 		kIngredient,  // last of the kinds lent
 		kPotion,
-		kEquippable,
+		kGear,        // armor, a weapon, ammunition: never lent, but an altar may take it (AltarRules.h)
+		kEquippable,  // a scroll, a torch
 		kNotItem,
 	};
 
@@ -120,6 +121,20 @@ namespace UseRules
 		std::vector<LentItem> lent;
 		std::uint32_t         kept = 0;  // held and named, of a kind never lent
 		std::uint32_t         cut = 0;   // past MAX_LENT
+		std::vector<LentItem> gear;      // of what is kept, armor, weapons and ammunition: said, for an altar here to be told of
+
+		// What the use says: what is lent, then as much of the gear as there is room for. Each game lends the one and only knows
+		// of the other. What finds no room the friend's altar is told they had none of: it lays nothing, and nothing is lost.
+		[[nodiscard]] std::vector<LentItem> Said() const
+		{
+			auto out = lent;
+			for (const auto& item : gear) {
+				if (out.size() < Protocol::MAX_LENT) {
+					out.push_back(item);
+				}
+			}
+			return out;
+		}
 	};
 
 	// What a use lends: each named form our player holds, of a kind that can be lent, once (named twice: once), with as
@@ -134,12 +149,16 @@ namespace UseRules
 				continue;
 			}
 			seen.push_back(named.base);
+			const LentItem item{ named.base, static_cast<std::uint16_t>((std::min<std::int64_t>)(named.held, 0xFFFF)) };
 			if (!Lendable(named.kind)) {
 				++out.kept;
+				if (named.kind == ItemKind::kGear) {
+					out.gear.push_back(item);
+				}
 			} else if (out.lent.size() >= Protocol::MAX_LENT) {
 				++out.cut;
 			} else {
-				out.lent.push_back({ named.base, static_cast<std::uint16_t>((std::min<std::int64_t>)(named.held, 0xFFFF)) });
+				out.lent.push_back(item);
 			}
 		}
 		return out;

@@ -35,6 +35,7 @@
 #include "GiftBook.h"
 #include "PrintBook.h"
 #include "TrapBook.h"
+#include "AltarBook.h"
 #include "TriggerBook.h"
 #include "UseMarkBook.h"
 #include "QuestBook.h"
@@ -90,6 +91,8 @@ namespace CountedProtocol
 	}
 	COUNTED(DecodeActivation)
 	COUNTED(DecodeAllies)
+	COUNTED(DecodeAltarBatch)
+	COUNTED(DecodeAltarAsk)
 	COUNTED(DecodeApart)
 	COUNTED(DecodeAskObjectRests)
 	COUNTED(DecodeBlowDamage)
