@@ -1564,11 +1564,6 @@ namespace RemotePlayers
 		std::atomic<bool>     characterMagicHooked{ false };
 		std::atomic<bool>     playerMagicHooked{ false };
 
-		// Whether an effect may take hold on a_this (PeaceRules::JudgeMagic): a stand-in's on anyone else is refused (its
-		// friend's game deals it), and so is anyone's on a stand-in (a spell, a shout, a trap's, a hazard's, our player's
-		// heal: its friend is not here; what is meant for them goes to their game, PlayerHits); a stand-in's own on itself, of
-		// a kind MagicKept keeps, holds. Counted on its stand-in. On whatever thread the game adds effects; the lock is
-		// taken only when one of the two is a stand-in or on its way out (watchedIds, read with no lock).
 		// Whether an effect takes hold on a_target by its own conditions, which the engine asks after this (+5D1DA0, by +5D1C10). A
 		// cloak's is tried on everybody near its bearer each second (+5C41B0), and its harm asks whether that one is an enemy
 		// (IsHostileToActor): a friend's flame atronach strikes nobody by walking past. Asked on the engine's own thread for it.
@@ -1578,6 +1573,11 @@ namespace RemotePlayers
 			return (!a_effect.baseEffect || holds(a_effect.baseEffect->conditions)) && holds(a_effect.conditions);
 		}
 
+		// Whether an effect may take hold on a_this (PeaceRules::JudgeMagic): a stand-in's on anyone else is refused (its
+		// friend's game deals it), and so is anyone's on a stand-in (a spell, a shout, a trap's, a hazard's, our player's
+		// heal: its friend is not here; what is meant for them goes to their game, PlayerHits); a stand-in's own on itself, of
+		// a kind MagicKept keeps, holds. Counted on its stand-in. On whatever thread the game adds effects; the lock is
+		// taken only when one of the two is a stand-in or on its way out (watchedIds, read with no lock).
 		bool LetMagic(RE::MagicTarget* a_this, const RE::MagicTarget::AddTargetData& a_data)
 		{
 			if (!a_this || Effects::Applying() || PlayerHits::Applying()) {

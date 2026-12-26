@@ -289,8 +289,8 @@ namespace PeaceRules
 	// each other (Duels::Harms). a_fighting: the two, or the companion's friend and the other, are in a fight already, or the
 	// companion struck the other lately: the engine's first rule, so whoever is struck may fight back, a guard angry with our
 	// player alone too. Asked whether one may attack it, a companion that struck a comrade of theirs lately (Comrades) is in a
-	// fight with them too, or they would keep the struck one's combat group from it. a_foe: the other is an enemy of the players, not of ours alone (Foe). A stand-in has no factions, so
-	// that is asked before the stand-in is.
+	// fight with them too, or they would keep the struck one's combat group from it. a_foe: the other is an enemy of the players, not of ours alone
+	// (Foe). A stand-in has no factions, so that is asked before the stand-in is.
 	[[nodiscard]] constexpr Judged JudgeCompanion(Side a_asker, Side a_other, bool a_mayHarm, bool a_fighting, bool a_foe)
 	{
 		if (a_asker != Side::kFriends && a_other != Side::kFriends) {
