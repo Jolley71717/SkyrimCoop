@@ -292,13 +292,16 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	const auto judged = up.find("if(then!=CopyBack::Then::kTakeUp){returnfalse;}");
 	REQUIRE(judged != std::string::npos);
 	CHECK(up.find("copy.leftId=0;") < judged);
-	CHECK(judged < up.find("BlockActivation(a_actor);"));
-	CHECK(judged < up.find("copy.actorId=id;"));
-	CHECK(judged < up.find("copy.takenUp=true;"));
+	for (const auto done : { "BlockActivation(a_actor);", "copy.actorId=id;", "copy.takenUp=true;" }) {
+		const auto at = up.find(done);
+		CHECK(at != std::string::npos);  // one that is not there is after everything, too
+		CHECK(judged < at);
+	}
 	const auto players = read("RemotePlayers.cpp");
 	const auto back = Body(players, "void SendOutReturned(");
 	// Nothing is looked at during a load.
 	CHECK(back.starts_with("{if(!LocalPlayer::InWorld()){return;}"));
+	CHECK(back.contains("NoteBare();"));
 	CHECK(back.find("bareIds.Contains(id)") < back.find("NoteBare();"));
 	CHECK(Body(players, "void Tend(").contains("Remember(a_grave.id,a_grave.base,a_grave.bare);"));
 	CHECK(Body(players, "void SendOut(").contains(".bare=a_bare"));
@@ -308,9 +311,11 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	const auto recell = Body(read("CellKeep.cpp"), "std::optional<Moved> Recell(");
 	const auto settled = recell.find("if(!CellRules::MayMove(parent->IsAttached(),CellLists::AttachedTicks(parent),CellLists::AttachedTicks(under))){returnstd::nullopt;}");
 	REQUIRE(settled != std::string::npos);
+	CHECK(recell.contains("MoveInto("));
 	CHECK(settled < recell.find("MoveInto("));
 	const auto asked = back.find("if(NpcSync::TakeUp(actor)){continue;}");
 	REQUIRE(asked != std::string::npos);
+	CHECK(back.contains("SendOut(actor,Clock::now(),bareIds.Contains(id));"));
 	CHECK(asked < back.find("SendOut(actor,Clock::now(),"));
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
 	CHECK(main.find("RemotePlayers::SendOutReturned();") < main.find("Session::Frame();"));  // before the scan
