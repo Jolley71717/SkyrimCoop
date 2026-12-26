@@ -87,7 +87,7 @@ expect reply '^hosting '
 wait 4
 dev session ask off
 wait until game 'one side for the group is on: [3-9]' 20
-bot other --server 127.0.0.1:7780 --identity B051 --live 1 --seconds 240
+bot other --server 127.0.0.1:7780 --identity B051 --live 1 --seconds 400
 wait until bot:other 'heard [0-9]+ mark.s. of stories' 15
 tell bot:other side 0 b was
 wait until bot:other 'heard story 0 side a apart' 15
@@ -95,10 +95,10 @@ tell bot:other queststage E2D29 200
 wait until bot:other 'our word on quest 000E2D29 stage 200 is refused' 10
 dev quest 000E2D29
 expect reply 'quest=CW01B .* failed=1 ' -- our game made nothing of it (engine state)
-bot mate --server 127.0.0.1:7780 --identity B052 --live 1 --seconds 230
+bot mate --server 127.0.0.1:7780 --identity B052 --live 1 --seconds 390
 wait until bot:mate 'heard [0-9]+ mark.s. of stories' 15
 tell bot:mate side 0 a was
-wait until bot:mate 'heard story 0 side a with' 15
+wait until bot:mate 'heard story 0 side a with by player [0-9]+, somebody apart' 15 -- and knows that a friend stands apart
 tell bot:mate sideask 0 crown
 wait 1
 dev hudtext
@@ -124,7 +124,6 @@ tell bot:late quit
 
 step leader
 need game
-expect bot:mate has 'heard story 0 side a with by player [0-9]+, somebody apart' -- the group's too know that a friend stands apart
 tell bot:other claim 000198BA -- General Tullius, whom that friend's own war has killed: their game runs him, ours is in Riverwood
 wait until bot:other 'owner 000198BA player [0-9]+ .ours.' 20
 tell bot:other died 000198BA
@@ -138,8 +137,9 @@ wait until game 'NPCs: 000198BA is dead in the session and lives here: left aliv
 wait 25 -- longer than its tries at one it kills go on
 dev npcs 000198BA
 expect reply ' dead=0 .*sessionDead=1 .*storyLeft=1.* essential=1 '
-expect engine 000198BA dead == 0 -- the Legion's war has its general (engine state)
-expect game none 'NPCs: 000198BA is dead in the session .*killed'
+expect engine 000198BA dead == 0 -- never killed: the Legion's war has its general (engine state)
+expect game none 'NPCs: [0-9A-F]{8} is dead in the session \(player' -- nor was it tried
+expect game none 'NPCs: [0-9A-F]{8} is dead in the session and still lives here'
 
 step switch
 need game

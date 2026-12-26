@@ -100,6 +100,7 @@ namespace QuestSync
 		std::optional<bool>            sidesOn;       // the host's game: whether the rule was on as its rows were said
 		std::optional<bool>            sidesAsked;    // ... the developer channel's word on that, over the setting's
 		StoryLives::Named              leaders;       // whom the records of those stories' quests name (NoteLeaders)
+		std::set<std::uint32_t>        guarded;       // who was essential here in this session, by their own id or their base's
 		std::vector<Protocol::SideAsk> sideAsks;      // our player is about to choose: to say
 		std::vector<std::string>       sideNotices;   // to show
 		std::vector<StageEvent>        sideHeld;      // what our own world did in a story whose answer is not here yet (HoldForSides)
@@ -1617,6 +1618,7 @@ namespace QuestSync
 			sides.Clear();
 			sidesApart.clear();
 			leaders.Clear();
+			guarded.clear();
 			sidesOn.reset();
 			sideAsks.clear();
 			sideNotices.clear();
@@ -2817,11 +2819,18 @@ namespace QuestSync
 					}
 					const auto& fill = static_cast<const RE::BGSRefAlias*>(alias)->fillData;
 					if (FillTypeOf(alias) == QuestRunRules::FillType::kForced) {
-						if (const auto ref = fill.forced.forcedRef.get(); ref && ref->As<RE::Actor>()) {
-							leaders.Add(ref->GetFormID(), mark.questId);
+						const auto ref = fill.forced.forcedRef.get();
+						if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
+							leaders.Add(actor->GetFormID(), mark.questId);
+							if (const auto base = actor->GetActorBase(); base && base->IsEssential()) {
+								guarded.insert(actor->GetFormID());  // also of one our player has not met yet
+							}
 						}
 					} else if (FillTypeOf(alias) == QuestRunRules::FillType::kUniqueActor && fill.uniqueActor.uniqueActor) {
 						leaders.Add(fill.uniqueActor.uniqueActor->GetFormID(), mark.questId);
+						if (fill.uniqueActor.uniqueActor->IsEssential()) {
+							guarded.insert(fill.uniqueActor.uniqueActor->GetFormID());
+						}
 					}
 				}
 			}
@@ -3758,24 +3767,32 @@ namespace QuestSync
 		}
 	}
 
-	bool AnyStoryApart()
+	bool AnyStoryPeople()
 	{
-		return !sidesApart.empty() || std::ranges::any_of(sides.Group(), &Protocol::GroupSide::split);
+		return ourId != 0 && leaders.Size() != 0;
 	}
 
-	StoryLives::Whose StoryHolds(RE::Actor* a_actor)
+	StoryLives::Hold StoryHolds(RE::Actor* a_actor, bool a_essential)
 	{
-		if (!a_actor || ourId == 0 || leaders.Size() == 0) {
-			return StoryLives::Whose::kSession;
+		StoryLives::Hold out;
+		if (!a_actor || !AnyStoryPeople()) {
+			return out;
 		}
-		const auto whose = [](std::uint32_t a_quest) { return sides.WhoseIs(a_quest); };
+		const auto id = a_actor->GetFormID();
 		const auto base = a_actor->GetActorBase();
-		auto       out = leaders.WhoseIs(a_actor->GetFormID(), base ? base->GetFormID() : 0, whose);
+		const auto baseId = base ? base->GetFormID() : 0;
+		if (a_essential) {
+			guarded.insert(id);
+		}
+		out.guarded = guarded.contains(id) || guarded.contains(baseId);
+		out.together = sidesApart.empty();
+		const auto by = [&](std::uint32_t a_quest) { out.By(sides.WhoseIs(a_quest), sides.Together(a_quest)); };
+		leaders.Each(id, baseId, by);
 		if (const auto held = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
 			RE::BSReadLockGuard l{ held->lock };
 			for (const auto* instance : held->aliases) {
 				if (instance && instance->quest) {
-					out = (std::max)(out, whose(instance->quest->GetFormID()));
+					by(instance->quest->GetFormID());
 				}
 			}
 		}

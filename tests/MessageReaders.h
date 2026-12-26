@@ -320,6 +320,7 @@ namespace MessageReaders
 				static_cast<void>(watch.Heard(sides, now));
 				static_cast<void>(watch.Settles(1, now));
 				static_cast<void>(watch.WhoseIs(2));
+				static_cast<void>(watch.Together(2));
 				static_cast<void>(watch.ApartQuests());
 				static_cast<void>(watch.Brings(1));
 				static_cast<void>(watch.Asks(2, 10));

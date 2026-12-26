@@ -727,16 +727,22 @@ TEST("sides: once somebody stands apart in a story everyone is told, and its lea
 		CHECK(s.games.at(id).watch.WhoseIs(OTHER) == Whose::kSession);
 	}
 	CHECK(!s.Apart(1) && !s.Apart(2));
+	CHECK(s.games.at(1).watch.Together(WAR) && s.games.at(2).watch.Together(WAR));
+	CHECK(!s.games.at(3).watch.Together(WAR));
 	s.book.Left(3);
 	s.games.erase(3);
 	s.Join(4);
 	CHECK(s.games.at(4).watch.WhoseIs(WAR) == Whose::kWorlds);
+	CHECK(!s.games.at(4).watch.Together(WAR));  // on no side yet: the group's story is not in their world
+	s.Do(4, LEGION_OATH, 200);
+	CHECK(s.games.at(4).watch.Together(WAR));
 	s.HostLoads({ { LEGION_OATH, 200 } });
 	CHECK(s.games.at(2).watch.WhoseIs(WAR) == Whose::kWorlds);
 	// before the answer to our own word nobody knows
 	World alone;
 	alone.watch.Rows({ true, War() });
 	CHECK(alone.watch.WhoseIs(WAR) == Whose::kUnknown);
+	CHECK(!alone.watch.Together(WAR));
 	CHECK(alone.watch.WhoseIs(OTHER) == Whose::kSession);
 	// the switch turned off is the end of it
 	s.book.Rows({ true, {} });
@@ -748,42 +754,64 @@ TEST("sides: once somebody stands apart in a story everyone is told, and its lea
 
 TEST("sides: the session's word kills no leader our world still needs, and every other as ever")
 {
+	using StoryLives::Hold;
 	using StoryLives::Whose;
 	using StoryLives::Word;
+	constexpr Hold SESSION{}, UNKNOWN{ Whose::kUnknown, false }, WITH{ Whose::kWorlds, true, true }, APART{ Whose::kWorlds, false, true };
 	constexpr std::uint32_t TULLIUS = 0x198BA, BASE = 0x1327E, HERALD = 0x500;
 	StoryLives::Named       named;
 	named.Add(BASE, WAR);  // the unique actor an alias is of
 	named.Add(HERALD, OTHER);
 	named.Add(0, WAR);
 	CHECK(named.Size() == 2);
-	const auto whose = [](std::uint32_t a_quest) { return a_quest == WAR ? Whose::kWorlds : Whose::kUnknown; };
-	CHECK(named.WhoseIs(TULLIUS, BASE, whose) == Whose::kWorlds);
-	CHECK(named.WhoseIs(HERALD, 0x501, whose) == Whose::kUnknown);
-	CHECK(named.WhoseIs(0x777, 0x778, whose) == Whose::kSession);
+	const auto whose = [&](std::uint32_t a_ref, std::uint32_t a_base) {
+		Hold out;
+		named.Each(a_ref, a_base, [&](std::uint32_t a_quest) { out.By(a_quest == WAR ? Whose::kWorlds : Whose::kUnknown, a_quest == WAR); });
+		return out;
+	};
+	CHECK(whose(TULLIUS, BASE).whose == Whose::kWorlds);
+	CHECK(whose(TULLIUS, BASE).together);
+	CHECK(whose(HERALD, 0x501).whose == Whose::kUnknown);
+	CHECK(whose(0x777, 0x778).whose == Whose::kSession);
 	named.Add(HERALD, WAR);
-	CHECK(named.WhoseIs(HERALD, 0, whose) == Whose::kWorlds);
+	CHECK(whose(HERALD, 0).whose == Whose::kWorlds);
+	CHECK(!whose(HERALD, 0).together);  // in every story that holds one
+	Hold other;
+	other.By(Whose::kSession, false);
+	CHECK(other.together);  // a quest of no such story says nothing of it
 
 	StoryLives::Left left;
-	CHECK(left.Judge(1, Whose::kSession, true) == Word::kKills);
-	CHECK(left.Judge(1, Whose::kWorlds, false) == Word::kKills);
-	CHECK(left.Judge(TULLIUS, Whose::kUnknown, true) == Word::kWaits);
+	CHECK(left.Judge(1, SESSION, true) == Word::kKills);
+	CHECK(left.Judge(1, WITH, false) == Word::kKills);
+	CHECK(left.Judge(TULLIUS, UNKNOWN, true) == Word::kWaits);
 	CHECK(!left.Has(TULLIUS));
-	CHECK(left.Judge(TULLIUS, Whose::kWorlds, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, APART, true) == Word::kLeaves);
 	CHECK(left.Has(TULLIUS));
-	CHECK(left.Judge(TULLIUS, Whose::kWorlds, false) == Word::kLeaves);  // our story takes the protection off: ours to kill
-	CHECK(left.Judge(TULLIUS, Whose::kSession, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, APART, false) == Word::kLeaves);  // our own story takes the protection off: ours to kill
+	CHECK(left.Judge(TULLIUS, UNKNOWN, false) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, SESSION, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, WITH, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, WITH, false) == Word::kKills);  // the group's story took it off here too: the session's word counts
+	CHECK(!left.Has(TULLIUS));
+	CHECK(left.Judge(TULLIUS, APART, true) == Word::kLeaves);
 	left.Forget(TULLIUS);
-	CHECK(left.Judge(TULLIUS, Whose::kSession, true) == Word::kKills);
+	CHECK(left.Judge(TULLIUS, SESSION, true) == Word::kKills);
 
 	CHECK(StoryLives::OnScriptKill(Whose::kWorlds, true) == Word::kLeaves);
 	CHECK(StoryLives::OnScriptKill(Whose::kUnknown, true) == Word::kWaits);
 	CHECK(StoryLives::OnScriptKill(Whose::kSession, true) == Word::kKills);
 	CHECK(StoryLives::OnScriptKill(Whose::kWorlds, false) == Word::kKills);
-	CHECK(StoryLives::DiesInOurs(true, false, false));
-	CHECK(!StoryLives::DiesInOurs(true, true, false));
-	CHECK(!StoryLives::DiesInOurs(true, false, true));
-	CHECK(!StoryLives::DiesInOurs(false, false, false));
-	CHECK(StoryLives::MayRise(Whose::kSession) && !StoryLives::MayRise(Whose::kWorlds) && !StoryLives::MayRise(Whose::kUnknown));
+	// of our world's own (its story, our player, one we run): anyone the story holds
+	CHECK(StoryLives::DiesInOurs(true, true, false, false, false));
+	CHECK(StoryLives::DiesInOurs(true, false, false, false, false));
+	CHECK(!StoryLives::DiesInOurs(true, true, true, false, false));
+	CHECK(!StoryLives::DiesInOurs(true, true, false, true, false));
+	CHECK(!StoryLives::DiesInOurs(false, true, false, false, false));
+	// by a stand-in's or a copy's blow: only one who was essential here
+	CHECK(StoryLives::DiesInOurs(true, true, false, false, true));
+	CHECK(!StoryLives::DiesInOurs(true, false, false, false, true));
+	CHECK(StoryLives::MayRise(SESSION) && !StoryLives::MayRise(WITH) && !StoryLives::MayRise(APART));
+	CHECK(StoryLives::MayRise(Hold{ Whose::kWorlds, false, false }));  // never essential here: raised as any other
 }
 
 TEST("sides: the group's oath is made only once its side has stood a moment, so a tie swears in nobody")

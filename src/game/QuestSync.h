@@ -72,10 +72,12 @@ namespace QuestSync
 	void HeardSides(const Protocol::Sides& a_sides);
 	void HeardSideAsk(const Protocol::SideAsk& a_ask);
 	// Whose a leader of such a story is: an NPC that an alias of one of its quests holds here, or that the record of one of them
-	// names. kSession for every other NPC. From the tick only.
-	[[nodiscard]] StoryLives::Whose StoryHolds(RE::Actor* a_actor);
-	// Whether there is a story whose leaders are each world's own now: else nobody needs to ask of every NPC.
-	[[nodiscard]] bool AnyStoryApart();
+	// names. kSession for every other NPC. a_essential: whether it is essential here now, which is remembered (Hold::guarded). From the
+	// tick only, and with no lock of ours held: it takes the lock of the NPC's aliases, under which the engine asks the conditions
+	// of its packages and tells its aliases' scripts (+1879D0, SE +13B1B0; +187920, SE +13B100).
+	[[nodiscard]] StoryLives::Hold StoryHolds(RE::Actor* a_actor, bool a_essential);
+	// Whether the session has stories with two sides whose people are known here: else nobody needs to ask of every NPC.
+	[[nodiscard]] bool AnyStoryPeople();
 
 	// The host's game: a friend's started a quest, or stopped one it asked for (kFriendRun). A friend's: what became of its
 	// ask (docs/DESIGN.md, "Quests", "Runs and aliases").

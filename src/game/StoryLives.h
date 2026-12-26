@@ -20,6 +20,21 @@ namespace StoryLives
 		kWorlds,   // somebody stands apart in it, or did in this session: each world's own
 	};
 
+	// What is known of an NPC the stories may hold.
+	struct Hold
+	{
+		Whose whose = Whose::kSession;
+		bool  together = true;   // our player stands apart in none of the stories that hold it, and is on the group's side of each
+		bool  guarded = false;   // essential here at some time of this session: one our world's story needed, and did not only name
+
+		// One quest that holds it, of a story or not.
+		constexpr void By(Whose a_whose, bool a_together)
+		{
+			whose = (std::max)(whose, a_whose);
+			together = together && (a_whose == Whose::kSession || a_together);
+		}
+	};
+
 	// The NPCs the records of the stories' quests name, by the quest: the one a quest forces into an alias, or the actor an alias is of.
 	// A quest names its leaders before it starts and after it ends, when no alias of it holds them.
 	class Named
@@ -34,19 +49,17 @@ namespace StoryLives
 		void                      Clear() { quests.clear(); }
 		[[nodiscard]] std::size_t Size() const { return quests.size(); }
 
-		// a_ref, a_base: the NPC's own id and its base's. a_whose(quest).
-		template <class Of>
-		[[nodiscard]] Whose WhoseIs(std::uint32_t a_ref, std::uint32_t a_base, Of&& a_whose) const
+		// a_ref, a_base: the NPC's own id and its base's. a_by(quest) for each that names it.
+		template <class By>
+		void Each(std::uint32_t a_ref, std::uint32_t a_base, By&& a_by) const
 		{
-			auto out = Whose::kSession;
 			for (const auto id : { a_ref, a_base }) {
 				if (const auto it = quests.find(id); it != quests.end()) {
 					for (const auto quest : it->second) {
-						out = (std::max)(out, a_whose(quest));
+						a_by(quest);
 					}
 				}
 			}
-			return out;
 		}
 
 	private:
@@ -61,20 +74,24 @@ namespace StoryLives
 		kLeaves,  // left alive, and not run by this game (nobody runs one the session has dead)
 	};
 
-	// Those left alive here. One left stays so, also when the story's own script here takes its protection off a moment before
-	// it kills it, or the players come to one side again: our world's own story is what ends it.
+	// Those left alive here. One left stays so for who stands apart, also when the story's own script here takes its protection off
+	// a moment before it kills it: our world's own story is what ends it. For who is on the group's side the story that took the
+	// protection off is the session's too, so its word counts again.
 	class Left
 	{
 	public:
-		[[nodiscard]] Word Judge(std::uint32_t a_ref, Whose a_whose, bool a_essential)
+		[[nodiscard]] Word Judge(std::uint32_t a_ref, const Hold& a_hold, bool a_essential)
 		{
 			if (left.contains(a_ref)) {
-				return Word::kLeaves;
+				if (a_essential || !a_hold.together) {
+					return Word::kLeaves;
+				}
+				left.erase(a_ref);
 			}
-			if (!a_essential || a_whose == Whose::kSession) {
+			if (!a_essential || a_hold.whose == Whose::kSession) {
 				return Word::kKills;
 			}
-			if (a_whose == Whose::kUnknown) {
+			if (a_hold.whose == Whose::kUnknown) {
 				return Word::kWaits;
 			}
 			left.insert(a_ref);
@@ -98,12 +115,15 @@ namespace StoryLives
 
 	// Whether a kill in our world of the copy of one another game runs is dealt at once, not held for its runner's word: its
 	// runner may be on the other side and never let it die, and our story waits for that death. Only once our world's story took the
-	// protection off; and no kill move of a friend's, which their own game deals.
-	[[nodiscard]] constexpr bool DiesInOurs(bool a_worlds, bool a_essential, bool a_friendsMove)
+	// protection off; and no kill move of a friend's, which their own game deals. A blow a stand-in or another game's copy deals here may
+	// have missed in its own game: it kills only one who was guarded (a story may have an NPC do the killing), and any other a
+	// quest merely names is its runner's to kill.
+	[[nodiscard]] constexpr bool DiesInOurs(bool a_worlds, bool a_guarded, bool a_essential, bool a_friendsMove, bool a_friendsBlow)
 	{
-		return a_worlds && !a_essential && !a_friendsMove;
+		return a_worlds && !a_essential && !a_friendsMove && (a_guarded || !a_friendsBlow);
 	}
 
-	// Whether one dead here may be raised, as its runner's word has it alive: never one of these.
-	[[nodiscard]] constexpr bool MayRise(Whose a_whose) { return a_whose == Whose::kSession; }
+	// Whether one dead here may be raised, as its runner's word has it alive: not one of these our
+	// world needed and let die. One never essential here is raised as any other.
+	[[nodiscard]] constexpr bool MayRise(const Hold& a_hold) { return a_hold.whose == Whose::kSession || !a_hold.guarded; }
 }
