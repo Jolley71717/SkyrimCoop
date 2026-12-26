@@ -151,7 +151,7 @@ TEST("virtual pad: button presses overlap")
 	pad.PressButton(0x1000, START + 1s);
 	pad.PressButton(0x1000 | 0x2000, START + 100ms);
 	CHECK(pad.Read(START + 50ms).buttons == (0x1000 | 0x2000));
-	CHECK(pad.Read(START + 60ms).buttons == (0x1000 | 0x2000));| 0x2000));
+	CHECK(pad.Read(START + 60ms).buttons == (0x1000 | 0x2000));
 	CHECK(pad.State(START + 500ms).buttons == 0x1000);
 	CHECK(pad.State(START + 1s).buttons == 0);
 }
