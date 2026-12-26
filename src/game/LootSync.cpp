@@ -1584,6 +1584,8 @@ namespace LootSync
 
 	bool Unread() { return HasQueued(); }
 
+	bool MenuUnread() { return menuOpened.load(); }
+
 	void Alone()
 	{
 		std::lock_guard guard{ stateLock };

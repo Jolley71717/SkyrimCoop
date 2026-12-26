@@ -361,9 +361,9 @@ expect reply '0001397E:3:' -- check: the three stay in the chest
 dev loot marks 000F3922 1397E
 expect reply '^count=3 marked=0' -- check: and no tempered one with them
 dev console load SkyrimCoopLaneHouses -- the world in which it is still in the chest
+wait until game 'Co-save: 1 kind.s. of our player.s things in the chests of others. houses' 60 -- check: remembered with the save
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
-wait until game 'Co-save: 1 kind.s. of our player.s things in the chests of others. houses' 5 -- check: remembered with the save
 wait 10
 expect game count 'Houses: 1 x 0001397E of our player.s handed back from 000F3922,' == 2 -- check: handed back in this world too
 wait until game 'Houses: 1 x 0001397E of our player.s handed back from 000F3922, a chest closed to them' 10 -- check

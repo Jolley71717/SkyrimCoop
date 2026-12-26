@@ -472,12 +472,13 @@ namespace HouseRules
 		bool heldThen = false;    // a quest needed the chest
 		bool closedNow = false;
 		bool heldNow = false;
+		bool unread = false;  // it came up since the last look: what is known "then" is of the menu before
 	};
 	// Whether the menu is shut. Opened with the right, it goes with it, needed or not: what is moved in it goes to the session, and
 	// opened again it doesn't. One opened for a quest's sake goes as that ends; one a script opened on a closed chest stays.
 	[[nodiscard]] constexpr bool ShutsMenu(const MenuFacts& a_facts)
 	{
-		return a_facts.closedNow && (!a_facts.closedThen || (a_facts.heldThen && !a_facts.heldNow));
+		return !a_facts.unread && a_facts.closedNow && (!a_facts.closedThen || (a_facts.heldThen && !a_facts.heldNow));
 	}
 
 	// The houses our player owns, read from several places of the game's data. One that can't be read just now says nothing new:
