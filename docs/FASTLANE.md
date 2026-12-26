@@ -51,11 +51,11 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    With the channel on, the memory guard is in too ([DESIGN.md](DESIGN.md), "The memory guard"; `sMemoryGuard` in the ini). The
    runner and `soak.ps1` ask `memguard` for it: wanted and not in, or in and seeing nothing, the run is NOT JUDGED. On 1.5.97,
    where there is none, set `sMemoryGuard = off`. What it finds is an error in the game's log, so a soak ends at it. A finding
-   can be planted: `memguard plant twice`, `plant wrong`, `plant write`, `plant heap` (a block of a Character's size freed twice),
+   can be planted: `memguard plant twice`, `plant wrong`, `plant write`, `plant release` (what is another plugin's own when a plugin does it, done by us), `plant heap` (a block of a Character's size freed twice),
    `plant ended` (a made-up reference freed twice) or `plant listed` (one freed while a cell's list holds it, and the next made at
    its address: one finding and what came of it); the log must be red after it. `memguard dump` asks for a dump of the game as it is.
    `memguard mark` sets `frames` and `frame_us` to 0: from there they say what the guard costs the main thread in each frame.
-   The lane `memguard` plays a minute in which the guard must find nothing and then plants four faults it must report.
+   The lane `memguard` plays a minute in which the guard must find nothing and then plants five faults it must report.
 
 A lane with the line `menu` before its first step starts from the game's main menu instead of a world: leave the game there,
 loaded into nothing. The runner joins it to nothing; the lane does that itself, and takes `$HASH` from the game's log.

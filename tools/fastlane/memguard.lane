@@ -54,9 +54,15 @@ wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was fre
 dev memguard plant twice
 expect reply '^ok: planted, found=1$' -- check: a small block freed twice
 wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was freed twice: [0-9]+ bytes at 0x[0-9A-F]+ .asked for 176.' 5 -- check: with its size
+step release
+need game
+dev memguard plant release
+expect reply '^ok: planted, found=1$' -- check: a count released after the free, which is another plugin's own only when that plugin did it to its own
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was written to after it was freed: 64 bytes at 0x[0-9A-F]+ .asked for 64.' 5 -- check: by us it is an error
+expect game none 'Memory guard: another plugin.s own, SkyrimCoop' -- check: and never put down to a plugin
 step after
 need game
 wait 5
 dev memguard
-expect reply ' in=1 seen=1 found=4 followed=1 written=4 ' -- check: the four planted, all written out, and none besides
+expect reply ' in=1 seen=1 found=5 followed=1 written=5 ' -- check: the five planted, all written out, and none besides
 expect engine 14 3d == 1 -- the game goes on (engine state)

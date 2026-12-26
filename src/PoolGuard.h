@@ -68,6 +68,7 @@ namespace PoolGuard
 		std::uint64_t       was = 0;  // a write's
 		std::uint64_t       is = 0;
 		bool                compared = false;  // was is known
+		bool                released = false;  // all that changed is a count, released once too often (PoolRules::ReleasedOnceMore)
 	};
 	using Sink = void (*)(const Report& a_report);
 
@@ -400,10 +401,10 @@ namespace PoolGuard
 		}
 
 		// a_from null: seen where it did not happen (a block kept back is looked at as another is freed).
-		void Say(Finding a_what, const Seen& a_seen, const void* a_from, std::uint64_t a_was = 0, std::uint64_t a_is = 0, bool a_compared = false)
+		void Say(Finding a_what, const Seen& a_seen, const void* a_from, std::uint64_t a_was = 0, std::uint64_t a_is = 0, bool a_compared = false, bool a_released = false)
 		{
 			found.fetch_add(1);
-			Report report{ .what = a_what, .seen = a_seen, .thread = GetCurrentThreadId(), .at = Milliseconds(), .was = a_was, .is = a_is, .compared = a_compared };
+			Report report{ .what = a_what, .seen = a_seen, .thread = GetCurrentThreadId(), .at = Milliseconds(), .was = a_was, .is = a_is, .compared = a_compared, .released = a_released };
 			if (a_from) {
 				StackDepot::Walk(report.here, a_from);
 			}
@@ -581,7 +582,8 @@ namespace PoolGuard
 				return out;
 			}
 			if (changed) {
-				Say(Finding::kWrittenAfterFree, Look(*record, address, address + *changed), nullptr, PoolRules::Word(was.data(), *changed), PoolRules::Word(is.data(), *changed), true);
+				Say(Finding::kWrittenAfterFree, Look(*record, address, address + *changed), nullptr, PoolRules::Word(was.data(), *changed), PoolRules::Word(is.data(), *changed), true,
+					PoolRules::ReleasedOnceMore(is.data(), was.data(), a_size));
 			}
 			record->sum = PoolRules::Sum(out, a_size);
 			record->checked = CutOf(place->page, static_cast<std::uint16_t>(a_size));

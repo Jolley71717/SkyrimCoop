@@ -406,6 +406,52 @@ TEST("memory guard: a write after the free is found when the block is looked at,
 	}
 }
 
+TEST("memory guard: a count released once more after the free is told from any other write, for every block and not the first few")
+{
+	Game       game{ Mode::kCopy };
+	const auto plant = [&](std::uint32_t a_count, LONG a_by, std::size_t a_at) {
+		const auto block = static_cast<std::uint8_t*>(game.New(64));
+		std::memset(block, 0, 64);
+		std::memcpy(block + 16, &a_count, 4);
+		game.Delete(block);
+		InterlockedExchangeAdd(reinterpret_cast<volatile LONG*>(block + a_at), a_by);
+		return block;
+	};
+	for (int i = 0; i < 30; ++i) {
+		plant(0x10, -0x1000, 16);
+	}
+	game.Flush();
+	REQUIRE(found.size() == 30);
+	for (const auto& report : found) {
+		CHECK(report.what == Finding::kWrittenAfterFree);
+		CHECK(report.released);
+		CHECK(report.seen.offset == 16);
+	}
+	for (const auto& [count, by, at] : { std::tuple{ 0x10u, -0x2000l, 16u }, { 0x1010u, -0x1000l, 16u }, { 0x10u, -0x1000l, 24u } }) {
+		found.clear();
+		plant(count, by, at);
+		game.Flush();
+		REQUIRE(found.size() == 1);
+		CHECK(!found[0].released);
+	}
+	// Two writes, one of them that one.
+	found.clear();
+	plant(0x10, -0x1000, 16)[40] = 1;
+	game.Flush();
+	REQUIRE(found.size() == 1);
+	CHECK(!found[0].released);
+	// Given back to the pool before the write: what it held is not known.
+	found.clear();
+	const auto late = static_cast<std::uint8_t*>(game.New(64));
+	std::memset(late, 1, 64);
+	game.Delete(late);
+	game.Flush();
+	InterlockedExchangeAdd(reinterpret_cast<volatile LONG*>(late + 16), -0x1000);
+	CHECK(game.New(64) == late);
+	REQUIRE(found.size() == 1);
+	CHECK(!found[0].released);
+}
+
 TEST("memory guard: a write after the guard gave the block back is found when it is given out again, and one over the list too")
 {
 	Game       game{ Mode::kCopy };

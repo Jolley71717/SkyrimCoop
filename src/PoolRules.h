@@ -190,6 +190,26 @@ namespace PoolRules
 		return std::nullopt;
 	}
 
+	// What a counted thing of the game's own holds at 16: its count of references, in steps of REFERENCE, with flags below them.
+	inline constexpr std::uint32_t COUNT_AT = 16;
+	inline constexpr std::uint32_t REFERENCE = 0x1000;
+
+	// Whether all that differs between the two is such a count, let go of once more when it held no reference already.
+	[[nodiscard]] inline bool ReleasedOnceMore(const void* a_now, const void* a_was, std::uint32_t a_size)
+	{
+		if (a_size < COUNT_AT + sizeof(std::uint32_t)) {
+			return false;
+		}
+		const auto    now = static_cast<const std::uint8_t*>(a_now);
+		const auto    was = static_cast<const std::uint8_t*>(a_was);
+		std::uint32_t is = 0;
+		std::uint32_t before = 0;
+		std::memcpy(&is, now + COUNT_AT, sizeof(is));
+		std::memcpy(&before, was + COUNT_AT, sizeof(before));
+		constexpr auto AFTER = COUNT_AT + sizeof(std::uint32_t);
+		return before < REFERENCE && is == before - REFERENCE && std::memcmp(now, was, COUNT_AT) == 0 && std::memcmp(now + AFTER, was + AFTER, a_size - AFTER) == 0;
+	}
+
 	[[nodiscard]] inline std::uint64_t Word(const void* a_block, std::uint32_t a_at)
 	{
 		std::uint64_t word = 0;
