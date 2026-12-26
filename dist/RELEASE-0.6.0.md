@@ -28,6 +28,7 @@ Fixed in 0.6.0:
 
 Known issues:
 
+- **Characters who skipped Helgen.** If the host is the one who skipped it, the stewards may still not offer the host a house. An Imperial who catches up with a friend's story this way doesn't find the extra gold Imperials usually do.
 - **One side for the group.** It covers the civil war, Dawnguard, the fight over Thirsk, and quests of other mods that shut each other in the same way. The fate of the Dark Brotherhood, Paarthurnax and the peace talks have no such rule yet. A friend can change the group's side once in a story. After that, a change is their own.
 - If someone in your session is on the other side, leaders whom the game protects can stay alive in your game although a friend killed them. Your own story ends them. The leaders each of you still has are not shared.
 - **House chests.** Display shelves, weapon racks and mannequins aren't covered by the owner's choice. A unique item with no name, enchantment or improvement of its own can, once, be there twice.
@@ -85,13 +86,14 @@ How it was tested: the automatic tests all pass. The new features were then play
 - *House chests:* a friend's chest and bookshelf opened for our player when the friend allowed it, and stayed shut when they didn't. A chest that a quest needed opened all the same, until the quest was done. Our player's dagger came back from a closed chest, also after loading a save. With picked friends only, the friend's chest opened for our player once they were picked, and closed again when that was taken back. We also picked a friend for our own house in the menu, and took that back. The friend's game was told both times.
 - *Horses:* a friend borrowed our player's horse and gave it back, also while our player was in Whiterun, and our player called it back. Our player borrowed a friend's horse, and it went back by itself after they got off. A save made while riding it loaded with our player on foot, and each had their own horse again.
 - *A friend's summoned creature:* shown with a horse. It was gone when our player came back, if it had ended meanwhile. If it was still alive, it was there once.
+- *Joining a friend:* with a group on the vampires' side, Harkon could still be spoken to and his lesson did not start. A character who skipped Helgen was offered city houses.
 
 One side in the civil war, the masks, house chests, horses and the returning creature were played the same way in one real game on each of Skyrim 1.5.97, 1.6.640 and 1.6.1170, with scripted friends. There we also saw that our player keeps their own ceremonial weapons when a friend without any uses the door in Volunruud. Picking friends for a house was not part of that.
 
-The release candidate then ran for 30 minutes on 1.7.104, in one real game with scripted friends. [[TO FILL IN: result of the 30-minute run]] How the earlier features were tested is in the notes of [0.5.2](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.5.2) and the versions before it.
+The release candidate then ran for 30 minutes on 1.7.104, in one real game with scripted friends. Friends joined 97 times over, fought, travelled and left again. Memory use stayed well within our limits, and the game closed cleanly. How the earlier features were tested is in the notes of [0.5.2](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.5.2) and the versions before it.
 
 Not seen in a game yet: any of the new features with two real players, so also what your friend sees and has in their bag; one side in quests from other mods, and in Dawnguard and at Thirsk with the game's own scenes; that a friend you pick for your house can open its chests in their game; that an NPC keeps off a friend's horse; two players who both own the same horse, such as Shadowmere or Frost; weapons laid at Volunruud's door and on the pedestals of other ruins; and on older versions of the game, two real players and everything new in 0.6.0 that isn't listed above for them. No native speaker has read the translations.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
-Files: `SkyrimCoop-0.6.0.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.6.0-nexus.zip` (the same without the server, for mod managers). [[TO FILL IN: they hold the files of 0.6.0-rcN unchanged, so the log says rcN]]
+Files: `SkyrimCoop-0.6.0.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.6.0-nexus.zip` (the same without the server, for mod managers). They hold the files of 0.6.0-rc1 unchanged, so the log says `rc1`.
