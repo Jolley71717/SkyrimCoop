@@ -8,6 +8,7 @@
 # The bot's summons stand 110 north of our player, in front of them. The copy's blow on the wolf and the soldier is a spell cast by the
 # console, one that is put on its target itself: the engine takes the target it was given (+5CA500), and a ball that a copy
 # throws by itself is ended here (Shots).
+# Whoever is to fight is let go first, and slowed: the engine starts no fight for a restrained actor (+6C93B0, SE +6251B0).
 # Gaps: no real friend's game fights; the soldiers are told to fight, which begins by the same questions as a blow does.
 title a friend's atronach, familiar and raised body are no enemies here, and whom one struck may fight back with his comrades
 server --host-identity B076
@@ -46,6 +47,7 @@ wait 4
 set FOL 'describe name:lydia' 'id=(FF[0-9A-F]{6})'
 dev console $FOL.setplayerteammate 1
 dev console $FOL.setrestrained 1 -- she stays where she is put
+dev console $FOL.setav speedmult 1 -- and once she is let go
 dev console $FOL.moveto player 250 0 0
 place 14 41984 512 -4300 0 -- set-up: our player back in place, before anything stands in front of them
 wait 1
@@ -67,7 +69,8 @@ aim $ATR 10
 dev pad trigger r 1 150 -- a stray blow of ours
 wait until bot:friend 'npc [0-9A-F]{8} hit by player [0-9]+ points' 6 -- it lands
 wait 1
-dev peace hostile $ATR $FOL -- for the reader: aCombat=1, the blow began a fight; bCombat=1, our follower joined it
+dev peace hostile $ATR 14 -- for the reader: aCombat=1, the blow began a fight
+dev console $FOL.setrestrained 0 -- set-up: free to fight from here on; till now nobody but our player struck
 dev console $ATR.startcombat player -- set-up: that fight, whether or not the blow began it
 dev console $FOL.startcombat $ATR
 expect engine $ATR combat == 1 5 -- set-up: no word on the mod
@@ -92,10 +95,11 @@ expect engine $ATR combat == 0 -- begins no fight
 expect engine $FOL combat == 0 -- and our follower joins none
 dev peace hostile $ATR 14
 expect reply '^hostile=0 mayAttack=0 by=no '
+dev console $FOL.setrestrained 1 -- set-up: she is out of what follows
 dev console player.placeatme 00023ABE 1 -- a wolf, an enemy of every player
 wait 3
 set WOLF 'peace find 23ABE 1500' '^actor id=([0-9A-F]{8}) '
-dev console $WOLF.setrestrained 1
+dev console $WOLF.setav speedmult 1 -- it stays where it is put
 dev console $WOLF.setav health 1000 -- our follower does not kill it meanwhile
 dev console $WOLF.moveto player -250 -150 0 -- off our player, who is pushed by what stands on them
 dev console $WOLF.startcombat player
@@ -103,13 +107,17 @@ expect engine $WOLF combat == 1 10 -- it fights our player
 wait 2
 dev peace hostile $WOLF $ATR
 expect reply '^hostile=1 mayAttack=1 by=yes ' -- and may fight the friend's atronach as it may the friend
-dev console player.placeatme 0001713E 1 -- two Imperial soldiers of one faction, no enemies of players: the one it will strike
-dev console player.placeatme 0001713F 1 -- and a comrade beside him
+# Two of the soldiers at Helgen: in CWImperialFaction by their own record, which has itself for an ally, as the holds' guards and
+# the armies' own soldiers (CWSoldierImperial) are. The Enc...Soldier records will not do: faces only, with rank -1 (no member) in all their army's factions.
+dev console player.placeatme 0006E21C 1 -- two Imperial soldiers, allies of each other and no enemies of players: the one it will strike
+dev console player.placeatme 0010A1AB 1 -- and a comrade beside him
 wait 3
-set MAN 'peace find 1713E 1500' '^actor id=([0-9A-F]{8}) '
-set MATE 'peace find 1713F 1500' '^actor id=([0-9A-F]{8}) '
+set MAN 'peace find 6E21C 1500' '^actor id=([0-9A-F]{8}) '
+set MATE 'peace find 10A1AB 1500' '^actor id=([0-9A-F]{8}) '
 dev console $MAN.setrestrained 1
 dev console $MATE.setrestrained 1
+dev console $MAN.setav speedmult 1 -- and once they are let go
+dev console $MATE.setav speedmult 1
 dev console $MAN.moveto player 0 -250 0 -- behind our player, side by side
 dev console $MATE.moveto player 120 -250 0
 expect engine $MAN 3d == 1 10
@@ -138,6 +146,8 @@ dev peace hostile $MAN $ATR
 expect reply '^hostile=1 mayAttack=1 by=yes ' -- he may fight it
 dev peace hostile $MATE $ATR
 expect reply '^hostile=[01] mayAttack=1 ' -- and so may the comrade it never struck, or his group would not take it
+dev console $MAN.setrestrained 0
+dev console $MATE.setrestrained 0
 dev console $MAN.startcombat $ATR -- set-up: that fight, whether or not the blow began it
 dev console $MATE.startcombat $ATR
 expect engine $MAN combat == 1 5
