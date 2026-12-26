@@ -1147,14 +1147,14 @@ TEST("bot script: every command a lane tells a bot is one the bot reads")
 			}
 			auto command = line.substr(std::min(line.find(' ', 9), line.size()));
 			command = command.substr(0, command.find(" -- "));
-			// What the lane fills in while it runs: ${X+80} or $X, always a number or an id.
+			// What the lane fills in while it runs: ${X+80} or $X, a number or an id; for goto a whole place.
 			std::string filled;
 			for (std::size_t at = 0; at < command.size();) {
 				if (command[at] != '$') {
 					filled += command[at++];
 					continue;
 				}
-				filled += "1";
+				filled += command.starts_with(" goto ") ? "1 1 1" : "1";
 				if (++at < command.size() && command[at] == '{') {
 					at = std::min(command.find('}', at), command.size() - 1) + 1;
 				} else {
