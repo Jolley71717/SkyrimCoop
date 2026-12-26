@@ -95,9 +95,14 @@ namespace Horses
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto horse = a_id != 0 ? RE::TESForm::LookupByID<RE::Actor>(a_id) : nullptr;
-			if (player) {
-				player->SetLastRiddenMount(horse ? horse->GetHandle() : RE::ActorHandle{});
+			if (!player) {
+				return;
 			}
+			// The game's takes the address of a handle (+772B20; SE +6CBD20). The library's declaration hands over the handle itself, which
+			// the game then reads as an address: a crash.
+			const auto handle = horse ? horse->GetHandle() : RE::ActorHandle{};
+			using SetFn = void (*)(RE::PlayerCharacter*, const RE::ActorHandle*);
+			(*reinterpret_cast<SetFn* const*>(player))[0x113](player, &handle);
 		}
 
 		// What the engine does beside noting the handle as our player gets on: the new one stays in memory wherever they go
