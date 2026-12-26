@@ -42,7 +42,7 @@ public class FakeSoakGame
 	Process bot;
 	string us = "0", hour = "8.000", sky = "", place = "3C";
 	int talks, uses, looks, slip; bool talkOpen;  // the inn's one NPC, and our player's talk with it
-	int saveCount, joins, loads;
+	int saveCount, joins, loads, guardAsked;
 	double nextLeak;
 	bool planted, left; int said, seen;  // said: how often it was asked its status since the first friend came
 
@@ -53,6 +53,7 @@ public class FakeSoakGame
 		logPath = Path.Combine(work, "SkyrimCoop.log");
 		saves = Path.Combine(work, "saves");
 		File.WriteAllText(logPath, plant == "steam" ? "" : plant.StartsWith("on") ? "[13:00:00.000] [1    ] [I] Steam: ready (someone); flat path, app 489830, logged on true\n" : "[13:00:00.000] [1    ] [I] Steam: left alone (bSteam = false)\n");
+		if (plant == "guardfound") Log("E", "Memory guard: finding 1, on thread 1: a planted finding");
 		if (plant == "onhosts") Log("I", "Session: hosting (friends join through Steam, up to 8 players)");
 	}
 
@@ -214,7 +215,7 @@ public class FakeSoakGame
 			if (plant == "never" || (plant == "busy" && uses < 3)) return "error: the game refused it";
 			talks++; talkOpen = true; return "used";
 		case "pad": talkOpen = false; return "ok";
-		case "log": return w[1] == "path" ? logPath : "flushed";
+		case "log": if (w[1] == "path" && plant == "guardend") Log("E", "Memory guard: finding 1, on thread 1: a planted finding"); return w[1] == "path" ? logPath : "flushed";
 		case "session":
 			if (w.Length == 1 || w[1] == "status") return "role=" + (inSession ? "friend" : "none") + " connection=" + (inSession ? "up" : "down") + " welcomed=" + (us == "0" ? 0 : 1) + " player=" + us;
 			if (w[1] == "leave") {
@@ -237,7 +238,11 @@ public class FakeSoakGame
 		case "keeps":
 			if (plant == "loaddies" && loads > 0) { bot.Kill(); Environment.Exit(3); }
 			return plant == "awards" || plant == "onendawards" && left || (plant == "awardsload" && loads > 0) ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
-		case "memguard": return plant == "unguarded" ? "wanted=copy in=0 seen=0 found=0 why=(planted)" : plant == "unseen" ? "wanted=copy in=1 seen=0 found=0" : plant == "guardoff" ? "wanted=off in=0 seen=0 found=0" : "wanted=copy in=1 seen=1 found=0 followed=0 written=0 writtenmost=20 " + (plant == "others" ? "others=108 othersof=skee64.dll:107,b.dll:1 othersreleased=106" : "others=0 othersof=none othersreleased=0") + " made=1";
+		case "memguard":
+			guardAsked++;  // once at the start; anything but found=0 is asked for twice
+			if (plant == "guardlost" && guardAsked > 1) return "wanted=copy in=1 seen=1 ";
+			if (plant == "guardfound" || (plant == "guardend" && guardAsked > 1) || (plant == "guardblip" && guardAsked == 2)) return "wanted=copy in=1 seen=1 found=1 followed=0 written=1 writtenmost=20 others=0 othersof=none othersreleased=0 made=1";
+			return plant == "unguarded" ? "wanted=copy in=0 seen=0 found=0 why=(planted)" : plant == "unseen" ? "wanted=copy in=1 seen=0 found=0" : plant == "guardoff" ? "wanted=off in=0 seen=0 found=0" : "wanted=copy in=1 seen=1 found=0 followed=0 written=0 writtenmost=20 " + (plant == "others" ? "others=108 othersof=skee64.dll:107,b.dll:1 othersreleased=106" : "others=0 othersof=none othersreleased=0") + " made=1";
 		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=" + (plant == "ungiven" ? 0 : plant == "unfreed" ? 0 : Math.Max(0, joins - (plant == "lostcount" && joins > 3 ? 1 : 0))) + " waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0 | cells: placed=" + joins + " staleFound=0 staleLeft=" + (plant == "staleleft" && joins > 3 ? 1 : 0);
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
@@ -364,6 +369,9 @@ Check 'red lines: an error and a stopped tick, not a plain warning' ((Get-RedLin
 $stale = 'Cells: STALE ENTRY LEFT: FF000801 was given to the game to free and cell 000096F3 still lists its address (1 so far)'
 Check 'the memory guard: another plugin''s own is no red line, a finding is' ((Get-RedLines "[13:14:54.957] [3772 ] [W] Memory guard: another plugin's own, a.dll, 1: found as the game closed`n[13:14:54.957] [3772 ] [E] Memory guard: finding 1, on thread 1: a block").Count -eq 1)
 Check 'the memory guard: a reply that does not say how many are other plugins'' own is said to' ((Get-GuardOthers 'wanted=copy in=1 seen=1 found=0') -match 'did not say' -and (Get-GuardOthers '') -match 'did not say')
+$counts = 'wanted=copy in=1 seen=1 found=0 followed=0 others=2 othersof=a.dll:2 othersreleased=2 made=1'
+Check 'the memory guard: its count is read' ((Get-GuardFound $counts) -eq '0' -and (Get-GuardFound ($counts -replace 'found=0', 'found=18446744073709551615')) -eq '18446744073709551615')
+Check 'the memory guard: not at work, or any count missing, is no count' (@('', 'error: no answer', ($counts -replace 'in=1', 'in=0'), ($counts -replace 'seen=1', 'seen=0'), ($counts -replace ' found=0', ''), ($counts -replace ' others=2', ''), ($counts -replace ' othersof=\S+', ''), ($counts -replace ' othersreleased=2', '')) | Where-Object { Get-GuardFound $_ }).Count.Equals(0)
 Check 'red lines: a stale entry in a cell''s list, at any level' ((Get-RedLines "[13:14:54.957] [3772 ] [E] $stale`n[13:14:54.957] [3772 ] [W] $stale`n[13:14:54.957] [3772 ] [I] $stale").Count -eq 3 -and (Get-RedLines '[13:14:54.957] [3772 ] [I] cells: placed=9 staleFound=0 staleLeft=0').Count -eq 0)
 Check 'red lines: one the game''s collector did not take, though only a warning' ((Get-RedLines "[13:14:54.957] [3772 ] [W] Delete: FF000801 was given to the game's collector and not listed").Count -eq 1)
 Check 'the storm: the ones who left are out of the session, by its number of players' (Test-OthersIn 'players=4 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4)
@@ -421,6 +429,10 @@ if (-not $Quick) {
 		Test-Run 'a memory guard that was wanted and is not in: not begun' 'unguarded' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the memory guard was wanted .*why=\(planted\)')
 		Test-Run 'a memory guard that sees nothing: not begun' 'unseen' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the memory guard was wanted .*in=1 seen=0')
 		Test-Run 'a memory guard turned off: played, and said' 'guardoff' 0.3 'rejoin' 0 @('soak: PASS', 'the memory guard: wanted=off', 'the memory guard was off: nothing of other plugins') 1
+		Test-Run 'a finding of the memory guard before the start: not begun, and its line said' 'guardfound' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the memory guard had found something before the start: .*found=1 ', 'Memory guard: finding 1, .*a planted finding')
+		Test-Run 'the memory guard gives no count at the end: not judged' 'guardlost' 0.3 'rejoin' 2 @('soak: NOT JUDGED, the memory guard.s count was not read', 'cannot be read at the end: wanted=copy in=1 seen=1') 1
+		Test-Run 'a finding the run read no red line of: FAIL by the count at the end, and its line said' 'guardend' 0.3 'rejoin' 1 @('soak: FAIL, 1 fault', 'the memory guard has found something \(1\)', 'lines in the game.s log:\s+\[.*Memory guard: finding 1, .*a planted finding') 1
+		Test-Run 'a count above 0 for one answer, its finding not judged yet: asked again, PASS' 'guardblip' 0.3 'rejoin' 0 @('soak: PASS') 1
 		Test-Run 'findings that are other plugins'' own: played, and the verdict names them' 'others' 0.3 'rejoin' 0 @('soak: PASS', 'other plugins. own, no fault of this run: 108 \(skee64\.dll:107,b\.dll:1\), of which a count released once too often after the free: 106') 1
 		$wasOpen = 'soak: NOT JUDGED, the game was open to Steam friends', 'was closed at once'
 		Test-Run 'Steam on as in a release soak, nothing hosted: PASS, looked at to the end and after each load' 'on' 1 'rejoin,save' 0 @('soak: PASS', 'a release soak: Steam is on; the game hosts nothing', 'Steam: on; looked at \d{2,} times, the end among them: hosted nothing, in no lobby; achievements kept from the user, asked ([3-9]|\d{2,}) times') 2

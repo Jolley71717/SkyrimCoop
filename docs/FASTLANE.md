@@ -49,7 +49,8 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    lobby, bans in a list of their own), so nobody on the player's friends list sees it or can come in. A lane that hosts is
    not begun on an older build unless that has `bSteam = false`. `menu press to:<row id>` goes down to the row of that name.
    With the channel on, the memory guard is in too ([DESIGN.md](DESIGN.md), "The memory guard"; `sMemoryGuard` in the ini). The
-   runner and `soak.ps1` ask `memguard` for it: wanted and not in, or in and seeing nothing, the run is NOT JUDGED. On 1.5.97,
+   runner and `soak.ps1` ask `memguard` for it: wanted and not in, or in and seeing nothing, the run is NOT JUDGED. The soak also wants its
+   counts: anything found before the start, or no count at the start or at the end, is NOT JUDGED, and a finding at the end is a FAIL. On 1.5.97,
    where there is none, set `sMemoryGuard = off`. What it finds is an error in the game's log, so a soak ends at it. A finding
    can be planted: `memguard plant twice`, `plant wrong`, `plant write`, `plant release` (what is another plugin's own when a plugin does it, done by us), `plant heap` (a block of a Character's size freed twice),
    `plant ended` (a made-up reference freed twice) or `plant listed` (one freed while a cell's list holds it, and the next made at

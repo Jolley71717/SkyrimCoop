@@ -716,7 +716,7 @@ try {
 				if ($text -match "^dc console save ($laneSave)$" -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
 				$lost = Get-LostRef ($t[1..($t.Count - 1)] -join ' ')
 				if ($lost) { $unsafe = "the lane's own fault, nothing after it was judged: '$($t[1..($t.Count - 1)] -join ' ')' moves nobody, the game holds no reference ${lost}: go to its cell first (coc)"; break }
-				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
+				$lastReply = if ($t.Count -eq 2 -and $t[1] -eq 'memguard') { Read-MemoryGuard } else { Dev ($t[1..($t.Count - 1)] -join ' ') }
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
 				$next = $lines[$lines.IndexOf($line) + 1]

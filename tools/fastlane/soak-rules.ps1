@@ -172,6 +172,15 @@ function Get-GuardOthers([string]$says) {
 	if ($says -match ' othersreleased=(\d+)( |$)') { $how += ", of which a count released once too often after the free: $($Matches[1])" }
 	return "the memory guard's findings that are other plugins' own, no fault of this run: $how"
 }
+# What the guard has found that is nobody else's, by its `memguard`: the number, or '' when it is not at work or a count is missing.
+function Get-GuardFound([string]$says) {
+	if ($says -notmatch '(^| )in=1 seen=1 found=(\d+) ') { return '' }
+	$found = $Matches[2]
+	if ($says -notmatch ' others=\d+ othersof=\S+ othersreleased=\d+( |$)') { return '' }
+	return $found
+}
+# Its lines of the findings in a game's log, the first few.
+function Get-GuardLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match '\[E\] Memory guard: ' } | Select-Object -First 12) }
 function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
 
 # A spawn of our own (an id made as the game ran: a friend's is a copy here, never one of ours to kill) that this game

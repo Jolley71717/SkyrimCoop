@@ -730,7 +730,11 @@ namespace MemoryGuard
 
 	namespace
 	{
-		std::uint64_t Found() { return guard.Count().found + heaps.Count().found + refs.Count().found - others.All(); }
+		std::uint64_t Found()
+		{
+			const auto theirs = others.All();  // first: each of them is among the findings already, one that comes between is not subtracted
+			return guard.Count().found + heaps.Count().found + refs.Count().found - theirs;
+		}
 		// The main thread's seconds in the guard and its frames, at the last `memguard mark`.
 		double        markSeconds = 0;
 		std::uint64_t markFrames = 0;
