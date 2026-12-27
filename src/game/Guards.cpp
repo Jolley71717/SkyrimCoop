@@ -1,5 +1,6 @@
 #include "game/Guards.h"
 
+#include "FormIds.h"
 #include "game/GuardRules.h"
 #include "game/NpcSync.h"
 #include "game/QuestFlags.h"
@@ -102,6 +103,46 @@ namespace Guards
 			return { .shown = a_actor->Is3DLoaded(), .ofQuest = OfSharedQuest(a_actor), .dead = a_actor->IsDead(), .on = Has(a_actor, a_guard) };
 		}
 
+		// Whom a call was about, near our player or not: the one made a ghost, or, for a base record's flag, those of that record
+		// a shared quest under way holds. Rare enough to ask every such quest.
+		std::vector<RE::NiPointer<RE::Actor>> Meant(const Call& a_call)
+		{
+			std::vector<RE::NiPointer<RE::Actor>> out;
+			if (a_call.guard == Guard::kGhost) {
+				if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_call.id)) {
+					out.emplace_back(actor);
+				}
+				return out;
+			}
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (!data) {
+				return out;
+			}
+			for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
+				if (!quest || !QuestFlags::Runs(*quest) || !QuestSync::SharesQuest(quest->GetFormID())) {
+					continue;
+				}
+				std::vector<std::uint32_t> ids;
+				{
+					RE::BSReadLockGuard l{ quest->aliasAccessLock };
+					for (const auto alias : quest->aliases) {
+						if (alias && alias->GetVMTypeID() == RE::BGSRefAlias::VMTYPEID) {
+							ids.push_back(alias->aliasID);
+						}
+					}
+				}
+				for (const auto id : ids) {
+					const auto ref = quest->GetAliasedRef(id).get();
+					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+					const auto base = actor && !actor->IsPlayerRef() ? BaseOf(actor) : nullptr;
+					if (base && base->GetFormID() == a_call.id && std::ranges::none_of(out, [&](const auto& a_one) { return a_one.get() == actor; })) {
+						out.emplace_back(actor);
+					}
+				}
+			}
+			return out;
+		}
+
 		// Every native of its shape has this vtable: the name tells. Slot 0x16 (+A103B0; SE +95E2C0), as NpcSync's.
 		using DispatchFn = bool (*)(const RE::BSScript::NF_util::NativeFunctionBase*, RE::BSScript::Variable&, RE::BSScript::Internal::VirtualMachine&, RE::VMStackID,
 			RE::BSScript::Variable&, const RE::BSScript::StackFrame&);
@@ -180,14 +221,11 @@ namespace Guards
 		if (now.empty() && waiting.empty()) {
 			return;
 		}
-		const auto shown = NpcSync::ShownActors();
 		for (const auto& call : now) {
-			for (const auto& [key, actor] : shown) {
-				const auto base = call.guard == Guard::kGhost ? nullptr : BaseOf(actor.get());
-				if (call.guard == Guard::kGhost ? actor->GetFormID() != call.id : !base || base->GetFormID() != call.id) {
-					continue;
-				}
-				if (key.IsSpawn() || !GuardRules::Judged(Read(actor.get(), call.guard))) {
+			for (const auto& actor : Meant(call)) {
+				const auto id = actor->GetFormID();
+				const auto key = NpcSync::KeyOf(actor.get()).value_or(Protocol::NpcKey{ id, 0 });
+				if (FormIds::IsRuntime(id) || key.IsSpawn() || !GuardRules::Tells(Read(actor.get(), call.guard))) {
 					++counts.notOurs;
 					continue;
 				}
@@ -198,6 +236,10 @@ namespace Guards
 				}
 			}
 		}
+		if (waiting.empty()) {
+			return;
+		}
+		const auto shown = NpcSync::ShownActors();
 		for (const auto& of : waiting) {
 			const auto it = std::ranges::find_if(shown, [&](const auto& a_one) { return a_one.first == of.first; });
 			if (it == shown.end()) {

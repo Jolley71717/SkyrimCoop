@@ -119,6 +119,15 @@ TEST("guards: a game makes a word once, when the NPC is there, alive and a share
 	CHECK(words.Waiting().empty());
 }
 
+TEST("guards: what a script did is told wherever the NPC is, as long as it lives and a shared quest holds it")
+{
+	using GuardRules::Here;
+	CHECK(GuardRules::Tells(Here{ .shown = true, .ofQuest = true }));
+	CHECK(GuardRules::Tells(Here{ .ofQuest = true }));  // as it loads, or far from our player: a friend's game may show it
+	CHECK(!GuardRules::Tells(Here{ .shown = true }));
+	CHECK(!GuardRules::Tells(Here{ .ofQuest = true, .dead = true }));
+}
+
 TEST("guards: a script of ours is said once, and what the session answered is made after it")
 {
 	using GuardRules::Here;

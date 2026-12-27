@@ -8,7 +8,9 @@
 #          (guards) The College's last quest makes Ancano a ghost as he loads (its own script): said to the session. A friend's
 #          word that he is none, and is essential no more, is made here.
 # SCENE    A fresh world: the quest begun and set to 50 by the console, the two put on their circles by it, our player on theirs. What
-#          is judged begins with stage 55, by the console too (alone, a trigger in the room sets it).
+#          is judged begins with stage 55, by the console too (alone, a trigger in the room sets it). The friend stands between
+#          Karliah's circle and ours, and so does the Brynjolf they run (the bot's keep): 670 from his own circle. On it, his
+#          walk counts as done here though he is a copy, and nothing waits (seen: the scene came to its end by itself in 100 s).
 # HAPPENED `waits` is the fault as it was before: the scene stands in phase 11, movement=0, with one of its cast a copy.
 # BACK     Load a save afterwards.
 #
@@ -53,7 +55,7 @@ dev 'quest TG08A'
 need reply 'quest=TG08A .*enabled=1 .*current=50 '
 dev session join 127.0.0.1:$PORT
 wait until game 'Session: in the session as player [0-9]+' 30
-bot friend --live 1 --cell 00039850 --worldspace 0 --x 5560 --y 12000 --z -241 --radius 0 --seconds 420
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 5000 --y 12200 --z -241 --radius 0 --seconds 420
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 expect engine 00020545 3d == 1 20 -- scene: both of the cast are here
 expect engine 00058F1A 3d == 1 20
@@ -103,7 +105,7 @@ dev 'quest TG08A'
 need reply 'quest=TG08A .*enabled=1 .*current=50 '
 dev session join 127.0.0.1:$PORT
 wait until game 'Session: in the session as player [0-9]+' 30
-bot friend --live 1 --cell 00039850 --worldspace 0 --x 5560 --y 12000 --z -241 --radius 0 --seconds 420
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 5000 --y 12200 --z -241 --radius 0 --seconds 420
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 expect engine 00020545 3d == 1 20 -- scene: both of the cast are here
 expect engine 00058F1A 3d == 1 20
@@ -135,22 +137,25 @@ dev 'quest TG08A'
 need reply 'quest=TG08A .*enabled=1 .*current=50 '
 dev session join 127.0.0.1:$PORT
 wait until game 'Session: in the session as player [0-9]+' 30
-bot friend --live 1 --cell 00039850 --worldspace 0 --x 5560 --y 12000 --z -241 --radius 0 --seconds 420
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 5000 --y 12200 --z -241 --radius 0 --seconds 420
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 expect engine 00020545 3d == 1 20 -- scene: both of the cast are here
 expect engine 00058F1A 3d == 1 20
 wait 4
+wait 6 -- nobody takes an NPC over in the 5 s after it changed hands (NpcBook, TAKEOVER_COOLDOWN)
 tell bot:friend claim 20545 fight
 wait until bot:friend 'owner 00020545 player [0-9]+ .ours.' 10 -- he is the friend's, who plays no scene
 tell bot:friend keep 20545 1B07D
 wait 3
 dev 'crime 00020545'
 expect reply 'copy=1 '
+wait 6
 dev console setstage TG08A 55
 wait until game 'Scenes: 00058EED is led by our game, with 2 of its cast' 20
 wait 3
 dev 'crime 00020545'
 expect reply 'copy=0 ' -- he is ours now
+wait 6 -- past those 5 s: what refuses them is the scene
 tell bot:friend claim 20545 fight
 wait 3
 dev 'crime 00020545'
@@ -178,6 +183,9 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait 5
 dev console 0001E7D8.moveto player -- set-up: he loads beside us, and his own script makes him a ghost
 expect engine 0001E7D8 3d == 1 20
+wait 3
+dev 'guards 1E7D8'
+dev guards
 wait until game 'Guards: a script here has 0001E7D8 made ghost' 15 -- the script's own call is seen
 dev 'guards 1E7D8'
 expect reply '^ghost=1 invulnerable=. essential=. ofQuest=1'

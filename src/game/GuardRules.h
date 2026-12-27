@@ -24,6 +24,10 @@ namespace GuardRules
 	};
 	[[nodiscard]] constexpr bool Judged(const Here& a_here) { return a_here.shown && a_here.ofQuest && !a_here.dead; }
 
+	// Whether a script of ours that did so is told to the session. The NPC need not stand here: its own script does it as it
+	// loads, before the session's list has it, and a quest's script does it from anywhere, while a friend's game shows the NPC.
+	[[nodiscard]] constexpr bool Tells(const Here& a_here) { return a_here.ofQuest && !a_here.dead; }
+
 	class Words
 	{
 	public:
