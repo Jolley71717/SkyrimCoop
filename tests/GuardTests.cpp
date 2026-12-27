@@ -175,8 +175,9 @@ TEST("guards: the host says how each it knew of stands in the world it loaded, a
 	CHECK(!words.Stands(safe, Here{ .on = true }));                          // once
 	CHECK(!words.Ours(safe, true));                                          // the session has that
 	CHECK(words.Ours(safe, false));
-	CHECK(!words.Stands(mortal, Here{ .ofQuest = true }));  // not here yet: its own script may still make it safe
-	CHECK(words.Stands(mortal, Here{ .shown = true, .ofQuest = true }) == std::optional{ false });
+	CHECK(!words.Stands(mortal, Here{ .shown = true }));  // no shared quest has it yet
+	CHECK(words.Stands(mortal, Here{ .ofQuest = true }) == std::optional{ false });  // wherever it is
+	CHECK(words.Ours(mortal, true));                                                 // its own script made it safe as it loaded: said after it
 	CHECK(!words.Stands(body, Here{ .shown = true, .ofQuest = true, .dead = true, .on = true }));
 	CHECK(words.Owed().empty());
 
@@ -185,6 +186,31 @@ TEST("guards: the host says how each it knew of stands in the world it loaded, a
 	words.Heard(safe, false);  // a friend's script in the new world: that is the word now
 	CHECK(words.Ours(mortal, false));
 	CHECK(words.Owed().empty());
+}
+
+TEST("guards: what a script took off stays off for a friend far away, though the host loads a save made after it and nothing runs again")
+{
+	using GuardRules::Here;
+	const GuardRules::Of of{ ELF, Guard::kInvulnerable };
+	GuardBook::Book      book;
+	GuardRules::Words    host, friends;
+	REQUIRE(host.Ours(of, false));
+	REQUIRE(book.Say(ANN, Word(false), false) == Took::kNews);
+	friends.Heard(of, false);
+	CHECK(!friends.Make(of, Here{ .ofQuest = true, .on = true }));  // the friend is far from it: the word waits
+
+	host.NewWorld(false);  // the host's game dies and is loaded: SKSE's word that it begins, then the reset it sends
+	host.NewWorld(true);
+	book.Clear();
+	friends.Reset();
+	CHECK(friends.Waiting().empty());
+
+	// The autosave has it off, and the host's player is elsewhere.
+	const auto on = host.Stands(of, Here{ .ofQuest = true });
+	REQUIRE(on == std::optional{ false });
+	CHECK(book.Say(ANN, Word(*on), true) == Took::kNews);
+	friends.Heard(of, *on);
+	CHECK(friends.Make(of, Here{ .shown = true, .ofQuest = true, .on = true }) == std::optional{ false });
 }
 
 TEST("guards: an NPC's next life has none of the last one's words, and a script that does it again is said")

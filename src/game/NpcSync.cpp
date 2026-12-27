@@ -6197,13 +6197,7 @@ namespace NpcSync
 		}
 		logs::info("Co-save: {} of our own NPCs, elsewhere for a session, are to be put back", read->size());
 		std::scoped_lock l{ homesLock };
-		homes.homes = std::move(*read);
-		std::scoped_lock s{ stopsLock };
-		for (const auto& [id, home] : homes.homes) {
-			if (home.awake) {
-				stops.Owe(id);
-			}
-		}
+		homes.homes = std::move(*read);  // whose day we stopped is SKNS's to say: a script may have put one of these to sleep since
 	}
 
 	void ReadStops(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)

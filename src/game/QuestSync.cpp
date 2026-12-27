@@ -10,6 +10,7 @@
 #include "game/BusyRules.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
+#include "game/Guards.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/ModRules.h"
@@ -3300,6 +3301,7 @@ namespace QuestSync
 			if (!addsWorld) {
 				a_send(Protocol::Encode(Protocol::QuestReset{}, false));
 				++resetsOut;
+				Guards::ResetSent();
 				sessionWorld.ResetSent();
 				resetSentAt = now;
 			} else {

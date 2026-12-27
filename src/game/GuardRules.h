@@ -74,8 +74,9 @@ namespace GuardRules
 			return a_here.on == it->second.on ? std::nullopt : std::optional{ it->second.on };
 		}
 
-		// A load: this world has what its save had. a_sessions: it is the host's, and so the session's world now: the words were
-		// of the one before, and a script that took a protection off there may not have run in this one. The friends' worlds are as
+		// A load, or the host's reset, which a load is not always behind (QuestSync::HeardSides). a_sessions: this world is the
+		// host's and is said anew, so the server and the friends forget the words, and a script that took a protection off may not
+		// have run in it, or have run already and not run again. The friends' worlds are as
 		// those words made them, so the host owes how each stands in its own (Stands). A friend's own load makes the session's
 		// words again in the older world.
 		void NewWorld(bool a_sessions)
@@ -92,12 +93,13 @@ namespace GuardRules
 			}
 		}
 
-		// The host's: whose protection it has yet to say, and what to say of one it can find. Safe: at once. Not so: only of one
-		// who stands here, a shared quest's, for a script of the NPC's own may still make it safe as it loads. A body: nothing.
+		// The host's: whose protection it has yet to say, and what to say of one it can find. Safe: at once. Not so: of one a
+		// shared quest holds, whether it stands here or not, for a friend may be with it: the save's own word is on it already, and
+		// a script that makes it safe as it loads is said after this. A body: nothing.
 		[[nodiscard]] std::vector<Of> Owed() const { return { owed.begin(), owed.end() }; }
 		std::optional<bool>           Stands(const Of& a_of, const Here& a_here)
 		{
-			if (!owed.contains(a_of) || (!a_here.dead && !a_here.on && !Judged(a_here))) {
+			if (!owed.contains(a_of) || (!a_here.dead && !a_here.on && !Tells(a_here))) {
 				return std::nullopt;
 			}
 			owed.erase(a_of);

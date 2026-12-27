@@ -424,7 +424,8 @@ namespace PlaceRules
 		std::map<std::uint32_t, Home> homes;
 	};
 
-	// The co-save's record: how many, then for each its form id, whether it was awake, and its two places (home, then the session's
+	// The co-save's record: how many, then for each its form id, whether it was awake (0.7.0 gave those their day back; not asked
+	// any more), and its two places (home, then the session's
 	// last), each a cell, a worldspace (ids of that save's load order), a point and a heading: 56 bytes.
 	inline constexpr std::uint32_t HOMES_VERSION = 1;
 	inline constexpr std::size_t   HOME_WORDS = 14;

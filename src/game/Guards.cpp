@@ -201,16 +201,17 @@ namespace Guards
 		calls.clear();
 	}
 
-	void AfterLoad(bool a_worked)
+	void ResetSent()
 	{
-		if (a_worked && QuestSync::ResetDue()) {
-			words.NewWorld(true);
-		}
+		words.NewWorld(true);
 	}
 
 	void HostReset()
 	{
 		words.Reset();
+		// What scripts did here before the reset was heard belongs to the stages that are gone; the new world's are made after it.
+		std::scoped_lock l{ callLock };
+		calls.clear();
 	}
 
 	void NextLife(const Protocol::NpcKey& a_key)

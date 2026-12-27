@@ -84,7 +84,6 @@ namespace
 		{ "void TendPlaces(", "!(facts.host&&hostMoves++>=PlaceRules::HOST_FOLLOWS)&&PutAndNote(own,at,*facts.ours,facts.host)){" },
 		{ "void TendHomes(", "WakeLoaded();if(active||homes.homes.empty()){return;}" },
 		{ "void WakeLoaded(", "stops.GiveBack([](RE::FormIDa_id){constautoactor=RE::TESForm::LookupByID<RE::Actor>(a_id);if(!actor){returnfalse;}" },
-		{ "void ReadCoSave(", "if(home.awake){stops.Owe(id);}" },
 		{ "void ReadStops(", "for(constautoid:*read){stops.Owe(id);}" },
 		{ "void WriteCoSave(", "stopped=stops.ForSave(restAgain);" },
 		{ "bool Awake(", "returnstops.ByUs(a_actor->GetFormID())||" },
@@ -158,7 +157,13 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 			Test::Fail(__FILE__, __LINE__, std::string{ call.in } + " has no " + std::string{ call.what });
 		}
 	}
-	const auto scenes = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Scenes.cpp"));
+	CHECK(!Body(code, "void ReadCoSave(").contains("stops.Owe("));  // a home says nothing of a day we stopped: SKNS does
+	const auto file = [&](const char* a_name) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_name)); };
+	// Whom scripts let be hurt: the host's words go with each reset it sends, load or not, and a friend's calls with what they were of.
+	CHECK(Body(file("QuestSync.cpp"), "void Frame(").contains("Protocol::QuestReset{},false));++resetsOut;Guards::ResetSent();"));
+	CHECK(Body(file("Guards.cpp"), "void ResetSent(").contains("words.NewWorld(true);"));
+	CHECK(Body(file("Guards.cpp"), "void HostReset(").contains("calls.clear();"));
+	const auto scenes = file("Scenes.cpp");
 	CHECK(Body(scenes, "void Heard(").contains("if(active){elsewhere.Heard(a_msg.scene,a_msg.what);}"));
 	CHECK(Body(scenes, "void Clear(").contains("elsewhere.Clear();"));
 }
