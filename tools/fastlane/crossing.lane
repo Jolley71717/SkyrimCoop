@@ -1,0 +1,74 @@
+# A quest that takes its player where no road leads (docs/DESIGN.md, "A quest's crossing"), with one real game and a bot.
+#
+# CLAIM    The friend sails to Japhet's Folly (MS10 0001DBFC, stage 42). The quest's own function runs here for the world: the island's
+#          ship is on, the one in Windhelm off, our player left where they are. They stand by it and are asked; they go. Then the
+#          session ends, they save and load there, the quest is stopped, and the menu's way home still brings them back.
+# SCENE    A fresh world: the quest begun by the console, our player put on Windhelm's docks by the marker of the quest's way home. The
+#          friend is a bot: it stands there too, is on the island a moment later, as the function moves its player, and says the stage.
+# BACK     Load a save afterwards.
+#
+# About 4 minutes:  tools\fastlane\fastlane.ps1 crossing -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+title a friend sails to Japhet's Folly: the world has the island, our player follows and comes home alone
+
+step setup
+need game
+dev session leave
+wait 2
+dev console startquest MS10 -- set-up
+wait 3
+dev console player.moveto 000C43EF -- set-up: on the docks
+wait 5
+expect engine 14 3d == 1 60
+dev 'quest MS10'
+need reply 'quest=MS10 .*enabled=1 '
+expect engine 00056B01 disabled == 1 -- scene: the island's ship is not there
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0 --worldspace 0000003C --x 139700 --y 33117 --z -13928 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 8 -- the quests that run here are read
+
+step there
+need game
+tell bot:friend place 0 94B35 -5683 10221 294
+wait 1
+tell bot:friend queststage 1DBFC 42
+wait until game 'Crossings: MS10 stage 42 is a friend.s: SetSail runs here for the world' 20
+wait until game 'Crossings: 0001DBFC stage 42: the world.s part is done' 20
+expect engine 00056B01 disabled == 0 -- the island's ship is there (engine state)
+expect engine 0005227F disabled == 1 -- and the one in Windhelm is not
+expect engine 14 world ~ ':00003C$' 2 -- our player was not moved
+wait until game 'Crossings: 0001DBFC: our player is asked whether they go too' 15
+dev menu
+expect reply 'page=crossing .*rows=cross,stay'
+dev menu press to:cross select
+wait until game 'Crossings: 0001DBFC: our player crosses: there' 10
+expect engine 14 world ~ ':094B35$' 30 -- on the island (engine state)
+wait 5
+dev crossings
+expect reply '^go=0 leave=1 .*sailed=0 .*42=run,away 80=none'
+
+step home
+need game
+stop bot:friend
+dev session leave
+wait 2
+dev console save SkyrimCoopLaneCrossing
+wait until game 'Save: saving .SkyrimCoopLaneCrossing' 10
+wait 4
+dev console load SkyrimCoopLaneCrossing
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev console stopquest MS10 -- the quest is over
+wait 3
+dev crossings
+expect reply '^go=0 leave=1 ' -- alone, after a load, with no quest
+dev menu open
+wait 1
+dev menu press to:cross select
+wait until game 'Crossings: 0001DBFC: our player crosses: home' 10
+expect engine 14 world ~ ':00003C$' 60 -- back (engine state)
+expect engine 14 life == 0
+wait 3
+dev crossings
+expect reply '^go=0 leave=0 '
