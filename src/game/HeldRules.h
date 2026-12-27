@@ -289,7 +289,8 @@ namespace HeldRules
 
 		// For the save: a count, then each thing whose standing is known: ref, base, cell, 0 empty, 1 full, 2 full of our player's. 3: not
 		// known, and a run of ours is about to fill it. The save has that run in it, and it goes on once loaded: what it lays with
-		// nothing out of our player's bag is a friend's still. 4: not known, and a friend's if it is full; 5: that and 3.
+		// nothing out of our player's bag is a friend's still. 4: not known, and a friend's if it is full; 5: that and 3;
+		// 6: 3, and our player's own if it is full still.
 		static constexpr std::size_t MAX_BYTES = 4 + MAX_THINGS * 16;
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
@@ -312,7 +313,7 @@ namespace HeldRules
 				put(ref);
 				put(one.base);
 				put(one.cell);
-				put(!one.full ? (one.theirs ? (one.laying ? 5 : 4) : 3) : !*one.full ? 0 : one.own ? 2 : 1);
+				put(!one.full ? (one.theirs ? (one.laying ? 5 : 4) : one.own ? 6 : 3) : !*one.full ? 0 : one.own ? 2 : 1);
 			}
 			return out;
 		}
@@ -343,8 +344,8 @@ namespace HeldRules
 				const auto full = get();
 				const auto id = ref != 0 ? a_now(ref) : 0;
 				const auto thing = base != 0 ? a_now(base) : 0;
-				if (id != 0 && thing != 0 && full <= 5) {  // a standing this build does not know is not known here
-					read[id] = One{ .full = full >= 3 ? std::nullopt : std::optional{ full != 0 }, .own = full == 2, .theirs = full >= 4, .laying = full == 3 || full == 5, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
+				if (id != 0 && thing != 0 && full <= 6) {  // a standing this build does not know is not known here
+					read[id] = One{ .full = full >= 3 ? std::nullopt : std::optional{ full != 0 }, .own = full == 2 || full == 6, .theirs = full == 4 || full == 5, .laying = full == 3 || full >= 5, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
 				}
 			}
 			things = std::move(read);

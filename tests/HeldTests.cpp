@@ -723,6 +723,30 @@ TEST("held: a friend's gem stays the friend's while it isn't known whether it li
 	CHECK(theirs.GivesUs(0x100, false));
 }
 
+TEST("held: our player's own gem is theirs still when the save fell into a run of ours for it, after a friend filled theirs again")
+{
+	const auto word = Protocol::Altar{ .ref = 0x100, .playerId = 2, .things = { { CUBE, 1 } }, .cell = PLACE, .each = true, .turn = 1 };
+	const auto same = [](std::uint32_t a_id) { return a_id; };
+	for (const bool own : { true, false }) {
+		Each each;
+		each.Session(true);
+		each.Heard(word, false, false, T0);
+		each.Moved(0x100, CUBE, PLACE, true, own, Who::kNobody, T0);
+		auto next = word;
+		next.turn = 2;
+		each.Heard(next, false, false, T0 + 60s);
+		REQUIRE(!each.Full(0x100));
+		each.Began(0x100, *each.Owes(0x100));
+		Each loaded;
+		REQUIRE(loaded.Load(each.Save(), same));
+		loaded.Found(0x100, CUBE, true);  // it lies there still, seen before the run goes on
+		CHECK(loaded.Full(0x100) == true);
+		CHECK(loaded.GivesUs(0x100, false) == own);
+		each.Found(0x100, CUBE, true);  // as with no load between
+		CHECK(each.GivesUs(0x100, false) == own);
+	}
+}
+
 TEST("held: each way a thing stands is read from a save as it was written, and one this build does not know is left out")
 {
 	const auto same = [](std::uint32_t a_id) { return a_id; };
@@ -745,12 +769,14 @@ TEST("held: each way a thing stands is read from a save as it was written, and o
 	CHECK((!read(3).Full(0x100) && read(3).GivesUs(0x100, false)));
 	CHECK((!read(4).Full(0x100) && !read(4).GivesUs(0x100, false)));
 	CHECK((!read(5).Full(0x100) && !read(5).GivesUs(0x100, false)));
-	for (const std::uint8_t how : { 4, 5 }) {
+	CHECK((!read(6).Full(0x100) && read(6).GivesUs(0x100, false)));
+	for (const std::uint8_t how : { 3, 4, 5, 6 }) {
 		CHECK(read(how).Save().back() == 0);
 		CHECK(read(how).Save()[16] == how);
 	}
 	CHECK(read(5).Size() == 1);
-	CHECK(read(6).Size() == 0);
+	CHECK(read(6).Size() == 1);
+	CHECK(read(7).Size() == 0);
 	CHECK(read(255).Size() == 0);
 }
 
