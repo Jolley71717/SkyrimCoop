@@ -1290,9 +1290,9 @@ No stage is set, nothing is given, and no friend's game is told. Of the interior
 
 ## Scenes that move a quest
 
-`src/game/Scenes`, `src/game/SceneRules.h`, `common/SceneBook.h`; protocol 52, message 226 (`kScene`); unit tests in `tests/SceneTests.cpp`. Not tested in a game yet: the fast lane `oath` is written for it, and `scenecast` measures what a copy's walk does to a scene without it.
+`src/game/Scenes`, `src/game/SceneRules.h`, `common/SceneBook.h`; protocol 52, message 226 (`kScene`); unit tests in `tests/SceneTests.cpp`. Seen in one real game with a bot as the friend, in the fast lane `oath` (the Nightingales' oath): a split cast holds the last phase with our player's controls gone; the leader's end lets it go on, and so do 90 s without one; our game, leading, is given the whole cast. No other scene and no two real games were played. `scenecast` measures what a copy's walk does to a scene without it.
 
-**What can go wrong.** A scene of the game's own plays in each game near it, by itself, but each of its actors is run by one game. A step of a scene that is a package (a walk, a seat) is done when that actor's package is, and a copy's body goes where its runner's does. If the runner's game does not play the scene, or keeps the actor elsewhere, the step may never be done here: the phase waits, and the stage at the scene's end is never set. Lines, timers and phases with a condition of their own do not wait for a copy.
+**What can go wrong.** A scene of the game's own plays in each game near it, by itself, but each of its actors is run by one game. A step of a scene that is a package (a walk, a seat) is done when that actor's package is, and a copy's body goes where its runner's does. If the runner's game does not play the scene, or keeps the actor elsewhere, the step may never be done here: the phase waits, and the stage at the scene's end is never set. A copy its runner has at the walk's goal is done here as any other (seen in the lane `oath`). Lines, timers and phases with a condition of their own do not wait for a copy.
 
 **Which scenes.** Told from the data, so a mod's are judged too (`SceneRules::Matters`): its quest is shared, whole or in part; a step of it is a package; and a fragment of it sets a stage or an objective, completes a quest or starts a quest or scene, or a phase of one of its quest's scenes asks whether a step of it is done. The fragments are read from the scripts' files, once. In the game's own files that is 246 of 2139 scenes. A town's scenes, which come round all day, belong to quests nobody shares: they keep the usual rule, and their people go to the nearer player's game.
 
@@ -1321,7 +1321,7 @@ The developer channel's `scenes` names those that play here, who leads each and 
 
 ## Whom a script lets be hurt
 
-`src/game/Guards`, `src/game/GuardRules.h`, `common/GuardBook.h`; protocol 52, message 227 (`kNpcGuard`); unit tests in `tests/GuardTests.cpp`. Not tested in a game yet: the lane `oath` has a step for it.
+`src/game/Guards`, `src/game/GuardRules.h`, `common/GuardBook.h`; protocol 52, message 227 (`kNpcGuard`); unit tests in `tests/GuardTests.cpp`. Seen in one real game with a bot as the friend, in a step of the lane `oath`: Ancano made a ghost by his own script is told to the session, and a friend's word takes his three protections off here. The last fight itself was not played.
 
 A quest keeps an NPC safe until a script takes that off: a ghost (`SetGhost`), an invulnerable one (`SetInvulnerable`) or an essential one (`SetEssential`). The script often runs in one game alone, at the end of a scene one player was at or by what one player's staff does, while another game runs the NPC. There nothing could hurt it, and the quest waited for its death.
 
@@ -1331,7 +1331,7 @@ A quest keeps an NPC safe until a script takes that off: a ghost (`SetGhost`), a
 - one never taken off is the runner's to put on;
 - whoever joins hears every word. An NPC's next life, the host's reset of the quests and a new world end them.
 
-**In a game.** The calls are seen where the script engine makes them, so what the mod does itself is never said again. Only an NPC of the load order that a running, shared quest holds in an alias is judged, alive and loaded: any other's protection is each game's own. A word is made once as its NPC is there, and again after a load.
+**In a game.** The calls are seen where the script engine makes them, so what the mod does itself is never said again. Only an NPC of the load order that a running, shared quest holds in an alias is judged, and alive: any other's protection is each game's own. What a script did is told wherever that NPC is: its own script may do it as it loads, before the session's list has it, and a quest's from afar. A word is made once as its NPC is there, and again after a load.
 
 **What it does not cover.** An NPC a quest made at run time, a protection a quest's alias itself gives (it goes with the alias), and one a magic effect gives. The changed base record goes into the save, as a script's own change does.
 
