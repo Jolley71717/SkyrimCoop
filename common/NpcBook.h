@@ -2,10 +2,12 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 // Who runs each NPC, as the server keeps it (docs/DESIGN.md, "NPCs"). Each NPC near a player is run by one game, its AI
@@ -22,6 +24,10 @@
 //   the scene would stand still without it; another player's fight still takes it;
 // - an NPC a player's effect turns into something else goes to that player's game at once (kChange), whoever fights it or is
 //   followed by it, but for such a guard in a scene;
+// - a dragon a player tames goes to that player's game (kTame) as one a player changes does, and is theirs alone until they let it
+//   go (kLetGo, or let go of whole), whoever fights it: it is never handed over in the middle of its landing or with its rider
+//   in the air. The first to tame it has it, and a player has one at a time. Its runner says so every TAME_EVERY; a runner that
+//   stops saying so no longer holds it;
 // - an NPC that follows a player goes to that player's game, unless it follows the runner's player too (two players
 //   who each hired the same follower: the first keeps it). Its runner says so (kFollower) when it starts following
 //   their player and every FOLLOWER_EVERY after, however the runner first got it. A runner that stops saying so, or
@@ -43,11 +49,15 @@ namespace NpcBook
 	// (two missed, and some slack), it follows nobody as far as the book knows.
 	inline constexpr auto FOLLOWS_LAPSE = 35s;
 
+	// The same for a dragon its player tamed (NpcRules, TAME_EVERY).
+	inline constexpr auto TAME_LAPSE = 35s;
+
 	enum class Outcome
 	{
 		kGranted,   // it is the claimant's now: everyone is told
 		kKept,      // the claimant ran it already: nothing to tell
 		kRefused,   // someone else runs it: the claimant is told who
+		kMarked,    // the claimant ran it already, and it is tame now, or no longer: everyone is told
 		kReleased,  // nobody runs it now: everyone is told
 		kIgnored,   // a release of an NPC the claimant didn't run, or a claim past MAX_NPCS: nothing to tell
 		kGone,      // the claimant's own spawn, deleted by its engine: nobody runs it, and everyone is told it is gone
@@ -77,8 +87,17 @@ namespace NpcBook
 				entries.erase(it);
 				return Outcome::kReleased;
 			}
+			if (a_claim.why == Why::kLetGo) {
+				if (it == entries.end() || it->second.owner != a_player || !std::exchange(it->second.tamed, std::nullopt)) {
+					return Outcome::kIgnored;
+				}
+				return Outcome::kMarked;
+			}
 			// A spawn is its spawner's game's alone: no other game has the NPC to run.
 			if (a_claim.key.IsSpawn() && a_claim.key.spawner != a_player) {
+				return Outcome::kRefused;
+			}
+			if (a_claim.why == Why::kTame && HasOther(a_player, a_claim.key, a_now)) {
 				return Outcome::kRefused;
 			}
 			if (it == entries.end()) {
@@ -91,11 +110,17 @@ namespace NpcBook
 												 .fought = a_claim.why == Why::kFight ? std::optional{ a_now } : std::nullopt,
 												 .follows = a_claim.why == Why::kFollower ? std::optional{ a_now } : std::nullopt,
 												 .sought = a_claim.why == Why::kCrime ? std::optional{ a_now } : std::nullopt,
+												 .tamed = a_claim.why == Why::kTame ? std::optional{ a_now } : std::nullopt,
 											 });
 				return Outcome::kGranted;
 			}
 			auto& entry = it->second;
 			if (entry.owner == a_player) {
+				if (a_claim.why == Why::kTame) {
+					const bool was = Tame(entry, a_now);
+					entry.tamed = a_now;
+					return was ? Outcome::kKept : Outcome::kMarked;
+				}
 				if (a_claim.why == Why::kFight) {
 					entry.fought = a_now;
 				}
@@ -112,17 +137,23 @@ namespace NpcBook
 				}
 				return Outcome::kKept;
 			}
+			if (Tame(entry, a_now)) {
+				return Outcome::kRefused;
+			}
 			// In a paired animation it stays with its runner, whatever it is asked for: a kill move's victim dies by its own half alone.
 			if (entry.paired && a_now - *entry.paired < PAIR_KEEPS) {
 				return Outcome::kRefused;
 			}
 			// Its player's effect is on it and waits for this: once, and no fight or follower is worth its being lost. A guard in
 			// a scene of its runner's is: the scene would stand still for good.
-			if (a_claim.why == Why::kChange && !a_claim.key.IsSpawn()) {
+			if ((a_claim.why == Why::kChange || a_claim.why == Why::kTame) && !a_claim.key.IsSpawn()) {
 				if (entry.staged && a_now - *entry.staged < TAKEOVER_COOLDOWN) {
 					return Outcome::kRefused;
 				}
 				entry = Entry{ .owner = a_player, .since = a_now, .fought = a_now, .follows = std::nullopt };
+				if (a_claim.why == Why::kTame) {
+					entry.tamed = a_now;
+				}
 				return Outcome::kGranted;
 			}
 			if (a_claim.key.IsSpawn() || a_now - entry.since < TAKEOVER_COOLDOWN) {
@@ -200,6 +231,13 @@ namespace NpcBook
 
 		[[nodiscard]] bool Runs(std::uint32_t a_player, const Protocol::NpcKey& a_key) const { return a_player != 0 && Owner(a_key) == a_player; }
 
+		// Whether the player whose game runs it has tamed it.
+		[[nodiscard]] bool Tamed(const Protocol::NpcKey& a_key, Clock::time_point a_now) const
+		{
+			const auto it = entries.find(a_key);
+			return it != entries.end() && Tame(it->second, a_now);
+		}
+
 		// Every NPC someone runs, for a joiner.
 		[[nodiscard]] std::vector<Protocol::NpcOwner> All() const
 		{
@@ -224,7 +262,14 @@ namespace NpcBook
 			std::optional<Clock::time_point> sought;    // it was last after the owner's player for a crime (their kCrime)
 			std::optional<Clock::time_point> staged;    // the owner last said it is in a scene there (their kScene)
 			std::optional<Clock::time_point> paired;    // a paired animation with it in was last passed on
+			std::optional<Clock::time_point> tamed;     // the owner last said their player has it tamed (their kTame)
 		};
+
+		[[nodiscard]] static bool Tame(const Entry& a_entry, Clock::time_point a_now) { return a_entry.tamed && a_now - *a_entry.tamed < TAME_LAPSE; }
+		[[nodiscard]] bool        HasOther(std::uint32_t a_player, const Protocol::NpcKey& a_key, Clock::time_point a_now) const
+		{
+			return std::ranges::any_of(entries, [&](const auto& a_e) { return a_e.second.owner == a_player && a_e.first != a_key && Tame(a_e.second, a_now); });
+		}
 
 		[[nodiscard]] static bool Follows(const Entry& a_entry, Clock::time_point a_now)
 		{

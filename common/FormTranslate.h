@@ -1267,6 +1267,7 @@ namespace FormTranslate
 		case MT::kNpcOwners:
 			detail::Apply<Protocol::NpcOwners>(a_packet, ctx, Protocol::DecodeNpcOwners, [&](Protocol::NpcOwners& a_msg) {
 				ctx.Entries(a_msg.owners, [&](Protocol::NpcOwner& a_owner) { return ctx.Npc(a_owner.key); });
+				ctx.Entries(a_msg.tamed, [&](Protocol::NpcKey& a_key) { return ctx.Npc(a_key); });
 			});
 			break;
 		case MT::kNpcStates:

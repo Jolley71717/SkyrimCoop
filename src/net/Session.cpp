@@ -70,6 +70,7 @@
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
 #include "game/SkillXp.h"
+#include "game/Tames.h"
 #include "game/Sneaking.h"
 #include "game/StandInPeace.h"
 #include "game/Bring.h"
@@ -534,6 +535,7 @@ namespace Session
 			Effects::Started(playerId);
 			Minds::Started(playerId);
 			Changes::Started(playerId);
+			Tames::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
 			Followers::Started(playerId);
@@ -584,6 +586,7 @@ namespace Session
 			Effects::Clear();
 			Minds::Clear();
 			Changes::Clear();
+			Tames::Clear();
 			Dragons::Clear();
 			Allies::Clear();
 			Followers::Clear();  // ours that waited follow again
@@ -1167,6 +1170,7 @@ namespace Session
 				break;
 			case Protocol::MessageType::kNpcOwners:
 				if (const auto msg = Protocol::DecodeNpcOwners(a_data)) {
+					Tames::Owners(*msg);  // first: what changed shows by who ran each till now
 					NpcSync::Owners(*msg);
 				}
 				break;
@@ -1968,6 +1972,8 @@ namespace Session
 			Followers::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });  // before the claims: whose each is
 			GameThread::Stage("Horses::Frame");
 			Horses::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Tames::Frame");
+			Tames::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });  // before the claims: a dragon of ours is held
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Crime::Frame");

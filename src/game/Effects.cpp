@@ -11,6 +11,7 @@
 #include "game/Minds.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Tames.h"
 
 #include <array>
 #include <atomic>
@@ -333,6 +334,34 @@ namespace Effects
 
 	bool Forwards(RE::Actor* a_caster, RE::Actor* a_target, const RE::MagicTarget::AddTargetData& a_data, std::int32_t a_archetype)
 	{
+		// What tames a dragon waits for the session's word, on one our game runs too: a friend may have shouted a moment before. Its
+		// conditions first, which the game asks after this: the word reaches others than dragons.
+		if (!applying && a_caster && a_target && a_caster->IsPlayerRef() && active.load(std::memory_order_relaxed) && a_data.effect && Tames::IsTaming(a_data.effect->baseEffect)) {
+			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
+			if (!holds(a_data.effect->baseEffect->conditions) || !holds(a_data.effect->conditions)) {
+				return false;  // the game's own check says the same
+			}
+			const auto index = IndexOf(a_data.magicItem, a_data.effect);
+			std::scoped_lock l{ notedLock };
+			if (!index || noted.size() >= MAX_NOTED) {
+				++(index ? counts.overflow : counts.noIndex);
+				return true;  // never on a friend's dragon unasked
+			}
+			noted.push_back({ .target = a_target->GetFormID(),
+				.item = a_data.magicItem->GetFormID(),
+				.index = *index,
+				.source = a_data.source ? a_data.source->GetFormID() : 0,
+				.magnitude = a_data.magnitude,
+				.plain = a_data.magnitude,
+				.power = a_data.power,
+				.castingSource = static_cast<std::uint8_t>(std::to_underlying(a_data.castingSource)),
+				.flags = FlagsOf(a_data),
+				.archetype = a_archetype,
+				.route = EffectRules::Route::kTame });
+			heldByKind[KindSlot(a_archetype)].fetch_add(1, std::memory_order_relaxed);
+			++counts.heldBack;
+			return true;
+		}
 		if (applying || !active.load(std::memory_order_relaxed) || !a_caster || !a_target || a_caster == a_target || !a_caster->IsPlayerRef() || !NpcSync::OthersCopy(a_target)) {
 			return false;
 		}
@@ -557,6 +586,16 @@ namespace Effects
 		});
 		for (const auto& one : ours) {
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(one.target);
+			if (one.route == EffectRules::Route::kTame) {
+				if (actor) {
+					Tames::Shouted(actor, [one] {
+						if (const auto dragon = RE::TESForm::LookupByID<RE::Actor>(one.target)) {
+							Crossed(dragon, one);
+						}
+					});
+				}
+				continue;
+			}
 			const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
 			if (!key) {
 				++counts.noKey;

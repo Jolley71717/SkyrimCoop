@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <compare>
+#include <concepts>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -95,6 +96,13 @@ namespace RideBook
 				}
 			}
 			return out;
+		}
+
+		// Whether anybody rides a_mount.
+		[[nodiscard]] bool Mounted(const Protocol::NpcKey& a_mount) const
+			requires std::same_as<Item, Protocol::Ride>
+		{
+			return std::ranges::any_of(rides, [&](const auto& a_e) { return a_e.second.ride.mount == a_mount; });
 		}
 
 		// Every ride the session has now, for a joiner.

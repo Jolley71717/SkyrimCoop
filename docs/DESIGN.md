@@ -526,6 +526,25 @@ The Wabbajack's script picks what happens to its target, and only when its caste
 - **Known gap:** the block to activation that comes off when an NPC's cell is back is remembered in memory alone. If the session ends or a save is loaded before that NPC is loaded again, the block can stay on them. The full cure is that list in the co-save.
 - **Not covered:** other NPCs in a friend's game can still notice the unseen one, and one who fought it may strike at the air till it is back. A creature that no script ties to its NPC is not shared as its change. An NPC a friend's game made while running (a summon) can't change hands, so the staff does there what it did. The same goes for a copy placed for a friend's NPC, as a friend's follower is mostly shown: our player's own Wabbajack on it changes nobody in the friend's game. What the script leaves behind (gold, a sweet roll, an ash pile) is in the caster's world alone. An NPC that a script changes by giving it another race is no part of this.
 
+## Riding dragons
+
+`src/game/Tames`, `src/game/TameRules.h`, `common/NpcBook.h`; protocol 53; claims `kTame` and `kLetGo`, `NpcOwners::tamed`; not tested in a game. Done so far: whose a dragon is. Friends do not see its rider in the saddle yet.
+
+The third word of Bend Will puts an effect of two seconds on a dragon. Its script gives the dragon to a quest of the game it runs in, and that quest means that game's own player. On a dragon a friend's game runs, the effect went to that game, so the dragon became the friend's and not the shouter's.
+
+- **The effect waits for the session.** What tames a dragon is held back in the shouter's game, also on a dragon that game runs, for a friend may have shouted a moment before. The game asks for the dragon (`kTame`), and the effect is put on it once the server has said that it is ours and tamed by us, and once it is a real dragon here again, its AI on. Its two seconds are whole then. The effect's own conditions are asked first: the word reaches others than dragons.
+- **What the quest itself refuses is not asked for.** Indoors, in a world its script does not work in, with another living dragon of ours, or while one we let go of lives, the effect goes on at once and the game says its own word on it. So it is for the same dragon again, and for one the session does not share.
+- **The first one wins.** The server gives a dragon to the first who asks, over a fight and over a hand-over just made, and refuses it to a second. It is refused too in a paired animation, in a scene of its runner's, while another player rides it, for a player who has one already, and for a dragon another game made as it ran. The player reads whose it is, or that it can't be tamed right now, and nothing of the shout is left on the dragon but its stagger. No answer in three seconds counts as a no; one that comes later is given back.
+- **Tamed, it stays.** Nobody else's claim takes it, whatever for, and its game keeps it while it is out of sight. Its game says so every 15 seconds while the quest has it in its alias "Dragon"; a mark not said again for 35 seconds holds no longer. It is let go of when the alias is empty, when the dragon is dead, or when its player leaves. It is then run where it was, and anyone's to claim.
+- **A save that brings a tamed dragon** has it asked for with no shout, and again every 30 seconds while another has it.
+- **A dragon that lands while it changes hands** has its flight ended after five seconds (Dragons, under NPCs), and the quest's scene waits for that.
+- **Known gap: dragons a friend's game made.** Many of the dragons one meets are placed by a quest as the game runs. Such a one exists in that game alone, the others show a copy they placed, and it can't change hands: shouting at a friend's gives the line that it can't be tamed right now. Next step after the ride itself. It would take:
+  - the shouter's copy made a real dragon of their game, said from then on as a spawn of theirs (as a lent horse is, `NpcSync::Borrow`), at the health, level and place its maker had;
+  - its maker's own taken out of the world, not killed, and the quest that placed it told or left so that it neither waits for that dragon nor counts it dead;
+  - one word of the server that this new spawn stands for that old one, for all at once and for who joins, so nobody sees two or none;
+  - its death, its soul and what lies on it given once, by the new name;
+  - and what becomes of it when its tamer leaves: nobody else has a real one, so it would go with them.
+
 ## Combat
 
 Each NPC is run by one game (above, "NPCs"), and its health and death are settled there ("NPC health and deaths"). This part says who counts each piece of damage, whatever dealt it. Still to settle: melee timing over a connection, levelled enemies when players differ in level.

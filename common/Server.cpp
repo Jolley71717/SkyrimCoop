@@ -1458,6 +1458,16 @@ void Server::Run()
 		rollsFullSaid = false;
 	};
 
+	// Which of those a message names their runner's player has tamed.
+	const auto nameTamed = [&](Protocol::NpcOwners& a_msg) {
+		const auto now = Clock::now();
+		for (const auto& one : a_msg.owners) {
+			if (one.owner != 0 && a_msg.tamed.size() < Protocol::MAX_TAMED && npcs.Tamed(one.key, now)) {
+				a_msg.tamed.push_back(one.key);
+			}
+		}
+	};
+
 	// The session's world, all of it, to one game: a joiner's after its welcome, or one that was apart and is back.
 	const auto sendWorld = [&](const PeerKey& a_key, Peer& a_peer) {
 		send(a_key, Protocol::Encode(Protocol::PingWord{ .word = Protocol::PingWord::kPassedOn }), true);  // so its game says what its pings mean
@@ -1541,8 +1551,9 @@ void Server::Run()
 		if (auto all = horses.Entries(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::HorseOwners{ std::move(all) }), true);
 		}
-		if (auto all = npcs.All(); !all.empty()) {
-			send(a_key, Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = std::move(all) }), true);
+		if (Protocol::NpcOwners all{ .full = true, .owners = npcs.All() }; !all.owners.empty()) {
+			nameTamed(all);
+			send(a_key, Protocol::Encode(all), true);
 		}
 		for (const auto& [npc, gear] : npcGear) {
 			send(a_key, Protocol::Encode(gear), true);
@@ -3340,7 +3351,13 @@ void Server::Run()
 					}
 					// One that is something else in its runner's game is that game's until it is itself again, whoever wants it.
 					if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease && claim.why != Protocol::ClaimWhy::kGone &&
-						(npcsChanged.contains(claim.key) || (claim.why == Protocol::ClaimWhy::kChange && !a_peer.changeBudget.Take(now)))) {
+						(npcsChanged.contains(claim.key) ||
+							((claim.why == Protocol::ClaimWhy::kChange || claim.why == Protocol::ClaimWhy::kTame) && !a_peer.changeBudget.Take(now)))) {
+						refused.owners.push_back({ claim.key, was });
+						continue;
+					}
+					// One somebody rides is not tamed under them.
+					if (claim.why == Protocol::ClaimWhy::kTame && was != a_peer.playerId && rides.Mounted(claim.key)) {
 						refused.owners.push_back({ claim.key, was });
 						continue;
 					}
@@ -3372,6 +3389,9 @@ void Server::Run()
 							}
 						}
 						break;
+					case NpcBook::Outcome::kMarked:
+						changes.owners.push_back({ claim.key, a_peer.playerId });
+						break;
 					case NpcBook::Outcome::kReleased:
 						changes.owners.push_back({ claim.key, 0 });
 						npcGear.erase(claim.key);
@@ -3399,6 +3419,7 @@ void Server::Run()
 					}
 				}
 				if (!changes.owners.empty()) {
+					nameTamed(changes);
 					broadcast(Protocol::Encode(changes), true, nullptr);
 				}
 				sendRides(nullptr, nullptr, std::move(ridesEnded), false);
@@ -3412,6 +3433,7 @@ void Server::Run()
 					log(std::format("server: blow(s) of {} hitter(s) the last runner dealt with no health said since passed on to player {}, who took the NPC(s) over", unsaid.size(), a_peer.playerId));
 				}
 				if (!refused.owners.empty()) {
+					nameTamed(refused);
 					send(a_key, Protocol::Encode(refused), true);
 				}
 			}

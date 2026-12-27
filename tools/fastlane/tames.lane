@@ -1,0 +1,55 @@
+# Whose a dragon is that a player tames with Bend Will (docs/DESIGN.md, "Riding dragons"): one a friend's game runs is ours to
+# tame, at first asking, and nobody else's while it is ours; one a friend has tamed is not. About four minutes.
+#   tools\fastlane\fastlane.ps1 tames
+# Needs Dragonborn. Load a save with the third word's quest not under way and no dragon tamed. Load the save again after: a dragon's mound
+# is left open and the dragon tamed. The shout's third word is cast from the console, at the dragon of a burial mound.
+# Gaps: the friend is a bot, so its dragon stands where it is put, and that the friend's own quest stays empty is not seen here. Nor
+# is a dragon in the air as it changes hands: both are for two games.
+title a dragon is its first tamer's
+
+step setup
+need game
+dev console tgm -- set-up: it may fight us
+dev console 000FDBAF.enable -- set-up: the dragon of that mound, as the main quest puts it there
+dev dragons home 9078F -- set-up: and tells its mound, before we come
+dev console cow Tamriel -13 -8
+wait 8
+expect engine 14 3d == 1 60
+expect engine 000FDBAF 3d == 1 20
+dev tames
+expect reply 'ok active=[01] known=[01] .* mine=00000000' -- no dragon is ours yet
+
+step theirs
+need game
+bot ann --relative 1 --at 0,300,0 --seconds 45 --do 5:claim:FDBAF:tame;9:dragonup:FDBAF:ground;35:claim:FDBAF:letgo
+wait until bot:ann 'owner 000FDBAF player [0-9]+ \(ours\)' 20 -- the friend has it, tamed
+wait until bot:ann 'do dragonup FDBAF ground' 12
+wait 3
+dev tames
+expect reply '000FDBAF tamed by player [0-9]+' -- and our game knows
+dev console player.cast 040179E1 000FDBAF voice -- our shout at it
+wait until game 'Dragons: our player shouts at 000FDBAF to tame it' 4
+wait until game 'Dragons: 000FDBAF is not tamed: player [0-9]+ has it' 4 -- and the line on the screen says so
+dev tames
+expect reply 'taken=1 .* mine=00000000'
+expect exit bot:ann 0
+
+step ours
+need game
+bot bea --relative 1 --at 0,300,0 --seconds 75 --do 5:claim:FDBAF:fight;8:dragonup:FDBAF:ground;40:claim:FDBAF:fight;44:claim:FDBAF:tame
+wait until bot:bea 'owner 000FDBAF player [0-9]+ \(ours\)' 20 -- the friend's game runs it, in a fight
+wait until bot:bea 'do dragonup FDBAF ground' 10
+wait 3
+dev console player.cast 040179E1 000FDBAF voice
+wait until game 'NPCs: 000FDBAF is run here now' 4 -- over the fight
+wait until game 'Dragons: 000FDBAF is ours to tame: the shout.s effect begins' 4
+wait 5
+dev tames
+expect reply 'begun=1 .* mine=000FDBAF' -- our own quest has it (engine state)
+expect reply '000FDBAF here: ours'
+wait until bot:bea 'do claim FDBAF tame' 40
+wait 2
+dev tames
+expect reply '000FDBAF here: ours' -- neither its fight nor its shout took it
+expect exit bot:bea 0
+dev console tgm -- as it was

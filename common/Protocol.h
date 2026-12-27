@@ -294,7 +294,9 @@ namespace Protocol
 	//    everyone (kSideAsk).
 	// 52: an NPC's state says whether it is landing (NpcGraph::landing), so a copy that is down before its runner is not told to
 	//    take off again.
-	inline constexpr std::uint16_t VERSION = 52;
+	// 53: a dragon a player tames is theirs until it is let go (docs/DESIGN.md "Riding dragons"; ClaimWhy::kTame and kLetGo,
+	//    NpcOwners::tamed).
+	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -2096,6 +2098,7 @@ namespace Protocol
 	// At most this many claims in one kNpcClaims, states in one kNpcStates (a batch of about 1 KB, so one lost packet
 	// loses little), events in one kNpcActions, and NPCs run in a session at once (the server refuses claims past it).
 	inline constexpr std::size_t MAX_NPC_CLAIMS = 128;
+	inline constexpr std::size_t MAX_TAMED = 64;  // named in one kNpcOwners: a player has one at most
 	inline constexpr std::size_t MAX_NPC_STATES = 20;
 	inline constexpr std::size_t MAX_NPC_ACTIONS = 64;
 	inline constexpr std::size_t MAX_NPCS = 4096;
@@ -2126,8 +2129,10 @@ namespace Protocol
 		                // player fights it or it follows them, or it is after its runner's player as well
 		kScene = 6,     // a guard we run plays a part in a scene here: as kHave, and kept from a kCrime while it does
 		kChange = 7,    // our player's effect turns it into something else, which its script does for its caster alone: ours at once
+		kTame = 8,      // our player tames it (a dragon), said again every TAME_EVERY while it is tame: ours alone until kLetGo
+		kLetGo = 9,     // it is tame no more: still run here, and anyone's to claim as any other
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 8;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 10;
 
 	struct NpcClaim
 	{
@@ -2153,11 +2158,14 @@ namespace Protocol
 	// full: every NPC someone runs (a joiner's first): a game forgets owners the list doesn't name. Else changes only.
 	// gone: spawns their spawner's engine deleted (ClaimWhy::kGone; each named in owners too, run by nobody now): a copy
 	// of one goes at once, a body too (no body keep: it lies in no world now), at most MAX_NPC_CLAIMS.
+	// tamed: those of owners that the player who runs them has tamed (ClaimWhy::kTame), at most MAX_TAMED; one named in owners alone is
+	// tame no more.
 	struct NpcOwners
 	{
 		bool                  full = false;
 		std::vector<NpcOwner> owners;
 		std::vector<NpcKey>   gone;
+		std::vector<NpcKey>   tamed;
 		bool operator==(const NpcOwners&) const = default;
 	};
 
@@ -6157,6 +6165,11 @@ namespace Protocol
 		for (std::size_t i = 0; i < gone; ++i) {
 			WriteKey(w, a_msg.gone[i]);
 		}
+		const auto tamed = (std::min)(a_msg.tamed.size(), MAX_TAMED);
+		w.U8(static_cast<std::uint8_t>(tamed));
+		for (std::size_t i = 0; i < tamed; ++i) {
+			WriteKey(w, a_msg.tamed[i]);
+		}
 		return w.Data();
 	}
 
@@ -6192,6 +6205,18 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.gone.push_back(key);
+		}
+		const auto tamed = r.U8();
+		if (!r.Ok() || tamed > MAX_TAMED) {
+			return std::nullopt;
+		}
+		msg.tamed.reserve(tamed);
+		for (std::uint8_t i = 0; i < tamed && r.Ok(); ++i) {
+			const auto key = ReadKey(r);
+			if (r.Ok() && std::ranges::none_of(msg.owners, [&](const NpcOwner& a_one) { return a_one.key == key && a_one.owner != 0; })) {
+				return std::nullopt;
+			}
+			msg.tamed.push_back(key);
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;

@@ -62,6 +62,7 @@
 #include "game/Rest.h"
 #include "game/Riding.h"
 #include "game/Changes.h"
+#include "game/Tames.h"
 #include "game/ControlsBack.h"
 #include "game/WayBack.h"
 #include "game/Downed.h"
@@ -221,6 +222,7 @@ namespace
 		Minds::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
+		Tames::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
@@ -290,6 +292,7 @@ namespace
 		Minds::ForgetWorld();
 		Dragons::ForgetWorld(true);
 		Changes::ForgetWorld();
+		Tames::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
@@ -738,6 +741,7 @@ namespace
 		Minds::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
+		Tames::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();

@@ -89,6 +89,7 @@ namespace EffectRules
 		kRunner,  // held back here, put on the real NPC in its runner's game
 		kBoth,    // taken here and there (what takes health: counted here alone; what only shows on the NPC)
 		kTake,    // held back here until this game runs the NPC, then put on it, our player its caster
+		kTame,    // what tames a dragon: held back, on one of ours too, until the session has it tamed by us (Tames)
 	};
 
 	// What the game's data says of an effect beside its kind. second: the second value it changes (a dual one's; -1: none);
@@ -196,6 +197,8 @@ namespace EffectRules
 		switch (a_route) {
 		case Route::kTake:
 			return "take";
+		case Route::kTame:
+			return "tame";
 		case Route::kHere:
 			return "here";
 		case Route::kRunner:

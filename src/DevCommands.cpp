@@ -17,6 +17,7 @@
 #include "RuntimeFeatures.h"
 #include "game/ActorEngine.h"
 #include "game/Changes.h"
+#include "game/Tames.h"
 #include "game/Chat.h"
 #include "game/Console.h"
 #include "game/DropSync.h"
@@ -734,6 +735,12 @@ namespace DevCommands
 		std::string DragonsCommand(std::string_view a_args)
 		{
 			return Dragons::Command(a_args);
+		}
+
+		// tames: the dragons players have tamed, and how far one our player shouted at is (Tames::Describe).
+		std::string TamesCommand(std::string_view)
+		{
+			return Tames::Describe();
 		}
 
 		// changes [<form id>]: NPCs turned into something else, by a script here or in a friend's game, and that one (Changes::Describe).
@@ -2262,6 +2269,7 @@ namespace DevCommands
 			{ "minds", MindsCommand },
 			{ "dragons", DragonsCommand },
 			{ "changes", ChangesCommand },
+			{ "tames", TamesCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
 			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
