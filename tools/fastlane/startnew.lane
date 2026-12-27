@@ -50,7 +50,7 @@ wait until bot:near 'do queststage C9BA0 15' 30 -- and does a step of a quest th
 stop bot:near
 wait until game 'server: player 3 left' 40 -- it goes before our opening ends
 # A friend who rides to Helgen too: shown in our cart by a figure that touches nothing. A bot has no opening: it only says it rides.
-bot rider --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 50 --seconds 200 --do 1:apart:on --do 2:cart:on --do 70:cart:off
+bot rider --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 50 --seconds 200 --do 1:apart:on --do 2:cart:on --do 70:cart:off --do 78:cart:keep --do 82:cart:cave
 wait until bot:rider 'player 1 in their opening: rides' 20 -- our game says that our player rides
 wait until game 'rides too: figure [0-9A-F]{8} placed' 20 -- the friend's figure is made
 wait until game 's figure sits at ' 30 -- it takes a free place on our cart
@@ -77,6 +77,8 @@ expect reply 'figures=0 .* solidFrames=0 ' -- never solid as it went either
 expect game none 'is solid \(' -- no figure had a body
 expect game none 'stand-in [0-9A-F]{8} placed'
 expect game none 'NewGame: our player is (out of) the opening' -- the opening goes on
+wait until game 'has come to place 3 .apart.keep.' 30 -- the friend is in the keep: our player is told
+wait until game 'has come to place 4 .apart.cave.' 15 -- then in the cave
 stop bot:rider
 
 step character
