@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -41,6 +42,9 @@ namespace BossRules
 		bool                     partly = false;
 		std::vector<std::string> bases{};  // the variables that say what its doubles are made of
 		std::vector<Wait>        waits{};
+		// The variables that name where he waits out of the fight: he is moved there out of the world or as a ghost, and the same script
+		// moves him back in plain sight. A place he only jumps to and fights at is none.
+		std::vector<std::string> refuges{};
 		[[nodiscard]] bool       Any() const { return jumps || hides || places; }
 	};
 
@@ -93,11 +97,14 @@ namespace BossRules
 			bool jump = false;
 			// moved while a ghost
 			bool hide = false;
+			bool plain = false;             // moved in plain sight
+			std::set<std::string> hidden{};  // the variables that name where he was moved to otherwise
 		};
 		[[nodiscard]] inline Moves MovesOf(const PexRead::Function& a_function, bool a_alias)
 		{
 			Moves                 out;
 			std::set<std::string> own;
+			std::map<std::string, std::string> held;  // a variable of the function's, and the one it was copied from
 			if (!a_alias) {
 				own.insert("self");
 			}
@@ -113,13 +120,27 @@ namespace BossRules
 					out.moved = n;
 					elsewhere = gone;
 					out.hide = out.hide || ghost;
+					if (!ghost && !gone) {
+						out.plain = true;
+					} else if (i.args.size() > 3) {
+						const auto to = Lowered(i.args[3]);
+						const auto from = held.find(to);
+						out.hidden.insert(from == held.end() ? to : from->second);
+					}
 				} else if (onOwn && Calls(i, "SetGhost")) {
 					ghost = i.numbers.size() <= 3 || i.numbers[3] != 0;
 				} else if (onOwn && CallsAny(i, { "Enable", "EnableNoWait" })) {
 					out.back = n;
 					out.jump = out.jump || (gone && elsewhere);
+					gone = false;
 				}
 				if (const auto to = Written(i); !to.empty() && !Same(to, "self")) {
+					held.erase(Lowered(to));
+					if (IsCopy(i)) {
+						const auto from = held.find(Lowered(i.args[1]));
+						const auto source = from == held.end() ? Lowered(i.args[1]) : from->second;
+						held[Lowered(to)] = source;
+					}
 					const bool gets = a_alias && CallsAny(i, { "GetActorRef", "GetActorReference", "GetReference", "GetRef" }) && Same(i.args[1], "self");
 					if (gets || (IsCopy(i) && own.contains(Lowered(i.args[1])))) {
 						own.insert(Lowered(to));
@@ -234,14 +255,16 @@ namespace BossRules
 		if (!alias && !actor) {
 			return out;
 		}
-		std::set<std::string> placed, bases;
-		bool                  jump = false, any = false, hit = false, hide = false, away = false, moved = false, back = false;
+		std::set<std::string> placed, bases, hidden;
+		bool                  jump = false, any = false, hit = false, hide = false, plain = false, away = false, moved = false, back = false;
 		for (const auto script : chain) {
 			for (const auto& function : script->functions) {
 				hit = hit || (PexRead::Same(function.name, "OnHit") && !function.code.empty());
 				const auto moves = detail::MovesOf(function, alias);
 				jump = jump || moves.jump;
 				hide = hide || moves.hide;
+				plain = plain || moves.plain;
+				hidden.insert(moves.hidden.begin(), moves.hidden.end());
 				away = away || moves.out >= 0;
 				moved = moved || moves.moved >= 0;
 				back = back || moves.back >= 0;
@@ -250,6 +273,13 @@ namespace BossRules
 		}
 		out.jumps = hit && jump;
 		out.hides = hit && hide && !away;
+		if ((out.jumps || out.hides) && plain) {
+			for (const auto& name : hidden) {
+				if (std::ranges::any_of(chain, [&](const PexRead::Script* a_s) { return std::ranges::any_of(a_s->variables, [&](const PexRead::Named& a_v) { return PexRead::Same(a_v.name, name); }); })) {
+					out.refuges.push_back(name);
+				}
+			}
+		}
 		out.places = hit && !placed.empty() && !bases.empty();
 		out.partly = (!jump && away && moved && back) || (!out.places && hit && any);
 		if (out.places) {
@@ -298,13 +328,23 @@ namespace BossRules
 		return a_asked.copy ? Answer::kLeaveOut : a_call == Call::kOut ? Answer::kTell : Answer::kMake;
 	}
 
-	// The places a copy's script would have moved him to, in order (a_away: how far he stands from each now), as this game comes to run
-	// him: whether he is still to go to the last. He is when he stands at one before it, where his runner's script had left him: that one
-	// was behind, or crashed, and here the script does not say it again. Anywhere else he is in his fight.
+	// Where one goes whom another game ran, as this game comes to run him or is left alone with him. At his refuge he waits for his
+	// runner's script, which is gone; whether ours will have him back depends on how far it has come, and it moves him only once.
 	inline constexpr float AT_PLACE = 256.0f;
-	[[nodiscard]] inline bool MissedMove(const std::vector<float>& a_away)
+	enum class Goes : std::uint8_t
 	{
-		return a_away.size() > 1 && a_away.back() > AT_PLACE && std::any_of(a_away.begin(), a_away.end() - 1, [](float a_far) { return a_far <= AT_PLACE; });
+		kStays,
+		kLast,    // to where our script last moved him, whether that was made or left out
+		kPlayer,  // beside the nearest player: our script never moved him
+	};
+	// a_last: how far he is from where our script last moved him (none: it did not).
+	[[nodiscard]] constexpr Goes AfterRunner(bool a_atRefuge, std::optional<float> a_last)
+	{
+		if (!a_atRefuge) {
+			return Goes::kStays;  // in his fight
+		}
+		// There by our script too: it is waiting itself, and has him back.
+		return !a_last ? Goes::kPlayer : *a_last <= AT_PLACE ? Goes::kStays : Goes::kLast;
 	}
 
 	[[nodiscard]] inline bool IsEnding(std::string_view a_event) { return PexRead::Same(a_event, "OnDying") || PexRead::Same(a_event, "OnDeath"); }

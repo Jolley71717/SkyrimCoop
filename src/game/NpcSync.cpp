@@ -2856,6 +2856,7 @@ namespace NpcSync
 				}
 				NpcRules::Facts facts;
 				facts.owner = owner == owners.end() ? NpcRules::Owner::kNobody : owner->second == ourId ? NpcRules::Owner::kUs : NpcRules::Owner::kOther;
+				Bosses::RunBy(actor.get(), facts.owner == NpcRules::Owner::kUs, facts.owner == NpcRules::Owner::kOther);
 				if (facts.owner == NpcRules::Owner::kNobody) {
 					npc.unownedSince = npc.unownedSince.value_or(a_now);
 				} else {
@@ -2880,7 +2881,7 @@ namespace NpcSync
 					NoteFight(npc.id, a_now);
 				}
 				// (or a script leads its boss here, and moves it too: one game runs both)
-				const bool shaped = actor->IsInCombat() && Bosses::Shaped(actor.get());  // how far his script has come is known where he is run
+				const bool shaped = (actor->IsInCombat() || Bosses::AtRefuge(actor.get())) && Bosses::Shaped(actor.get());  // how far his script has come is known where he is run
 				const bool ledHere = Fights::LeadsHere(actor.get()) || (shaped && facts.owner == NpcRules::Owner::kUs);
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped) || ledHere;
 				facts.ledThere = facts.fighting && !ledHere && facts.owner == NpcRules::Owner::kOther &&

@@ -42,7 +42,7 @@ namespace
 	{
 		std::map<std::string, Script> all{ { "actor", { .name = "Actor" } }, { "referencealias", { .name = "ReferenceAlias" } }, { "quest", { .name = "Quest" } } };
 		all["child"] = { .name = "Child", .parent = "Boss" };
-		all["boss"] = { .name = "Boss", .parent = std::move(a_parent), .variables = { { "::Double_var", "Actor" }, { "::Base_var", "ActorBase" } }, .functions = std::move(a_functions) };
+		all["boss"] = { .name = "Boss", .parent = std::move(a_parent), .variables = { { "::Double_var", "Actor" }, { "::Base_var", "ActorBase" }, { "::Refuge_var", "ObjectReference" }, { "::Spot_var", "ObjectReference" } }, .functions = std::move(a_functions) };
 		return ShapeOf("child", [&](std::string_view a_n) -> const Script* { const auto it = all.find(PexRead::Lowered(a_n)); return it == all.end() ? nullptr : &it->second; });
 	}
 	Function Fn(std::string a_name, std::vector<Instruction> a_code) { return { .name = std::move(a_name), .locals = { { "::temp0", "Actor" }, { "::temp1", "Actor" }, { "local", "Actor" } }, .code = std::move(a_code) }; }
@@ -89,14 +89,40 @@ TEST("bosses: a retreat is a move as a ghost, of a script that answers blows and
 	CHECK(Judge(shape, Call::kOut, { .onOwn = true }) == Answer::kMake);
 }
 
-TEST("bosses: one who becomes ours where his last runner's script had left him goes where our script had him")
+TEST("bosses: a refuge is where he is moved out of sight by a script that moves him back in plain sight")
 {
-	CHECK(MissedMove({ 10.0f, 4000.0f }));                  // at his refuge, and ours had him back in the fight
-	CHECK(MissedMove({ 10.0f, 5000.0f, 4000.0f }));
-	CHECK(!MissedMove({ 4000.0f, 10.0f }));                 // there already
-	CHECK(!MissedMove({ 10.0f, 20.0f }));                   // both one place
-	CHECK(!MissedMove({ 900.0f, 4000.0f }));                // in his fight
-	CHECK(!MissedMove({ 10.0f }) && !MissedMove({}));       // our script never had him anywhere else
+	const auto                     to = [](std::string a_where) { return On("MoveTo", "self", "::nonevar", { std::move(a_where) }); };
+	const std::vector<std::string> refuge{ "::refuge_var" };
+	const auto                     away = Fn("Away", { Ghost(true), to("::Refuge_var") });
+	const auto                     back = Fn("Back", { Ghost(false), to("::Spot_var") });
+	CHECK((Of({ HIT, away, back }).refuges == refuge));
+	CHECK((Of({ HIT, Fn("Away", { Ghost(true), Set("local", "::Refuge_var"), Set("::temp0", "local"), to("::temp0") }), back }).refuges == refuge));
+	CHECK((Of({ HIT, Fn("Phase", { Ghost(true), to("::Refuge_var"), Ghost(false), to("::Spot_var") }) }).refuges == refuge));
+	CHECK((Of({ HIT, Fn("Away", { On("Disable", "self"), to("::Refuge_var"), On("Enable", "self") }), back }).refuges == refuge));
+	CHECK((Of({ HIT, Fn("Away", { On("Disable", "self"), to("::Refuge_var"), On("Enable", "self"), to("::Spot_var") }) }).refuges == refuge));
+	CHECK(Of({ HIT, away }).refuges.empty());                                             // he fights where he jumps to
+	CHECK(Of({ HIT, Fn("Away", { Ghost(true), to("nowhere") }), back }).refuges.empty());  // no variable of the script's: not to be found
+	CHECK(Of({ away, back }).refuges.empty());
+}
+
+TEST("bosses: one left at his refuge goes where our script last had him, or beside a player when it never moved him")
+{
+	CHECK(AfterRunner(true, 4000.0f) == Goes::kLast);
+	CHECK(AfterRunner(true, std::nullopt) == Goes::kPlayer);
+	CHECK(AfterRunner(true, 10.0f) == Goes::kStays);  // our script waits with him there
+	CHECK(AfterRunner(false, 4000.0f) == Goes::kStays);
+	CHECK(AfterRunner(false, std::nullopt) == Goes::kStays);
+}
+
+TEST("bosses: only the game that really runs him brings him back, and one left alone does it too")
+{
+	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
+	CHECK(npcs.find("Bosses::RunBy(actor.get(), facts.owner == NpcRules::Owner::kUs, facts.owner == NpcRules::Owner::kOther);") != std::string::npos);
+	CHECK(npcs.find("(actor->IsInCombat() || Bosses::AtRefuge(actor.get()))") != std::string::npos);
+	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
+	const auto clear = bosses.find("\tvoid Clear()");
+	const auto end = bosses.find("ForgetWorld();", clear);
+	CHECK(clear != std::string::npos && bosses.substr(clear, end - clear).find("AfterRunner(actor, one)") != std::string::npos);
 }
 
 TEST("bosses: a script on a quest's alias does it to whoever is in the alias")

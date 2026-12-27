@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "game/Changes.h"
 #include "game/NpcSync.h"
+#include "game/RemotePlayers.h"
 #include "game/WorldObjects.h"
 
 #include <atomic>
@@ -50,9 +51,17 @@ namespace Bosses
 		};
 		std::vector<Stuck> stuck;  // under lock
 
-		// Where the scripts of copies would have moved them, in order, till this game runs one (BossRules::MissedMove).
-		constexpr std::size_t MAX_PLACES = 4, MAX_LEFT = 32;
-		std::map<RE::FormID, std::vector<RE::ObjectRefHandle>> places;  // under lock
+		// A boss with a refuge (BossRules::Shape): where our script last moved him, made or left out, and whether another game has run him.
+		struct Refuged
+		{
+			RE::ObjectRefHandle last;
+			bool                others = false;
+		};
+		constexpr std::size_t             MAX_REFUGED = 64;
+		std::map<RE::FormID, Refuged>     refuged;  // under lock
+		constexpr auto                    LOOK_AGAIN = std::chrono::seconds(5);
+		std::map<RE::FormID, Clock::time_point> looked;  // main thread: copies looked at for such a script, and when to look again
+		constexpr float                   BESIDE = 10000.0f;  // a player he may be put beside, out of doors
 
 		std::atomic<std::uint64_t> left{ 0 }, placed{ 0 }, jumps{ 0 }, freed{ 0 }, caughtUp{ 0 };
 
@@ -189,7 +198,7 @@ namespace Bosses
 			});
 		}
 
-		// A copy's script moves him, and it is left out.
+		// Our script moves one who has a refuge, whether it is made or left out.
 		void NotePlace(RE::FormID a_own, const StackFrame& a_call)
 		{
 			const auto& to = a_call.GetStackFrameVariable(0, a_call.GetPageForFrame());
@@ -198,48 +207,91 @@ namespace Bosses
 				return;
 			}
 			std::scoped_lock l{ lock };
-			if (places.size() >= MAX_LEFT && !places.contains(a_own)) {
-				return;
+			if (refuged.size() < MAX_REFUGED || refuged.contains(a_own)) {
+				refuged[a_own].last = place->GetHandle();
 			}
-			auto& list = places[a_own];
-			if (list.size() >= MAX_PLACES) {
-				list.erase(list.begin());
-			}
-			list.push_back(place->GetHandle());
 		}
 
-		// Those this game runs by now are put where their script here had them last, if they were left at a place before that.
-		void CatchUp()
+		std::optional<Refuged> RefugedOf(RE::FormID a_id)
 		{
-			std::map<RE::FormID, std::vector<RE::ObjectRefHandle>> ours;
-			{
-				std::scoped_lock l{ lock };
-				for (auto it = places.begin(); it != places.end();) {
-					const auto own = RE::TESForm::LookupByID<RE::Actor>(it->first);
-					if (own && NpcSync::OthersCopy(own)) {
-						++it;
-						continue;
+			std::scoped_lock l{ lock };
+			const auto       it = refuged.find(a_id);
+			return it == refuged.end() ? std::nullopt : std::optional{ it->second };
+		}
+
+		bool SamePlace(const RE::TESObjectREFR* a_one, const RE::TESObjectREFR* a_other)
+		{
+			const auto cell = a_one->GetParentCell();
+			const auto other = a_other->GetParentCell();
+			return cell && other && (cell == other || (cell->IsExteriorCell() && other->IsExteriorCell() && a_one->GetWorldspace() == a_other->GetWorldspace()));
+		}
+
+		bool StandsAtRefuge(RE::Actor* a_actor)
+		{
+			for (const auto& script : ScriptsOf(a_actor)) {
+				const auto shape = Known(PexRead::Lowered(script->GetTypeInfo()->GetName()));
+				if (!shape || shape->refuges.empty() || !script->IsInitialized()) {
+					continue;
+				}
+				for (const auto& name : shape->refuges) {
+					const auto variable = Find(*script, name);
+					const auto place = variable && variable->IsObject() && variable->GetObject() ? variable->Unpack<RE::TESObjectREFR*>() : nullptr;
+					if (place && SamePlace(a_actor, place) && a_actor->GetPosition().GetDistance(place->GetPosition()) <= BossRules::AT_PLACE) {
+						return true;
 					}
-					if (own && !own->IsDead() && !own->IsDeleted()) {
-						ours.insert(*it);
-					}
-					it = places.erase(it);
 				}
 			}
-			for (const auto& [id, list] : ours) {
-				const auto         own = RE::TESForm::LookupByID<RE::Actor>(id);
-				std::vector<float> away;
-				for (const auto& handle : list) {
-					const auto place = handle.get();
-					away.push_back(place && place->GetParentCell() ? own->GetPosition().GetDistance(place->GetPosition()) : FLT_MAX);
+			return false;
+		}
+
+		RE::NiPointer<RE::Actor> NearestPlayer(RE::Actor* a_actor)
+		{
+			std::vector<RE::NiPointer<RE::Actor>> players;
+			if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+				players.emplace_back(player);
+			}
+			for (auto& [id, standIn] : RemotePlayers::StandIns()) {
+				players.push_back(std::move(standIn));
+			}
+			RE::NiPointer<RE::Actor> nearest;
+			float                    least = FLT_MAX;
+			for (const auto& one : players) {
+				if (!one || one->IsDead() || !SamePlace(a_actor, one.get())) {
+					continue;
 				}
-				const auto last = list.back().get();
-				if (last && BossRules::MissedMove(away)) {
-					++caughtUp;
-					logs::info("Bosses: {:08X} is ours to run now, and stands where his last runner's script had left him: put where ours has him", id);
-					own->MoveTo(last.get());
+				const auto away = a_actor->GetPosition().GetDistance(one->GetPosition());
+				if (away < least && (away <= BESIDE || one->GetParentCell()->IsInteriorCell())) {
+					least = away;
+					nearest = one;
 				}
 			}
+			return nearest;
+		}
+
+		// Another game ran him, and now this one does, or it is alone. False: he is still to be put somewhere.
+		bool AfterRunner(RE::Actor* a_actor, const Refuged& a_one)
+		{
+			if (a_actor->IsDead() || a_actor->IsDeleted()) {
+				return true;
+			}
+			const auto           last = a_one.last.get();
+			std::optional<float> away;
+			if (last) {
+				away = SamePlace(a_actor, last.get()) ? a_actor->GetPosition().GetDistance(last->GetPosition()) : FLT_MAX;
+			}
+			const auto goes = BossRules::AfterRunner(StandsAtRefuge(a_actor), away);
+			if (goes == BossRules::Goes::kStays) {
+				return true;
+			}
+			const auto to = goes == BossRules::Goes::kLast ? last : RE::NiPointer<RE::TESObjectREFR>{ NearestPlayer(a_actor) };
+			if (!to) {
+				return false;
+			}
+			++caughtUp;
+			logs::info("Bosses: {:08X} was left at his refuge by the game that ran him: put {}", a_actor->GetFormID(),
+				goes == BossRules::Goes::kLast ? "where our script last had him" : "beside the nearest player");
+			a_actor->MoveTo(to.get());
+			return true;
 		}
 
 		void Free(const Stuck& a_one)
@@ -279,6 +331,17 @@ namespace Bosses
 	void Clear()
 	{
 		active = false;
+		// Alone from here on: whom another game ran and left at his refuge no script but ours has back.
+		std::map<RE::FormID, Refuged> all;
+		{
+			std::scoped_lock l{ lock };
+			all = refuged;
+		}
+		for (const auto& [id, one] : all) {
+			if (const auto actor = one.others ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr) {
+				(void)AfterRunner(actor, one);
+			}
+		}
 		DeleteSpares(Clock::time_point::max());  // the world goes on without us: none stays in it
 		ForgetWorld();
 	}
@@ -286,9 +349,10 @@ namespace Bosses
 	void ForgetWorld()
 	{
 		spares.clear();
+		looked.clear();
 		std::scoped_lock l{ lock };
 		stuck.clear();
-		places.clear();
+		refuged.clear();
 	}
 
 	void Frame()
@@ -301,7 +365,6 @@ namespace Bosses
 		for (const auto& one : waiting) {
 			Free(one);
 		}
-		CatchUp();
 		DeleteSpares(Clock::now());
 	}
 
@@ -322,7 +385,7 @@ namespace Bosses
 		const bool onOwn = target == own;
 		const bool copy = NpcSync::OthersCopy(own);
 		// The many calls that are none of this are out before a script is looked up.
-		if (a_call == BossRules::Call::kPlace ? !copy : !onOwn || (!copy && a_call != BossRules::Call::kOut)) {
+		if (a_call == BossRules::Call::kPlace ? !copy : !onOwn || (!copy && a_call != BossRules::Call::kOut && a_call != BossRules::Call::kMove)) {
 			return false;
 		}
 		const auto* first = caller;
@@ -331,12 +394,12 @@ namespace Bosses
 		}
 		const char* event = first->owningFunction ? first->owningFunction->GetName().c_str() : nullptr;
 		const auto  shape = ShapeOf(caller->owningObjectType->GetName());
+		if (a_call == BossRules::Call::kMove && !shape.refuges.empty()) {
+			NotePlace(own->GetFormID(), *call);
+		}
 		switch (BossRules::Judge(shape, a_call, { .onOwn = onOwn, .copy = copy, .ending = event && BossRules::IsEnding(event) })) {
 		case BossRules::Answer::kLeaveOut:
 			++(a_call == BossRules::Call::kPlace ? placed : left);
-			if (a_call == BossRules::Call::kMove) {
-				NotePlace(own->GetFormID(), *call);
-			}
 			return true;
 		case BossRules::Answer::kTell:
 			++jumps;
@@ -391,6 +454,51 @@ namespace Bosses
 		return shaped;
 	}
 
+	void RunBy(RE::Actor* a_actor, bool a_us, bool a_other)
+	{
+		if (!active.load(std::memory_order_relaxed) || !a_actor || a_us == a_other) {
+			return;  // nobody runs him: his next runner sees to him
+		}
+		const auto id = a_actor->GetFormID();
+		const auto one = RefugedOf(id);
+		if (a_us) {
+			if (one && one->others && AfterRunner(a_actor, *one)) {
+				std::scoped_lock l{ lock };
+				if (const auto it = refuged.find(id); it != refuged.end()) {
+					it->second.others = false;
+				}
+			}
+			return;
+		}
+		if (one && one->others) {
+			return;
+		}
+		if (!one) {  // no move of our script's yet: does he have such a one?
+			const auto now = Clock::now();
+			auto&      again = looked[id];
+			if (now < again) {
+				return;
+			}
+			again = now + LOOK_AGAIN;
+			(void)Shaped(a_actor);  // has those not read yet read
+			if (!std::ranges::any_of(ScriptsOf(a_actor), [](const auto& a_script) {
+					const auto shape = Known(PexRead::Lowered(a_script->GetTypeInfo()->GetName()));
+					return shape && !shape->refuges.empty();
+				})) {
+				return;
+			}
+		}
+		std::scoped_lock l{ lock };
+		if (refuged.size() < MAX_REFUGED || refuged.contains(id)) {
+			refuged[id].others = true;
+		}
+	}
+
+	bool AtRefuge(RE::Actor* a_actor)
+	{
+		return active.load(std::memory_order_relaxed) && a_actor && RefugedOf(a_actor->GetFormID()) && StandsAtRefuge(a_actor);
+	}
+
 	bool IsDouble(RE::FormID a_base)
 	{
 		const auto lists = RE::ProcessLists::GetSingleton();
@@ -435,7 +543,7 @@ namespace Bosses
 		for (const auto& script : ScriptsOf(actor)) {
 			const auto type = script->GetTypeInfo()->GetName();
 			if (const auto shape = ShapeOf(type); shape.Any() || shape.partly) {
-				out += std::format(" script={} jumps={} hides={} places={} partly={}", type, shape.jumps ? 1 : 0, shape.hides ? 1 : 0, shape.places ? 1 : 0, shape.partly ? 1 : 0);
+				out += std::format(" script={} jumps={} hides={} refuges={} places={} partly={}", type, shape.jumps ? 1 : 0, shape.hides ? 1 : 0, shape.refuges.size(), shape.places ? 1 : 0, shape.partly ? 1 : 0);
 			}
 		}
 		return out;
