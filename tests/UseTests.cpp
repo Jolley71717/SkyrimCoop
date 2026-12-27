@@ -72,6 +72,73 @@ namespace
 
 // ---- the messages -------------------------------------------------------------------------------------------------
 
+TEST("use: what a pressed lever activates in turn is started once, by its animation or by us")
+{
+	using UseRules::ChildStarts;
+	using Span = ChildStarts::Span;
+	constexpr std::uint32_t LEVER = 0x90A06, OTHER = 0x47CC0;
+	const auto no = [](std::uint32_t) { return false; };
+	const auto yes = [](std::uint32_t) { return true; };
+	const std::vector<std::uint32_t> none, one{ LEVER };
+
+	// nothing started them: once, after the watch, and never again
+	ChildStarts starts;
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 0.0 }, no, no) == none);
+	CHECK(starts.Look(Span{ 3.9 }, no, no) == none);
+	CHECK(starts.Look(Span{ 0.0 }, no, no) == none);  // the game is paused: no time goes by
+	CHECK(starts.Look(Span{ 0.2 }, no, no) == one);
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == none);
+
+	// their timer was seen running once, and is back at 0 by the end
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 1.0 }, yes, no) == none);
+	CHECK(starts.Look(Span{ 4.0 }, no, no) == none);
+	CHECK(starts.Look(Span{ 4.0 }, no, no) == none);
+
+	// ... or running still as the watch ends
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 5.0 }, yes, no) == none);
+
+	// a child was activated by it (one with no delay never moves the timer); another lever's says nothing of it
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(!starts.Started(OTHER));
+	CHECK(starts.Started(LEVER));
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == none);
+	starts.Clear();
+	starts.Pressed(LEVER);
+	starts.Pressed(OTHER);
+	CHECK(starts.Started(OTHER));
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == one);
+
+	// the friend's effect on it is still to be played: waited for
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 5.0 }, no, yes) == none);
+	CHECK(starts.Look(Span{ 0.1 }, yes, no) == none);
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == none);
+
+	// pressed again: watched anew, as one; forgotten in the end, and bounded
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 3.0 }, no, no) == none);
+	starts.Pressed(LEVER);
+	CHECK(starts.Size() == 1);
+	CHECK(starts.Look(Span{ 3.0 }, no, no) == none);
+	CHECK(starts.Look(Span{ 1.0 }, no, no) == one);
+	CHECK(starts.Look(ChildStarts::KEEP, no, no) == none);
+	CHECK(starts.Size() == 0);
+	starts.Pressed(0);
+	CHECK(starts.Size() == 0);
+	for (std::uint32_t i = 1; i <= 100; ++i) {
+		starts.Pressed(i);
+	}
+	CHECK(starts.Size() == ChildStarts::MAX_WATCHED);
+}
+
 TEST("use: a use goes with its number and the items it lends, and comes back naming who used it")
 {
 	CHECK(Protocol::VERSION >= 16);

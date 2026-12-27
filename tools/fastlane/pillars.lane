@@ -34,6 +34,20 @@ wait 10
 expect game none 'Furniture: our player is in 000AA8C3'
 # To see by hand: the darts or the gate go once for one press, whoever presses.
 
+step children
+need game
+# A lever of Helgen Keep that activates two things in turn, 2 s after: each must come once for a friend's press.
+dev console player.moveto 00090A06 -- set-up: to the lever
+wait 6
+dev console player.moveto 00090A06 -- again: right after a load the first may be undone
+wait 4
+bot puller --identity B07C --relative 1 --at 0,60,0 --use 00090A06:5 --seconds 45 -- a friend beside us, who presses it
+wait until game 'World: player [0-9]+ used 00090A06 \(lever\), use [0-9]+; their stand-in used it here' 30
+wait 12
+expect game count 'World: the lever 00090A06 a friend pressed activated 00090A05 here' == 1 -- once
+expect game count 'World: the lever 00090A06 a friend pressed activated 000F823B here' == 1 -- once
+# Which way they started: the line "started by no animation of its" is there when we started them, and not when the lever's own did.
+
 step out
 need game
 dev console tgm -- god mode off again

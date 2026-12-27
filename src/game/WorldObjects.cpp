@@ -55,9 +55,11 @@ namespace WorldObjects
 				kLock,
 				kUse,
 				kTrigger,  // our player walked into a trigger volume (TriggerRules)
+				kChild,    // a lever a friend pressed activated `child` in turn (UseRules::ChildStarts)
 			};
 			Kind        kind = Kind::kOpenClose;
 			RE::FormID  ref = 0;
+			RE::FormID  child = 0;  // kChild
 			bool        byOurPlayer = false;
 			TriggerRules::Telling telling = TriggerRules::Telling::kNow;  // kTrigger: when it is said (a load's: TriggerRules::Said)
 			bool        shared = false;  // kTrigger: a shared one ...
@@ -138,6 +140,9 @@ namespace WorldObjects
 		// ---- what a use did (UseRules; docs/DESIGN.md, "What a use did") ----
 		std::uint32_t         useSeq = 0;  // our player's uses of a mechanism, numbered from 1
 		UseRules::Capture     capture;     // what our player's uses did near their mechanisms
+		UseRules::ChildStarts childStarts;  // the levers friends pressed whose activate children may need a start
+		std::atomic<bool>     watchesLevers{ false };  // ... any: the activate event's sink looks for their children's
+		Clock::time_point     leversSeen{};
 		UseRules::EnableWatch enables;     // ... the references near them enabled or not, read every scan
 		// What friends' uses did, made here where our stand-in's use did not: from the tick, and from the animation hook
 		// (on whichever thread sends an event: a script's, the main one), which holds back this game's own repeat of an
@@ -1815,6 +1820,12 @@ namespace WorldObjects
 		// A queued event, read now: the part of the reference it is about, reported if the session doesn't know it.
 		void Look(const Event& a_event, const SendFn& a_send, Clock::time_point a_now)
 		{
+			if (a_event.kind == Event::Kind::kChild) {
+				if (childStarts.Started(a_event.ref)) {
+					logs::info("World: the lever {:08X} a friend pressed activated {:08X} here", a_event.ref, a_event.child);
+				}
+				return;
+			}
 			if (!RefRules::Shareable(a_event.ref)) {
 				return;
 			}
@@ -2086,6 +2097,10 @@ namespace WorldObjects
 
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
 			{
+				// What a lever a friend pressed activates in turn comes with the lever as the user.
+				if (a_event && watchesLevers.load(std::memory_order_relaxed) && a_event->objectActivated && a_event->actionRef && !a_event->actionRef->Is(RE::FormType::ActorCharacter)) {
+					Queue({ .kind = Event::Kind::kChild, .ref = a_event->actionRef->GetFormID(), .child = a_event->objectActivated->GetFormID() });
+				}
 				// Only our player's uses: a stand-in's use (a friend's, made here) or an NPC's is not reported.
 				if (a_event && a_event->objectActivated && IsOurPlayer(a_event->actionRef.get())) {
 					const auto ref = a_event->objectActivated.get();
@@ -2252,6 +2267,8 @@ namespace WorldObjects
 			followed.Set({});
 			heldForRide.clear();
 			heldUses.clear();
+			childStarts.Clear();
+			watchesLevers.store(false, std::memory_order_relaxed);
 			loans.Clear();
 			{
 				std::lock_guard guard{ movesLock };
@@ -2287,6 +2304,48 @@ namespace WorldObjects
 		words.Clear();
 		bookBefore.Clear();
 		askAgain = ownLoad = false;
+	}
+
+	namespace
+	{
+		// The engine's own word on whether a reference's activate children are on their way (its timer is past 0), and its start
+		// of them, as an animation event of the reference makes it: each after its delay, with the parent as the user, saved.
+		bool ChildrenRun(RE::TESObjectREFR* a_ref)
+		{
+			using Func = bool (*)(RE::TESObjectREFR*);
+			static const REL::Relocation<Func> run{ REL::RelocationID(19856, 20263) };  // SE +2A8C90, AE +302BC0
+			return a_ref && a_ref->extraList.HasType(RE::ExtraDataType::kActivateRefChildren) && run(a_ref);
+		}
+		void RunChildren(RE::TESObjectREFR* a_ref)
+		{
+			using Func = void (*)(RE::TESObjectREFR*, RE::TESObjectREFR*);
+			static const REL::Relocation<Func> start{ REL::RelocationID(19857, 20264) };  // SE +2A8CC0, AE +302BF0
+			start(a_ref, nullptr);
+		}
+
+		// The levers friends pressed: their activate children started by us where nothing did (UseRules::ChildStarts).
+		void StartChildren(Clock::time_point a_now)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto since = std::exchange(leversSeen, a_now);
+			if (childStarts.Size() == 0) {
+				return;
+			}
+			const auto ran = ui && ui->GameIsPaused() ? Clock::duration{} : (std::min)(a_now - since, Clock::duration{ std::chrono::milliseconds(250) });
+			const auto start = childStarts.Look(ran, [](std::uint32_t a_ref) { return ChildrenRun(Find(a_ref)); }, [](std::uint32_t a_ref) { return mirror.Awaits(a_ref); });
+			for (const auto id : start) {
+				const auto ref = Find(id);
+				if (!Sharing() || !ref || ref->IsDisabled() || ref->IsDeleted() || !ref->Is3DLoaded()) {
+					logs::info("World: what {:08X} activates in turn is not started here: it is not in this world now", id);
+					continue;
+				}
+				NoteThread("a pressed lever's activate children started");
+				ActionLog::Did("use", ref);
+				RunChildren(ref);
+				logs::info("World: what {:08X} activates in turn was started by no animation of its; started here", id);
+			}
+			watchesLevers.store(childStarts.Size() != 0, std::memory_order_relaxed);
+		}
 	}
 
 	void Frame(const SendFn& a_send)
@@ -2351,6 +2410,7 @@ namespace WorldObjects
 		for (const auto& held : std::exchange(heldUses, {})) {
 			Use(held.use, held.since);
 		}
+		StartChildren(now);
 		MakeEffects(now);
 		if (now >= nextMarkTry && waitingMarks.Size() != 0) {
 			nextMarkTry = now + RefRules::RETRY_EVERY;
@@ -2782,13 +2842,19 @@ namespace WorldObjects
 		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
 		ActionLog::Did("use", ref);
 		// A lever that is furniture: its own activation turns away whoever is not the player (+26F340; SE +21A4B0, ID 17034),
-		// so its scripts are sent the use, once.
+		// so its scripts are sent the use, once, and what it activates in turn is seen to after (StartChildren).
 		const bool made = facts.pressed ? SendTo(ref, "OnActivate"sv, standIn) : ref->ActivateRef(standIn, 0, nullptr, 0, false);
 		if (!made) {
 			++counts.usesRefused;
 			lastRefused = "the game refused it";
 			logs::info("World: player {} used {:08X} ({}); the game refused their stand-in's use", a_use.playerId, a_use.refId, RefRules::KindName(facts));
 			return;
+		}
+		if (facts.pressed) {
+			if (ref->extraList.HasType(RE::ExtraDataType::kActivateRefChildren)) {
+				childStarts.Pressed(ref->GetFormID());
+				watchesLevers.store(true, std::memory_order_relaxed);
+			}
 		}
 		settle.Used(Clock::now());
 		mirror.MadeHere(a_use.playerId, a_use.seq);  // its own run does what the use did, as a rule: its effects wait longer
