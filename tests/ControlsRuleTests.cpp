@@ -672,12 +672,13 @@ TEST("controls: Astrid's shack: a sleeper she has no word for is given them back
 		CHECK(back->row == RowOf("DB02"));
 	}
 	{
-		auto play = shack(false, false, true);
-		CHECK(!play.Run(60).has_value());
-		play.player.busy = true;  // she speaks, for as long as our player likes
+		auto play = shack(false, false, false);  // her talk's own stage, 10, is the first of the quest
+		CHECK(!play.Run(25).has_value());  // she begins a few seconds after our player is there
+		play.player.busy = true;           // and speaks, for as long as our player likes
 		CHECK(!play.Run(1000).has_value());
 		play.player.busy = false;
-		CHECK(play.Run(200).has_value());  // she never came to it
+		CHECK(!play.Run(25).has_value());
+		CHECK(play.Run(10).has_value());  // she never came to it: free to walk, and she can still be spoken to
 	}
 	{
 		// a save made there, and loaded
