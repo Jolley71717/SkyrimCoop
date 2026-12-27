@@ -166,12 +166,20 @@ namespace Pings
 			a_ping.z = at.z;
 		}
 
+		// One this game placed that shows no friend in the shared world: a figure in our opening, or a stand-in on its way out.
+		// Its form id is another thing in the friends' games, so it is never pinged: the look goes past it.
+		bool ShowsNobody(const RE::TESObjectREFR* a_ref)
+		{
+			const auto actor = a_ref->As<RE::Actor>();
+			return actor && RemotePlayers::IsOurs(actor) && RemotePlayers::PlayerOf(actor) == 0;
+		}
+
 		// The actors the crosshair may be on: the game's own near ones and the friends' stand-ins.
 		std::vector<RE::NiPointer<RE::Actor>> ActorsNear(const RE::Actor* a_player)
 		{
 			std::vector<RE::NiPointer<RE::Actor>> out;
 			const auto                            add = [&](RE::NiPointer<RE::Actor> a_actor) {
-				if (a_actor && a_actor.get() != a_player && a_actor->Is3DLoaded() && !a_actor->IsDisabled() && std::ranges::find(out, a_actor) == out.end()) {
+				if (a_actor && a_actor.get() != a_player && a_actor->Is3DLoaded() && !a_actor->IsDisabled() && !ShowsNobody(a_actor.get()) && std::ranges::find(out, a_actor) == out.end()) {
 					out.push_back(std::move(a_actor));
 				}
 			};
@@ -209,7 +217,7 @@ namespace Pings
 			a_ping.cell = a_cell->IsInteriorCell() ? a_cell->GetFormID() : 0;
 			a_ping.worldspace = a_ping.cell == 0 && world ? world->GetFormID() : 0;
 			if (const auto pick = RE::CrosshairPickData::GetSingleton()) {
-				if (const auto target = pick->GetActiveTarget().get(); target && target.get() != a_player && target->Is3DLoaded()) {
+				if (const auto target = pick->GetActiveTarget().get(); target && target.get() != a_player && target->Is3DLoaded() && !ShowsNobody(target.get())) {
 					Name(a_ping, target.get());
 					return Look::kFound;
 				}

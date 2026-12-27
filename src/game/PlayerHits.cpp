@@ -357,6 +357,9 @@ namespace PlayerHits
 			if (CopyBlowRefused(a_attacker, a_target, a_projectile)) {
 				return;
 			}
+			if ((a_target && RemotePlayers::IsFigureId(a_target->GetFormID())) || (a_attacker && RemotePlayers::IsFigureId(a_attacker->GetFormID()))) {
+				return;  // a figure of a friend in the opening: neither struck nor striking
+			}
 			const bool counts = a_attacker && a_target &&
 			                    PlayerHitRules::StandInBlowCounts(RemotePlayers::IsStandInId(a_attacker->GetFormID()), a_target->IsPlayerRef(), Duels::Harms(a_attacker->GetFormID()));
 			const auto values = counts ? a_attacker->AsActorValueOwner() : nullptr;

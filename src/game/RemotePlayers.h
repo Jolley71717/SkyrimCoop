@@ -92,8 +92,10 @@ namespace RemotePlayers
 	[[nodiscard]] std::size_t Count();
 
 	// For the copies of other games' NPCs (NpcSync), which go through the same hooks:
-	// Whether an actor is one of this game's stand-ins, or an actor of ours on its way out of the world.
+	// Whether an actor is one of this game's stand-ins, a figure in our opening, or an actor of ours on its way out of the world.
 	[[nodiscard]] bool IsOurs(const RE::Actor* a_actor);
+	// Whether a form id is a figure's in our opening, or was one's still on its way out. With no lock, any thread.
+	[[nodiscard]] bool IsFigureId(RE::FormID a_id);
 	// Whether an actor was made as a stand-in is (made as the game ran, of a preset base), this game's now or one a save
 	// kept: what the rig's `shots strays` asks of a projectile's shooter after a load. Main thread.
 	[[nodiscard]] bool MadeAsStandIn(const RE::Actor* a_actor);

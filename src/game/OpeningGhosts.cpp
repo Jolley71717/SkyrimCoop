@@ -626,15 +626,16 @@ namespace OpeningGhosts
 		}
 		const auto now = Clock::now();
 		const auto ours = RE::PlayerCharacter::GetSingleton();
+		const bool inWorld = LocalPlayer::InWorld();  // not behind a loading screen, nor at the main menu
 		for (auto it = figures.begin(); it != figures.end();) {
 			auto& [player, figure] = *it;
 			const bool seen = RemotePlayers::IsSeen(player);
-			if (ours && figure.id != 0 && GhostRules::StaysAfter(seen, now - *figure.heardAt)) {
+			if (ours && inWorld && figure.id != 0 && GhostRules::StaysAfter(seen, now - *figure.heardAt)) {
 				Tend(player, figure, ours, std::nullopt, nullptr, now);
 				++it;
 				continue;
 			}
-			Remove(player, figure, seen ? "its friend stands here now" : "no word of them");
+			Remove(player, figure, seen ? "its friend stands here now" : inWorld ? "no word of them" : "our player is out of the world");
 			RemotePlayers::ForgetFigure(player);
 			it = figures.erase(it);
 		}
@@ -658,6 +659,7 @@ namespace OpeningGhosts
 			kept.knownSince = figure.knownSince;
 			figure = std::move(kept);
 		}
+		Record(false);  // what was done in the world that goes is not said in the next
 		nextSay = nextLooks = {};
 		PublishIds();
 	}

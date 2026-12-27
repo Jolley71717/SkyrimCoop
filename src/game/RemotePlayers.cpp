@@ -3863,6 +3863,12 @@ namespace RemotePlayers
 		for (auto& grave : graveyard) {
 			LooksGo(grave, grave.actor.get().get());
 		}
+		// And a figure's in our opening, which is no stand-in of theirs either.
+		for (auto& [id, figure] : figures) {
+			if (const auto actor = figure.standIn.get(); actor && figure.standInId != 0 && actor->GetFormID() == figure.standInId) {
+				RaceMenu::Forget(actor.get());
+			}
+		}
 	}
 
 	bool DisableQueued()
@@ -4118,7 +4124,12 @@ namespace RemotePlayers
 		}
 		std::scoped_lock l{ lock };
 		const auto       actor = const_cast<RE::Actor*>(a_actor);
-		return byActor.contains(actor) || retiring.contains(actor);
+		return byActor.contains(actor) || retiring.contains(actor) || ghosts.contains(actor);
+	}
+
+	bool IsFigureId(RE::FormID a_id)
+	{
+		return ghostIds.Contains(a_id);
 	}
 
 	bool GhostsReady()

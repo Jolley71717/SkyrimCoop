@@ -537,3 +537,46 @@ TEST("figure wiring: a figure's swing is no blow, no stagger, no noise, and nobo
 	// And no save holds one, nor the copy of a preset it stands on.
 	CHECK(Body(friends, "void BeforeSave(").contains("if(KeepOutOfSave(actor)&&(!preset||KeepOutOfSave(base))){"));
 }
+
+TEST("figure wiring: a figure still standing in the shared world is nobody there: not shared, not pinged, not struck")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto friends = read("RemotePlayers.cpp");
+	// The scan of the NPCs passes over whatever is ours: a figure left out of that would be said to the friends as an NPC made here.
+	CHECK(Body(friends, "bool IsOurs(").contains("||ghosts.contains(actor)"));
+	CHECK(read("NpcSync.cpp").contains("RemotePlayers::IsOurs(actor.get()) || RemotePlayers::IsPutBy(id)"));
+	const auto pings = read("Pings.cpp");
+	CHECK(Body(pings, "bool ShowsNobody(").contains("RemotePlayers::IsOurs(actor)&&RemotePlayers::PlayerOf(actor)==0"));
+	CHECK(Body(pings, "ActorsNear(const RE::Actor*").contains("!ShowsNobody(a_actor.get())"));
+	CHECK(Body(pings, "Look LookedAt(").contains("!ShowsNobody(target.get())"));
+	const auto hit = Body(read("PlayerHits.cpp"), "void HitMe(");
+	CHECK(hit.find("IsFigureId(a_target->GetFormID())") < hit.find("originalHitMe("));
+	// Who is near, for the rest, the trips, the ways to a friend and the compass: the friends' own book, which holds no figure.
+	for (const auto head : { "std::vector<Friend> Friends(", "RE::NiPointer<RE::Actor>>> StandIns(", "std::uint32_t PlayerOf(", "FriendStates(", "std::string NameOf(", "std::size_t Count(" }) {
+		CHECK(!Body(friends, head).contains("figures"));
+		CHECK(!Body(friends, head).contains("ghosts"));
+	}
+}
+
+TEST("figure wiring: nothing of a figure stays past a load, the main menu or the game's end")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto openings = read("OpeningGhosts.cpp");
+	const auto friends = read("RemotePlayers.cpp");
+	const auto forgotten = Body(openings, "void ForgetWorld(");
+	CHECK(forgotten.contains("Record(false);"));
+	CHECK(forgotten.contains("PublishIds();"));
+	const auto standIns = Body(friends, "void ForgetStandIns(");
+	CHECK(standIns.contains("for(auto&[id,figure]:figures){forget(figure);}"));
+	CHECK(standIns.contains("walkers.clear();"));
+	CHECK(standIns.contains("ghosts.clear();"));
+	// Out of the world, by a door, a load or the menu: in the opening and after it.
+	CHECK(Body(openings, "void Frame(").contains("!LocalPlayer::InWorld()"));
+	CHECK(Body(openings, "void After(").contains("ours&&inWorld&&figure.id!=0"));
+	// What RaceMenu keeps of one is taken back before the game ends, as a stand-in's is.
+	CHECK(Body(friends, "void ReplacedLooksGo(").contains("figures"));
+}
