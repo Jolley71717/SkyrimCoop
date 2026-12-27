@@ -8,12 +8,18 @@
 # SCENE    The quest is started and set to 120 by the console, in Dragonsreach, as his place needs its soldiers' markers there. Then our player is in
 #          Riverwood. The friend is a bot that says the stages of the caller's game.
 # BREAK    The unit tests (tests/AwaitedTests.cpp). In this lane he is still off after stage 180.
-# BACK     Load a save after it: a quest of the main story was begun.
+# BACK     It writes a save of its own before the quest begins (SkyrimCoopLaneTrap) and loads it at its end, so another lane of the main story
+#          may follow in the same game.
 #
-# About 4 minutes. Not in the lane: a save made while he was missing. Only how the world stands is asked, so it is the same rule.
+# About 5 minutes. Not in the lane: a save made while he was missing. Only how the world stands is asked, so it is the same rule.
 title Odahviing, trapped in a friend's game, is in the trap here too, and our player can talk with him
 step setup
 need game
+dev 'quest MQ301'
+need reply 'current=0 ' -- scene: the main story is not there yet
+dev console save SkyrimCoopLaneTrap -- for step back
+wait until game 'Save: saving .SkyrimCoopLaneTrap' 15
+wait 5
 dev console coc WhiterunDragonsreach -- scene
 wait 5
 expect engine 14 3d == 1 60
@@ -73,3 +79,12 @@ dev 'quest MQ301'
 expect reply 'done=[0-9,]*\b220\b' -- check: the main quest goes on
 dev downed
 expect reply 'awaited: placed=1$' -- check: put there once, and left since
+step back
+need game
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneTrap
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev 'quest MQ301'
+expect reply 'quest=MQ301 .*current=0 ' -- the main story is as it was before the lane
