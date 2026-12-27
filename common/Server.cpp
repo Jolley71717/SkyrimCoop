@@ -31,6 +31,7 @@
 #include "TrapBook.h"
 #include "AltarBook.h"
 #include "TriggerBook.h"
+#include "PuzzleBook.h"
 #include "UseMarkBook.h"
 #include "QuestBook.h"
 #include "ApartRules.h"
@@ -293,6 +294,7 @@ namespace
 		// of 16 then 4 a second (a use's go out every half second for 10 s, a few uses at once); past it dropped (said
 		// once, counted): the other games keep what their own stand-in's use did.
 		TokenBucket   useEffectBudget{ 16.0, 4.0 };
+		TokenBucket   puzzleBudget{ 16.0, 2.0 };  // how puzzles stand after its uses: a group a use, and each group said again as it comes to rest
 		TokenBucket   pieceBudget{ 160.0, 2.0 };  // kept pieces that changed since; the host says up to the book's most after a load
 		std::uint64_t effectsDropped = 0;
 		// What a player took from the world (docs/DESIGN.md, "Taken from the world"): batches, a burst of 32 then 8 a second
@@ -589,6 +591,8 @@ void Server::Run()
 	// (its first player in) starts it again with the table.
 	UseMarkBook marks;  // the pieces uses switched or moved (docs/DESIGN.md, "What a use did")
 	bool        marksFullSaid = false;
+	PuzzleBook  puzzles;  // how puzzles stand (docs/DESIGN.md, "Puzzles")
+	bool        puzzlesFullSaid = false;
 	RefBook refs;
 	bool    refsFullSaid = false;
 	bool    triggersFullSaid = false;
@@ -1141,6 +1145,9 @@ void Server::Run()
 		for (const auto& packet : Protocol::UseMarkBatches(marks.All(), MT::kUseMarks)) {
 			send(a_to, packet, true);
 		}
+		for (auto& group : puzzles.All()) {
+			send(a_to, Protocol::Encode(Protocol::Puzzles{ .group = std::move(group) }, MT::kPuzzleWords), true);
+		}
 	};
 
 	// The group's sides are others now: every game hears them, and how it stands (common/SideBook.h).
@@ -1435,6 +1442,8 @@ void Server::Run()
 		triggersFullSaid = false;
 		marks.Clear();         // nor what uses switched and moved in it
 		marksFullSaid = false;
+		puzzles.Clear();       // nor how its puzzles stood
+		puzzlesFullSaid = false;
 		hostWorld.reset();     // nor which world the host was in
 		otherWorld = false;
 		if (!followers.All().empty()) {
@@ -2200,6 +2209,33 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kPuzzles:
+			// How a puzzle's things stand after a player's use: kept, one group with all that were said with any of them, and that
+			// group, whole, goes to the others. The host's world's record fills in what the session has no word on, as its doors do.
+			if (const auto said = Protocol::DecodePuzzles(a_data)) {
+				if (said->record && (a_peer.playerId != hostId || hostId == 0)) {
+					if (!std::exchange(a_peer.toldNotRecordHost, true)) {
+						log(std::format("server: player {} is not the host: its world's record is ignored", a_peer.playerId));
+					}
+					break;
+				}
+				if (!said->record && !a_peer.puzzleBudget.Take(Clock::now())) {
+					if (a_peer.effectsDropped++ == 0) {
+						log(std::format("server: player {} says what its uses did faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				Protocol::Puzzles word{ .playerId = said->record ? 0 : a_peer.playerId, .group = said->group };
+				const auto        take = said->record ? puzzles.Fill(said->group) : puzzles.Add(said->group, word.group);
+				if (take == PuzzleBook::Take::kNews) {
+					broadcast(Protocol::Encode(word, MT::kPuzzleWords), true, &a_key);
+				} else if (take == PuzzleBook::Take::kFull && !std::exchange(puzzlesFullSaid, true)) {
+					log(std::format("server: the session keeps how {} puzzles stand, its most; a new one is not kept", puzzles.Size()));
+				} else if (take == PuzzleBook::Take::kTooBig) {
+					log("server: a puzzle's things are more than one message holds; how it stands is not kept");
+				}
+			}
+			break;
 		case MT::kPickups:
 			// Each entry new to the session is kept and goes to the others (never back to its picker: its world has it); the
 			// rest are what the session holds already. Never answered: a game paces itself well under the budget, and one past
@@ -2383,6 +2419,8 @@ void Server::Run()
 					otherWorld = true;
 					marks.Clear();
 					marksFullSaid = false;
+					puzzles.Clear();
+					puzzlesFullSaid = false;
 					broadcast(Protocol::Encode(*now), true, &a_key);
 				}
 				hostWorld = now->world;
@@ -2393,6 +2431,7 @@ void Server::Run()
 					traps.Forget(ref);
 					triggers.Forget(ref);
 					marks.Forget(ref);
+					puzzles.Forget(ref);
 				}
 			} else if (const auto areas = Protocol::DecodeTriggersDone(a_data); areas && *type == MT::kHostTriggers) {
 				std::vector<std::uint32_t> fresh;
