@@ -144,7 +144,7 @@ need game
 dev console 000539EF.additem 1397E 4 -- what they keep there later is theirs
 dev console 00039F1E.additem 1397E 1 -- a late lot
 wait 15
-expect game count 'Quests: what our player put by for MQ201 is moved .bag.' == 2 -- check: moved too
+expect game count 'Quests: what our player put by for MQ201 is moved .bag.' == 1 -- check: moved too (a step counts its own lines)
 dev drops count 1397E
 expect reply 'count=${BEFORE+10}' -- check: the late lot alone
 dev loot inv 000539EF
