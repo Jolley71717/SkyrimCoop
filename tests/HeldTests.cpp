@@ -486,6 +486,31 @@ TEST("held: a friend's filling of one that is full here means that something els
 	CHECK(!each.Owes(0x100));
 }
 
+TEST("held: a friend's gem that is looked at anew is still the friend's, after a save and a load too")
+{
+	Each each;
+	each.Session(true);
+	each.Heard(Word(0x100, true, 1), false, false, T0);
+	each.Moved(0x100, CUBE, PLACE, true, false, Who::kNobody, T0);  // laid here for them, with none of ours
+	CHECK(!each.GivesUs(0x100, false));
+	each.Heard(Word(0x100, true, 2), false, false, T0 + 10min);
+	CHECK(!each.Full(0x100));
+	CHECK(!each.GivesUs(0x100, false));
+	Each loaded;
+	REQUIRE(loaded.Load(each.Save(), [](std::uint32_t a_id) { return a_id; }));
+	CHECK(!loaded.Full(0x100));
+	CHECK(!loaded.GivesUs(0x100, false));
+	each.Moved(0x100, CUBE, PLACE, false, false, Who::kNobody, T0 + 10min);
+	CHECK(each.GivesUs(0x100, false));  // out: what lies there next is as it comes
+	// ... and what was ours there is ours
+	each.Moved(0x101, CUBE, PLACE, true, true, Who::kOurs, T0);
+	(void)each.Say(T0 + 10s);
+	each.Heard(Word(0x101, true, 1), true, false, T0 + 10s);
+	each.Heard(Word(0x101, true, 2), false, false, T0 + 10min);
+	CHECK(!each.Full(0x101));
+	CHECK(each.GivesUs(0x101, false));
+}
+
 TEST("held: a run of ours answers with the word alone, and moves nothing of our player's but the thing itself")
 {
 	using Do = Answers::Do;
