@@ -29,8 +29,9 @@ dev console player.setav shoutrecoverymult 0 -- scene: no wait between shouts
 expect engine 000886B5 3d == 1 15 -- scene: the teacher
 dev actions equip voice 00013E07
 dev pad stick l 0 0 100 -- plugs the virtual pad in
-bot friend --live 1 --relative 1 --at 0,60,0 --radius 0 --seconds 420 --do '2:claim:886B5:fight;5:claim:886B5:fight;8:claim:886B5:fight;11:claim:886B5:fight;14:claim:886B5:fight;17:claim:886B5:fight;20:claim:886B5:fight;23:claim:886B5:fight;26:claim:886B5:fight;29:claim:886B5:fight;32:claim:886B5:fight;35:claim:886B5:fight;38:claim:886B5:fight;41:claim:886B5:fight;44:claim:886B5:fight;47:claim:886B5:fight;50:claim:886B5:fight;53:claim:886B5:fight;56:claim:886B5:fight;59:claim:886B5:fight;62:claim:886B5:fight;65:claim:886B5:fight;68:claim:886B5:fight;71:claim:886B5:fight;74:claim:886B5:fight;77:claim:886B5:fight;80:claim:886B5:fight;83:claim:886B5:fight;86:claim:886B5:fight;89:claim:886B5:fight' -- a friend who goes on fighting them: 5 s after their last blow our player's own would take them over
+bot friend --live 1 --relative 1 --at 0,60,0 --radius 0 --seconds 420 --do '2:claim:886B5:fight;5:claim:886B5:fight;8:claim:886B5:fight;11:claim:886B5:fight;14:claim:886B5:fight;17:claim:886B5:fight;20:claim:886B5:fight;23:claim:886B5:fight;26:claim:886B5:fight;29:claim:886B5:fight;32:claim:886B5:fight;35:claim:886B5:fight;38:claim:886B5:fight;41:claim:886B5:fight;44:claim:886B5:fight;47:claim:886B5:fight;50:claim:886B5:fight;53:claim:886B5:fight;56:claim:886B5:fight;59:claim:886B5:fight;62:claim:886B5:fight;65:claim:886B5:fight;68:claim:886B5:fight;71:claim:886B5:fight;74:claim:886B5:fight;77:claim:886B5:fight;80:claim:886B5:fight;83:claim:886B5:fight;86:claim:886B5:fight;89:claim:886B5:fight;92:claim:886B5:fight;95:claim:886B5:fight;98:claim:886B5:fight;101:claim:886B5:fight;104:claim:886B5:fight;107:claim:886B5:fight;110:claim:886B5:fight;113:claim:886B5:fight;116:claim:886B5:fight;119:claim:886B5:fight;122:claim:886B5:fight' -- a friend who goes on fighting them: 5 s after their last blow our player's own would take them over
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
 wait until bot:friend 'owner 000886B5 player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs the teacher
 tell bot:friend keep 886B5 2C6CC
 wait 3
@@ -53,25 +54,56 @@ step setup
 need game
 dev console player.teachword 13E23 -- scene: the second word. The teacher stays the friend's: let go of, he paid our player back for the shout with a paralysis
 dev console player.unlockword 13E23
-tell bot:friend spawn 2F2DC
-tell bot:friend spawn 2F2DC
-tell bot:friend spawn 2F2DC
-wait 4
-set PHANTOM 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy' -- scene: one of the friend's three phantoms
-expect engine $PHANTOM 3d == 1 10
-expect engine $PHANTOM dead == 0
-expect engine $PHANTOM health > 20 -- scene: the shout's own harm can't kill it
-step phantoms
+step phantom1
 need game
-dev 'lookat $PHANTOM aim'
-wait 2
-dev pad button rb 2500
-wait until bot:friend 'effect on [0-9A-F]{8} by player [0-9]+ item 00013F39 index 0' 10 -- happened: a push of two words
+tell bot:friend spawn 2F2DC
 wait 3
-expect engine $PHANTOM dead == 1 -- check: its script knew it was hit
+set PHANTOM1 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=0' -- scene: the friend's phantom
+expect engine $PHANTOM1 3d == 1 10
+expect engine $PHANTOM1 dead == 0
+expect engine $PHANTOM1 health > 20 -- scene: the shout's own harm can't kill it
+dev 'lookat $PHANTOM1 aim'
+wait 3
+dev pad button rb 1200
+wait until bot:friend 'effect on [0-9A-F]{8} by player [0-9]+ item 00013F39 index 0' 10 -- happened: a push of two words
+wait until bot:friend 'player [0-9]+ hits [0-9A-F]{8} flags 40' 5 -- check: its script knew the player's shout and killed it, which the friend's game hears
+tell bot:friend died spawn $ME
+expect engine $PHANTOM1 dead == 1 5 -- and it lies here too
+dev 'lookat stop'
+step phantom2
+need game
+tell bot:friend spawn 2F2DC
+wait 3
+set PHANTOM2 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=0' -- scene: the friend's phantom
+expect engine $PHANTOM2 3d == 1 10
+expect engine $PHANTOM2 dead == 0
+expect engine $PHANTOM2 health > 20 -- scene: the shout's own harm can't kill it
+dev 'lookat $PHANTOM2 aim'
+wait 3
+dev pad button rb 1200
+wait until bot:friend 'effect on [0-9A-F]{8} by player [0-9]+ item 00013F39 index 0' 10 -- happened: a push of two words
+wait until bot:friend 'player [0-9]+ hits [0-9A-F]{8} flags 40' 5 -- check: its script knew the player's shout and killed it, which the friend's game hears
+tell bot:friend died spawn $ME
+expect engine $PHANTOM2 dead == 1 5 -- and it lies here too
+dev 'lookat stop'
+step phantom3
+need game
+tell bot:friend spawn 2F2DC
+wait 3
+set PHANTOM3 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=0' -- scene: the friend's phantom
+expect engine $PHANTOM3 3d == 1 10
+expect engine $PHANTOM3 dead == 0
+expect engine $PHANTOM3 health > 20 -- scene: the shout's own harm can't kill it
+dev 'lookat $PHANTOM3 aim'
+wait 3
+dev pad button rb 1200
+wait until bot:friend 'effect on [0-9A-F]{8} by player [0-9]+ item 00013F39 index 0' 10 -- happened: a push of two words
+wait until bot:friend 'player [0-9]+ hits [0-9A-F]{8} flags 40' 5 -- check: its script knew the player's shout and killed it, which the friend's game hears
+tell bot:friend died spawn $ME
+expect engine $PHANTOM3 dead == 1 5 -- and it lies here too
+dev 'lookat stop'
 dev 'quest MQ105'
 expect reply 'done=[0-9,]*\b90\b' -- check: three hit, the lesson is over
-dev 'lookat stop'
 step setup
 need game
 dev console player.moveto 0003F50F -- scene: the level place on the mountain's top where the quest lands him (the middle of that cell is a cliff)
@@ -89,7 +121,6 @@ tell bot:friend quit
 expect exit bot:friend 0
 bot runner --live 1 --relative 1 --at 0,500,0 --radius 0 --seconds 240 --do '2:claim:4424B:fight;5:claim:4424B:fight;8:claim:4424B:fight;11:claim:4424B:fight;14:claim:4424B:fight;17:claim:4424B:fight;20:claim:4424B:fight;23:claim:4424B:fight;26:claim:4424B:fight;29:claim:4424B:fight;32:claim:4424B:fight;35:claim:4424B:fight;38:claim:4424B:fight;41:claim:4424B:fight;44:claim:4424B:fight;47:claim:4424B:fight;50:claim:4424B:fight;53:claim:4424B:fight;56:claim:4424B:fight;59:claim:4424B:fight;62:claim:4424B:fight;65:claim:4424B:fight;68:claim:4424B:fight;71:claim:4424B:fight;74:claim:4424B:fight;77:claim:4424B:fight;80:claim:4424B:fight;83:claim:4424B:fight;86:claim:4424B:fight;89:claim:4424B:fight;92:claim:4424B:fight;95:claim:4424B:fight;98:claim:4424B:fight;101:claim:4424B:fight;104:claim:4424B:fight;107:claim:4424B:fight;110:claim:4424B:fight;113:claim:4424B:fight;116:claim:4424B:fight;119:claim:4424B:fight'
 wait until bot:runner 'welcomed as player ([0-9]+)' 15
-set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
 wait until bot:runner 'owner 0004424B player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs him, before he is there: ours would run him first, and keep him for its fight
 dev console 0004424B.enable
 dev console 0004424B.moveto player
@@ -114,7 +145,6 @@ wait 2
 dev pad trigger r 1 2500
 wait 4
 expect bot:runner has 'shot of player [0-9]+ projectile 00012FCF' -- happened: the fire was cast
-expect bot:runner has 'owner 0004424B player'
 expect bot:runner none 'player $ME hits $ALDUIN flags' -- check: our fire took nothing
 step dragonrend
 need game
