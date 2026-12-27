@@ -73,6 +73,6 @@ namespace ActorEngine
 	void NoteHeight(const RE::Actor* a_actor, std::size_t a_moment);
 	[[nodiscard]] Driven DrivenOf(const RE::Actor* a_actor);
 
-	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.. engLandings=.. engWild=.. badNumbers=.." (words of `standins`).
+	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.. engLandings=.. engWild=.. engStopped=.. badNumbers=.." (words of `standins`).
 	[[nodiscard]] std::string Describe();
 }

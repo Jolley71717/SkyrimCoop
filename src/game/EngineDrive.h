@@ -288,6 +288,26 @@ namespace EngineDrive
 		return speed > MOST_SPEED ? a_velocity * (MOST_SPEED / speed) : a_velocity;
 	}
 
+	// Whose step an actor takes that we don't move by one of ours.
+	enum class StepOf
+	{
+		kEngine,  // its own animation's and AI's
+		kPath,    // the path's of the one that places it (PlacedStep)
+		kNone,
+	};
+
+	// a_lately: placed within the last few frames. a_ours: ever placed by us, or a copy of an NPC another game runs. One let
+	// go of for a moment (handed over, held by a pair, a knock or furniture, no state of it to draw) goes by the engine again,
+	// but its graph may still hold a place in the world of its own, and the step be the way there: seen in a game, one such
+	// frame gave a dragon's copy 84,000 units a second. Too fast for any actor, it takes none.
+	[[nodiscard]] inline StepOf WhoseStep(bool a_lately, bool a_ours, float a_speed)
+	{
+		if (a_lately) {
+			return StepOf::kPath;
+		}
+		return a_ours && !(a_speed <= MOST_SPEED) ? StepOf::kNone : StepOf::kEngine;
+	}
+
 	// The step of an actor its owner places each frame (NotePlaced), in the actor's own frame: its owner's path over the
 	// frame. It moves the actor nowhere it stays, but the character controller takes its speed from it (+1064D20), and who
 	// shoots at it aims ahead by that speed. A flyer's and a swimmer's frame is pitched as it is (its nose up below 0), and

@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "Numbers.h"
 #include "game/GameThread.h"
+#include "game/NpcSync.h"
 #include "game/OutOfSight.h"
 #include "game/TurnTarget.h"
 #include "game/VtableHook.h"
@@ -160,6 +161,7 @@ namespace ActorEngine
 			a_aim->idealAimPosition = a_aim->P;
 		}
 
+		std::atomic<std::uint64_t> stoppedSteps{ 0 };  // of them, those of one not placed just then: it took no step
 		std::atomic<std::uint64_t> wildSteps{ 0 };  // the engine's own steps of actors we place that were faster than MOST_SPEED
 
 		// The highest speed kept: one that is no number stays the highest (Infinity).
@@ -204,12 +206,6 @@ namespace ActorEngine
 		// own, which our placing does not move, and the step is the way from ours to that.
 		void PlacedStep(RE::Actor* a_actor, const DrivenSlot& a_slot, float a_delta, RE::NiPoint3& a_translation, RE::NiPoint3& a_rotation)
 		{
-			const auto own = EngineDrive::SpeedOf(ToVec(a_translation), a_delta);
-			if (!(own <= EngineDrive::MOST_SPEED)) {
-				if (const auto count = wildSteps.fetch_add(1, std::memory_order_relaxed); count < 10) {
-					logs::info("Engine: {:08X} is placed by us, and its own step went at {:.0f} u/s: it has its path's speed instead", a_actor->GetFormID(), own);
-				}
-			}
 			constexpr auto         relaxed = std::memory_order_relaxed;
 			const EngineDrive::Vec velocity{ a_slot.placedSpeed[0].load(relaxed), a_slot.placedSpeed[1].load(relaxed), a_slot.placedSpeed[2].load(relaxed) };
 			const auto             step = EngineDrive::PlacedStep(velocity, a_actor->GetAngleZ(), a_actor->GetAngleX(), Pitched(a_actor), a_delta);
@@ -229,8 +225,10 @@ namespace ActorEngine
 			if (const auto speed = ControllerSpeed(a_this)) {
 				Raise(slot.speedMost, *speed);
 			}
+			float own = 0.0f;
 			if (a_translation && a_rotation) {
-				Raise(slot.stepMost, EngineDrive::SpeedOf(ToVec(*a_translation), a_delta));
+				own = EngineDrive::SpeedOf(ToVec(*a_translation), a_delta);
+				Raise(slot.stepMost, own);
 				*a_translation = Numbers::Point(*a_translation, RE::NiPoint3{}, "the engine's own step");
 				*a_rotation = Numbers::Point(*a_rotation, RE::NiPoint3{}, "the engine's own turn");
 			}
@@ -246,8 +244,25 @@ namespace ActorEngine
 			const auto asked = on.load(std::memory_order_relaxed) ?
 			                       table.Take(a_this, a_this->GetFormID(), ToVec(a_this->GetPosition()), a_this->GetAngleZ(), a_delta, Clock::now()) :
 			                       std::nullopt;
-			if (const auto placed = slot.placedTick.load(std::memory_order_relaxed); !asked && placed != 0 && placed + PLACED_TICKS >= GameThread::Ticks()) {
-				PlacedStep(a_this, slot, a_delta, *a_translation, *a_rotation);
+			if (!asked) {
+				const auto placed = slot.placedTick.load(std::memory_order_relaxed);
+				const bool ours = placed != 0 || NpcSync::OthersCopy(a_this);
+				const auto whose = EngineDrive::WhoseStep(placed != 0 && placed + PLACED_TICKS >= GameThread::Ticks(), ours, own);
+				if (ours && !(own <= EngineDrive::MOST_SPEED)) {
+					const bool stopped = whose == EngineDrive::StepOf::kNone;
+					const auto stops = stopped ? stoppedSteps.fetch_add(1, std::memory_order_relaxed) : 0;
+					const auto count = wildSteps.fetch_add(1, std::memory_order_relaxed);
+					if (stopped ? stops < 20 : count < 10) {
+						logs::info("Engine: {:08X} is placed by us, and its own step went at {:.0f} u/s: it {}", a_this->GetFormID(), own,
+							stopped ? "takes none, not placed just now" : "has its path's speed instead");
+					}
+				}
+				if (whose == EngineDrive::StepOf::kPath) {
+					PlacedStep(a_this, slot, a_delta, *a_translation, *a_rotation);
+				} else if (whose == EngineDrive::StepOf::kNone) {
+					*a_translation = {};
+					*a_rotation = {};
+				}
 			}
 			if (!asked || !Numbers::Good("a stand-in's step", asked->local.x, asked->local.y, asked->local.z, asked->turn, asked->speed, asked->direction)) {
 				return;
@@ -429,7 +444,7 @@ namespace ActorEngine
 
 	std::string Describe()
 	{
-		return std::format("moveEngine={} engSteps={} engSnaps={} engLastSnap={} engWorst={:.1f} engLandings={} engWild={} badNumbers={}", !originalModify ? "unhooked" : On() ? "on" : "off", steps.load(),
-			snaps.load(), EngineDrive::Name(lastSnap.load()), worst.load(), landings.load(), wildSteps.load(), Numbers::refused.load());
+		return std::format("moveEngine={} engSteps={} engSnaps={} engLastSnap={} engWorst={:.1f} engLandings={} engWild={} engStopped={} badNumbers={}", !originalModify ? "unhooked" : On() ? "on" : "off", steps.load(),
+			snaps.load(), EngineDrive::Name(lastSnap.load()), worst.load(), landings.load(), wildSteps.load(), stoppedSteps.load(), Numbers::refused.load());
 	}
 }
