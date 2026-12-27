@@ -452,3 +452,5 @@ shutin.outside = Die Botschaft ist endgültig verschlossen. Du stehst jetzt drau
 shutin.kitchen = Die Türen zur Feier sind endgültig verschlossen. Du bist jetzt dahinter in der Küche.
 shutin.valor = Die Türen der Halle sind endgültig verschlossen. Du stehst jetzt davor.
 shutin.home = Deine Reise dorthin ist zu Ende. Du bist wieder auf dem Berg.
+shutin.tower = Die Türen des Turms sind verschlossen. Du stehst jetzt davor.
+shutin.house = Das Haus ist endgültig verschlossen. Du stehst jetzt vor der Tür.

@@ -54,8 +54,8 @@ TEST("shut in: only with every way out locked, from the stage that locks them to
 
 TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over, and the embassy before and after the group has left")
 {
-	REQUIRE(ROWS.size() == 4);
-	const auto& [valor, home, before, after] = ROWS;
+	REQUIRE(ROWS.size() == 6);
+	const auto& [valor, home, before, after, tower, house] = ROWS;
 	CHECK(std::string_view{ valor.quest } == "MQ305" && valor.shuts == 100 && valor.over == 300);
 	CHECK(valor.inside({ .cell = VALOR }) && !valor.inside({ .world = SOVNGARDE }) && !valor.inside(In(-287, 500)));
 	CHECK(std::ranges::none_of(valor.locks, [](std::uint32_t a_door) { return a_door == 0; }));
@@ -76,7 +76,18 @@ TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over,
 	CHECK(after.inside(In(-287, 500)) && !after.inside(Out(-79908, 114476, -2273)));  // in the court: the gate can be picked
 	CHECK(after.friendOut({ .cell = 0x000133C6 }, 0) && !after.friendOut(In(-300, 0), EMBASSY));
 	CHECK(after.door == 0x0007C98F && after.world == TAMRIEL);
+	// the tower: locked before 70 too, as the quest wants it. A friend who is on to the Sanctuary is not gone to
+	CHECK(std::string_view{ tower.quest } == "DB09" && tower.shuts == 70 && tower.over == 200 && tower.proof[0] == 0);
+	CHECK(tower.inside({ .cell = TOWER }) && !tower.inside({ .world = SOLITUDE }));
+	CHECK(tower.locks[0] == 0x000199D9 && tower.locks[1] == 0x00075B5B);
+	CHECK(tower.friendOut({ .world = SOLITUDE }, 0) && !tower.friendOut({ .cell = TOWER }, 0) && !tower.friendOut({ .world = TAMRIEL }, 0));
+	CHECK(tower.door == 0x000199D9 && tower.world == SOLITUDE);
+	CHECK(std::string_view{ house.quest } == "DA10" && house.shuts == 500 && house.over == 0 && house.proof[0] == 0);
+	CHECK(house.inside({ .cell = HOUSE }) && !house.inside({ .world = MARKARTH }));
+	CHECK(house.friendOut({ .world = MARKARTH }, 0) && !house.friendOut({ .cell = HOUSE }, 0) && !house.friendOut({ .world = SOLITUDE }, 0));
+	CHECK(house.locks[0] == 0x00018BF9 && house.door == 0x00018BF9 && house.world == MARKARTH);
 	for (const auto& row : ROWS) {
+		CHECK((row.waits != nullptr) == (&row == &home));
 		CHECK((row.door != 0) + (row.marker != 0) + (row.spot.cell != 0) == 1);  // one way out for whoever is alone
 	}
 }
@@ -148,6 +159,20 @@ TEST("shut in: with no friend to go to, put where the row says, once")
 	CHECK(watch.Look(true, true, true, T0 + 1h) == Way::kFriend);  // still to a friend who comes
 }
 
+TEST("shut in: not taken home while a friend still plays there, but not kept for ever")
+{
+	Watch watch;
+	for (int s = 0; s < 1200; ++s) {
+		CHECK(watch.Look(true, true, false, T0 + std::chrono::seconds(s), true) == Way::kNone);
+	}
+	CHECK(watch.Look(true, true, false, T0 + WAITS + ALONE, true) == Way::kAlone);  // they may be left there both
+	Watch other;
+	CHECK(other.Look(true, true, false, T0, true) == Way::kNone);
+	CHECK(other.Look(true, true, false, T0 + 60s, true) == Way::kNone);
+	CHECK(other.Look(true, true, false, T0 + 61s) == Way::kNone);  // the friend is gone: from now
+	CHECK(other.Look(true, true, false, T0 + 60s + ALONE) == Way::kAlone);
+}
+
 TEST("shut in: a friend is gone to before that, also after a loading screen of theirs, and three moves that were no way out end it")
 {
 	Watch watch;
@@ -173,6 +198,9 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/ShutIn.cpp"));
 	CHECK(code.contains("Bring::Move(to->id"));
 	CHECK(code.contains("Bring::MoveToSpot(*spot)"));
+	CHECK(code.contains("shutIn && Waits(a_row)"));
+	CHECK(code.contains("sky->ReleaseWeatherOverride();"));
+	CHECK(code.contains("return !key || RE::PlayerCharacter::GetSingleton()->GetInventoryCounts("));  // whoever has the key walks out
 	CHECK(code.contains("&& Bring::Reachable(one.id, SpotOf(one))"));  // one in Sovngarde or a place this game lacks is passed over
 	CHECK(!code.contains("MoveOurs("));
 	CHECK(!code.contains("MoveTo("));

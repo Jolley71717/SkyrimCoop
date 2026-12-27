@@ -452,3 +452,5 @@ shutin.outside = Ambasadę zamknięto na dobre. Stoisz teraz na zewnątrz, przed
 shutin.kitchen = Drzwi na przyjęcie zamknięto na dobre. Jesteś teraz za nimi, w kuchni.
 shutin.valor = Drzwi sali zamknięto na dobre. Jesteś teraz na zewnątrz.
 shutin.home = Twoja podróż dobiegła tam końca. Jesteś z powrotem na górze.
+shutin.tower = Drzwi wieży są zamknięte. Jesteś teraz na zewnątrz.
+shutin.house = Dom zamknięto na dobre. Jesteś teraz przed drzwiami.

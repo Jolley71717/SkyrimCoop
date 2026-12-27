@@ -198,7 +198,8 @@ TEST("put by: it is looked at each tick, forgotten at each load, and leaves ques
 	const auto code = flat("src/game/PutBy.cpp");
 	CHECK(code.contains("if(look.move==To::kBag&&one.seen.owed&&one.seen.home!=0){"));
 	CHECK(code.contains("if(look.moved==To::kBag){settled=true;}"));
-	CHECK(code.contains("if(done&&stages->second&&!barred){settled=true;}"));
+	CHECK(code.contains("if(PutByRules::Settles(done&&stages->second,barred,key)){settled=true;}"));
+	CHECK(code.contains("friends=now-*company<PutByRules::NOBODY;"));
 	CHECK(main.contains("PutBy::WriteCoSave(a_intf);"));
 	CHECK(main.contains("type==PutBy::COSAVE_PUT_BY){PutBy::ReadCoSave(a_intf,version,length);}"));
 	CHECK(main.contains("PutBy::RevertCoSave();"));
@@ -222,6 +223,14 @@ TEST("put by: the rest at Delphine's comes into the bag once in a world, and is 
 		world.Second(s);
 	}
 	CHECK(world.moves == 1 && world.said == 1 && world.bag == 2 && world.facts.home == 40);
+}
+
+TEST("put by: the chest is not theirs yet while the key to its door lies in it")
+{
+	CHECK(Settles(true, false, false));
+	CHECK(!Settles(true, false, true));  // the door stands open: it may be locked again before they come
+	CHECK(!Settles(true, true, false));
+	CHECK(!Settles(false, false, false));
 }
 
 TEST("put by: the chest is behind our player once the group has left, or shut off with nobody to end it for them")

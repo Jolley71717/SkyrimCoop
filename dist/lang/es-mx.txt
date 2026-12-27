@@ -452,3 +452,5 @@ shutin.outside = La embajada quedó cerrada. Ahora estás afuera, frente a la pu
 shutin.kitchen = Las puertas de la fiesta quedaron cerradas. Ahora estás del otro lado, en la cocina.
 shutin.valor = Las puertas del salón quedaron cerradas. Ahora estás afuera.
 shutin.home = Tu viaje allá terminó. Volviste a la montaña.
+shutin.tower = Las puertas de la torre están cerradas. Ahora estás afuera.
+shutin.house = La casa quedó cerrada. Ahora estás afuera, frente a la puerta.

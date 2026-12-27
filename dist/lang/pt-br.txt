@@ -452,3 +452,5 @@ shutin.outside = A embaixada foi trancada de vez. Agora você está do lado de f
 shutin.kitchen = As portas da festa foram trancadas de vez. Agora você está do outro lado, na cozinha.
 shutin.valor = As portas do salão foram trancadas de vez. Agora você está do lado de fora.
 shutin.home = Sua jornada lá terminou. Você está de volta à montanha.
+shutin.tower = As portas da torre estão trancadas. Agora você está do lado de fora.
+shutin.house = A casa foi trancada de vez. Agora você está do lado de fora da porta.

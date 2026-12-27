@@ -452,3 +452,5 @@ shutin.outside = 大使馆已被锁死。你现在来到了正门外。
 shutin.kitchen = 宴会厅的门已被锁死。你现在来到了门后的厨房。
 shutin.valor = 大殿的门已被锁死。你现在来到了门外。
 shutin.home = 你在那里的旅程已经结束。你现在回到了山上。
+shutin.tower = 塔楼的门已锁上。你现在来到了塔外。
+shutin.house = 这座房子已被锁死。你现在来到了门外。

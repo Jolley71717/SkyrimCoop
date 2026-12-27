@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -33,6 +34,7 @@ namespace PutBy
 
 		std::array<Kept, LootRules::LENT.size()> kept;
 		Clock::time_point                        looked{};
+		std::optional<Clock::time_point>         company;  // when a friend was last there, or this world begun (PutByRules::NOBODY)
 		std::uint32_t                            moves = 0;
 		std::atomic<bool>                        settled{ false };  // PutByRules::Owed; kept in the co-save, which another thread may write
 		constexpr std::uint16_t                  ENDS = 250, ENDS_TOO = 255;  // the quest's last stages
@@ -89,6 +91,10 @@ namespace PutBy
 		looked = now;
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto ui = RE::UI::GetSingleton();
+		if (!company || !RemotePlayers::Friends().empty()) {
+			company = now;
+		}
+		const bool friends = now - *company < PutByRules::NOBODY;
 		for (std::size_t k = 0; k < kept.size(); ++k) {
 			const auto& row = LootRules::LENT[k];
 			auto&       one = kept[k];
@@ -107,9 +113,10 @@ namespace PutBy
 			const auto place = player->GetCurrentLocation();
 			const auto shut = QuestSync::StagesHere(row.quest, PutByRules::SHUTS, PutByRules::SHUTS);
 			const auto ended = QuestSync::StagesHere(row.quest, ENDS, ENDS_TOO);
-			const bool done = PutByRules::Behind(stages->second, shut && shut->first, !RemotePlayers::Friends().empty(), place && place->GetFormID() == PutByRules::CHESTS_PLACE);
+			const bool done = PutByRules::Behind(stages->second, shut && shut->first, friends, place && place->GetFormID() == PutByRules::CHESTS_PLACE);
 			const bool barred = done && Barred(player, PutByRules::HOMES_DOOR);
-			if (done && stages->second && !barred) {
+			const bool key = HoldsKeyOf(home, PutByRules::HOMES_DOOR);
+			if (PutByRules::Settles(done && stages->second, barred, key)) {
 				settled = true;
 			}
 			one.seen = {
@@ -118,7 +125,7 @@ namespace PutBy
 				.container = ui && ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME),
 				.barred = barred,
 				.cutOff = done && Barred(player, PutByRules::CHESTS_DOOR),
-				.owed = PutByRules::Owed(settled, ended && (ended->first || ended->second), HoldsKeyOf(home, PutByRules::HOMES_DOOR)),
+				.owed = PutByRules::Owed(settled, ended && (ended->first || ended->second), key),
 				.held = Things(holder),
 				.chest = Things(chest),
 				.home = Things(home),
@@ -156,6 +163,7 @@ namespace PutBy
 	{
 		kept = {};
 		looked = {};
+		company.reset();
 	}
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)

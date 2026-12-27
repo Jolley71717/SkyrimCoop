@@ -18,6 +18,10 @@ namespace ShutInRules
 
 	inline constexpr std::uint32_t TAMRIEL = 0x0000003C;
 	inline constexpr std::uint32_t SOVNGARDE = 0x0002EE41;
+	inline constexpr std::uint32_t SOLITUDE = 0x00037EDF;  // the worlds inside the walls
+	inline constexpr std::uint32_t MARKARTH = 0x00016D71;
+	inline constexpr std::uint32_t TOWER = 0x00019454;     // the Emperor's tower in Castle Dour
+	inline constexpr std::uint32_t HOUSE = 0x00018BE9;     // the abandoned house in Markarth
 	inline constexpr std::uint32_t VALOR = 0x00095C44;     // the Hall of Valor
 	inline constexpr std::uint32_t EMBASSY = 0x00018C92;   // as a location: every room of it
 	inline constexpr std::uint32_t PARTY = 0x0007C98B;     // the party's cell; the kitchen and the guards' rooms are in it too
@@ -55,6 +59,10 @@ namespace ShutInRules
 	// On the field before the Hall. Not one at home: our player would miss the end of the story.
 	[[nodiscard]] constexpr bool OnTheField(const At& a_at, std::uint32_t) { return a_at.cell == 0 && a_at.world == SOVNGARDE; }
 
+	// Outdoors in the same city, on the bridge from the tower too. Whoever is farther off has left it behind.
+	[[nodiscard]] constexpr bool InSolitude(const At& a_at, std::uint32_t) { return a_at.cell == 0 && a_at.world == SOLITUDE; }
+	[[nodiscard]] constexpr bool InMarkarth(const At& a_at, std::uint32_t) { return a_at.cell == 0 && a_at.world == MARKARTH; }
+
 	// What our player is told.
 	enum class Told : std::uint8_t
 	{
@@ -62,6 +70,8 @@ namespace ShutInRules
 		kKitchen,  // past the party's doors
 		kValor,    // before the Hall of Valor's doors
 		kHome,     // back from Sovngarde
+		kTower,    // before the tower's door
+		kHouse,    // before the house's
 	};
 
 	struct Row
@@ -73,6 +83,7 @@ namespace ShutInRules
 		bool (*inside)(const At&) = nullptr;     // the place our player is shut in
 		std::array<std::uint32_t, 4> locks{};    // every way out of it: all locked for a key
 		bool (*friendOut)(const At&, std::uint32_t) = nullptr;  // none: nobody is gone to
+		bool (*waits)(const At&) = nullptr;                     // a friend there still has something to do with our player: not yet (WAITS)
 		// With no friend to go to: by the marker of this load door, on its other side, in that world; or to this reference; or here.
 		std::uint32_t door = 0;
 		std::uint32_t world = 0;
@@ -90,7 +101,7 @@ namespace ShutInRules
 		Row{ .name = "the Hall of Valor", .quest = "MQ305", .shuts = 100, .over = 300, .inside = InValor, .locks = { 0x00095F3E, 0x000227C9, 0x00022F00, 0x00022F01 }, .friendOut = OnTheField,
 			.door = 0x00095F3E, .world = SOVNGARDE, .told = Told::kValor },
 		// ... and it ended here without the stage that takes the player home: nobody in Sovngarde does that any more
-		Row{ .name = "Sovngarde", .quest = "MQ305", .shuts = 300, .over = 260, .inside = InSovngarde, .marker = 0x0009E096, .told = Told::kHome, .controls = true },
+		Row{ .name = "Sovngarde", .quest = "MQ305", .shuts = 300, .over = 260, .inside = InSovngarde, .waits = InSovngarde, .marker = 0x0009E096, .told = Told::kHome, .controls = true },
 		// "Diplomatic Immunity": the doors between the party and the rest of the embassy, once Malborn is through, and the front gate. They
 		// take no pick, and fast travel is off
 		Row{ .name = "the embassy", .quest = "MQ201", .shuts = 165, .over = 230, .inside = PartySide, .locks = { 0x000365E8, 0x0007DF48 }, .friendOut = Beyond,
@@ -99,6 +110,13 @@ namespace ShutInRules
 		// nobody is in there then: what sets that stage finds the player outside, and every way back in is locked
 		Row{ .name = "the embassy", .quest = "MQ201", .shuts = 230, .over = 0, .inside = PartyHall, .locks = { 0x000365E8, 0x0007C98F }, .friendOut = OutOfParty,
 			.door = 0x0007C98F, .world = TAMRIEL, .told = Told::kOutside },
+		// "To Kill an Empire": the killer is out on the bridge, and both ways into the tower are locked until the quest's end (200), which is
+		// set in the Sanctuary. Before 70 they are locked too, as the quest wants it: its stage 60 opens the way to the bridge
+		Row{ .name = "the Emperor's tower", .quest = "DB09", .shuts = 70, .over = 200, .inside = [](const At& a_at) { return a_at.cell == TOWER; }, .locks = { 0x000199D9, 0x00075B5B }, .friendOut = InSolitude,
+			.door = 0x000199D9, .world = SOLITUDE, .told = Told::kTower },
+		// "The House of Horrors" failed, as the priest was attacked outside: its only door is locked, and the quest is over
+		Row{ .name = "the abandoned house", .quest = "DA10", .shuts = 500, .over = 0, .inside = [](const At& a_at) { return a_at.cell == HOUSE; }, .locks = { 0x00018BF9 }, .friendOut = InMarkarth,
+			.door = 0x00018BF9, .world = MARKARTH, .told = Told::kHouse },
 	};
 
 	struct Facts
@@ -117,6 +135,8 @@ namespace ShutInRules
 	inline constexpr auto AGAIN = 2s;     // while our player can't be moved: a talk, a menu, a fight (BringRules::Refuse)
 	inline constexpr int  MOST = 3;       // moves in one stay: the move that does not get them out is no way out
 
+	inline constexpr auto WAITS = 20min;  // for a friend who still plays there (Row::waits). Not for ever: they may be left there too
+
 	enum class Way
 	{
 		kNone,
@@ -128,7 +148,8 @@ namespace ShutInRules
 	{
 	public:
 		// Where our player is to be moved now. a_friend: somebody is to be gone to. a_proven: Facts.
-		[[nodiscard]] Way Look(bool a_shutIn, bool a_proven, bool a_friend, Clock::time_point a_now)
+		// a_waits: Row::waits, of a friend there now.
+		[[nodiscard]] Way Look(bool a_shutIn, bool a_proven, bool a_friend, Clock::time_point a_now, bool a_waits = false)
 		{
 			if (!a_shutIn) {
 				Clear();
@@ -140,7 +161,7 @@ namespace ShutInRules
 			}
 			seen = seen || a_friend;
 			const bool toFriend = a_friend && moves < MOST;
-			if (toFriend || !(a_proven || seen) || !alone) {
+			if (toFriend || !(a_proven || seen) || !alone || (a_waits && a_now - *since < WAITS)) {
 				alone = a_now;
 			}
 			if (a_now < next) {

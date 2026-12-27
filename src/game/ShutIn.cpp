@@ -34,11 +34,16 @@ namespace ShutIn
 		std::uint32_t                               moved = 0;
 		BringRules::Answer                          refused = BringRules::Answer::kCame;  // the last one said in the log
 
-		// Locked for a key our player can't have: no pick opens it.
+		// Locked for a key our player hasn't got: no pick opens it.
 		bool Locked(std::uint32_t a_door)
 		{
 			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_door);
-			return door && !door->IsDisabled() && door->IsLocked() && door->GetLockLevel() == RE::LOCK_LEVEL::kRequiresKey;
+			if (!door || door->IsDisabled() || !door->IsLocked() || door->GetLockLevel() != RE::LOCK_LEVEL::kRequiresKey) {
+				return false;
+			}
+			const auto lock = door->GetLock();
+			const auto key = lock ? lock->key : nullptr;
+			return !key || RE::PlayerCharacter::GetSingleton()->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == key; }).empty();
 		}
 
 		bool Done(const char* a_quest, std::uint16_t a_stage)
@@ -99,6 +104,14 @@ namespace ShutIn
 			return { state.cell, state.worldspace, state.x, state.y, state.z, state.heading };
 		}
 
+		// Whether a friend is there with whom our player may still have something to do (Row::waits).
+		bool Waits(const Row& a_row)
+		{
+			return a_row.waits && std::ranges::any_of(RemotePlayers::Friends(), [&](const RemotePlayers::Friend& a_friend) {
+				return a_friend.state && a_row.waits({ .cell = a_friend.state->cell, .world = a_friend.state->worldspace });
+			});
+		}
+
 		// The friend to be brought to. One in a place our player can't be brought to for good is passed over.
 		std::optional<RemotePlayers::Friend> FriendOut(const Row& a_row)
 		{
@@ -130,6 +143,10 @@ namespace ShutIn
 				return std::string{ Text::Get("shutin.valor") };
 			case Told::kHome:
 				return std::string{ Text::Get("shutin.home") };
+			case Told::kTower:
+				return std::string{ Text::Get("shutin.tower") };
+			case Told::kHouse:
+				return std::string{ Text::Get("shutin.house") };
 			case Told::kOutside:
 				break;
 			}
@@ -140,7 +157,7 @@ namespace ShutIn
 		{
 			const bool shutIn = ShutInRules::ShutIn(a_seen);
 			const auto to = shutIn ? FriendOut(a_row) : std::nullopt;
-			const auto way = a_watch.Look(shutIn, a_seen.proven, to.has_value(), a_now);
+			const auto way = a_watch.Look(shutIn, a_seen.proven, to.has_value(), a_now, shutIn && Waits(a_row));
 			if (way == Way::kNone) {
 				return;
 			}
@@ -166,6 +183,9 @@ namespace ShutIn
 			if (way == Way::kAlone) {
 				if (a_row.controls) {
 					ControlsBack::GiveAll();
+					if (const auto sky = RE::Sky::GetSingleton()) {
+						sky->ReleaseWeatherOverride();  // as that stage does: the weather there would stay on
+					}
 				}
 				Show(Line(a_row.told));
 				return;

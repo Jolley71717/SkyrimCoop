@@ -4,14 +4,15 @@
 # CLAIM    "Dragonslayer" (MQ305) locks the Hall's four doors for good as the heroes go out. One still inside is brought to the friend on
 #          the field, or, alone, set before the doors. The stage that takes everyone home (260) is made for whoever is still in
 #          Sovngarde, though the friend who ended it is far away.
-# COVERS   src/game/ShutInRules.h (the Hall's row), ShutIn, QuestRules::TakesHome.
+#          The same for the abandoned house in Markarth once its quest has failed, and the Emperor's tower with the killer gone.
+# COVERS   src/game/ShutInRules.h (the Hall's row, the tower's, the house's), ShutIn, QuestRules::TakesHome.
 # SCENE    The Hall, by the console; the friend is a bot, which says the stages and stands on the field.
 # HAPPENED The log says who was moved; the place is read from the engine.
 # ELSE     The quest's own scenes: their people are not here, so they do not go on by themselves.
 # BREAK    0.7.0: our player stays in the Hall, and stage 260 is not made.
 # BACK     Load the save again afterwards, and do not save.
 # Not in the lane: a second real game, the fight and the farewell themselves, the row for older saves (MQ305 300 done without 260).
-title nobody is left in the Hall of Valor or in Sovngarde
+title nobody is left in the Hall of Valor, in Sovngarde, or behind two other doors a quest locks
 
 step setup
 need game
@@ -28,7 +29,7 @@ wait 3
 dev console coc Sovngarde01
 wait 8
 expect engine 14 3d == 1 60 -- our player is in the Hall, drawn
-bot ben --radius 0 --live 1 --seconds 400
+bot ben --radius 0 --live 1 --seconds 600
 dev session join 127.0.0.1:$PORT
 wait until bot:ben 'player [0-9]+ is here' 30
 
@@ -74,4 +75,43 @@ expect reply 'shutin: .*MQ305:300 shut=[01] over=[01] inside=0 ' -- check: home 
 expect engine 14 x < 62000
 dev quest MQ305
 expect reply 'quest=MQ305 .* done=([0-9]+,)*260'
+
+step house
+need game
+dev console startquest DA10
+wait 3
+dev console coc MarkarthAbandonedHouse
+wait 8
+expect engine 14 3d == 1 60
+dev console setstage DA10 500 -- the priest was attacked outside
+wait 3
+dev downed
+need reply 'shutin: .*DA10:500 shut=1 over=0 inside=1 locked=1 ' -- scene: its one door is locked (engine state)
+wait until game 'ShutIn: our player was shut in at the abandoned house .DA10 500.: put past its doors' 60 -- check
+wait 8
+expect engine 14 3d == 1 60
+dev downed
+expect reply 'shutin: .*DA10:500 shut=[01] over=[01] inside=0 ' -- check: out (engine state)
+
+step tower
+need game
+dev console startquest DB09
+wait 3
+dev console coc SolitudeCastleDourEmperorsTower
+wait 8
+expect engine 14 3d == 1 60
+tell bot:ben queststage 1EA58 5 -- locks the main door and the bridge's
+wait until game 'Quests: made DB09 stage 5 here' 60
+tell bot:ben queststage 1EA58 70 -- the friend is out, and far off
+wait until game 'Quests: made DB09 stage 70 here' 60
+wait 3
+dev downed
+need reply 'shutin: .*DB09:70 shut=1 over=0 inside=1 locked=1 ' -- scene: both doors are locked (engine state)
+wait until game 'ShutIn: our player was shut in at the Emperor.s tower .DB09 70.: put past its doors' 60 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x > -61000 -- check: where the main door leads (engine state)
+expect engine 14 x < -59600
+expect engine 14 y > 107400
+expect engine 14 y < 108800
 tell bot:ben quit

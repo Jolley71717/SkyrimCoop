@@ -36,6 +36,13 @@ namespace PutByRules
 	// to end the embassy for them, comes to the chest as little as after the end.
 	inline constexpr std::uint16_t SHUTS = 165;
 
+	// Whether that is settled now: the group has left (a_left), and our player can get at the chest for good. Not while the key to its door
+	// lies in it (a_key): the door may stand open and be locked again before they come.
+	[[nodiscard]] constexpr bool Settles(bool a_left, bool a_barred, bool a_key) { return a_left && !a_barred && !a_key; }
+
+	// A friend on a loading screen is none for a while: nobody else is in the session once none was seen for so long.
+	inline constexpr auto NOBODY = 20s;
+
 	// Whether the chest is behind our player: a_left, the group has left; a_shut, SHUTS is done; a_friends, somebody else is in the
 	// session; a_there, our player is at the embassy itself.
 	[[nodiscard]] constexpr bool Behind(bool a_left, bool a_shut, bool a_friends, bool a_there) { return !a_there && (a_left || (a_shut && !a_friends)); }
