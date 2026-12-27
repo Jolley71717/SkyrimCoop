@@ -24,7 +24,9 @@ need reply 'quest=DLC2MQ06 id=040179D7 .*current=0 ' -- his quest is not begun
 dev console set DLC2SoulStealCount to 0 -- scene: he stole none
 dev console startquest DLC2MQ06
 wait 3
-dev console setstage DLC2MQ06 10
+dev console setstage DLC2MQ06 10 -- it brings two of his dragons in
+wait 3
+dev console setstage DLC2MQ06 250 -- and this one the third, which the rider tames
 wait 3
 dev console setstage DLC2MQ06 300
 wait 3
