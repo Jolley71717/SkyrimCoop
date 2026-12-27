@@ -1305,7 +1305,7 @@ What a stage does not take from our player, its quest does not miss, and what a 
 
 Whoever has a door's key is not shut in.
 
-`tools/questscan.ps1 -Locks` lists every stage and script that locks or blocks the ways out of a cell, from the game's data; a new row begins there. It does not see a cell split by its own inner doors, nor gates and walls switched on. The party's side of the embassy is told by places read from the navigation meshes, by hand. In `downed`: `shutin:`. By reading and unit tests; the lanes `embassy` and `valor`, not run in a game yet.
+`tools/questscan.ps1 -Locks` lists every stage and script that locks or blocks the ways out of a cell, from the game's data; a new row begins there. It does not see a cell split by its own inner doors, nor gates and walls switched on. The party's side of the embassy is told by places read from the navigation meshes, by hand. In `downed`: `shutin:`. By reading and unit tests; the lanes `embassy` and `valor` were each run once in one real game with a bot; `doors`, for the tower and the house, not yet.
 
 *The way home from Sovngarde.* Stage 260 of "Dragonslayer" takes the player home and then ends the quest (300). It moves our player, so it was left out when the friend who ended the story was far away, or as the session's past, and the quest ended all the same: whoever was still there had no way home but a friend's. It is made for whoever is still in Sovngarde or the Hall, the friend near or not (`QuestRules::TakesHome`). Others keep the rule for moves.
 
