@@ -22,7 +22,7 @@
 # runner joined nothing. There $HASH is a name the lane sets itself (P5), and a bot with no --content-hash uses it too.
 $NOTHING_RE = '^(0+(\.0+)?|none|false)$'
 $STATE_FIELDS = 'charState', 'wantState', 'life', 'heading', 'x', 'y', 'z', 'rz', '3dx', '3dy', '3dz'  # 0 is a place or a state there, not "nothing"
-$SOURCE_DIRS = @{ game = 'src', 'common'; server = 'server', 'common'; bot = 'bot', 'common' }
+$SOURCE_DIRS = @{ game = 'src', 'common'; game2 = 'src', 'common'; server = 'server', 'common'; bot = 'bot', 'common' }
 
 # The places a lane may go to: tools/rig/places.sh's table, each row taken from the game's data.
 $PLACES = @{}
@@ -73,6 +73,14 @@ function Test-CountHoldsAtZero([string]$op, [int]$n) {
 #   Not      the ref whose field it wants not to be a value, or ''
 #   Check    whether it is a check at all
 function Get-LineProof([string[]]$t) {
+	# A line of the second game shows that game at work, and its refs are its own: the same id is another body there.
+	if ($t[0] -eq 'game2') {
+		$p = Get-LineProof $t[1..($t.Count - 1)]
+		$p.Shows = @($p.Shows | ForEach-Object { if ($_ -eq 'game') { 'game2' } elseif ($_ -like 'ref:*' -and $_ -ne 'ref:samples') { 'ref:game2 ' + $_.Substring(4) } else { $_ } })
+		foreach ($k in 'Fields', 'Nothing') { $p[$k] = @($p[$k] | ForEach-Object { if ($_ -like 'reply|*' -or $_ -like 'samples|*') { $_ } else { "game2 $_" } }) }
+		if ($p.Not -and $p.Not -ne 'samples') { $p.Not = "game2 $($p.Not)" }
+		return $p
+	}
 	$p = @{ Shows = @(); Fields = @(); Nothing = @(); Absent = ''; Not = ''; Check = $false }
 	$reply = ''
 	switch ($t[0]) {
@@ -90,6 +98,7 @@ function Get-LineProof([string[]]$t) {
 				'reply' { $reply = $t[2] }
 				'report' { $p.Shows = @('game') }  # it judges only a report that holds the planted file's own lines
 				'exit' { }
+				'together' { $p.Shows = @('game', 'game2', "ref:$($t[2])", "ref:game2 $($t[3])") }
 				'engine' {
 					$key = "$($t[2])|$($t[3])"
 					if ($t[4] -eq '!=') { if ($t[5] -match $NOTHING_RE) { $p.Shows = @('game', "ref:$($t[2])"); $p.Fields = @($key) } else { $p.Not = $t[2] } }
@@ -126,6 +135,7 @@ function Get-LineProof([string[]]$t) {
 	return $p
 }
 function Get-Regexes([string[]]$t) {
+	if ($t[0] -eq 'game2') { return Get-Regexes $t[1..($t.Count - 1)] }
 	switch ($t[0]) {
 		'waitfor' { return @($t[2]) }
 		'log' { return @($t[3]) }
@@ -174,11 +184,13 @@ function Get-ProofFaults($lines, [string]$repo, [string[]]$known, [bool]$fromMen
 		$t = [string[]]$lines[$i].Words; $p = $proofs[$i]; $at = $lines[$i].At
 		if ($t[0] -eq 'step') { $shown = @{}; continue }
 		if ($p.Check) { $checks++ }
+		$of = if ($t[0] -eq 'game2') { 'game2 ' } else { '' }
+		if ($t[0] -eq 'game2') { $t = [string[]]$t[1..($t.Count - 1)] }
 		$command = switch ($t[0]) { 'dc' { $t[1..($t.Count - 1)] -join ' ' } 'set' { $t[2] } 'press' { $t[2..($t.Count - 1)] -join ' ' } default { '' } }
 		# Actor::StartCombat refuses an asker whose life state is restrained (6) before it asks anything (+6C93B0 ID 38561, SE
 		# +6251B0 ID 37608): "ran", and no fight.
-		if ($command -match '^console\s+(\S+)\.setrestrained\s+([01])') { if ($Matches[2] -eq '1') { $bound[$Matches[1].TrimStart('0')] = $true } else { $bound.Remove($Matches[1].TrimStart('0')) } }
-		elseif ($command -match '^console\s+(\S+)\.startcombat\b' -and $bound.ContainsKey($Matches[1].TrimStart('0'))) { [void]$faults.Add("$at`: the engine starts no fight for a restrained actor: let $($Matches[1]) go first (setrestrained 0), and slow them instead (setav speedmult 1)") }
+		if ($command -match '^console\s+(\S+)\.setrestrained\s+([01])') { if ($Matches[2] -eq '1') { $bound[$of + $Matches[1].TrimStart('0')] = $true } else { $bound.Remove($of + $Matches[1].TrimStart('0')) } }
+		elseif ($command -match '^console\s+(\S+)\.startcombat\b' -and $bound.ContainsKey($of + $Matches[1].TrimStart('0'))) { [void]$faults.Add("$at`: the engine starts no fight for a restrained actor: let $($Matches[1]) go first (setrestrained 0), and slow them instead (setav speedmult 1)") }
 		$going = Get-Going $command
 		if ($going -and $going.Why) { [void]$faults.Add("$at`: $($going.Why)") }
 		elseif ($going -and $t[0] -ne 'dc') { [void]$faults.Add("$at`: a coc or cow goes on a dev line of its own: only there is the arrival checked") }
@@ -202,7 +214,7 @@ function Get-ProofFaults($lines, [string]$repo, [string[]]$known, [bool]$fromMen
 		foreach ($k in $p.Nothing) {
 			$ref, $field = $k -split '\|', 2
 			if ($somethings.ContainsKey($k)) { continue }
-			if ($never -and ($shown.ContainsKey("ref:$ref") -or ($ref -eq 'reply' -and $shown.ContainsKey('game')))) { continue }
+			if ($never -and ($shown.ContainsKey("ref:$ref") -or ($ref -eq 'reply' -and ($shown.ContainsKey('game') -or $shown.ContainsKey('game2'))))) { continue }
 			[void]$faults.Add("$at`: no line of the lane wants $field to be anything but nothing$(if ($ref -ne 'reply') { " on $ref" }), so it passes when the thing never happened: check that it is so first (docs/FASTLANE.md)")
 		}
 		if ($p.Not -and -not $shown.ContainsKey("ref:$($p.Not)")) { [void]$faults.Add("$at`: a != passes on any other value: put a check that shows $($p.Not) in the state it should be in before it, in its step") }

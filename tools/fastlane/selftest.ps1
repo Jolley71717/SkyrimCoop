@@ -300,6 +300,13 @@ function Write-Archive([int]$cut = 0) {
 	[IO.File]::WriteAllBytes((Join-Path $env:SKYRIMCOOP_DATA 'one.bsa'), [byte[]]$m.ToArray()[0..($m.Length - 1 - $cut)])
 }
 Write-Archive
+# the second game of a lane with two, with a token of its own
+$token2File = Join-Path $work 'dev2.token'
+$token2 = [Guid]::NewGuid().ToString('N')
+Set-Content -Path $token2File -Value $token2 -Encoding ascii
+$game2 = New-Object FakeSkyrimGame($token2, (Join-Path $work 'SkyrimCoop2.log'))
+$env:SKYRIMCOOP_DEV_TOKEN2 = $token2File
+$env:SKYRIMCOOP_DEV_PORT2 = "$($game2.Port)"
 
 function Write-Lane([string]$name, [string]$text) {
 	$p = Join-Path $work "$name.lane"
@@ -1474,6 +1481,51 @@ expect engine 14 3d == 1 -- judged with nobody there
 	}
 
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
+	# two games: each line goes to the game it names, and their logs and values are their own
+	$two = Write-Lane 'two' @'
+title two games
+step both
+need game
+need game2
+dev 'fake set inWater 1'
+game2 dev 'fake set charState 3'
+set ONE 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $ONE inWater == 1 -- the first game's own value
+game2 set COPY 'describe standin' 'id=([0-9A-F]{8})'
+game2 expect engine $COPY charState == 3 -- the second game's own value
+dev 'fake log only the first says this'
+game2 dev 'fake log only the second says this'
+wait until game2 'only the second' 3 -- the second game's log
+expect game has 'only the first' -- the first game's log
+expect game2 none 'only the first' -- not in the second's
+game2 expect rules $COPY body 2 -- the second game's samples
+game2 expect samples some charState == 3 -- of the second game
+expect together 14 14 10 -- the same place in both
+expect together 14 $COPY 10 -- not the same place
+'@
+	Test-Case 'two games: each line in the game it names' @($two) 1 @('the second game joined', "PASS.*the first game's own value: inWater=1", "PASS.*the second game's own value: charState=3", "PASS.*the second game's log", "PASS.*the first game's log", "PASS.*not in the second's", 'PASS.*of the second game', 'PASS.*the same place in both: 0 units', 'FAIL.*not the same place: [0-9.]+ units apart', 'game2> fake set charState 3') @("FAIL.*own value", 'SKIP')
+	$keep2 = $env:SKYRIMCOOP_DEV_PORT2; $env:SKYRIMCOOP_DEV_PORT2 = "$nothing"
+	$half = Write-Lane 'half' @'
+title one game of two
+step one
+expect engine 14 3d == 1 -- the first alone
+game2 expect engine 14 3d == 1 -- the second is asked
+expect together 14 14 10 -- both are asked
+step rest
+need game2
+expect engine 14 3d == 1 -- not reached
+'@
+	Test-Case 'the second game not there: its lines SKIP, exit 3' @($half) 3 @('no second game', 'PASS.*the first alone', 'SKIP.*the second is asked', 'SKIP.*both are asked', 'SKIP.*step rest: no game2') @('  FAIL  ', 'PASS.*not reached')
+	$env:SKYRIMCOOP_DEV_PORT2 = $keep2
+	$proof2 = Write-Lane 'proof2' "title x`nstep one`nexpect engine 14 3d == 1`nexpect game2 none 'said hello'"
+	Test-Case 'a none on the second game wants proof of the second, not the first' @($proof2, '-Check') 2 @('shows game2 at work')
+	$proof3 = Write-Lane 'proof3' "title x`nstep one`nexpect engine 14 sit == 3`ngame2 expect engine 14 sit == 0"
+	Test-Case 'nothing in one game is not proved by something in the other' @($proof3, '-Check') 2 @('wants sit to be anything but nothing')
+	$bad2 = Write-Lane 'bad2' "title x`nstep one`ngame2 bot x --run 1"
+	Test-Case 'game2 before what is no line for a game: does not read' @($bad2, '-Check') 2 @('game2 wants dev, set')
+	$crash2 = Write-Lane 'crash2' "title x`nstep one`ngame2 expect engine 14 3d == 1 -- it runs`ngame2 dev 'fake crash'"
+	Test-Case 'the second game gone at the end: FAIL' @($crash2) 1 @('PASS.*it runs', 'FAIL.*the second game still answers')
+
 	$crash = Write-Lane 'crash' @"
 title a game that went down wrote nothing bad
 step one
@@ -1554,7 +1606,7 @@ expect game none 'boom' -- nothing bad
 	Test-Case 'quit: no game there: SKIP, never a silent pass' @($basic, '-Quit') 3 @('SKIP.*the game ends well') @() $nothing
 	Test-Case 'quit: not with -NoGame' @($quitLane, '-Quit', '-NoGame') 2 @('not with -NoGame')
 } finally {
-	$game.Stop()
+	$game.Stop(); $game2.Stop()
 	Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_PORT, Env:SKYRIMCOOP_DATA -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_TOKEN -ErrorAction SilentlyContinue
