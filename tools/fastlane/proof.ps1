@@ -29,7 +29,7 @@ $PLACES = @{}
 foreach ($row in [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '..\rig\places.sh'))) {
 	if ($row -match '^([A-Za-z0-9_]+) ([0-9A-F]{8}) (?:- -|([0-9A-F]{8}) (-?[0-9]+),(-?[0-9]+))$') { $PLACES[$Matches[1]] = @{ Name = $Matches[1]; Cell = $Matches[2]; World = $Matches[3]; X = [int]$Matches[4]; Y = [int]$Matches[5] } }
 }
-$WORLDS = @{ Tamriel = '0000003C' }
+$WORLDS = @{ Tamriel = '0000003C'; EldergleamSanctuaryWorld = '0003A9D6' }
 # Where a dev command sends our player: $null for one that sends it nowhere, else @{ Name; Cell; World; X; Y; Why }, Why the
 # reason the place is not known.
 function Get-Going([string]$command) {

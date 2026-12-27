@@ -66,6 +66,8 @@ expect reply 'count=0$'
 
 step font
 need game
+dev session join 127.0.0.1:$PORT -- our own use of the door was alone
+wait until game 'Session: in the session as player' 30
 dev quest 0001CEF4
 need reply 'quest=C03 .*completed=0 failed=0 ' -- "The Silver Hand" is not over in this save
 dev quest 000AEBFE
@@ -115,6 +117,9 @@ expect game none 'Quests: our player moved'
 
 step root
 need game
+dev console cow EldergleamSanctuaryWorld 29 -5 -- set-up: its world first: the root is no reference the game holds from afar
+wait 6
+expect engine 14 3d == 1 60
 dev console player.moveto 00015CB2 -- set-up: to a root that shuts the Eldergleam
 wait 6
 dev console player.moveto 00015CB2
