@@ -43,7 +43,8 @@ namespace WorldRecord
 	// How a puzzle's things stand (docs/DESIGN.md, "Puzzles"): here now; as the session said and this world doesn't yet (false: the
 	// host's world has it so); and one that can't be made here.
 	void Made(const Protocol::PuzzleGroup& a_group);
-	bool Owe(const Protocol::PuzzleGroup& a_group);
+	void Owe(const Protocol::PuzzleGroup& a_group);
+	bool PuzzleStood(const Protocol::PuzzlePart& a_part);  // one thing of it, whatever has moved it since but a use
 	void DropPuzzle(std::uint32_t a_ref);
 	void PuzzleUsed(std::uint32_t a_ref);  // by anyone: what was kept of its group waits for the word that follows
 	void DropPuzzles();                    // every one, as they are no longer kept (PuzzleStates::Keeps)

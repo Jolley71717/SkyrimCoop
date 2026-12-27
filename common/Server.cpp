@@ -2160,7 +2160,7 @@ void Server::Run()
 				passed.playerId = a_peer.playerId;
 				if (passed.kind == Protocol::Activation::kUse) {
 					a_peer.puzzleUses.Used(passed.refId, Clock::now());
-					puzzles.Unsay(passed.refId);  // how its puzzle stands is not known till a word on it comes
+					puzzles.Unsay(passed.refId, a_peer.playerId);  // how its puzzle stands is not known till their word on it comes
 				}
 				if (passed.kind == Protocol::Activation::kTrigger) {
 					if (a_peer.worldResetsOwed != 0) {
@@ -2243,7 +2243,7 @@ void Server::Run()
 				if (take == PuzzleBook::Take::kNews) {
 					broadcast(Protocol::Encode(word, MT::kPuzzleWords), true, &a_key);
 				} else if (take == PuzzleBook::Take::kFull && !std::exchange(puzzlesFullSaid, true)) {
-					log(std::format("server: the session keeps how {} puzzles stand, its most or a player's share of it; a new one is not kept", puzzles.Size()));
+					log(std::format("server: the session keeps how {} puzzles stand, its most; a new one is not kept", puzzles.Size()));
 				} else if (take == PuzzleBook::Take::kTooBig) {
 					log("server: a puzzle's things are more than one message holds; how it stands is not kept");
 				}

@@ -214,13 +214,16 @@ namespace PuzzleShare
 		return same ? Verdict::kSame : notYet ? Verdict::kNotYet : Verdict::kWrite;
 	}
 
-	// What of a word is written again as its things load, once it was made here: only the scripts a_resets says set themselves back
-	// as they load (PuzzleScripts::Shape::resets). The others may have gone on since with no use at all, and that would be undone.
+	// What of a word is written as its things load: all of a thing that has not stood here as the word has it, and of one that has
+	// (a_stood) only the scripts a_resets says set themselves back as they load (PuzzleScripts::Shape::resets). The others may have
+	// gone on since with no use at all, and that would be undone.
 	template <class Resets>
-	[[nodiscard]] PuzzleGroup OnlyResets(PuzzleGroup a_word, Resets a_resets)
+	[[nodiscard]] PuzzleGroup OnlyResets(PuzzleGroup a_word, const std::set<std::uint32_t>& a_stood, Resets a_resets)
 	{
 		for (auto& part : a_word.parts) {
-			std::erase_if(part.scripts, [&](const PuzzleScript& a_script) { return !a_resets(a_script.type); });
+			if (a_stood.contains(part.ref)) {
+				std::erase_if(part.scripts, [&](const PuzzleScript& a_script) { return !a_resets(a_script.type); });
+			}
 		}
 		std::erase_if(a_word.parts, [](const PuzzlePart& a_part) { return a_part.scripts.empty(); });
 		return a_word;
@@ -228,41 +231,65 @@ namespace PuzzleShare
 
 	// The session's words, and which of them are to be looked at here: one just heard, and every one again as its things load, for
 	// some set themselves back each time they do (Karthspire's pillars, a lever from its place).
+	//
+	// A thing at a time: news of a group is of the things whose own word is new, or that were used. The rest of it, which stood here
+	// once as it still says, is left as it is: a timer or a quest may have moved it since. And one seen to have moved on so while it
+	// was loaded (Watched) is not put back as it loads either.
 	class Following
 	{
 	public:
+		static constexpr auto WATCH = std::chrono::seconds{ 2 };  // between two looks at whether a group has moved on
+
 		struct Look
 		{
-			PuzzleGroup word;
-			bool        again = false;  // it was made here before: OnlyResets
+			PuzzleGroup             word;   // the things to be made to stand so
+			std::set<std::uint32_t> stood;  // those of them that have before: OnlyResets
 		};
 
-		// a_ours: this world stands so already, as our player's use left it.
+		// a_ours: this world stands so already, as our player's use left it. a_stood(part): this world's record has the thing so.
+		template <class Stood>
+		void Heard(const PuzzleGroup& a_group, bool a_ours, Clock::time_point a_now, Stood a_stood)
+		{
+			std::set<std::uint32_t> as;  // the things of which it says nothing new
+			for (const auto& part : a_group.parts) {
+				if (book.Stands(part)) {
+					as.insert(part.ref);
+				}
+			}
+			PuzzleGroup whole;
+			// Our own word is the answer to our own use. The server tells one only when every use it knows of has its word, and of ours
+			// it may not know yet.
+			const auto took = book.Add(a_group, whole, 0, [&](std::uint32_t a_who) { return (a_who == OURS) == a_ours; });
+			if (took != PuzzleBook::Take::kNews && took != PuzzleBook::Take::kSame && took != PuzzleBook::Take::kWaits) {
+				return;
+			}
+			for (const auto& part : a_group.parts) {
+				if (a_ours || a_stood(part)) {
+					made.insert(part.ref);
+					moved.erase(part.ref);
+				} else if (!as.contains(part.ref)) {
+					made.erase(part.ref);
+					moved.erase(part.ref);
+				}
+			}
+			const auto kept = book.Find(a_group.parts.front().ref);
+			if (!kept) {
+				return;  // it waits for another word
+			}
+			bool loads = false;
+			for (const auto& part : kept->parts) {
+				if (const auto it = looks.find(part.ref); it != looks.end()) {
+					loads = loads || it->second.loads;
+					looks.erase(it);
+				}
+			}
+			if (loads || !IsMade(*kept)) {
+				looks[kept->parts.front().ref] = { a_now, loads };
+			}
+		}
 		void Heard(const PuzzleGroup& a_group, bool a_ours, Clock::time_point a_now)
 		{
-			PuzzleGroup whole;
-			const auto  took = book.Add(a_group, whole);
-			if (took != PuzzleBook::Take::kNews && took != PuzzleBook::Take::kSame) {
-				return;
-			}
-			const auto& kept = *book.Find(a_group.parts.front().ref);
-			for (const auto& part : kept.parts) {
-				looks.erase(part.ref);
-			}
-			if (a_ours) {
-				for (const auto& part : a_group.parts) {
-					made.insert(part.ref);
-				}
-				return;
-			}
-			if (took == PuzzleBook::Take::kNews) {
-				for (const auto& part : a_group.parts) {
-					made.erase(part.ref);
-				}
-			}
-			if (!IsMade(kept)) {
-				looks[kept.parts.front().ref] = { a_now, false };
-			}
+			Heard(a_group, a_ours, a_now, [](const PuzzlePart&) { return false; });
 		}
 
 		// a_loaded: whether a thing is loaded here now. A group whose things have all come in is looked at from a second after.
@@ -275,11 +302,12 @@ namespace PuzzleShare
 				if (!here) {
 					in.erase(key);
 				} else if (in.insert(key).second) {
-					looks[key] = { a_now, IsMade(group) };
+					looks[key] = { a_now, true };
 				}
 			});
 			std::erase_if(looks, [&](const auto& a_e) { return !book.Find(a_e.first); });
 			std::erase_if(in, [&](std::uint32_t a_key) { return !book.Find(a_key); });
+			std::erase_if(watched, [&](const auto& a_e) { return !in.contains(a_e.first) || looks.contains(a_e.first); });
 		}
 
 		// The groups to be looked at now: all of their things in, a second ago or more.
@@ -290,13 +318,28 @@ namespace PuzzleShare
 				const auto word = in.contains(it->first) ? book.Find(it->first) : nullptr;
 				if (!word || a_now - it->second.since < SETTLE) {
 					++it;
-				} else if (a_now - it->second.since >= GIVE_UP) {
+					continue;
+				}
+				if (a_now - it->second.since >= GIVE_UP) {
 					++gaveUp;
 					it = looks.erase(it);  // looked at again as its things next load
-				} else {
-					out.push_back({ *word, it->second.again });
-					++it;
+					continue;
 				}
+				Look look;
+				for (const auto& part : word->parts) {
+					if (!made.contains(part.ref)) {
+						look.word.parts.push_back(part);
+					} else if (it->second.loads && !moved.contains(part.ref)) {
+						look.word.parts.push_back(part);
+						look.stood.insert(part.ref);
+					}
+				}
+				if (look.word.parts.empty()) {
+					it = looks.erase(it);
+					continue;
+				}
+				out.push_back(std::move(look));
+				++it;
 			}
 			return out;
 		}
@@ -313,14 +356,59 @@ namespace PuzzleShare
 				}
 			}
 		}
+
+		// One group that stood here and is loaded, to be compared with what is here now (Watched): the one not compared for longest,
+		// if that is WATCH ago. Each is one time in line.
+		[[nodiscard]] const PuzzleGroup* ToWatch(Clock::time_point a_now)
+		{
+			const PuzzleGroup* out = nullptr;
+			Clock::time_point  first{};
+			for (const auto key : in) {
+				const auto group = !looks.contains(key) ? book.Find(key) : nullptr;
+				if (!group || !IsMade(*group) || std::ranges::all_of(group->parts, [&](const PuzzlePart& a_part) { return moved.contains(a_part.ref); })) {
+					continue;
+				}
+				const auto it = watched.find(key);
+				const auto last = it != watched.end() ? it->second.at : Clock::time_point{};
+				if ((it == watched.end() || a_now - last >= WATCH) && (!out || last < first)) {
+					out = group;
+					first = last;
+				}
+			}
+			return out;
+		}
+		// What was read of it, at rest. A thing that stands otherwise twice running has moved on by itself: its word is out of force here.
+		// a_here: none when it was not at rest.
+		void Watched(std::uint32_t a_ref, const std::optional<PuzzleGroup>& a_here, Clock::time_point a_now)
+		{
+			const auto group = book.Find(a_ref);
+			if (!group) {
+				return;
+			}
+			auto&                   seen = watched[group->parts.front().ref];
+			std::set<std::uint32_t> other;
+			for (const auto& part : group->parts) {
+				const auto here = a_here ? a_here->Find(part.ref) : nullptr;
+				if (here && !PuzzleHas(*here, part)) {
+					other.insert(part.ref);
+					if (seen.other.contains(part.ref)) {
+						moved.insert(part.ref);
+					}
+				}
+			}
+			seen = { a_now, std::move(other) };
+		}
+		[[nodiscard]] bool Moved(std::uint32_t a_ref) const { return moved.contains(a_ref); }
+
 		// Anyone uses one of its things: what the session said before is no longer to be made, now or as they load, until the word that
-		// follows the use.
-		void Used(std::uint32_t a_ref) { book.Unsay(a_ref); }
+		// follows the use. a_ours: our player, whose own word that is.
+		void Used(std::uint32_t a_ref, bool a_ours) { book.Unsay(a_ref, a_ours ? OURS : 0); }
 
 		void Forget(std::uint32_t a_ref)
 		{
 			for (const auto ref : book.ForgetEach([&](const PuzzleGroup& a_group) { return a_group.Find(a_ref) != nullptr; })) {
 				made.erase(ref);
+				moved.erase(ref);
 			}
 		}
 		void Clear()
@@ -329,6 +417,8 @@ namespace PuzzleShare
 			looks.clear();
 			in.clear();
 			made.clear();
+			moved.clear();
+			watched.clear();
 		}
 		[[nodiscard]] const PuzzleGroup* Find(std::uint32_t a_ref) const { return book.Find(a_ref); }
 		[[nodiscard]] std::size_t        Size() const { return book.Size(); }
@@ -336,10 +426,17 @@ namespace PuzzleShare
 		[[nodiscard]] std::uint64_t      GaveUp() const { return gaveUp; }
 
 	private:
+		static constexpr std::uint32_t OURS = 1;  // who used a thing, in the book: our player, or (0) a friend
+
 		struct Waits
 		{
 			Clock::time_point since;
-			bool              again = false;
+			bool              loads = false;  // its things came in: OnlyResets
+		};
+		struct Seen
+		{
+			Clock::time_point       at;
+			std::set<std::uint32_t> other;  // the things that stood otherwise
 		};
 
 		[[nodiscard]] bool IsMade(const PuzzleGroup& a_group) const
@@ -351,7 +448,9 @@ namespace PuzzleShare
 		PuzzleBook                               book;
 		std::unordered_map<std::uint32_t, Waits> looks;
 		std::set<std::uint32_t>                  in;    // all loaded
-		std::set<std::uint32_t>                  made;  // the things that have stood here as the session's word has them
+		std::set<std::uint32_t>                  made;   // the things that have stood here as the session's word has them
+		std::set<std::uint32_t>                  moved;  // ... and were seen to have gone on since with no use
+		std::unordered_map<std::uint32_t, Seen>  watched;  // by a group's first thing
 		std::uint64_t                            gaveUp = 0;
 	};
 }

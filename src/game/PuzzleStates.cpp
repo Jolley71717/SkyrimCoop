@@ -489,6 +489,9 @@ namespace PuzzleStates
 					continue;
 				}
 				following.Heard(*group, true, a_now);
+				if (const auto whole = following.Find(id)) {
+					WorldRecord::Owe(*whole);  // a friend's words on its other things may have waited for this one
+				}
 				(*a_send)(Protocol::Encode(Protocol::Puzzles{ .group = *group }, Protocol::MessageType::kPuzzles));
 				++counts.said;
 				logs::info("World: how {:08X} stands after our player's use said, with {} thing(s) of its puzzle", id, group->parts.size());
@@ -498,14 +501,14 @@ namespace PuzzleStates
 		void MakeWords(Clock::time_point a_now)
 		{
 			following.See([](std::uint32_t a_ref) { return Loaded(Find(a_ref)); }, a_now);
-			for (auto& [word, again] : following.Due(a_now)) {
+			for (auto& [word, stood] : following.Due(a_now)) {
 				if (std::ranges::any_of(word.parts, [](const PuzzlePart& a_part) { return settling.Watches(a_part.ref); })) {
 					continue;  // our player is at it: their word comes after
 				}
 				const auto first = word.parts.front().ref;
-				if (again) {
+				if (!stood.empty()) {
 					bool reading = false;
-					word = OnlyResets(std::move(word), [&](const std::string& a_type) {
+					word = OnlyResets(std::move(word), stood, [&](const std::string& a_type) {
 						const auto shape = ShapeOf(a_type);
 						reading = reading || !shape;
 						return shape && shape->resets;
@@ -539,19 +542,53 @@ namespace PuzzleStates
 				}
 			}
 		}
+
+		// Whether a group that stood here as the session has it still does: moved by a timer, a quest, a trigger or an arrow, it is not
+		// put back as it next loads.
+		void WatchOne(Clock::time_point a_now)
+		{
+			const auto word = following.ToWatch(a_now);
+			if (!word) {
+				return;
+			}
+			const auto                      first = word->parts.front().ref;
+			std::vector<RE::TESObjectREFR*> refs;
+			for (const auto& part : word->parts) {
+				if (const auto ref = Find(part.ref); May(ref) && Loaded(ref)) {
+					refs.push_back(ref);
+				}
+			}
+			const auto                 bound = Handles(refs);
+			std::optional<PuzzleGroup> read;
+			if (!bound.empty() && RE::SkyrimVM::GetSingleton() && !UpdateWaits(bound)) {
+				auto&               vm = *Machine();
+				RE::BSSpinLockGuard guard{ vm.attachedScriptsLock };
+				if (AtRest(vm, bound)) {
+					read.emplace();
+					for (auto& part : HereUnderLock(vm, bound)) {
+						auto& to = read->parts.emplace_back(PuzzlePart{ .ref = part.ref });
+						for (auto& script : part.scripts) {
+							to.scripts.push_back(std::move(script.now));
+						}
+					}
+				}
+			}
+			following.Watched(first, read, a_now);
+		}
 	}
 
 	bool Keeps() { return Writes(); }
 
 	void UsedByFriend(std::uint32_t a_ref)
 	{
-		following.Used(a_ref);
+		following.Used(a_ref, false);
 		WorldRecord::PuzzleUsed(a_ref);
 	}
 
 	void Used(std::uint32_t a_ref)
 	{
-		UsedByFriend(a_ref);  // the same: only the word that follows says how it stands
+		following.Used(a_ref, true);
+		WorldRecord::PuzzleUsed(a_ref);  // only the word that follows says how it stands
 		if (Known()) {
 			settling.Used(a_ref, Clock::now());
 		}
@@ -574,6 +611,7 @@ namespace PuzzleStates
 		}
 		SayUses(&a_send, now);
 		MakeWords(now);
+		WatchOne(now);
 	}
 
 	void Alone()
@@ -586,14 +624,16 @@ namespace PuzzleStates
 	void Heard(const Protocol::Puzzles& a_word)
 	{
 		++counts.heard;
-		const bool wants = WorldRecord::Owe(a_word.group);
-		following.Heard(a_word.group, !wants, Clock::now());
+		following.Heard(a_word.group, false, Clock::now(), WorldRecord::PuzzleStood);
+		if (following.Find(a_word.group.parts.front().ref)) {  // else it is older than a use of our player's
+			WorldRecord::Owe(a_word.group);
+		}
 	}
 
 	void Owed(const std::vector<Protocol::PuzzleGroup>& a_groups)
 	{
 		for (const auto& group : a_groups) {
-			following.Heard(group, false, Clock::now());
+			following.Heard(group, false, Clock::now(), WorldRecord::PuzzleStood);
 		}
 	}
 

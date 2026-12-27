@@ -462,6 +462,9 @@ namespace WorldRecordRules
 		}
 
 		// a_ref is used: how its group stands is not known until a word on it comes, and what was owed to it is no longer to be made.
+		// This one thing was brought to stand as a_part here, whatever has moved it since but a use.
+		[[nodiscard]] bool PuzzleStood(const Protocol::PuzzlePart& a_part) const { return puzzles.Stands(a_part); }
+
 		void PuzzleUsed(std::uint32_t a_ref)
 		{
 			puzzles.Unsay(a_ref);

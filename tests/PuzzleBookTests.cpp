@@ -288,28 +288,64 @@ TEST("puzzle book: a group one of whose things is used waits until a word on tha
 	CHECK(!book.Has(LEVER));
 }
 
-TEST("puzzle book: each player has a share of it, and a word past it takes nothing from the others")
+TEST("puzzle book: a thing used by two waits for the word of who used it last")
+{
+	PuzzleBook  book;
+	PuzzleGroup whole;
+	CHECK(book.Add(Group({ Pillar(FIRST, "position02", true), Lever(1) }), whole, 5) == Take::kNews);
+	book.Unsay(FIRST, 5);
+	book.Unsay(FIRST, 6);
+	CHECK(!book.Stands(Pillar(FIRST, "position02", true)));
+	CHECK(book.Stands(Lever(1)));  // not used itself
+	CHECK(!book.Stands(Lever(2)));
+	CHECK(!book.Stands(Pillar(SECOND, "position02", true)));
+	CHECK(book.Add(Group({ Pillar(FIRST, "position03", true), Lever(2) }), whole, 5) == Take::kWaits);
+	CHECK(!book.Find(LEVER));
+	CHECK(book.Add(Group({ Pillar(FIRST, "position01", true), Lever(3) }), whole, 6) == Take::kNews);
+	CHECK((*book.Find(LEVER) == Group({ Lever(3), Pillar(FIRST, "position01", true) })));
+	CHECK(book.Stands(Pillar(FIRST, "position01", true)));
+}
+
+TEST("puzzle book: each player has a share of it, of what they said last, and a word past it takes nothing from the others")
 {
 	PuzzleBook  book{ 100, 2, 1000 };
 	PuzzleGroup whole;
 	CHECK(book.Add(Group({ Lever(1, "ready", 0x100) }), whole, 5) == Take::kNews);
 	CHECK(book.Add(Group({ Lever(1, "ready", 0x101) }), whole, 5) == Take::kNews);
-	CHECK(book.Add(Group({ Lever(1, "ready", 0x102) }), whole, 5) == Take::kFull);
-	CHECK(book.Add(Group({ Lever(2, "ready", 0x100) }), whole, 5) == Take::kNews);  // one of theirs again
+	CHECK(book.Add(Group({ Lever(2, "ready", 0x100) }), whole, 5) == Take::kNews);  // one of theirs again: now the newer
+	CHECK(book.Size() == 2);
+	CHECK(book.Add(Group({ Lever(1, "ready", 0x106) }), whole, 5) == Take::kNews);
+	CHECK(!book.Has(0x101));
+	CHECK(book.Has(0x100));
 	CHECK(book.Add(Group({ Lever(1, "ready", 0x102) }), whole, 6) == Take::kNews);
 	CHECK(book.Add(Group({ Lever(1, "ready", 0x103) }), whole) == Take::kNews);  // the host's record has none
 	CHECK(book.Add(Group({ Lever(1, "ready", 0x104) }), whole) == Take::kNews);
 	CHECK(book.Add(Group({ Lever(1, "ready", 0x105) }), whole) == Take::kNews);
-	CHECK(book.Add(Group({ Lever(2, "ready", 0x102) }), whole, 5) == Take::kFull);  // another's, and it stays as it was
-	CHECK(*book.Find(0x102) == Group({ Lever(1, "ready", 0x102) }));
 	CHECK(book.Size() == 6);
+	CHECK(book.Add(Group({ Lever(2, "ready", 0x102) }), whole, 5) == Take::kNews);  // another's thing, which they used: theirs now
+	CHECK(!book.Has(0x100));
+	CHECK(book.Has(0x106));
+	CHECK(book.Size() == 5);
 
 	const auto one = Protocol::PuzzleBytes(Group({ Lever(1) }));
 	PuzzleBook bytes{ 100, 50, 2 * one };
 	CHECK(bytes.Add(Group({ Lever(1, "ready", 0x100) }), whole, 5) == Take::kNews);
 	CHECK(bytes.Add(Group({ Lever(1, "ready", 0x101) }), whole, 5) == Take::kNews);
-	CHECK(bytes.Add(Group({ Lever(1, "ready", 0x102) }), whole, 5) == Take::kFull);
-	CHECK(bytes.Add(Group({ Lever(1, "ready", 0x102) }), whole, 6) == Take::kNews);
+	CHECK(bytes.Add(Group({ Lever(1, "ready", 0x102) }), whole, 5) == Take::kNews);
+	CHECK(!bytes.Has(0x100));
+	CHECK(bytes.Size() == 2);
+	CHECK(bytes.Add(Group({ Lever(1, "ready", 0x103) }), whole, 6) == Take::kNews);
+	CHECK(bytes.Size() == 3);
+	PuzzleBook small{ 100, 50, one - 1 };
+	CHECK(small.Add(Group({ Lever(1) }), whole, 5) == Take::kFull);
+
+	PuzzleBook full{ 2, 2, 10000 };
+	CHECK(full.Add(Group({ Lever(1, "ready", 0x100) }), whole, 5) == Take::kNews);
+	CHECK(full.Add(Group({ Lever(1, "ready", 0x101) }), whole, 6) == Take::kNews);
+	CHECK(full.Add(Group({ Lever(1, "ready", 0x102) }), whole, 7) == Take::kFull);  // none of it is theirs
+	CHECK(full.Add(Group({ Lever(1, "ready", 0x102) }), whole, 6) == Take::kNews);
+	CHECK(full.Has(0x100));
+	CHECK(!full.Has(0x101));
 }
 
 TEST("puzzle uses: a group follows a use of one of its things for as long as a game may take to say it")
@@ -467,7 +503,7 @@ TEST("puzzle server: a puzzle's state follows a use, and after one it is told to
 	CHECK((cy[0].group == Group({ Lever(2), Pillar(FIRST, "position02", true) })));
 }
 
-TEST("puzzle server: a player past their share is not kept or passed on, and the others' go on")
+TEST("puzzle server: a player past their share is still passed on, and their oldest is told no more")
 {
 	auto options = Hosted();
 	options.puzzlesEach = 2;
@@ -482,14 +518,41 @@ TEST("puzzle server: a player past their share is not kept or passed on, and the
 		f.fake->Deliver(1, Used(Group({ Lever(1, "ready", ref) })));
 	}
 	REQUIRE(f.fake->Settle());
-	CHECK(WordsIn(f.fake->Take(2)).size() == 2);
-	f.fake->Deliver(2, UseOf(0x102));
-	f.fake->Deliver(2, Used(Group({ Lever(1, "ready", 0x102) })));
+	CHECK(WordsIn(f.fake->Take(2)).size() == 3);
+	f.fake->Deliver(2, UseOf(0x103));
+	f.fake->Deliver(2, Used(Group({ Lever(1, "ready", 0x103) })));
 	REQUIRE(f.fake->Settle());
 	CHECK(WordsIn(f.fake->Take(1)).size() == 1);
 	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
 	REQUIRE(f.fake->Settle());
-	CHECK(WordsIn(f.fake->Take(3)).size() == 3);
+	const auto told = WordsIn(f.fake->Take(3));
+	CHECK(told.size() == 3);
+	CHECK(std::ranges::none_of(told, [](const auto& a_word) { return a_word.group.Find(0x100) != nullptr; }));
+}
+
+TEST("puzzle server: a word from before another's newer use of the same thing doesn't stand for theirs")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, UseOf(FIRST));
+	f.fake->Deliver(1, Used(Group({ Lever(1), Pillar(FIRST, "position02", true) })));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, UseOf(FIRST));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, UseOf(FIRST));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, Used(Group({ Lever(2), Pillar(FIRST, "position03", true) })));
+	REQUIRE(f.fake->Settle());
+	CHECK(WordsIn(f.fake->Take(2)).empty());
+	f.fake->Deliver(2, Used(Group({ Lever(3), Pillar(FIRST, "position01", true) })));
+	REQUIRE(f.fake->Settle());
+	const auto told = WordsIn(f.fake->Take(1));
+	REQUIRE(told.size() == 1);
+	CHECK((told[0].group == Group({ Lever(3), Pillar(FIRST, "position01", true) })));
 }
 
 TEST("puzzle server: a game that says them faster than its budget is not passed on")

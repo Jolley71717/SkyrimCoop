@@ -4,6 +4,7 @@
 #include "game/PuzzleScripts.h"
 #include "game/PuzzleShare.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -39,20 +40,34 @@ namespace
 		return { .name = std::move(a_name), .state = std::move(a_state), .params = { { "akActionRef", "ObjectReference" } }, .locals = { { "::temp0", "Int" }, { "::temp1", "ObjectReference" } }, .code = std::move(a_code) };
 	}
 
+	// The game's own functions that change a player: each has a body only the engine knows, so its name must say it.
+	const std::vector<std::string> ON_ACTORS{ "ModActorValue", "ModAV", "SetActorValue", "SetAV", "ForceActorValue", "ForceAV", "LearnEffect", "LearnNextEffect", "LearnAllEffects", "SetPlayerKnows",
+		"AddToFaction", "RemoveFromFaction", "SetFactionRank", "ModFactionRank", "SetCrimeGold", "ModCrimeGold", "SetCrimeGoldViolent", "AddSpell", "AddPerk", "AddShout",
+		"RemoveSpell", "RemovePerk", "RemoveShout", "RemoveAllItems", "DropObject", "EquipItem", "EquipItemById" };
+	const std::vector<std::string> ON_PLAYER{ "AdvanceSkill", "IncrementSkill", "IncrementSkillBy", "ModPerkPoints", "SetPerkPoints", "TeachWord", "UnlockWord" };
+	std::vector<Function>          Natives(const std::vector<std::string>& a_names, std::vector<Function> a_more)
+	{
+		for (const auto& name : a_names) {
+			a_more.push_back(Code(name, {}));
+		}
+		return a_more;
+	}
+
 	PuzzleScripts::Shape Of(std::vector<Function> a_functions, std::string a_parent = "ObjectReference")
 	{
 		std::map<std::string, Script> scripts;
 		scripts["objectreference"] = { .name = "ObjectReference", .functions = { Code("Activate", {}), Code("PlayAnimation", {}), Code("AddItem", {}), Code("RemoveItem", {}), Code("Helper", { Call("GoOn", "self", "::NoneVar") }) } };
-		scripts["globalvariable"] = { .name = "GlobalVariable", .functions = { Code("SetValue", {}), Code("GetValue", {}) } };
+		scripts["globalvariable"] = { .name = "GlobalVariable", .functions = { Code("SetValue", {}), Code("SetValueInt", {}), Code("Mod", {}), Code("GetValue", {}) } };
 		scripts["utility"] = { .name = "Utility", .functions = { Code("Wait", {}) } };
-		scripts["game"] = { .name = "Game", .functions = { Code("GetPlayer", {}), Code("AddPerkPoints", {}) } };
-		scripts["quest"] = { .name = "Quest", .functions = { Code("SetStage", {}) } };
+		scripts["game"] = { .name = "Game", .functions = Natives(ON_PLAYER, { Code("GetPlayer", {}), Code("AddPerkPoints", {}) }) };
+		scripts["actor"] = { .name = "Actor", .parent = "ObjectReference", .functions = Natives(ON_ACTORS, { Code("GetActorValue", {}) }) };
+		scripts["quest"] = { .name = "Quest", .functions = { Code("SetStage", {}), Code("ModObjectiveGlobal", {}) } };
 		scripts["pillarlever"] = { .name = "PillarLever", .parent = "ObjectReference", .variables = { { "gift", "ObjectReference" }, { "back", "Pillar" } },
 			.functions = { Code("Count", { Call("PlayAnimation", "self", "::temp1") }), Code("GiveACube", { Call("Hand", "self", "::NoneVar") }),
 				Code("Hand", { Call("AddItem", "gift", "::NoneVar") }), Code("Round", { Call("Round", "back", "::NoneVar") }) } };
 		scripts["base"] = { .name = "Base", .parent = "ObjectReference", .variables = { { "Turns", "Int" } }, .functions = { Code("Turn", { Add("Turns", "Turns") }) } };
 		scripts["pillar"] = { .name = "Pillar", .parent = std::move(a_parent),
-			.variables = { { "pillarSolved", "Bool" }, { "doOnce", "Bool" }, { "angle", "Float" }, { "::position_var", "Int" }, { "mine", "ObjectReference" }, { "said", "String" }, { "::Lever_var", "PillarLever" }, { "::Total_var", "GlobalVariable" }, { "::Stage_var", "Quest" }, { "gone", "NoSuchScript" } },
+			.variables = { { "pillarSolved", "Bool" }, { "doOnce", "Bool" }, { "angle", "Float" }, { "::position_var", "Int" }, { "mine", "ObjectReference" }, { "said", "String" }, { "::Lever_var", "PillarLever" }, { "::Total_var", "GlobalVariable" }, { "::Stage_var", "Quest" }, { "::Who_var", "Actor" }, { "gone", "NoSuchScript" } },
 			.functions = std::move(a_functions) };
 		return PuzzleScripts::Of("PILLAR", [&](std::string_view a_name) -> const Script* {
 			const auto it = scripts.find(PexRead::Lowered(a_name));
@@ -133,9 +148,21 @@ TEST("puzzle scripts: one whose use gives, takes or changes more than its puzzle
 	CHECK(use(Call("AddItem", "akActionRef", "::NoneVar")).acts);
 	CHECK(use(Call("REMOVEITEM", "::temp1", "::NoneVar")).acts);
 	CHECK(use(Call("SetValue", "::Total_var", "::NoneVar")).acts);
+	CHECK(use(Call("SetValueInt", "::Total_var", "::NoneVar")).acts);
+	CHECK(use(Call("Mod", "::Total_var", "::NoneVar")).acts);
+	CHECK(use(Call("ModObjectiveGlobal", "::Stage_var", "::NoneVar")).acts);
 	CHECK(use(PropSet("Value", "::Total_var")).acts);
 	CHECK(!use(PropSet("Value", "::Lever_var")).acts);
 	CHECK(use(Static("Game", "AddPerkPoints", "::NoneVar")).acts);
+	// a dragon soul, a skill, a word: what is said of the thing after it would keep a friend from theirs for good
+	CHECK(!use(Call("GetActorValue", "::Who_var", "::temp0")).acts);
+	CHECK(!use(Static("Game", "GetPlayer", "::temp1")).acts);
+	for (const auto& name : ON_ACTORS) {
+		CHECK(use(Call(name, "::Who_var", "::NoneVar")).acts);
+	}
+	for (const auto& name : ON_PLAYER) {
+		CHECK(use(Static("Game", name, "::NoneVar")).acts);
+	}
 	CHECK(use(Call("GiveACube", "::Lever_var", "::NoneVar")).acts);  // two calls on
 	CHECK(use(Call("Anything", "gone", "::NoneVar")).acts);           // a script that is not to be read
 	CHECK(use(Call("Anything", "::Lever_var", "::NoneVar")).acts);    // nor a function
@@ -251,14 +278,18 @@ TEST("puzzle share: a word is looked at once its things are in, a second after, 
 	// our own use's: this world stands so, till it loads again
 	following.Heard({ { Part(LEVER, "ready", 3) } }, true, T0 + 70s);
 	see(T0 + 71s);
-	CHECK(following.Due(T0 + 72s).empty());
+	REQUIRE(following.Due(T0 + 72s).size() == 1);
+	CHECK((following.Due(T0 + 72s)[0].word == PuzzleGroup{ { Part(PILLAR, "done", 1) } }));  // the pillar never did
+	following.Done(LEVER, true);
+	CHECK(following.Due(T0 + 73s).empty());
 	// a friend's while they are in
 	following.Heard({ { Part(LEVER, "ready", 4), Part(OTHER, "done", 1) } }, false, T0 + 80s);
 	loaded.insert(OTHER);
 	see(T0 + 80s);
 	REQUIRE(following.Due(T0 + 81s).size() == 1);
-	CHECK(following.Due(T0 + 81s)[0].word.parts.size() == 3);
-	following.Used(OTHER);
+	CHECK((following.Due(T0 + 81s)[0].word == PuzzleGroup{ { Part(LEVER, "ready", 4), Part(OTHER, "done", 1) } }));  // the pillar stands as it did
+	CHECK(following.Due(T0 + 81s)[0].stood.empty());
+	following.Used(OTHER, false);
 	CHECK(following.Due(T0 + 82s).empty());
 	following.Forget(LEVER);
 	CHECK(following.Size() == 0);
@@ -285,28 +316,208 @@ TEST("puzzle share: once a word stood here, a later load looks again only for th
 	following.Heard(word, false, T0);
 	see(T0);
 	REQUIRE(following.Due(T0 + 1s).size() == 1);
-	CHECK(!following.Due(T0 + 1s)[0].again);
+	CHECK(following.Due(T0 + 1s)[0].stood.empty());
 	following.Done(LEVER, false);
 	REQUIRE(again(T0 + 10s).size() == 1);
-	CHECK(!again(T0 + 10s)[0].again);  // it could not be made, or was not written
+	CHECK(again(T0 + 10s)[0].stood.empty());  // it could not be made, or was not written
 	following.Done(LEVER, true);
 	REQUIRE(again(T0 + 20s).size() == 1);
-	CHECK(again(T0 + 20s)[0].again);
+	CHECK((again(T0 + 20s)[0].stood == std::set<std::uint32_t>{ LEVER, PILLAR }));
+	CHECK(again(T0 + 20s)[0].word == word);
 	following.Done(LEVER, true);
 	following.Heard(word, false, T0 + 30s);  // told again, nothing new: what the scripts did since stays
 	CHECK(following.Due(T0 + 32s).empty());
 	following.Heard({ { Part(PILLAR, "ready", 0) } }, false, T0 + 40s);
 	REQUIRE(following.Due(T0 + 41s).size() == 1);
-	CHECK(!following.Due(T0 + 41s)[0].again);
+	CHECK(following.Due(T0 + 41s)[0].stood.empty());
+	CHECK((following.Due(T0 + 41s)[0].word == PuzzleGroup{ { Part(PILLAR, "ready", 0) } }));  // the lever's is what it was
 	following.Heard({ { Part(PILLAR, "done", 1) } }, true, T0 + 50s);  // our own
 	CHECK(following.Due(T0 + 52s).empty());
-	CHECK(again(T0 + 60s)[0].again);
+	CHECK(again(T0 + 60s)[0].stood.size() == 2);
 
 	auto two = word;
 	two.parts[1].scripts[0].type = "karthpillar";
-	const auto only = PuzzleShare::OnlyResets(two, [](const std::string& a_type) { return a_type == "karthpillar"; });
+	const auto only = PuzzleShare::OnlyResets(two, { LEVER, PILLAR }, [](const std::string& a_type) { return a_type == "karthpillar"; });
 	CHECK((only == PuzzleGroup{ { two.parts[1] } }));
-	CHECK(PuzzleShare::OnlyResets(two, [](const std::string&) { return false; }).parts.empty());
+	CHECK(PuzzleShare::OnlyResets(two, { LEVER, PILLAR }, [](const std::string&) { return false; }).parts.empty());
+	CHECK((PuzzleShare::OnlyResets(two, { PILLAR }, [](const std::string&) { return false; }) == PuzzleGroup{ { two.parts[0] } }));  // one that never stood so is made whole
+}
+
+TEST("puzzle share: news of a group makes only the things whose word is new or that were used")
+{
+	PuzzleShare::Following following;
+	const auto             see = [&](PuzzleShare::Clock::time_point a_at) { following.See([](std::uint32_t) { return true; }, a_at); };
+	following.Heard({ { Part(LEVER, "ready", 1), Part(PILLAR, "done", 1) } }, false, T0);
+	see(T0);
+	following.Done(LEVER, true);
+	// a friend turns another pillar of the same lever; the server tells the whole group
+	const PuzzleGroup whole{ { Part(LEVER, "ready", 2), Part(PILLAR, "done", 1), Part(OTHER, "done", 1) } };
+	following.Used(OTHER, false);
+	following.Heard(whole, false, T0 + 10s);
+	REQUIRE(following.Due(T0 + 11s).size() == 1);
+	CHECK((following.Due(T0 + 11s)[0].word == PuzzleGroup{ { Part(LEVER, "ready", 2), Part(OTHER, "done", 1) } }));
+	CHECK(following.Due(T0 + 11s)[0].stood.empty());
+	following.Done(LEVER, true);
+	// used, and it says what it said before: it may stand otherwise here
+	following.Used(OTHER, false);
+	following.Heard(whole, false, T0 + 20s);
+	see(T0 + 20s);
+	REQUIRE(following.Due(T0 + 21s).size() == 1);
+	CHECK((following.Due(T0 + 21s)[0].word == PuzzleGroup{ { Part(OTHER, "done", 1) } }));
+
+	// this world's record has some of it so already
+	PuzzleShare::Following loaded;
+	loaded.See([](std::uint32_t) { return true; }, T0);
+	loaded.Heard(whole, false, T0, [](const PuzzlePart& a_part) { return a_part.ref != OTHER; });
+	loaded.See([](std::uint32_t) { return true; }, T0);
+	REQUIRE(loaded.Due(T0 + 1s).size() == 1);
+	CHECK((loaded.Due(T0 + 1s)[0].stood == std::set<std::uint32_t>{ LEVER, PILLAR }));
+}
+
+TEST("puzzle share: news that comes while a load is still to be looked at doesn't lose the look")
+{
+	PuzzleShare::Following following;
+	const auto             see = [&](PuzzleShare::Clock::time_point a_at, bool a_in = true) { following.See([&](std::uint32_t) { return a_in; }, a_at); };
+	following.Heard({ { Part(LEVER, "ready", 1), Part(PILLAR, "done", 1) } }, false, T0);
+	see(T0);
+	following.Done(LEVER, true);
+	see(T0 + 10s, false);
+	see(T0 + 20s);
+	following.Heard({ { Part(LEVER, "ready", 2) } }, false, T0 + 20500ms);
+	const auto due = following.Due(T0 + 21500ms);
+	REQUIRE(due.size() == 1);
+	CHECK(due[0].word.parts.size() == 2);
+	CHECK((due[0].stood == std::set<std::uint32_t>{ PILLAR }));
+}
+
+TEST("puzzle share: a word moved on from with no use, by a timer or a quest, isn't put back as its things load")
+{
+	PuzzleShare::Following following;
+	const auto             see = [&](PuzzleShare::Clock::time_point a_at, bool a_in = true) { following.See([&](std::uint32_t) { return a_in; }, a_at); };
+	const PuzzleGroup      word{ { Part(LEVER, "ready", 2), Part(PILLAR, "done", 1) } };
+	const PuzzleGroup      since{ { Part(LEVER, "ready", 2), Part(PILLAR, "ready", 0) } };
+	following.Heard(word, false, T0);
+	see(T0);
+	CHECK(following.ToWatch(T0) == nullptr);  // not made yet
+	following.Done(LEVER, true);
+	REQUIRE(following.ToWatch(T0 + 1s) != nullptr);
+	following.Watched(LEVER, word, T0 + 1s);
+	CHECK(following.ToWatch(T0 + 2s) == nullptr);
+	REQUIRE(following.ToWatch(T0 + 3s) != nullptr);
+	following.Watched(LEVER, since, T0 + 3s);
+	CHECK(!following.Moved(PILLAR));  // once may be on its way
+	following.Watched(LEVER, std::nullopt, T0 + 5s);
+	following.Watched(LEVER, since, T0 + 7s);
+	CHECK(!following.Moved(PILLAR));
+	following.Watched(LEVER, since, T0 + 9s);
+	CHECK(following.Moved(PILLAR));
+	CHECK(!following.Moved(LEVER));
+	see(T0 + 20s, false);
+	CHECK(following.ToWatch(T0 + 30s) == nullptr);  // away
+	see(T0 + 40s);
+	CHECK(following.ToWatch(T0 + 40s) == nullptr);  // what it set back as it loaded is not a move
+	REQUIRE(following.Due(T0 + 41s).size() == 1);
+	CHECK((following.Due(T0 + 41s)[0].word == PuzzleGroup{ { word.parts[0] } }));
+	following.Done(LEVER, true);
+	following.Watched(LEVER, PuzzleGroup{ { Part(LEVER, "ready", 5) } }, T0 + 42s);
+	following.Watched(LEVER, PuzzleGroup{ { Part(LEVER, "ready", 5) } }, T0 + 44s);
+	CHECK(following.ToWatch(T0 + 50s) == nullptr);  // all of it is out of force
+	see(T0 + 50s, false);
+	see(T0 + 60s);
+	CHECK(following.Due(T0 + 61s).empty());
+	CHECK(following.Waiting() == 0);
+
+	// the next word after a use is in force again, for what was used
+	following.Used(PILLAR, false);
+	following.Heard(word, false, T0 + 70s);
+	CHECK(!following.Moved(PILLAR));
+	CHECK(following.Moved(LEVER));
+	following.Heard({ { Part(LEVER, "ready", 2), Part(PILLAR, "done", 1) } }, true, T0 + 80s);
+	CHECK(!following.Moved(LEVER));
+}
+
+TEST("puzzle share: each group is watched in its turn")
+{
+	PuzzleShare::Following following;
+	following.Heard({ { Part(LEVER, "ready", 2) } }, true, T0);
+	following.Heard({ { Part(PILLAR, "done", 1) } }, true, T0);
+	following.See([](std::uint32_t) { return true; }, T0);
+	following.Done(LEVER, true);
+	following.Done(PILLAR, true);
+	std::map<std::uint32_t, int> seen;
+	for (int ms = 0; ms < 8000; ms += 250) {
+		if (const auto word = following.ToWatch(T0 + std::chrono::milliseconds{ ms })) {
+			++seen[word->parts.front().ref];
+			following.Watched(word->parts.front().ref, *word, T0 + std::chrono::milliseconds{ ms });
+		}
+	}
+	CHECK(seen[LEVER] == 4);
+	CHECK(seen[PILLAR] == 4);
+
+	// more than two seconds have room for: none is passed over
+	PuzzleShare::Following many;
+	for (std::uint32_t i = 0; i < 16; ++i) {
+		many.Heard({ { Part(0x100 + i, "ready", 2) } }, true, T0);
+	}
+	many.See([](std::uint32_t) { return true; }, T0);
+	for (std::uint32_t i = 0; i < 16; ++i) {
+		many.Done(0x100 + i, true);
+	}
+	seen.clear();
+	for (int ms = 0; ms < 8000; ms += 250) {
+		if (const auto word = many.ToWatch(T0 + std::chrono::milliseconds{ ms })) {
+			++seen[word->parts.front().ref];
+			many.Watched(word->parts.front().ref, *word, T0 + std::chrono::milliseconds{ ms });
+		}
+	}
+	CHECK(seen.size() == 16);
+	CHECK(std::ranges::all_of(seen, [](const auto& a_e) { return a_e.second == 2; }));
+}
+
+TEST("puzzle share: only a group that stood here is watched, and what was seen before a load counts for nothing after it")
+{
+	PuzzleShare::Following following;
+	const auto             see = [&](PuzzleShare::Clock::time_point a_at, bool a_in = true) { following.See([&](std::uint32_t) { return a_in; }, a_at); };
+	const PuzzleGroup      other{ { Part(LEVER, "ready", 5) } };
+	following.Heard({ { Part(LEVER, "ready", 2) } }, false, T0);
+	see(T0);
+	following.Done(LEVER, false);  // it could not be made
+	CHECK(following.ToWatch(T0 + 5s) == nullptr);
+	following.Heard({ { Part(LEVER, "ready", 2) } }, true, T0 + 6s);
+	REQUIRE(following.ToWatch(T0 + 7s) != nullptr);
+	following.Watched(LEVER, other, T0 + 7s);
+	see(T0 + 8s, false);
+	see(T0 + 9s);
+	following.Done(LEVER, true);
+	following.Watched(LEVER, other, T0 + 10s);
+	CHECK(!following.Moved(LEVER));
+	following.Watched(LEVER, other, T0 + 12s);
+	CHECK(following.Moved(LEVER));
+}
+
+TEST("puzzle share: a friend's word from before our own use of the thing doesn't end the wait for ours, nor ours the wait for theirs")
+{
+	PuzzleShare::Following following;
+	following.See([](std::uint32_t) { return true; }, T0);
+	following.Heard({ { Part(LEVER, "ready", 1), Part(PILLAR, "ready", 0) } }, false, T0);
+	following.Used(PILLAR, true);
+	following.Heard({ { Part(LEVER, "ready", 1), Part(PILLAR, "done", 1) } }, false, T0 + 1s);
+	CHECK(following.Find(PILLAR) == nullptr);
+	following.Heard({ { Part(PILLAR, "open", 2) } }, true, T0 + 2s);
+	REQUIRE(following.Find(PILLAR) != nullptr);
+	CHECK(*following.Find(PILLAR)->Find(PILLAR) == Part(PILLAR, "open", 2));
+	// the lever, whose news came while it waited, is still to be made
+	following.See([](std::uint32_t) { return true; }, T0 + 2s);
+	REQUIRE(following.Due(T0 + 3s).size() == 1);
+	CHECK(following.Due(T0 + 3s)[0].word.Find(LEVER) != nullptr);
+	CHECK(!following.Due(T0 + 3s)[0].stood.contains(LEVER));
+
+	following.Used(PILLAR, true);
+	following.Used(PILLAR, false);
+	following.Heard({ { Part(PILLAR, "done", 1) } }, true, T0 + 10s);
+	CHECK(following.Find(PILLAR) == nullptr);
+	following.Heard({ { Part(PILLAR, "ready", 0) } }, false, T0 + 11s);
+	CHECK(following.Find(PILLAR) != nullptr);
 }
 
 TEST("puzzle share: after any use the word before it is no longer made, however long the one that follows takes")
@@ -315,7 +526,7 @@ TEST("puzzle share: after any use the word before it is no longer made, however 
 	const auto             see = [&](PuzzleShare::Clock::time_point a_at) { following.See([](std::uint32_t) { return true; }, a_at); };
 	following.Heard({ { Part(LEVER, "ready", 2), Part(PILLAR, "done", 1) } }, false, T0);
 	see(T0);
-	following.Used(PILLAR);
+	following.Used(PILLAR, false);
 	see(T0 + 1s);
 	CHECK(following.Due(T0 + 2s).empty());
 	CHECK(following.Find(LEVER) == nullptr);

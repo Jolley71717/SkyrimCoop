@@ -297,10 +297,16 @@ namespace WorldRecord
 		}
 	}
 
-	bool Owe(const Protocol::PuzzleGroup& a_group)
+	void Owe(const Protocol::PuzzleGroup& a_group)
 	{
-		// A friend's world owes the session nothing, but one that has it so already is not made to stand so again.
-		return !hooked || !PuzzleStates::Keeps() || kept.With([&](Record& a_record) { return IsHost() ? a_record.Note(a_group, true) : !a_record.HasPuzzle(a_group); });
+		if (hooked && PuzzleStates::Keeps() && IsHost()) {  // a friend's world owes the session nothing
+			kept.With([&](Record& a_record) { a_record.Note(a_group, true); });
+		}
+	}
+
+	bool PuzzleStood(const Protocol::PuzzlePart& a_part)
+	{
+		return hooked && PuzzleStates::Keeps() && kept.With([&](Record& a_record) { return a_record.PuzzleStood(a_part); });
 	}
 
 	void PuzzleUsed(std::uint32_t a_ref)

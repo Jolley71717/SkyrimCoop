@@ -138,8 +138,15 @@ namespace PuzzleScripts
 		// The game's own functions that give, take or change what is no puzzle's.
 		[[nodiscard]] inline bool ActsByName(std::string_view a_function)
 		{
-			static const std::set<std::string, std::less<>> NAMES{ "additem", "removeitem", "removeallitems", "dropobject", "equipitem", "equipitembyid", "addspell", "removespell",
-				"addperk", "removeperk", "addshout", "removeshout", "teachword", "unlockword", "addperkpoints", "modobjectiveglobal", "setvalue", "setvalueint", "mod" };
+			static const std::set<std::string, std::less<>> NAMES{
+				"additem", "removeitem", "removeallitems", "dropobject", "equipitem", "equipitembyid",           // items
+				"addspell", "removespell", "addperk", "removeperk", "addshout", "removeshout",                   // what a player has learned
+				"teachword", "unlockword", "learneffect", "learnnexteffect", "learnalleffects", "setplayerknows",
+				"modactorvalue", "modav", "setactorvalue", "setav", "forceactorvalue", "forceav",                // what they are: souls, health, a skill
+				"advanceskill", "incrementskill", "incrementskillby", "addperkpoints", "modperkpoints", "setperkpoints",
+				"addtofaction", "removefromfaction", "setfactionrank", "modfactionrank", "setcrimegold", "modcrimegold", "setcrimegoldviolent",
+				"modobjectiveglobal", "setvalue", "setvalueint", "mod",                                          // globals
+			};
 			return NAMES.contains(Lowered(a_function));
 		}
 		// What the compiler gives every script to go from state to state.
