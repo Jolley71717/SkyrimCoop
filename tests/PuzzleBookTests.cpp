@@ -637,6 +637,10 @@ TEST("world record: a use of a thing leaves its group out until it is said, and 
 	CHECK(record.Owed() == 0);
 	CHECK(record.Tell([](std::uint32_t) { return true; }).puzzles.empty());
 	CHECK(!record.HasPuzzle(Group({ Lever(1) })));
+	CHECK(!record.PuzzleStood(Pillar(FIRST, "position02", true)));
+	CHECK(record.PuzzleStood(Lever(1)));  // which nobody used
+	CHECK(!record.PuzzleStood(Lever(2)));
+	CHECK(!record.PuzzleStood(Lever(4, "ready", ELSEWHERE)));
 	CHECK(record.Note(Group({ Pillar(FIRST, "position01", false) })));
 	CHECK(record.HasPuzzle(Group({ Lever(1), Pillar(FIRST, "position01", false) })));
 	record.PuzzleUsed(FIRST);
