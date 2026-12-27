@@ -1,0 +1,92 @@
+# A save that a script asks for (Game.RequestSave, as the opening's quest does) on 1.5.97, which writes it from a call of its own
+# (docs/DESIGN.md, "Our items in our saves" and "One place for each NPC").
+#   tools\fastlane\fastlane.ps1 scriptsave
+# ONLY ON 1.5.97: every other version writes all its saves from one call, and the lane is not judged there.
+#
+# CLAIM    Such a save is as any other: no friend's stand-in is in it, our dagger that lies in the session is, and an NPC whose day
+#          stands still goes on in it.
+# COVERS   src/game/SaveCall.cpp, SaveRound.h, main.cpp's kSaveGame, NpcSync's WakeForSave, SetRest and TendPlaces.
+# ENGINE   Read: 1.5.97 +589A60 sends the queue's 0xF0000080 to +5875F0, whose call at +587728 writes the world; SKSE hooks that one
+#          too. `day` is the engine's own flag of an actor, written into its record and read back (+5F39A0, +5F4150).
+# SCENE    Riverwood's forge at noon. One bot is the session's host and has the smith in his house, so ours is put there and stands
+#          still; the other stands beside our player.
+# HAPPENED The log says that the save came from the other call. Our item is placed by the last of our steps before a save.
+# ELSE     On a joiner the smith goes home after the load: his `day` is asked before anything of ours could give it back again, and
+#          the log must not say that something did.
+# BREAK    0.6.1: the step `save` fails, as the dagger is not in it.
+# BACK     The game names its own save, `Save<n>_...`: read from the log, loaded, and moved aside at the end. Not begun where such a
+#          save lies. The clock stands at noon: load a save afterwards. About three minutes.
+title a save that a script asks for holds what every save of ours holds, on 1.5.97
+server --host-identity B075
+
+step setup
+need game
+dev status
+need reply ' runtime=SE '
+dev console set gamehour to 12
+dev console set timescale to 1 -- scene: his day does not go on meanwhile
+dev console cow Tamriel 5 -11 -- scene: by the forge
+wait 5
+expect engine 14 3d == 1 60 -- scene: our player is drawn
+dev console 00013482.moveto player 100 0 0 -- scene: the smith
+expect engine 00013482 3d == 1 15
+expect engine 00013482 life == 0 -- scene: alive
+expect engine 00013482 day == 1 -- scene: the engine goes on with him
+bot friend --identity B075 --live 1 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend, the session's host, is in
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+bot near --relative 1 --radius 60 --seconds 400
+wait until bot:near 'welcomed as player ([0-9]+)' 15 -- scene: the one beside our player
+wait 6 -- longer than one who just changed hands is kept
+tell bot:friend claim 13482 fight
+wait until bot:friend 'owner 00013482 player $FRIEND .ours.' 10 -- scene: the friend's game runs him
+tell bot:friend keep 13482 13475
+wait 3
+tell bot:friend place 133C8 0 -600 -206 240 -- in the friend's game he is in his house now
+wait until game 'NPCs: our 00013482 goes from cell .* to where its runner has it, cell 000133C8' 10
+expect engine 00013482 3d == 0 10
+expect engine 00013482 day == 0 30 -- scene: his day stands still (engine state)
+dev strays
+expect reply ' standins=[1-9][0-9]* .*presetActors=[1-9]' -- scene: a friend's stand-in is in our world (the engine's list)
+dev console player.additem 0001397E 1 -- scene: an iron dagger
+wait 1
+set OURS 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+dev drops ref $OURS
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $OURS
+expect reply 'inworld=0'
+dev drops list
+expect reply '^lying=1 .*base=0001397E ' -- scene: it lies in the session, in no world
+
+step save
+need game
+expect engine 00013482 day == 0 -- scene: still so right before it
+dev savenow script
+expect reply '^asked'
+wait until game 'Save: the game writes this one from its other call' 20 -- happened: the way 1.5.97 alone has
+wait until game 'Save: saving "Save[0-9]' 5 -- check: SKSE told us of it
+log SAVED game 'Save: saving "(Save[^"]*?)(?:\.ess)?"'
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 5 -- check: the last of our steps ran, and what it placed is out again
+expect log game 'Co-save: 1 of our own NPCs, elsewhere for the session, are noted' -- check: the co-save is written too
+wait 6
+expect engine 00013482 day == 0 10 -- check: after it he stands still again
+dev drops list
+expect reply '^lying=1 .*base=0001397E ' -- check: and the dagger lies in the session as before
+
+step load
+need game
+dev session leave
+wait until game 'Session: left' 10
+wait 4
+dev console load $SAVED -- the script's save, outside the session
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev strays
+expect reply ' presetActors=0$' -- check: no stand-in came out of the save
+expect engine 00013482 day == 1 -- check: he goes on (engine state)
+expect game none 'with its day stopped: it goes on' -- check: and by the save itself, not by our second net
+wait 5
+dev drops made 1397E
+expect reply ' here=1 out=' -- check: our dagger is in our world, once
+tell bot:friend quit

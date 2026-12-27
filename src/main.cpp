@@ -746,6 +746,8 @@ namespace
 				WorldRecord::ReadCoSave(a_intf, version, length);
 			} else if (type == NpcSync::COSAVE_HOMES) {
 				NpcSync::ReadCoSave(a_intf, version, length);
+			} else if (type == NpcSync::COSAVE_STOPS) {
+				NpcSync::ReadStops(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}

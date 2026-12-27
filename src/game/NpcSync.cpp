@@ -148,10 +148,10 @@ namespace NpcSync
 		PlaceRules::Homes               homes;      // under homesLock; outlives the session until each is back, and is in the co-save
 		std::mutex                      homesLock;  // (a load reads its record on a thread of its own)
 		Clock::time_point               nextHomes{};
-		std::set<RE::FormID>            resting;    // ours whose day stands still (PlaceRules::Word::Rests)
-		std::set<RE::FormID>            restAgain;  // those of them awake for a save being written
+		PlaceRules::Stops               stops;      // under stopsLock: ours whose day stands still (PlaceRules::Word::Rests), and those owed it back
+		std::mutex                      stopsLock;  // (as homesLock, and taken last: nothing else is locked under it)
+		std::set<RE::FormID>            restAgain;  // under stopsLock: those of them awake for a save being written
 		bool                            mayRest = false;  // every way the game writes a save is one that wakes them first (SaveCall)
-		std::set<RE::FormID>            toWake;  // under homesLock: from a save's list, to be looked at once each is in memory
 		std::atomic<Clock::rep>         stageMade{ 0 };  // when a quest's stage was last made here
 		std::set<Key>                   placeOwed;  // to be put where its last runner had it, and not yet: not asked for from here meanwhile
 		NpcRules::LeftBehind  leftBehind;  // the load order's NPCs still in the engine's buffer, in a cell our player left
@@ -2212,7 +2212,8 @@ namespace NpcSync
 		// their own (the one that sets it is +688FB0; its callers are theirs), and those stand.
 		bool Awake(RE::Actor* a_actor)
 		{
-			return resting.contains(a_actor->GetFormID()) || a_actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kProcessMe);
+			std::scoped_lock l{ stopsLock };
+			return stops.ByUs(a_actor->GetFormID()) || a_actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kProcessMe);
 		}
 
 		// Put there, and its first place kept; not moved when that can't be kept.
@@ -2242,44 +2243,61 @@ namespace NpcSync
 			return out;
 		}
 
+		bool MayStop(RE::Actor* a_actor)
+		{
+			return PlaceRules::MayStop({
+				.persistent = (a_actor->GetFormFlags() & RE::TESForm::RecordFlags::kPersistent) != 0,
+				.byRecord = a_actor->inGameFormFlags.all(RE::TESForm::InGameFormFlag::kRefOriginalPersistent),
+				.goesOn = a_actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kProcessMe),
+			});
+		}
+
 		// Its day stands still, or goes on. The three loops over the actors that are not loaded (+77BE80, +77C280, +77C5F0) and
-		// what they call for each (+679D50) pass one without this flag by. Never left off: not in a save, nor after the session.
+		// what they call for each (+679D50) pass one without this flag by. Never left off: not in a save, nor after the session;
+		// one that can't be found is owed it (PlaceRules::Stops).
 		void SetRest(RE::FormID a_id, RE::Actor* a_actor, bool a_rest)
 		{
-			if (a_rest == resting.contains(a_id) || (a_rest && !mayRest)) {
+			std::scoped_lock l{ stopsLock };
+			if (a_rest == stops.Stopped(a_id) || (a_rest && !mayRest)) {
 				return;
 			}
 			const auto actor = a_actor ? a_actor : RE::TESForm::LookupByID<RE::Actor>(a_id);
 			if (!a_rest) {
-				resting.erase(a_id);
 				if (actor) {
 					actor->GetActorRuntimeData().boolBits.set(RE::Actor::BOOL_BITS::kProcessMe);  // engine-direct: the flag alone, as the engine reads it, +679D50
 				}
-			} else if (actor && actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kProcessMe)) {
-				resting.insert(a_id);
+				stops.GoesOn(a_id, actor != nullptr);
+			} else if (actor && MayStop(actor)) {
+				stops.Stop(a_id);
 				actor->GetActorRuntimeData().boolBits.reset(RE::Actor::BOOL_BITS::kProcessMe);  // engine-direct: the flag alone, as the engine reads it, +679D50
 			}
 		}
 		void WakeAll()
 		{
-			restAgain.clear();
-			while (!resting.empty()) {
-				SetRest(*resting.begin(), nullptr, false);
+			std::set<RE::FormID> now;
+			{
+				std::scoped_lock l{ stopsLock };
+				restAgain.clear();
+				now = stops.Now();
+			}
+			for (const auto id : now) {
+				SetRest(id, nullptr, false);
 			}
 		}
 
-		// The second net: a save's list says who was awake. One of them that sleeps in the loaded world was saved while we had its
-		// day stopped, by a way of saving we do not know. (One in memory at a time, as each comes.)
+		// Whoever is owed its day: one we could not find as it was to go on, and those a save names. One of these that sleeps was
+		// saved while we had its day stopped, by a way of saving we do not know. (One in memory at a time, as each comes.)
 		void WakeLoaded()
 		{
-			std::erase_if(toWake, [](RE::FormID a_id) {
+			std::scoped_lock l{ stopsLock };
+			stops.GiveBack([](RE::FormID a_id) {
 				const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
 				if (!actor) {
 					return false;
 				}
-				if (!actor->IsDead() && !Awake(actor)) {
+				if (!actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kProcessMe)) {
 					actor->GetActorRuntimeData().boolBits.set(RE::Actor::BOOL_BITS::kProcessMe);  // engine-direct: the flag alone, as the engine reads it, +679D50
-					logs::warn("NPCs: our {:08X} was saved with its day stopped: it goes on", a_id);
+					logs::warn("NPCs: our {:08X} was out of memory, or saved, with its day stopped: it goes on", a_id);
 				}
 				return true;
 			});
@@ -5045,7 +5063,12 @@ namespace NpcSync
 		if (!active) {
 			return;
 		}
-		for (const auto id : std::exchange(restAgain, {})) {
+		std::set<RE::FormID> again;
+		{
+			std::scoped_lock l{ stopsLock };
+			again.swap(restAgain);
+		}
+		for (const auto id : again) {
 			SetRest(id, nullptr, true);  // the save is written; at the next scan it would have walked out
 		}
 		NextLives();  // those this game rolled: before anything is done with one the session had dead
@@ -6131,6 +6154,17 @@ namespace NpcSync
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
+		std::set<RE::FormID> stopped;
+		{
+			std::scoped_lock l{ stopsLock };
+			stopped = stops.ForSave(restAgain);
+		}
+		if (!stopped.empty()) {
+			const auto words = PlaceRules::WriteStops(stopped);
+			if (!a_intf->OpenRecord(COSAVE_STOPS, PlaceRules::STOPS_VERSION) || !a_intf->WriteRecordData(words.data(), static_cast<std::uint32_t>(words.size() * sizeof(words[0])))) {
+				logs::warn("Co-save: could not write whose day we stopped: they go on in the save itself");
+			}
+		}
 		std::scoped_lock l{ homesLock };
 		if (homes.homes.empty()) {
 			return;
@@ -6163,11 +6197,34 @@ namespace NpcSync
 		logs::info("Co-save: {} of our own NPCs, elsewhere for a session, are to be put back", read->size());
 		std::scoped_lock l{ homesLock };
 		homes.homes = std::move(*read);
-		toWake.clear();
+		std::scoped_lock s{ stopsLock };
 		for (const auto& [id, home] : homes.homes) {
 			if (home.awake) {
-				toWake.insert(id);
+				stops.Owe(id);
 			}
+		}
+	}
+
+	void ReadStops(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::vector<std::uint32_t> words;
+		if (a_length % sizeof(std::uint32_t) == 0 && a_length <= (1 + PlaceRules::MOST_STOPS) * sizeof(std::uint32_t)) {
+			words.resize(a_length / sizeof(std::uint32_t));
+			if (a_intf->ReadRecordData(words.data(), a_length) != a_length) {
+				words.clear();
+			}
+		}
+		const auto read = PlaceRules::ReadStops(a_version, words, [&](std::uint32_t a_id) {
+			RE::FormID now = 0;
+			return a_intf->ResolveFormID(a_id, now) ? now : 0u;
+		});
+		if (!read) {
+			logs::warn("Co-save: a list of NPCs whose day we stopped that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::scoped_lock l{ stopsLock };
+		for (const auto id : *read) {
+			stops.Owe(id);
 		}
 	}
 
@@ -6175,7 +6232,9 @@ namespace NpcSync
 	{
 		std::scoped_lock l{ homesLock };
 		homes.homes.clear();
-		toWake.clear();
+		std::scoped_lock s{ stopsLock };
+		stops.Forget();
+		restAgain.clear();
 	}
 
 	void ForgetWorld()
@@ -6264,9 +6323,15 @@ namespace NpcSync
 
 	void WakeForSave()
 	{
-		const auto rested = resting;
+		std::set<RE::FormID> rested;
+		{
+			std::scoped_lock l{ stopsLock };
+			rested = restAgain;  // two ways of saving may both say so
+			rested.insert(stops.Now().begin(), stops.Now().end());
+		}
 		WakeAll();  // for as long as the save is written
-		restAgain.insert(rested.begin(), rested.end());
+		std::scoped_lock l{ stopsLock };
+		restAgain = std::move(rested);
 	}
 
 	void LetRest(bool a_may)

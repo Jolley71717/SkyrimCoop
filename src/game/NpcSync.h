@@ -51,12 +51,15 @@ namespace NpcSync
 	// in memory, its cell is settled and nothing holds it. Who is still owed is in the co-save.
 	void TendHomes();
 	// Our NPCs whose day stands still (PlaceRules::Word::Rests) are awake while a save is written: BeforeSave does it, and
-	// SaveCall for a way of saving that has no kSaveGame. LetRest(false), as at first: none ever rests.
+	// SaveCall before it, should SKSE not tell of one. LetRest(false), as at first: none ever rests.
 	void WakeForSave();
 	void LetRest(bool a_may);
 	// A quest's stage was made here (any thread): its script may move an NPC (PlaceRules::Word::StoryMoved).
 	void NoteStage();
 	inline constexpr std::uint32_t COSAVE_HOMES = 0x4D484B53;  // "SKHM"; its layout and version: PlaceRules.h
+	// ... and those whose day we stopped, and still owe its going on: a record of its own, written and read beside it.
+	inline constexpr std::uint32_t COSAVE_STOPS = 0x534E4B53;  // "SKNS"; its layout and version: PlaceRules.h
+	void ReadStops(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

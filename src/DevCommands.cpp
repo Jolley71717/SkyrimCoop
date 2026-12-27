@@ -915,10 +915,11 @@ namespace DevCommands
 			return a_args.empty() ? SaveCheck::Command() : "error: usage: cansave";
 		}
 
-		// savenow <auto | quick | menu | on | off>: asks the game for a save of its own making. auto and quick go by the queue the game
+		// savenow <auto | quick | menu | script | on | off>: asks the game for a save of its own making. auto and quick go by the queue the game
 		// asks itself (+625850, ID 35769; SE +5897A0, 34859): an autosave (0xF0000040, as after a door) or a quicksave (0xF0000200, as
 		// F5), taken on its main update (+625B90), which may still refuse. menu is what the pause menu's New Save does (+991430: type 2,
-		// no name). on lets the game make its own autosaves as our player travels (bDisableAutoSave off, bSaveOnTravel on: a test's ini has them
+		// no name). script calls the scripts' own Game.RequestSave through the script machine, as the opening's quest does: the queue's
+		// 0xF0000080, which 1.5.97 writes from a call of its own (SaveCall.h). on lets the game make its own autosaves as our player travels (bDisableAutoSave off, bSaveOnTravel on: a test's ini has them
 		// the other way), and marks our player for one at the end of the next trip, as a door does by itself (+284040). A fast travel is not
 		// marked so: off the map (`travel map`) it saves before it leaves (+744600), the script's (`travel go`) never saves by itself. auto lets one
 		// through too; off puts all of it back. It writes over the oldest of the player's own auto or quick saves: a test's own Saves folder
@@ -950,8 +951,8 @@ namespace DevCommands
 				}
 				return std::format("autosaves as they were: disabled={} travel={}", disable->data.b ? 1 : 0, travel->data.b ? 1 : 0);
 			}
-			if (a_args != "auto" && a_args != "quick" && a_args != "menu" && a_args != "on") {
-				return "error: usage: savenow <auto | quick | menu | on | off>";
+			if (a_args != "auto" && a_args != "quick" && a_args != "menu" && a_args != "script" && a_args != "on") {
+				return "error: usage: savenow <auto | quick | menu | script | on | off>";
 			}
 			if (!LocalPlayer::InWorld()) {
 				return "error: not in the world";
@@ -971,6 +972,11 @@ namespace DevCommands
 			if (a_args == "menu") {
 				using SaveFn = bool (*)(RE::BGSSaveLoadManager*, std::int32_t, std::uint32_t, const char*);
 				return reinterpret_cast<SaveFn>(REL::RelocationID(34818, 35727).address())(manager, 2, 0, nullptr) ? "saved" : "error: the game refused the save";  // +6227F0; SE +586DE0
+			}
+			if (a_args == "script") {
+				const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+				return vm && vm->DispatchStaticCall("Game", "RequestSave", RE::MakeFunctionArguments(), none) ? "asked" : "error: the script machine did not take the call";
 			}
 			using QueueFn = void (*)(RE::BGSSaveLoadManager*, std::uint32_t, void*, void*);
 			reinterpret_cast<QueueFn>(REL::RelocationID(34859, 35769).address())(manager, a_args == "auto" ? 0xF0000040 : 0xF0000200, nullptr, nullptr);  // +625850; SE +5897A0
@@ -1833,6 +1839,7 @@ namespace DevCommands
 		//   ragdoll         in the engine's ragdoll now
 		//   paralysis       its Paralysis value; paralyzed: the actor's own bit for it (bit 31 of boolBits), which the
 		//                   engine's paralysis knock asks for (+723620; SE +67D230)
+		//   day             whether the engine goes on with it while it is not loaded (boolBits kProcessMe, bit 1: +679D50)
 		//   essential       the actor's essential bit (bit 18 of boolFlags), as the engine worked it out last (+673F30; SE
 		//                   +5D0E30)
 		//   headUp          how far its head is above its place, in units: about 120 standing, half that on one knee, near 0
@@ -1881,6 +1888,7 @@ namespace DevCommands
 			add("paralysis", std::format("{:.0f}", values ? values->GetActorValue(RE::ActorValue::kParalysis) : 0.0f));
 			const auto& runtime = a_actor->GetActorRuntimeData();
 			add("paralyzed", flag(runtime.boolBits.all(RE::Actor::BOOL_BITS::kParalyzed)));
+			add("day", flag(runtime.boolBits.all(RE::Actor::BOOL_BITS::kProcessMe)));
 			add("essential", flag(runtime.boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential)));
 			const auto root = a_actor->Get3D(false);
 			const auto head = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
