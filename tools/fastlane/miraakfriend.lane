@@ -5,7 +5,7 @@
 # COVERS   Apocrypha.cpp: the souls, the stage that waits, the way home, the reader; Bring::Move with the marker's call before it.
 # ENGINE   Read in the game's data: his script pays its own game's player alone; stage 600 switches his body off; the books' quest sends
 #          home only the reader it holds, to a marker that lies in a cell with no way out until somebody reads.
-# SCENE    The console starts the quest (300) and kills the three dragons, so that nothing else hits our player; once they are there it
+# SCENE    The console starts the quest (300) and switches his dragons off, so that nothing else hits our player; once they are there it
 #          sets the fight (400). The bot says the ride (330) and never the stage that lets its rider go (335). The
 #          bot stands on the summit and runs Miraak. The bot has no scripts: it says his death and the stages his script would set.
 #          Stage 330 takes movement and activating by Game.DisablePlayerControls, 335 gives them back.
@@ -26,21 +26,17 @@ need reply 'quest=DLC2MQ06 id=040179D7 .*current=0 ' -- his quest is not begun
 dev console set DLC2SoulStealCount to 0 -- scene: he stole none
 dev console startquest DLC2MQ06
 wait 3
-dev console setstage DLC2MQ06 10 -- it brings two of his dragons in
-wait 3
-dev console setstage DLC2MQ06 250 -- and this one the third, which the rider tames
+dev console setstage DLC2MQ06 10 -- it brings two of his dragons in; the third comes at 250, which is never set here
 wait 3
 dev console setstage DLC2MQ06 300 -- scene: before the ride
 wait 3
 dev 'quest DLC2MQ06'
 expect reply 'quest=DLC2MQ06 .*current=300 '
-dev console setessential 04039B6B 0 -- scene: as stage 400 has it; until then the third can't die
-dev console 04019ACC.kill -- scene: no dragon is left
-dev console 0401D573.kill
-dev console 0401D572.kill
-expect engine 04019ACC dead == 1 10
-expect engine 0401D573 dead == 1 10
-expect engine 0401D572 dead == 1 10
+dev console 0401D573.disable -- scene: no dragon is there (the console's kill does nothing to these two)
+dev console 0401D572.disable
+expect engine 04019ACC disabled == 1 10
+expect engine 0401D573 disabled == 1 10
+expect engine 0401D572 disabled == 1 10
 bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2739 --y 16894 --z 10553 --radius 0 --seconds 900
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 log F bot:friend 'welcomed as player ([0-9]+)'
