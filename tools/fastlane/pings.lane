@@ -91,7 +91,7 @@ expect reply 'answersHeard=1 .*marks=1 .*ping player=$ME .* coming=1' -- on its 
 dev 'pings press'
 wait 1
 dev pings
-expect reply 'answersSent=1 .*marks=1 .* coming=1' -- once for a ping
+expect reply 'answersSent=1 .*marks=2 .*ping player=$ME .* coming=1' -- once for a ping: a tap on one we answered is a ping of ours
 wait 11
 dev 'pings press' -- with none of theirs there: a ping of ours at them
 wait 1
@@ -212,7 +212,7 @@ tell bot:friend place 3B696 0 $IX $IY $IZ -- the friend is there too
 tell bot:friend ping $THING -- and points it out
 wait 1
 dev pings
-expect reply 'ping player=$ME cell=0003B696 .* means=loot says="[^"]+, [^"]+"' -- loot, and by its name
+expect reply 'ping player=$ME cell=0003B696 .* means=loot .*says="[^"]+, [^"]+"' -- loot, and by its name
 tell bot:friend pingword gone
 wait 1
 

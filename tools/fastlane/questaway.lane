@@ -90,7 +90,7 @@ dev ref 000AF38C
 expect reply ' enabled=1 ' -- Kilkreath Temple is shut
 dev ref 0004E4D7
 expect reply ' enabled=0 '
-bot switcher --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:4D8D6:20;5:queststage:4E4E1:200;40:queststage:4E4E1:500' --seconds 200 -- a friend in another place (our player is in Riverwood's inn)
+bot switcher --cell 000243DF --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:4D8D6:20;5:queststage:4E4E1:200;40:queststage:4E4E1:500' --seconds 200 -- a friend in another place (in WarehouseTraps, our player is in Riverwood's inn: beside our player the stages would be made)
 wait until bot:switcher 'do queststage 4E4E1 200' 20
 wait until game 'Quests: 000AF38C .* is off here: DA09 stage 200' 90
 wait until game 'Quests: 000A2751 .* is off here: DA02 stage 20' 90
