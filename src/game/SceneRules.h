@@ -105,6 +105,29 @@ namespace SceneRules
 		return !a_member.player && a_member.here && !a_member.dead && !a_member.friendsSpawn && !a_member.friendFollows;
 	}
 
+	// What a leader's game says of a scene that plays no more. Played to its end: over, and the others' last walks are done as the
+	// leader's were. Cut off (its quest went on or ended, a fight, a script that stops it): lost, for a scene still playing in a friend's
+	// game has its rest before it, and that game leads it then. The engine ends a scene that ran past its last phase in one place alone
+	// (the phase update, +3A7970, ID 24126, calls the stop, +3A8060, ID 24140; SE +348490, ID 23669, and +348820, ID 23675).
+	// But while its quest runs, a stop only marks the scene as closing (+B4) and puts its phase past the last, and that same call
+	// finishes it an update later: so one that ran out comes with the mark at 0 first, a stopped one with 1. A stopped quest ends
+	// its scenes without it (+3D3B20).
+	enum class End : std::uint8_t
+	{
+		kNotSeen,   // the call never came for it, or only to finish a stop
+		kRanOut,
+		kNotKnown,  // the mark is neither: not where it was read, in this version of the game
+	};
+	[[nodiscard]] constexpr End Ending(End a_so, std::uint8_t a_closing)
+	{
+		return a_closing == 1 || a_so != End::kNotSeen ? a_so : a_closing == 0 ? End::kRanOut : End::kNotKnown;
+	}
+	// Where the call is not hooked (another plugin's code there), or the mark says nothing: over, as nobody can tell.
+	[[nodiscard]] constexpr Protocol::SceneWhat WordAtEnd(bool a_hooked, End a_end)
+	{
+		return a_hooked && a_end == End::kNotSeen ? Protocol::SceneWhat::kLost : Protocol::SceneWhat::kOver;
+	}
+
 	// ---- how far the leader is ----
 
 	enum class Lead

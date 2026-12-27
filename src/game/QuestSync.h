@@ -112,6 +112,8 @@ namespace QuestSync
 	// Whether a script says by this stage that our player has left a place they do not come from (QuestRules::LeftNothing).
 	// a_function: the script's, as the engine called it; a_from: the location it was told they leave. Any thread.
 	[[nodiscard]] bool LeftNothing(const RE::TESQuest* a_quest, std::uint16_t a_stage, std::string_view a_function, std::uint32_t a_from);
+	// Whether a quest, by its editor ID, has done a stage here, by the quest's own stages: any thread asks, as above.
+	[[nodiscard]] bool DidStage(std::string_view a_editorId, std::uint16_t a_stage);
 	// The tick: a word of power a friend was taught in a talk (QuestGifts), taught our player too, and unlocked if theirs was.
 	// True: they have it so. Else it is under way, to be asked again.
 	bool TeachWord(RE::TESWordOfPower* a_word, bool a_unlock, std::uint32_t a_quest, std::uint16_t a_stage);

@@ -802,17 +802,24 @@ namespace NpcRules
 
 	// An NPC this game took over while it landed as a copy. The engine's AI ends a landing nowhere (it takes off from
 	// standing, hovering and perching: +722E10): only the graph's own word of it does, and a graph cut short never says it.
-	// Given this long, then its flight is ended.
+	// Given this long, then its flight is ended; but one still on its way down from high up would fall the rest of it, so not before it
+	// has been at one height for a moment, or for ever so long.
 	inline constexpr auto LANDING_LASTS = 5s;
+	inline constexpr auto LANDING_STILL = 1s;
+	inline constexpr auto LANDING_MOST = 30s;
 	enum class Landing
 	{
 		kOver,  // it landed, rose again, or is no longer ours to look at
 		kWait,
 		kEnd,
 	};
-	[[nodiscard]] constexpr Landing AfterTakeOver(bool a_landing, bool a_copyAgain, Clock::duration a_since)
+	// a_still: how long its height has not changed.
+	[[nodiscard]] constexpr Landing AfterTakeOver(bool a_landing, bool a_copyAgain, Clock::duration a_since, Clock::duration a_still)
 	{
-		return !a_landing || a_copyAgain ? Landing::kOver : a_since < LANDING_LASTS ? Landing::kWait : Landing::kEnd;
+		if (!a_landing || a_copyAgain) {
+			return Landing::kOver;
+		}
+		return a_since >= LANDING_MOST || (a_since >= LANDING_LASTS && a_still >= LANDING_STILL) ? Landing::kEnd : Landing::kWait;
 	}
 
 	// A copy's flight beside its runner's, each tick: whether it missed a landing or a take-off, and what it is told.

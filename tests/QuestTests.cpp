@@ -3238,15 +3238,38 @@ TEST("quest rules: of the stages that switch one thing the last has its word, fo
 	}
 }
 
+TEST("quest rules: a stage left out brings the NPC its alias always holds, and takes them away again")
+{
+	const std::pair alduin{ 0x0004424Bu, true }, karliah{ 0x00058F1Au, true }, sam{ 0x000A96A0u, false }, etienne{ 0x0003A1D6u, true };
+	const auto      has = [](const auto& a_list, const auto& a_one) { return std::ranges::find(a_list, a_one) != a_list.end(); };
+	CHECK(has(Switched("MQ206", 100, {}), alduin));
+	CHECK(!has(Switched("MQ206", 100, { 240 }), alduin));  // beaten and gone: a late joiner gets none
+	CHECK(has(Switched("MQ206", 100, { 240 }), std::pair{ 0x0003C57Du, true }));
+	CHECK(has(Switched("TG05", 60, {}), karliah));
+	CHECK(!has(Switched("TG05", 60, {}, "TG06"), karliah));
+	CHECK(has(Switched("TG09", 50, {}), karliah));
+	CHECK(has(Switched("MQ201", 100, {}), etienne));
+	CHECK(!has(Switched("MQ201", 100, { 150 }), etienne));  // made here, it switches him itself
+	CHECK(has(Switched("DA14", 5, {}), sam));
+	CHECK(!has(Switched("DA14", 5, { 135 }), sam));
+	for (const std::uint32_t ref : { 0x0007A0E9u, 0x0007A0EAu, 0x0001CB38u }) {
+		CHECK(has(Switched("DA14", 5, { 135, 175 }), std::pair{ ref, true }));
+	}
+}
+
 TEST("quest rules: the switches are of stages that are left out, of the base game's references, and name every later one")
 {
 	const auto& rows = QuestRules::STAGE_SWITCHES;
+	const auto  prisoner = std::ranges::find(rows, 0x0003A1D6u, &QuestRules::StageSwitch::ref);
+	REQUIRE(prisoner != rows.end());
+	CHECK(prisoner->to == 0x000362D6);  // the embassy's cells: where he is placed is another cell
 	CHECK(rows.size() > 40);
 	for (std::size_t i = 0; i < rows.size(); ++i) {
 		const auto& row = rows[i];
 		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, row.editorId, row.stage) == QuestRules::StageVerdict::kMoves);
 		CHECK((row.ref >> 24) == 0);
 		CHECK(row.ref != 0);
+		CHECK(std::ranges::count_if(rows, [&](const auto& a_o) { return a_o.ref == row.ref && a_o.stage == row.stage && QuestRules::CompareName(a_o.editorId, row.editorId) == 0; }) == 1);
 		if (i != 0) {
 			const auto order = QuestRules::CompareName(rows[i - 1].editorId, row.editorId);
 			CHECK((order < 0 || (order == 0 && rows[i - 1].stage <= row.stage)));
@@ -3254,7 +3277,10 @@ TEST("quest rules: the switches are of stages that are left out, of the base gam
 		const auto names = [&](std::uint16_t a_stage) { return std::ranges::find(row.until, a_stage) != row.until.end(); };
 		for (const auto& other : rows) {
 			if (&other != &row && other.ref == row.ref) {
-				CHECK(QuestRules::CompareName(other.editorId, row.editorId) == 0);
+				if (QuestRules::CompareName(other.editorId, row.editorId) != 0) {
+					CHECK((other.on == row.on || !row.over.empty() || !other.over.empty()));  // two quests: both the same way, or it is said whose it is
+					continue;
+				}
 				CHECK(other.stage != row.stage);
 				CHECK((other.stage < row.stage || names(other.stage)));
 			}

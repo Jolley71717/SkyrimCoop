@@ -174,6 +174,46 @@ namespace KeepRules
 		kPast,
 	};
 
+	// Vyrthur's balcony (DLC1_BF_DunTempleQST, which each game plays for itself): its first stage, its last and a trigger on the way there
+	// turn fast travel off, and what turns it on again is DLC1VQ07 140, after his end. That one is the session's: where a friend was
+	// there first it is done already, and a player who comes to see the balcony later would have no fast travel for good. The fight would
+	// not end either: a line of somebody dead is over as it begins (+3AB540, +3AB8B0), so its scenes go by, but each wave ends by
+	// counting its enemies as they die, and those a friend killed do not die again. So past that stage it does not begin.
+	inline constexpr std::string_view BALCONY = "DLC1_BF_DunTempleQST";
+	inline constexpr std::uint32_t    BALCONY_TRIGGER = 0x0144EF;  // of Dawnguard.esm, without its place in the load order
+	inline constexpr std::string_view BALCONY_STORY = "DLC1VQ07";
+	inline constexpr std::uint16_t    BALCONY_OVER = 140;
+	inline constexpr std::uint16_t    BALCONY_LAST = 700;  // the fight won: from here on it ends by itself
+	// Whether it may begin (its triggers call Start and SetStage), and whether one that runs is to be ended for it: its music, the
+	// weather held over the sky and fast travel would stay as the fight has them for good.
+	[[nodiscard]] constexpr bool MayBeginFight(std::string_view a_quest, bool a_over) { return a_quest != BALCONY || !a_over; }
+	[[nodiscard]] constexpr bool EndsFight(bool a_over, bool a_runs, bool a_won) { return a_over && a_runs && !a_won; }
+	// The fight's end also opens the hall to the balcony, where the prelate and the bow are: a hall whose fight was never won here is
+	// opened for it. a_stands: the roof that end takes away is there still. a_loaded: it and what remains of it are, as the second's
+	// collision goes by its animation (read from its mesh: a box on a node of its own that the animation moves).
+	[[nodiscard]] constexpr bool OpensHall(bool a_over, bool a_won, bool a_stands, bool a_loaded) { return a_over && !a_won && a_stands && a_loaded; }
+	inline constexpr std::uint32_t BALCONY_ROOF = 0x00D093;     // these are of Dawnguard.esm, without its place in the load order
+	inline constexpr std::uint32_t BALCONY_REMAINS = 0x01A3F7;
+	// What the fight's stages 200, 700, 800 and 810 switch off besides the roof. The bow's pedestal is not touched: 810 lowers it, and
+	// the story's 150 raises it, which may be done already.
+	inline constexpr std::array<std::uint32_t, 8> BALCONY_OFF{
+		0x003626,  // the shield of ice about the throne
+		0x019D1C,  // icicles
+		0x002886,  // the fight's lights
+		0x012CE2,  // what hides the balcony
+		0x01959B,  // a trigger that holds a weather over the sky
+		BALCONY_TRIGGER,
+		0x0144F0,  // the triggers of a vampire's sunlight
+		0x0145CA,  // the trigger that keeps a dragon on the ground
+	};
+	inline constexpr std::array<std::uint32_t, 2> BALCONY_ZERO{ 0x00E8D9, 0x0145CB };  // globals: no vampire lord, no flying dragon
+	[[nodiscard]] constexpr bool OfBalcony(std::string_view a_quest, std::uint32_t a_object)
+	{
+		return a_quest == BALCONY || (a_object != 0 && (a_object & 0xFFFFFF) == BALCONY_TRIGGER);
+	}
+	// Whether a script may turn fast travel on or off (Game.EnableFastTravel). a_over: BALCONY_OVER is done here.
+	[[nodiscard]] constexpr bool MaySetTravel(bool a_on, bool a_ofBalcony, bool a_over) { return a_on || !a_ofBalcony || !a_over; }
+
 	// Whether a fragment may set our player's race: who becomes a vampire, or is one no more, is who chose it. The functions of
 	// CharacterCalls.h are stopped before they come to it; this holds for a script not among them.
 	[[nodiscard]] constexpr bool MaySetRace(Whose a_whose) { return a_whose == Whose::kOurs; }

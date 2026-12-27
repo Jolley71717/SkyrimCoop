@@ -195,6 +195,15 @@ namespace Keeps
 			return name && *name ? name : std::format("{:08X}", a_quest);
 		}
 
+		bool BalconyOver() { return QuestSync::DidStage(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER); }
+
+		bool OfDawnguard(std::uint32_t a_ref)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto file = data ? data->LookupModByName("Dawnguard.esm") : nullptr;
+			return file && a_ref >> 24 == file->GetPartialIndex();
+		}
+
 		// Whether our player holds one of a_base that the quest holds in an alias: the quest's own, wherever it was picked up.
 		bool HeldFor(RE::TESObjectREFR* a_player, const RE::TESBoundObject* a_base, std::uint32_t a_quest)
 		{
@@ -245,6 +254,7 @@ namespace Keeps
 			kUnlockWord,  // Game.UnlockWord
 			kEnable,      // ObjectReference.Enable, EnableNoWait
 			kDisable,     // ObjectReference.Disable, DisableNoWait
+			kTravel,      // Game.EnableFastTravel
 			kSetGlobal,   // GlobalVariable.SetValue, which SetValueInt, Mod and the Value property come to
 		};
 
@@ -287,6 +297,7 @@ namespace Keeps
 				add("Game", "AddAchievement", Act::kAchievement);
 				add("Game", "TeachWord", Act::kTeachWord);
 				add("Game", "UnlockWord", Act::kUnlockWord);
+				add("Game", "EnableFastTravel", Act::kTravel);  // a native, put there by +A25A70
 				add("Scene", "Start", Act::kStartScene);
 				add("Scene", "ForceStart", Act::kStartScene);
 				add("ObjectReference", "Enable", Act::kEnable);
@@ -634,6 +645,17 @@ namespace Keeps
 				// what was laid there and is taken back is no gift, and no second one
 				return laidBefore || !to || to->GetFormID() != PLAYER_REF || ObjectGives(origin, a_stack.stackID, to, arg(0).Unpack<RE::TESForm*>(), arg(1).GetSInt());
 			}
+			if (a_asked.act == Act::kTravel) {
+				const bool on = !arg(0).IsBool() || arg(0).GetBool();
+				if (on || !KeepRules::OfBalcony(origin.quest != 0 ? QuestName(origin.quest) : std::string{}, OfDawnguard(origin.giver) ? origin.giver : 0)) {
+					return true;
+				}
+				const bool may = KeepRules::MaySetTravel(on, true, BalconyOver());
+				if (!may) {
+					logs::info("Keeps: fast travel stays on: {} {} is done, and nothing would turn it on again", KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
+				}
+				return may;
+			}
 			if (a_asked.act == Act::kStartScene) {  // a trigger box's too: a scene the session started once is our player's then
 				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
 					std::lock_guard guard{ lock };
@@ -644,6 +666,10 @@ namespace Keeps
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				if (quest && !quest->IsEnabled()) {  // a stage set on a quest that does not run starts it
+					if (const auto name = QuestName(quest->GetFormID()); name == KeepRules::BALCONY && !KeepRules::MayBeginFight(name, BalconyOver())) {
+						logs::info("Keeps: {} does not begin: {} {} is done", name, KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
+						return false;
+					}
 					std::lock_guard guard{ lock };
 					if (WhoseRun(origin, a_stack.stackID) == KeepRules::Whose::kOurs) {
 						marks.OurStart(quest->GetFormID());
@@ -1038,6 +1064,70 @@ namespace Keeps
 		if (installed) {
 			AskAll();
 		}
+	}
+
+	void BalconyFrame()
+	{
+		static std::chrono::steady_clock::time_point next{};
+		static std::chrono::steady_clock::time_point asked{};
+		const auto                                   now = std::chrono::steady_clock::now();
+		const auto                                   player = RE::PlayerCharacter::GetSingleton();
+		if (now < next || !player || !player->Is3DLoaded()) {
+			return;
+		}
+		next = now + std::chrono::seconds{ 2 };
+		if (!BalconyOver()) {
+			return;
+		}
+		const auto fight = QuestSync::StagesHere(KeepRules::BALCONY, KeepRules::BALCONY_LAST, 0);
+		const auto data = RE::TESDataHandler::GetSingleton();
+		const auto vm = VM::GetSingleton();
+		if (!fight || !data || !vm) {
+			return;
+		}
+		constexpr auto PLUGIN = "Dawnguard.esm";
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		if (KeepRules::EndsFight(true, fight->running, fight->first)) {
+			const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(KeepRules::BALCONY);
+			const auto music = RE::TESForm::LookupByID<RE::BGSMusicType>(0x0008CDA3);  // the music its stage 220 adds
+			auto       object = ObjectOf(quest, "Quest");
+			auto       song = ObjectOf(music, "MusicType");
+			const bool ends = object && vm->DispatchMethodCall1(object, "Stop", RE::MakeFunctionArguments(), none);
+			const bool quiet = song && vm->DispatchMethodCall1(song, "Remove", RE::MakeFunctionArguments(), none);
+			const bool sky = vm->DispatchStaticCall("Weather", "ReleaseOverride", RE::MakeFunctionArguments(), none);
+			const bool travel = vm->DispatchStaticCall("Game", "EnableFastTravel", RE::MakeFunctionArguments(true), none);
+			logs::info("Keeps: {} runs though its story is over: ended here (stop={} music={} sky={} travel={})", KeepRules::BALCONY, ends ? 1 : 0, quiet ? 1 : 0, sky ? 1 : 0, travel ? 1 : 0);
+			for (const auto id : KeepRules::BALCONY_ZERO) {
+				if (auto global = ObjectOf(data->LookupForm(id, PLUGIN), "GlobalVariable")) {
+					vm->DispatchMethodCall1(global, "SetValue", RE::MakeFunctionArguments(0.0f), none);
+				}
+			}
+		}
+		const auto roof = data->LookupForm<RE::TESObjectREFR>(KeepRules::BALCONY_ROOF, PLUGIN);
+		const auto remains = data->LookupForm<RE::TESObjectREFR>(KeepRules::BALCONY_REMAINS, PLUGIN);
+		if (!roof || !remains || now - asked < std::chrono::seconds{ 10 } ||
+			!KeepRules::OpensHall(true, fight->first, !roof->IsDisabled(), roof->Is3DLoaded() && remains->Is3DLoaded())) {
+			return;
+		}
+		asked = now;
+		auto       object = ObjectOf(remains, "ObjectReference");
+		const bool plays = object && vm->DispatchMethodCall1(object, "PlayAnimation", RE::MakeFunctionArguments(RE::BSFixedString{ "Stage2" }), none);
+		if (!plays) {
+			return;  // asked again: the roof's going is the sign that it was done
+		}
+		for (const auto id : KeepRules::BALCONY_OFF) {
+			if (const auto ref = data->LookupForm<RE::TESObjectREFR>(id, PLUGIN); ref && !ref->IsDisabled()) {
+				Disable(ref);
+			}
+		}
+		Disable(roof);
+		if (const auto valley = data->LookupForm(0x000BB5, PLUGIN)) {  // where a trigger on the way spares a vampire the sun, as the fight's end does
+			if (auto spared = ObjectOf(data->LookupForm(0x000969, "Update.esm"), "FormList")) {
+				vm->DispatchMethodCall1(spared, "RemoveAddedForm", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(valley)), none);
+			}
+		}
+		vm->DispatchStaticCall("Weather", "ReleaseOverride", RE::MakeFunctionArguments(), none);  // the trigger's, whose word nothing else takes back here
+		logs::info("Keeps: the hall before the balcony is opened: {} {} is done, and its fight was not won here", KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
 	}
 
 	void BeforeUse()

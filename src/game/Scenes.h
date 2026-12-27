@@ -16,6 +16,8 @@ namespace Scenes
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
 
+	// At kDataLoaded: the one call by which the engine ends a scene that ran past its last phase. False, said in the log: not hooked.
+	bool Install();
 	void Started(std::uint32_t a_ourId);
 	// Once a tick in a session after the welcome.
 	void Frame(const SendFn& a_send);

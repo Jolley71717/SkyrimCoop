@@ -10,6 +10,7 @@
 #include "game/BusyRules.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
+#include "game/Guards.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/ModRules.h"
@@ -2173,6 +2174,10 @@ namespace QuestSync
 					return true;
 				}
 				if (!a_o.asked) {
+					if (const auto to = ref && row.on && row.to != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(row.to) : nullptr) {
+						ActionLog::Did("move to a reference", ref);
+						ref->MoveTo(to);  // as the fragment does, while it is off still
+					}
 					a_o.asked = ref && (row.on ? Keeps::Enable(ref) : Keeps::Disable(ref));
 				}
 				if (a_now - a_o.since < OWED_WAIT) {
@@ -2775,6 +2780,12 @@ namespace QuestSync
 		return a_quest && QuestRules::LeftNothing(EditorId(a_quest), a_stage, a_function, a_from, othersIn);
 	}
 
+	bool DidStage(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		const auto stages = Stages(RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId));
+		return std::ranges::any_of(stages, [&](const StageRead& a_one) { return a_one.index == a_stage && a_one.done; });
+	}
+
 	bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest) { return a_quest && QuestRules::OnlyItsPlayerBegins(FactsOf(a_quest)); }
 
 	bool RunsWithNone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages)
@@ -3321,6 +3332,7 @@ namespace QuestSync
 			if (!addsWorld) {
 				a_send(Protocol::Encode(Protocol::QuestReset{}, false));
 				++resetsOut;
+				Guards::ResetSent();
 				sessionWorld.ResetSent();
 				resetSentAt = now;
 			} else {

@@ -543,7 +543,7 @@ namespace Session
 			Horses::Started(playerId);
 			Beasts::Started(playerId);
 			Scenes::Started(playerId);
-			Guards::Started();
+			Guards::Started(playerId);
 			PlayerHits::Started(playerId);
 			Downed::Started(playerId);
 			Rest::Started(playerId);
