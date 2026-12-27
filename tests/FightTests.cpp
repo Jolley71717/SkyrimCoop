@@ -104,12 +104,15 @@ TEST("fights: a boss left in his other body gets this game's script, once, and o
 	// The runner left while he was in that body, and his script's own one is not in a fight here.
 	Book left;
 	left.BodyFights(BODY, QUEST);
+	CHECK(left.Owed(BODY));  // so our player's fight leaves it to its runner, its weapon out or not
 	CHECK(left.DueBodies(Runs(Whose::kOther), Fights(true), t + 60s).empty());
+	CHECK(left.Owed(BODY));
 	CHECK(left.DueBodies(Runs(Whose::kNobody), Fights(true), t + 61s).empty());
 	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 62s).empty());  // another game's script may ask for him yet
 	CHECK(left.DueBodies(Runs(Whose::kOther), Fights(true), t + 63s).empty());
 	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 73s).empty());  // counted anew
 	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 73s + BODY_FOR) == std::vector<std::uint32_t>{ BODY });
+	CHECK(!left.Owed(BODY));
 	CHECK(left.LeadsNow(QUEST, Fights(true)));  // so his first body is asked for too
 	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 99s).empty());
 	// The session is over: at once.

@@ -189,7 +189,8 @@ namespace FightRules
 		}
 
 		[[nodiscard]] bool        LeadsAny() const { return !quests.empty(); }
-		[[nodiscard]] bool        Owed(std::uint32_t a_id) const { return owed.contains(a_id); }
+		// Whether a_id is in a fight here its scripts have not heard of: by itself, or as the other body of a boss.
+		[[nodiscard]] bool        Owed(std::uint32_t a_id) const { return owed.contains(a_id) || bodies.contains(a_id); }
 		[[nodiscard]] bool        Told(std::uint32_t a_id) const { return told.contains(a_id); }
 		[[nodiscard]] std::size_t Count() const { return owed.size(); }
 		[[nodiscard]] std::size_t Bodies() const { return bodies.size(); }

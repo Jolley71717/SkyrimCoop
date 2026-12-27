@@ -81,6 +81,7 @@ dev 'fights 00045921'
 expect reply ' combat=0' -- scene: he fights nobody
 dev fights
 expect reply ' asPlayer=0 '
+dev console 00045921.addfac 0001BCC0 1 -- set-up: an enemy of the players, as his quest makes him later: only such a one turns on a friend who strikes
 tell bot:friend hit 45921 20
 wait 4
 dev peace

@@ -23,7 +23,7 @@ namespace Fights
 	[[nodiscard]] bool Led(RE::Actor* a_actor);
 	// Whether it is such a one, and that script leads its fight in this game now. Main thread.
 	[[nodiscard]] bool LeadsHere(RE::Actor* a_actor);
-	// Whether a_actor is in a fight here its scripts have not heard of. Any thread.
+	// Whether a_actor is in a fight here its scripts have not heard of, as the other body of a boss too. Any thread.
 	[[nodiscard]] bool Owed(RE::FormID a_id);
 
 	// Developer channel `fights`: hooked=, asPlayer= (told as a fight with the player that began on a friend), lastAsPlayer= whose, held= (begun for a boss,
