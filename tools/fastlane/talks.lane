@@ -1,0 +1,64 @@
+# The peace talks (MQ302) as a friend bargains them (docs/DESIGN.md, "The peace talks"): one answer, the friend's, in our world too.
+#
+# CLAIM    A friend picks a bargain (142), and in their world Ulfric is angry (152) and the Stormcloaks ask for more (182). Our own world
+#          would answer 151 and 181. Ours has the friend's two and neither of its own, Ulfric's angry scene plays, not Tullius's, and the
+#          talks go on by themselves (160).
+# ENGINE   Read in the game's scripts: 150 and 180 ask the player's side and a tally that begins at 0 here; the bargain takes 2 off it
+#          for a player who is no Stormcloak, and only a tally above 0 is Ulfric's.
+# SCENE    High Hrothgar, the quest started and its people brought to the table by the console (50). The friend is a bot: it says the
+#          stages of the bargaining player's game, the answers some seconds after what they answer.
+# BREAK    The unit tests (tests/BranchTests.cpp). In this lane our own answer is seen left out in the log.
+# BACK     Load a save after it: a quest of the main story was begun.
+#
+# About 4 minutes. Not in the lane: nobody answers (unit tests alone).
+title a friend bargains at the peace talks: their answer is made here, and one scene plays
+step setup
+need game
+dev session leave
+wait 2
+dev console tgm -- set-up
+dev console coc HighHrothgar -- set-up
+wait 6
+expect engine 14 3d == 1 60
+dev console startquest MQ302 -- set-up
+wait 3
+dev console setstage MQ302 50 -- set-up: brings them to the table
+wait 5
+dev 'quest MQ302'
+need reply 'quest=MQ302 .*enabled=1 .*current=50 ' -- scene: the quest runs
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 87764 --worldspace 0 --x 2076 --y -1898 --z -896 --radius 0 --seconds 300
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 8 -- the quests that run here are read
+step angry
+need game
+tell bot:friend queststage 45923 142
+wait 3
+tell bot:friend queststage 45923 150
+wait until game 'Keeps: MQ302 would set its stage 151 by our own world: left out' 15 -- happened: our world would answer otherwise
+wait until game 'Keeps: MQ302 would start the scene 0004BA00 by our own world: left out' 5
+wait 4 -- the friend's word is late
+dev 'quest MQ302'
+expect reply '^quest=MQ302 (?!.*done=[0-9,]*\b15[12]\b)' -- check: no answer of our own
+tell bot:friend queststage 45923 152
+wait until game 'Quests: MQ302: the scene 0004BA03 begins here, as the session has it$' 15
+dev scenes
+expect reply 'scene=0004BA03 ' -- check: it plays (engine state)
+expect reply '^playing=(?!.*scene=0004BA00 )'
+dev 'quest MQ302'
+expect reply 'done=[0-9,]*\b152\b' -- check: the friend's
+expect reply '^quest=MQ302 (?!.*done=[0-9,]*\b151\b)' -- check: and not ours
+wait 75
+dev 'quest MQ302'
+expect reply 'done=[0-9,]*\b160\b' -- check: the scene's own end takes the talks on
+step more
+need game
+tell bot:friend queststage 45923 180
+wait until game 'Keeps: MQ302 would set its stage 181 by our own world: left out' 60
+tell bot:friend queststage 45923 182
+wait 5
+dev 'quest MQ302'
+expect reply 'done=[0-9,]*\b182\b' -- check: the friend's
+expect reply '^quest=MQ302 (?!.*done=[0-9,]*\b181\b)'
+dev console tgm -- god mode off again

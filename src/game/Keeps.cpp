@@ -615,6 +615,22 @@ namespace Keeps
 					return false;
 				}
 			}
+			// a stage's fragment that asks our world what another player's game answers (BranchRules)
+			if (origin.quest != 0 && !origin.line && origin.scene == 0 && a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
+				if (quest && quest->GetFormID() == origin.quest && !QuestSync::MayBranch(QuestName(origin.quest), stage)) {
+					logs::info("Keeps: {} would set its stage {} by our own world: left out, the session's answer is made", QuestName(origin.quest), stage);
+					return false;
+				}
+			}
+			if (origin.quest != 0 && !origin.line && origin.scene == 0 && a_asked.act == Act::kStartScene) {
+				const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr;
+				if (scene && !QuestSync::MayBranchScene(scene->GetFormID())) {
+					logs::info("Keeps: {} would start the scene {:08X} by our own world: left out, the session's is started", QuestName(origin.quest), scene->GetFormID());
+					return false;
+				}
+			}
 			if (a_asked.act == Act::kShow) {
 				a_answer = origin.object ? FriendsBox(origin, a_stack.stackID, *frame) : std::nullopt;
 				return !a_answer;
@@ -1287,6 +1303,14 @@ namespace Keeps
 		auto       scene = ObjectOf(a_scene, "Scene");
 		RE::BSTSmartPointer<IStackCallbackFunctor> none;
 		return vm && scene && vm->DispatchMethodCall1(scene, "Stop", RE::MakeFunctionArguments(), none);
+	}
+
+	bool BeginScene(RE::BGSScene* a_scene)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       scene = ObjectOf(a_scene, "Scene");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && scene && vm->DispatchMethodCall1(scene, "ForceStart", RE::MakeFunctionArguments(), none);
 	}
 
 	bool GiveRace(RE::Actor* a_actor, RE::TESRace* a_race)
