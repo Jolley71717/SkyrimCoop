@@ -22,12 +22,14 @@ namespace Tames
 
 		constexpr std::string_view PLUGIN = "Dragonborn.esm";
 		constexpr RE::FormID       EFFECT = 0x0179E0;  // of Bend Will's third word, 2 s, on a dragon
+		constexpr RE::FormID       PERSON = 0x01FF1F;  // of the second and third word, on a person: an ally of the game's own player
 		constexpr RE::FormID       QUEST = 0x0179E2;   // DLC2TameDragon: its alias "Dragon" is the one this game's player has tamed
 		constexpr RE::FormID       WORLDS = 0x0200E8;  // the worldspaces its script works in
 		constexpr float            LETTING_GO = 99.0f;  // the dragon's Variable01 once its quest means to let it go
 
 		std::atomic<bool>       active{ false };
 		std::atomic<RE::FormID> effect{ 0 };  // as the game loaded it; 0: no such file
+		std::atomic<RE::FormID> person{ 0 };
 		std::uint32_t           ourId = 0;
 
 		struct Dragon
@@ -107,6 +109,8 @@ namespace Tames
 		const auto data = RE::TESDataHandler::GetSingleton();
 		const auto base = data ? data->LookupForm<RE::EffectSetting>(EFFECT, PLUGIN) : nullptr;
 		effect = base && Quest() ? base->GetFormID() : 0;
+		const auto wins = data ? data->LookupForm<RE::EffectSetting>(PERSON, PLUGIN) : nullptr;
+		person = wins ? wins->GetFormID() : 0;
 		active = true;
 	}
 
@@ -130,6 +134,12 @@ namespace Tames
 	bool IsTaming(const RE::EffectSetting* a_base)
 	{
 		const auto id = effect.load(std::memory_order_relaxed);
+		return a_base && id != 0 && active.load(std::memory_order_relaxed) && a_base->GetFormID() == id;
+	}
+
+	bool WinsOver(const RE::EffectSetting* a_base)
+	{
+		const auto id = person.load(std::memory_order_relaxed);
 		return a_base && id != 0 && active.load(std::memory_order_relaxed) && a_base->GetFormID() == id;
 	}
 

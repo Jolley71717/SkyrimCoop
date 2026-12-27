@@ -272,6 +272,13 @@ namespace Effects
 			kNotMet,
 		};
 
+		// Whether an effect takes hold on a_target by its own conditions, asked here.
+		bool Holds(const RE::Effect* a_effect, RE::Actor* a_target, RE::Actor* a_caster)
+		{
+			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
+			return holds(a_effect->baseEffect->conditions) && holds(a_effect->conditions);
+		}
+
 		// The conditions of an effect of our player's, asked here when they ask something of our player.
 		Judged JudgeConditions(const RE::Effect* a_effect, RE::Actor* a_target, RE::Actor* a_caster)
 		{
@@ -281,8 +288,7 @@ namespace Effects
 			if (!MindRules::AsksCaster(asked)) {
 				return Judged::kThere;
 			}
-			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
-			return holds(a_effect->baseEffect->conditions) && holds(a_effect->conditions) ? Judged::kMet : Judged::kNotMet;
+			return Holds(a_effect, a_target, a_caster) ? Judged::kMet : Judged::kNotMet;
 		}
 
 		// The highest level our player's calm, fear or fury works on: the spell's, with their perks (Animage, Rage and the like;
@@ -337,8 +343,7 @@ namespace Effects
 		// What tames a dragon waits for the session's word, on one our game runs too: a friend may have shouted a moment before. Its
 		// conditions first, which the game asks after this: the word reaches others than dragons.
 		if (!applying && a_caster && a_target && a_caster->IsPlayerRef() && active.load(std::memory_order_relaxed) && a_data.effect && Tames::IsTaming(a_data.effect->baseEffect)) {
-			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
-			if (!holds(a_data.effect->baseEffect->conditions) || !holds(a_data.effect->conditions)) {
+			if (!Holds(a_data.effect, a_target, a_caster)) {
 				return false;  // the game's own check says the same
 			}
 			const auto index = IndexOf(a_data.magicItem, a_data.effect);
@@ -371,6 +376,13 @@ namespace Effects
 			return false;
 		}
 		if (EffectRules::TakesNpc(a_archetype, a_data.magnitude, Changes::NamesCreature(base), FormIds::IsRuntime(a_target->GetFormID()), a_target->GetCurrentScene() != nullptr)) {
+			route = EffectRules::Route::kTake;
+		}
+		// Bend Will wins a person over for the player of the game it takes hold in: ours, or it is lost, never the friend who runs them.
+		if (Tames::WinsOver(base)) {
+			if (!Holds(a_data.effect, a_target, a_caster)) {
+				return true;  // nowhere: nobody is taken over for a word that does nothing to them
+			}
 			route = EffectRules::Route::kTake;
 		}
 		// Of a spell, enchantment or poison our player made (a run-time form): no other game has it, so it goes as what it is

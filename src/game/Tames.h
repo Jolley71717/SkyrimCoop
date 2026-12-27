@@ -27,6 +27,8 @@ namespace Tames
 
 	// Whether a_base is the effect that tames a dragon. Any thread.
 	[[nodiscard]] bool IsTaming(const RE::EffectSetting* a_base);
+	// ... and whether it is the one that wins a person over, the second word's (in the third's too). Any thread.
+	[[nodiscard]] bool WinsOver(const RE::EffectSetting* a_base);
 	// Our player's third word reached a dragon and was held back: a_put puts it on, now or once the dragon is ours.
 	void Shouted(RE::Actor* a_dragon, std::function<void()> a_put);
 
