@@ -11,6 +11,8 @@
 #          then the one at the forge while our game runs him. Its Alvor stands beside it, in the house too.
 # HAPPENED The log says where he went, and the bot says that it asked, or stands there.
 # ELSE     He could walk in or out by his own day: the clock is slowed, and he is looked at for 20 s more.
+# TWO SORTS Alvor is persistent by his plugin's record, so his day stands still meanwhile. The innkeeper's man, 00013486, is not: his
+#          goes on, and the step `not-stopped` has the console take him out again, as his own day would.
 # BREAK    0.6.1: the steps `goes-in`, `press` and `ours-goes-in` fail on it.
 # BACK     It writes and loads a save of its own, SkyrimCoopLane, and no other. The clock stands at noon: load a save afterwards.
 # Not in the lane: two real games, a real talk with him and his own walk through the door (the console and the bot stand in for these).
@@ -27,6 +29,7 @@ expect engine 14 3d == 1 60 -- scene: our player is drawn
 dev console 00013482.moveto player 100 0 0 -- scene: Alvor
 expect engine 00013482 3d == 1 15
 expect engine 00013482 life == 0 -- scene: alive
+expect engine 00013482 day == 1 -- scene: the engine goes on with him
 expect engine 00013482 cell ~ ^(?!.*133C8$).+ -- scene: not in his house
 set FX 'describe 14' ' x=(-?[0-9.]+)'
 set FY 'describe 14' ' y=(-?[0-9.]+)'
@@ -51,6 +54,7 @@ tell bot:friend place 133C8 0 -600 -206 240 -- in the friend's game he is in his
 wait until game 'NPCs: our 00013482 goes from cell .* to where its runner has it, cell 000133C8' 10 -- happened
 expect engine 00013482 cell ~ 133C8$ 5 -- check: ours is in the same cell (engine state)
 expect engine 00013482 3d == 0 10 -- check: and is seen at the forge no more
+expect engine 00013482 day == 0 30 -- check: his own day stands still (the engine's flag): he is persistent by his plugin's record
 dev npcs 00013482
 expect reply ' local=00000000 owner=$FRIEND role=other ' -- check: nor is a copy of him
 dev console set timescale to 20 -- the game's own: his day goes on, and at noon it has him at the forge
@@ -126,6 +130,29 @@ expect reply ' role=run away=1' -- check: ours still, though the friend is where
 tell bot:friend place 133C6 0 0 0 0 -- the friend comes to him
 wait until game 'NPCs: 00013482, away from here, is let go of: a friend is where it is' 10 -- check: now he is theirs to run
 
+step not-stopped
+need game
+tell bot:friend place 0 3C $FX ${FY+150} $FZ -- scene: the friend is at the forge again
+dev console 00013486.moveto player 100 0 0 -- scene: the innkeeper's man is here too
+expect engine 00013486 3d == 1 10
+wait 6 -- longer than one who just changed hands is kept
+tell bot:friend claim 13486 fight
+wait until bot:friend 'owner 00013486 player $FRIEND .ours.' 10 -- scene: the friend's game runs him
+tell bot:friend keep 13486 13479
+wait 3
+tell bot:friend place 133C8 0 -600 -206 240 -- in the friend's game he is in the smith's house
+wait until game 'NPCs: our 00013486 goes from cell .* to where its runner has it, cell 000133C8' 10 -- happened
+expect engine 00013486 cell ~ 133C8$ 5
+expect engine 00013486 3d == 0 10
+wait 15 -- longer than one whose day may stand still is left awake
+expect engine 00013486 day == 1 -- check: his day goes on (the engine's flag)
+dev console 00013486.moveto player 100 0 0 -- he is out again, and seen
+wait until game 'NPCs: our 00013486 goes from cell .* to where its runner has it, cell 000133C8' 10 -- check: he is put back
+expect engine 00013486 cell ~ 133C8$ 5
+expect engine 00013486 3d == 0 10 -- check: and seen at the forge no more
+expect game count 'NPCs: our 00013486 goes from cell' >= 2
+tell bot:friend place 133C6 0 0 0 0 -- scene: as before this step
+
 step session-over
 need game
 dev console 00013482.disable -- scene: something holds him as the session ends, so he waits to be put back
@@ -133,7 +160,7 @@ wait 2
 dev session leave
 wait until game 'Session: left' 10
 wait 4
-expect game count 'is back where our own world had it, cell' == 0 -- scene: he waits
+expect game count 'our 0001348[2] is back where our own world had it, cell' == 0 -- scene: he waits
 expect engine 00013482 cell ~ 133C6$ -- scene: where the session had him
 dev console coc WarehouseBookshelves -- scene: a hall far from there
 wait 6
@@ -144,7 +171,7 @@ wait until game 'NPCs: our 00013482 is not put back any more' 10 -- happened
 expect engine 00013482 3d == 1 10
 wait 8
 expect engine 00013482 cell ~ A0359$ -- check: he stays where his own world put him
-expect game count 'is back where our own world had it, cell' == 0 -- check: and was never thrown back
+expect game count 'our 0001348[2] is back where our own world had it, cell' == 0 -- check: and was never thrown back
 tell bot:friend quit
 expect exit bot:friend 0
 dev console load SkyrimCoopLane -- the save made while the session had him in his house
