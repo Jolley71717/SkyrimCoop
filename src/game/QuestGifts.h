@@ -23,6 +23,10 @@ namespace QuestGifts
 	void Gave(std::uint32_t a_stack, std::uint32_t a_giver, std::uint32_t a_item, std::uint32_t a_count, std::uint32_t a_ref);
 	void Placed(std::uint32_t a_stack, std::uint32_t a_giver, std::uint32_t a_placed, std::uint32_t a_item);
 	void Set(std::uint32_t a_stack, std::uint32_t a_quest, std::uint16_t a_stage);
+	// ... or a run a line of our player's talk or a scene of theirs began taught them a word of power (a_level: GiftRules::WORD_KNOWN or
+	// WORD_UNLOCKED) or a spell (1), or took their gold or made them another kind of being: what it teaches is theirs alone then.
+	void Taught(std::uint32_t a_stack, std::uint32_t a_form, std::uint32_t a_level);
+	void OursAlone(std::uint32_t a_stack);
 	// ... or took a_placed out of the world again.
 	void TookAway(std::uint32_t a_stack, std::uint32_t a_placed);
 	// Whether that object gave our player that already, through a friend's use of it.

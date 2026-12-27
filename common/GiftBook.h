@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "TaughtRows.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -31,7 +32,7 @@ public:
 	{
 		Took out;
 		for (const auto& gift : a_gifts) {
-			if (gift.questId == 0 || gift.itemId == 0 || FormIds::IsRuntime(gift.questId) || FormIds::IsRuntime(gift.itemId) || FormIds::IsRuntime(gift.placed)) {
+			if (gift.questId == 0 || gift.itemId == 0 || FormIds::IsRuntime(gift.questId) || FormIds::IsRuntime(gift.itemId) || FormIds::IsRuntime(gift.placed) || !TaughtRows::MayBeOf(gift.questId, gift.itemId)) {
 				continue;
 			}
 			const Key key{ gift.questId, gift.stage, gift.itemId, gift.placed };

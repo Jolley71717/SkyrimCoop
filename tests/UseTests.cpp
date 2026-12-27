@@ -72,6 +72,97 @@ namespace
 
 // ---- the messages -------------------------------------------------------------------------------------------------
 
+TEST("use: a hit on a thing that answers hits begins a watch, once while it lasts")
+{
+	using UseRules::HitBegins;
+	CHECK(HitBegins({ .shareable = true, .answers = true }));
+	CHECK(!HitBegins({ .shareable = true }));  // a wall, a barrel
+	CHECK(!HitBegins({ .answers = true }));
+	CHECK(!HitBegins({ .shareable = true, .actor = true, .answers = true }));
+	CHECK(!HitBegins({ .shareable = true, .trap = true, .answers = true }));
+	CHECK(!HitBegins({ .shareable = true, .answers = true, .watched = true }));
+}
+
+TEST("use: what a quest holds is kept for nobody, but the area the last root switches on")
+{
+	using UseRules::KeptBy;
+	const auto row = KeptBy(0x00079AF9, UseEffect::kEnable);
+	REQUIRE(row);
+	CHECK(row->quest == "T03");
+	CHECK((row->ends == std::array<std::uint16_t, 4>{ 50, 70, 75, 200 }));
+	CHECK(!KeptBy(0x00079AF9, UseEffect::kDisable));
+	CHECK(!KeptBy(0x00079AF9, UseEffect::kAnim));
+	CHECK(!KeptBy(0x00041511, UseEffect::kEnable));  // the root itself is in no quest's hands
+	CHECK(!KeptBy(0, UseEffect::kEnable));
+}
+
+TEST("use: what a pressed lever activates in turn is started once, by its animation or by us")
+{
+	using UseRules::ChildStarts;
+	using Span = ChildStarts::Span;
+	constexpr std::uint32_t LEVER = 0x90A06, OTHER = 0x47CC0;
+	const auto no = [](std::uint32_t) { return false; };
+	const auto yes = [](std::uint32_t) { return true; };
+	const std::vector<std::uint32_t> none, one{ LEVER };
+
+	// nothing started them: once, after the watch, and never again
+	ChildStarts starts;
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 0.0 }, no, no) == none);
+	CHECK(starts.Look(Span{ 3.9 }, no, no) == none);
+	CHECK(starts.Look(Span{ 0.0 }, no, no) == none);  // the game is paused: no time goes by
+	CHECK(starts.Look(Span{ 0.2 }, no, no) == one);
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == none);
+
+	// their timer was seen running once, and is back at 0 by the end
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 1.0 }, yes, no) == none);
+	CHECK(starts.Look(Span{ 4.0 }, no, no) == none);
+	CHECK(starts.Look(Span{ 4.0 }, no, no) == none);
+
+	// ... or running still as the watch ends
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 5.0 }, yes, no) == none);
+
+	// a child was activated by it (one with no delay never moves the timer); another lever's says nothing of it
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(!starts.Started(OTHER));
+	CHECK(starts.Started(LEVER));
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == none);
+	starts.Clear();
+	starts.Pressed(LEVER);
+	starts.Pressed(OTHER);
+	CHECK(starts.Started(OTHER));
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == one);
+
+	// the friend's effect on it is still to be played: waited for
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 5.0 }, no, yes) == none);
+	CHECK(starts.Look(Span{ 0.1 }, yes, no) == none);
+	CHECK(starts.Look(Span{ 5.0 }, no, no) == none);
+
+	// pressed again: watched anew, as one; forgotten in the end, and bounded
+	starts.Clear();
+	starts.Pressed(LEVER);
+	CHECK(starts.Look(Span{ 3.0 }, no, no) == none);
+	starts.Pressed(LEVER);
+	CHECK(starts.Size() == 1);
+	CHECK(starts.Look(Span{ 3.0 }, no, no) == none);
+	CHECK(starts.Look(Span{ 1.0 }, no, no) == one);
+	CHECK(starts.Look(ChildStarts::KEEP, no, no) == none);
+	CHECK(starts.Size() == 0);
+	starts.Pressed(0);
+	CHECK(starts.Size() == 0);
+	for (std::uint32_t i = 1; i <= 100; ++i) {
+		starts.Pressed(i);
+	}
+	CHECK(starts.Size() == ChildStarts::MAX_WATCHED);
+}
+
 TEST("use: a use goes with its number and the items it lends, and comes back naming who used it")
 {
 	CHECK(Protocol::VERSION >= 16);
@@ -857,13 +948,48 @@ TEST("use: a script a friend's use began takes no gear from our player, whatever
 	}
 }
 
-TEST("use: a box meant for the friend stays off our screen, one that asks something does not")
+TEST("use: a box meant for the friend stays off our screen, and one that asks something leaves the run open")
 {
-	CHECK(UseRules::HidesBox(true, true, 1));
-	CHECK(UseRules::HidesBox(true, true, 0));   // the game's own OK
-	CHECK(!UseRules::HidesBox(true, true, 2));  // a question
-	CHECK(!UseRules::HidesBox(true, false, 0));
-	CHECK(!UseRules::HidesBox(false, true, 1));  // our own use
+	using UseRules::Box;
+	CHECK(UseRules::BoxOf(true, true, 1, false) == Box::kPressed);
+	CHECK(UseRules::BoxOf(true, true, 0, false) == Box::kPressed);   // the game's own OK
+	CHECK(UseRules::BoxOf(true, true, 2, false) == Box::kLeftOpen);  // a question: the friend's to answer
+	CHECK(UseRules::BoxOf(true, false, 0, false) == Box::kShown);    // a line in the corner
+	CHECK(UseRules::BoxOf(true, false, 0, true) == Box::kLeftOpen);  // ... of what the friend may not have chosen
+	CHECK(UseRules::BoxOf(true, true, 1, true) == Box::kLeftOpen);
+	CHECK(UseRules::BoxOf(false, true, 1, false) == Box::kShown);  // our own use
+	CHECK(UseRules::BoxOf(false, true, 2, false) == Box::kShown);
+	CHECK(UseRules::NO_BUTTON < 0);
+	CHECK(UseRules::LeftAnswer("Dawnguard.esm", 0x002924) == 1);  // a rod's script takes all but its no for a yes
+	CHECK(UseRules::LeftAnswer("Skyrim.esm", 0x002924) == UseRules::NO_BUTTON);
+	CHECK(UseRules::LeftAnswer("Dawnguard.esm", 0x002925) == UseRules::NO_BUTTON);
+}
+
+TEST("use: a run left open is that one alone, for as long as it is remembered, and other runs never push a friend's out")
+{
+	constexpr std::uint32_t BASIN = 0xB1;
+	const Clock::time_point t0{};
+	UseRules::ObjectRuns    runs;
+	CHECK(runs.Friends(7, BASIN, true, t0));
+	CHECK(!runs.Open(7, BASIN));
+	CHECK(!runs.AnyOpen());
+	runs.LeaveOpen(7, BASIN);
+	CHECK(runs.Open(7, BASIN));
+	CHECK(runs.AnyOpen());
+	CHECK(!runs.Open(8, BASIN));  // our own player at the same basin
+	CHECK(!runs.Open(7, BASIN + 1));
+	for (std::uint32_t i = 0; i < 3 * UseRules::ObjectRuns::MOST; ++i) {
+		CHECK(!runs.Friends(100 + i, BASIN, false, t0));
+	}
+	CHECK(runs.Open(7, BASIN));
+	CHECK(runs.Friends(7, BASIN, false, t0));  // its script wrote over who used it
+	CHECK(!runs.Friends(9, BASIN, false, t0 + std::chrono::minutes(3)));
+	CHECK(!runs.AnyOpen());
+	runs.LeaveOpen(50, BASIN);  // not a run we know: nothing
+	CHECK(!runs.AnyOpen());
+	runs.LeaveOpen(9, BASIN);  // our own player's: never held back
+	CHECK(!runs.Open(9, BASIN));
+	CHECK(!runs.AnyOpen());
 }
 
 TEST("use: a run is whose it was at the first look, and another object's or a later run is judged anew")

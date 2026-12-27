@@ -23,6 +23,7 @@ What 0.6.0 brought is in [its notes](https://github.com/Jolley71717/SkyrimCoop/r
 Known issues:
 
 - **Dragons that change hands.** If the player whose game runs a dragon leaves while it is landing, it can hang in place until its landing ends.
+- **Shots at a flying dragon.** If a friend's game runs the dragon, arrows and spells of the people around you can fly behind it.
 - **Creatures an enemy conjurer summons** can still be judged wrongly in the other players' games.
 - If a friend is somewhere else while a creature or follower of theirs is near you, guards and other people there can still take it for an enemy. You and your own companions don't.
 - **Characters who skipped Helgen.** If the host is the one who skipped it, the stewards may still not offer the host a house. An Imperial who catches up with a friend's story this way doesn't find the extra gold Imperials usually do.
@@ -76,14 +77,14 @@ Known issues:
 - A plain copy of a special thing that an older version left in a friend's chest can stay there.
 - **Enemies that are always the same person or creature**, not picked by level, can still drop dead at once when they come back. If the host's level setting is on "own", that goes for all enemies.
 
-How it was tested: the automatic tests all pass. [[TO FILL IN: the dragon fights in two real games]]
+How it was tested: the automatic tests all pass. The dragon fight at the watchtower was played by two real games on 1.7.104. Without the fix, one game froze in every one of three fights, 11 to 23 seconds in, on 0.6.0 and on a 0.6.1 candidate. With this version nobody's game froze or crashed in three fights, one with the dragon's copy in the friend's game and two with it in the host's. The dragon died in both games, the quest went on, and both players had what the first dragon gives. In the host's game the copy was only in the air for about 20 to 25 seconds in all, so that part is the least tested. To save time, the quest was set forward to the fight and the players were given extra health.
 
 The fix for friends' creatures was played in one real game on 1.7.104 with a scripted friend. With it off, our game took the friend's flame atronach, familiar and raised body for enemies. With it on, none of them was an enemy of our player or our follower. A fight that had begun before was over, and a stray blow of ours began no new one. An enemy could still fight the atronach. A soldier it struck fought back, and his comrade joined him. Soldiers who only stood near when it struck a wolf stayed out of it. The same run passed in one real game on each of Skyrim 1.5.97, 1.6.640 and 1.6.1170.
 
-[[TO FILL IN: result of the 30-minute run of the release candidate]] How the earlier features were tested is in the notes of [0.6.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.6.0) and the versions before it.
+The usual 30-minute test run was done right after the release this time, because of the freeze, and it passed. In it, 93 scripted friends came and went and six saves were loaded, with no crash and no freeze. How the earlier features were tested is in the notes of [0.6.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.6.0) and the versions before it.
 
 Not seen in a game yet: the fix with two real players, for a friend's follower, in a duel or with friendly fire on; any of the features of 0.6.0 with two real players, so also what your friend sees and has in their bag; one side in quests from other mods, and in Dawnguard and at Thirsk with the game's own scenes; that a friend you pick for your house can open its chests in their game; that an NPC keeps off a friend's horse; two players who both own the same horse, such as Shadowmere or Frost; weapons laid at Volunruud's door and on the pedestals of other ruins; and on older versions of the game, two real players and everything new in 0.6.0 that isn't listed above for them. No native speaker has read the translations.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
-Files: `SkyrimCoop-0.6.1.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.6.1-nexus.zip` (the same without the server, for mod managers). [[TO FILL IN: they hold the files of 0.6.1-rcN unchanged, so the log says rcN]]
+Files: `SkyrimCoop-0.6.1.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.6.1-nexus.zip` (the same without the server, for mod managers). They hold the files of 0.6.1-rc2 unchanged, so the log says rc2.

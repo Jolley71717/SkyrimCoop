@@ -177,6 +177,13 @@ namespace NpcBook
 			}
 		}
 
+		// Whether it is in a paired animation passed on just now: it stays with its runner, whoever wants it.
+		[[nodiscard]] bool InPair(const Protocol::NpcKey& a_key, Clock::time_point a_now) const
+		{
+			const auto it = entries.find(a_key);
+			return it != entries.end() && it->second.paired && a_now - *it->second.paired < PAIR_KEEPS;
+		}
+
 		// A player left: every NPC they ran, now run by nobody (their spawns among them: gone).
 		std::vector<Protocol::NpcKey> Leave(std::uint32_t a_player)
 		{

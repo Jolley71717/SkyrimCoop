@@ -27,6 +27,7 @@
 #include "NpcUps.h"
 #include "PickupBook.h"
 #include "GiftBook.h"
+#include "GuardBook.h"
 #include "PrintBook.h"
 #include "TrapBook.h"
 #include "AltarBook.h"
@@ -45,6 +46,7 @@
 #include "RollBook.h"
 #include "SessionLevel.h"
 #include "RoomBook.h"
+#include "SceneBook.h"
 #include "SideBook.h"
 #include "SitBook.h"
 #include "TalkBook.h"
@@ -166,12 +168,17 @@ namespace
 		// 32 a second (four a second of each at most). Past it dropped; that one fell is always taken.
 		bool        readsUps = false;
 		TokenBucket upBudget{ 64.0, 32.0 };
+		// What its player is like in their own opening (kOpening), passed to others in theirs: a place a second and looks
+		// every five; past it dropped, as both are said again.
+		TokenBucket   openingBudget{ 16.0, 4.0 };
+		std::uint64_t openingsDropped = 0;
 		// Pings passed on (kPing): of the moment, so past the budget dropped (said once).
 		TokenBucket   pingBudget{ Protocol::PING_BURST, Protocol::PING_PER_SECOND };
 		std::uint64_t pingsDropped = 0;
 		// Words about them (kPingWord): of the last ping passed on alone, so none of one the others did not get.
 		TokenBucket pingWordBudget{ Protocol::PING_WORD_BURST, Protocol::PING_WORDS_PER_SECOND };
 		bool        pingPassed = false;  // the last ping they sent went to the others, and they have not taken it away
+		std::set<std::uint32_t> pingAnswered;  // who said that they are on their way to it
 		// The player's own custom map marker (kWaypoint; worldspace 0: none), kept for whoever joins and passed on like the
 		// status: the same again is not, and past the budget the newest is owed.
 		Protocol::Waypoint waypoint;
@@ -372,6 +379,10 @@ namespace
 		TokenBucket blowBudget{ 20.0, 10.0 };  // a game says it at most ten times a second
 		// Beast forms (kHover, kNpcRace): a burst of 16, then 4 a second (each is a change seen, seconds apart). Past it dropped.
 		TokenBucket beastBudget{ 16.0, 4.0 };
+		// Scenes (kScene): each a game plays is said every 2 s and at each phase; eight at once are 4 a second. Past it dropped.
+		TokenBucket sceneBudget{ 64.0, 16.0 };
+		// What scripts did of NPCs' protection (kNpcGuard): a stage may do a dozen at once. Past it dropped.
+		TokenBucket guardBudget{ 32.0, 4.0 };
 		bool        hovers = false;
 		// A player's followers (kFollowers), as their companions: past it dropped, said again by their game in a few seconds.
 		TokenBucket followerBudget{ 8.0, 2.0 };
@@ -635,6 +646,10 @@ void Server::Run()
 	std::set<Protocol::NpcKey>                npcHovers;
 	// NPCs out of the world in their runners' games, something else in their place (kNpcChanged): so while that game runs them.
 	std::set<Protocol::NpcKey> npcsChanged;
+	// Which game leads each scene a quest waits for, and the cast it runs meanwhile (common/SceneBook.h).
+	SceneBook::Book scenes;
+	// Whom a script in some game lets be hurt (common/GuardBook.h), for whoever joins after.
+	GuardBook::Book guards;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
 	// Of those dead, the ones a player's spell has up again, and whose each is (common/NpcUps.h), for whoever joins after.
@@ -789,6 +804,7 @@ void Server::Run()
 			a_racesEnded.push_back(a_key);
 		}
 		npcHovers.erase(a_key);
+		guards.Gone(a_key);
 		fates.Gone(a_key);
 		ups.Gone(a_key);
 		minds.Gone(a_key);
@@ -974,6 +990,43 @@ void Server::Run()
 			}
 		}
 	};
+	// The game that led these scenes leads them no more: whoever still plays one asks for it.
+	const auto scenesLost = [&](const std::vector<std::uint32_t>& a_scenes, const PeerKey* a_except) {
+		for (const auto scene : a_scenes) {
+			broadcast(Protocol::Encode(Protocol::Scene{ .scene = scene, .what = Protocol::SceneWhat::kLost }), true, a_except);
+		}
+	};
+	// An NPC is a_player's to run from now, whoever ran it: everything kept of its runner starts over. a_unsaid: the blows the
+	// last runner dealt with no health said since (NpcFates::TakeUnsaid), by hitter, for the new one after it heard a_changes.
+	using Unsaid = std::map<std::uint32_t, Protocol::NpcHits>;
+	const auto handOver = [&](std::uint32_t a_player, const Protocol::NpcKey& a_npc, std::uint32_t a_was, Clock::time_point a_now, Protocol::NpcOwners& a_changes, Unsaid& a_unsaid) {
+		a_changes.owners.push_back({ a_npc, a_player });
+		npcGear.erase(a_npc);  // the new runner reports its own
+		loot.Born(a_npc);
+		rides.Granted(a_npc, a_now);
+		sits.Granted(a_npc, a_now);
+		if (a_was == a_player) {
+			return;
+		}
+		endChange(a_npc);  // in the last one's world it was
+		fates.HandedOver(a_npc, a_was, a_now);
+		for (const auto& blow : fates.TakeUnsaid(a_npc, a_player)) {
+			auto& hits = a_unsaid[blow.hitter];
+			hits.hitter = blow.hitter;
+			if (hits.hits.size() < Protocol::MAX_NPC_HITS) {
+				hits.hits.push_back(blow.hit);
+			}
+		}
+	};
+	// After the owners: the claimant deals them as the runner (TLA+ NpcBlow F6, F7).
+	const auto sendUnsaid = [&](const PeerKey& a_to, std::uint32_t a_player, const Unsaid& a_unsaid) {
+		for (const auto& [hitter, hits] : a_unsaid) {
+			send(a_to, Protocol::Encode(hits), true);
+		}
+		if (!a_unsaid.empty()) {
+			log(std::format("server: blow(s) of {} hitter(s) the last runner dealt with no health said since passed on to player {}, who took the NPC(s) over", a_unsaid.size(), a_player));
+		}
+	};
 	// What a player holds of the session's world goes with them: as they leave the session, or their game goes apart.
 	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye = false) {
 		// The NPC they talked with is free for the others.
@@ -988,6 +1041,8 @@ void Server::Run()
 		}
 		// The dead their spells had up lie again, before they are nobody's.
 		sendDowns(ups.Left(a_peer.playerId), a_peer.playerId, Protocol::UpEnd::kLeft, &a_key);
+		scenesLost(scenes.Leave(a_peer.playerId), &a_key);
+		guards.Left(a_peer.playerId);
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
 			Protocol::NpcOwners told;
@@ -1415,6 +1470,8 @@ void Server::Run()
 		npcRaces.clear();      // what its NPCs had become
 		npcHovers.clear();
 		npcsChanged.clear();   // nor which of them were something else
+		scenes.Clear();        // nor who led its scenes
+		guards.Clear();        // nor whom its scripts let be hurt
 		for (const auto& up : ups.All()) {
 			sendDowns({ up.key }, up.player, Protocol::UpEnd::kLeft, nullptr);
 		}
@@ -1557,6 +1614,9 @@ void Server::Run()
 		}
 		for (const auto& npc : npcsChanged) {
 			send(a_key, Protocol::Encode(Protocol::NpcChanged{ .key = npc, .changed = true }), true);
+		}
+		for (const auto& word : guards.All()) {
+			send(a_key, Protocol::Encode(word), true);
 		}
 		// The health of the NPCs run now and those the session has dead (NpcFates.h): a joiner's copies show them so (one
 		// its save has dead is raised), and its game kills the dead ones it has alive. Nothing when there are none.
@@ -2679,6 +2739,7 @@ void Server::Run()
 				questRunsFullSaid = false;
 				gifts.Clear();
 				giftsFullSaid = false;
+				guards.Clear();  // what the stages that are gone took off
 				// Another world: a walk said between its number (kHostWorld) and this was the last world's too.
 				const bool other = std::exchange(otherWorld, false);
 				if (other) {
@@ -3277,6 +3338,25 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kOpening:
+			// Between games in their own openings alone, and never kept: who is in the world neither says nor hears it.
+			if (auto part = Protocol::DecodeOpeningPart(a_data); part && a_peer.apart && ApartRules::ShownInOpening(Protocol::PeekType(part->said).value_or(MT::kOpening))) {
+				if (!a_peer.openingBudget.Take(Clock::now())) {
+					if (a_peer.openingsDropped++ == 0) {
+						log(std::format("server: player {} says more of their opening than the server passes on; the rest is dropped", a_peer.playerId));
+					}
+					break;
+				}
+				part->playerId = a_peer.playerId;
+				const auto packet = Protocol::Encode(*part);
+				const bool reliable = Protocol::PeekType(part->said) != MT::kPlayerState;  // as the message it carries goes
+				for (const auto& [key, peer] : peers) {
+					if (peer.joined && peer.apart && key != a_key) {
+						send(key, packet, reliable);
+					}
+				}
+			}
+			break;
 		case MT::kPing:
 			// Something a player points out: to the others with the player named, within its budget. One in a place the
 			// session can't name is nowhere for anyone.
@@ -3291,9 +3371,23 @@ void Server::Run()
 				ping->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*ping), true, &a_key);
 				a_peer.pingPassed = true;
+				a_peer.pingAnswered.clear();
 			}
 			break;
 		case MT::kPingWord:
+			if (auto answer = Protocol::DecodePingWord(a_data); answer && answer->about != 0) {
+				// To somebody else's ping, once for each that is up. It goes to its sender too, whose game shows it only then: one that
+				// crosses with that ping's end, or with their next one, reads the same on every screen.
+				const auto to = answer->about != a_peer.playerId ? peerOf(answer->about) : std::nullopt;
+				const auto pinger = to ? peers.find(*to) : peers.end();
+				if (pinger == peers.end() || !pinger->second.pingPassed || pinger->second.pingAnswered.contains(a_peer.playerId) || !a_peer.pingWordBudget.Take(Clock::now())) {
+					break;
+				}
+				pinger->second.pingAnswered.insert(a_peer.playerId);
+				answer->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*answer), true, nullptr);
+				break;
+			}
 			if (auto said = Protocol::DecodePingWord(a_data); said && said->word != Protocol::PingWord::kPassedOn && a_peer.pingPassed && a_peer.pingWordBudget.Take(Clock::now())) {
 				said->playerId = a_peer.playerId;
 				a_peer.pingPassed = said->word != Protocol::PingWord::kGone;
@@ -3324,8 +3418,7 @@ void Server::Run()
 				std::vector<Protocol::Ride> ridesEnded;  // of the spawns deleted, and their sits
 				std::vector<Protocol::Sit>  sitsEnded;
 				std::vector<Protocol::NpcKey> racesEnded;  // of those that were of another race
-				// Blows the last runner dealt with no health said since (NpcFates::TakeUnsaid), to the claimant by hitter.
-				std::map<std::uint32_t, Protocol::NpcHits> unsaid;
+				Unsaid unsaid;
 				for (auto claim : msg->claims) {
 					// One that follows two players goes with its owner alone (FollowerBook): the other's game has it, no more. Nor
 					// does a crime seen take a follower from their owner's game, one told to wait either.
@@ -3344,6 +3437,12 @@ void Server::Run()
 						refused.owners.push_back({ claim.key, was });
 						continue;
 					}
+					// One of a scene's cast stays with the game that leads it, whoever fights it or has it follow them.
+					if (const auto leader = scenes.HeldBy(claim.key, now); leader != 0 && leader != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease &&
+																		   claim.why != Protocol::ClaimWhy::kGone) {
+						refused.owners.push_back({ claim.key, was });
+						continue;
+					}
 					// A body a player's spell has up is their game's until it falls, loaded there or on its way through a door.
 					if (ups.Has(claim.key) && claim.why != Protocol::ClaimWhy::kGone) {
 						if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease) {
@@ -3353,24 +3452,7 @@ void Server::Run()
 					}
 					switch (npcs.Claim(a_peer.playerId, claim, now)) {
 					case NpcBook::Outcome::kGranted:
-						changes.owners.push_back({ claim.key, a_peer.playerId });
-						npcGear.erase(claim.key);  // the new runner reports its own
-						loot.Born(claim.key);
-						rides.Granted(claim.key, now);
-						sits.Granted(claim.key, now);
-						if (was != a_peer.playerId) {
-							endChange(claim.key);  // in the last one's world it was
-						}
-						if (was != a_peer.playerId) {
-							fates.HandedOver(claim.key, was, now);
-							for (const auto& blow : fates.TakeUnsaid(claim.key, a_peer.playerId)) {
-								auto& hits = unsaid[blow.hitter];
-								hits.hitter = blow.hitter;
-								if (hits.hits.size() < Protocol::MAX_NPC_HITS) {
-									hits.hits.push_back(blow.hit);
-								}
-							}
-						}
+						handOver(a_peer.playerId, claim.key, was, now, changes, unsaid);
 						break;
 					case NpcBook::Outcome::kReleased:
 						changes.owners.push_back({ claim.key, 0 });
@@ -3404,13 +3486,7 @@ void Server::Run()
 				sendRides(nullptr, nullptr, std::move(ridesEnded), false);
 				sendSits(nullptr, nullptr, std::move(sitsEnded), false);
 				sendRacesEnded(racesEnded);
-				// After the owners: the claimant deals them as the runner (TLA+ NpcBlow F6, F7).
-				for (const auto& [hitter, hits] : unsaid) {
-					send(a_key, Protocol::Encode(hits), true);
-				}
-				if (!unsaid.empty()) {
-					log(std::format("server: blow(s) of {} hitter(s) the last runner dealt with no health said since passed on to player {}, who took the NPC(s) over", unsaid.size(), a_peer.playerId));
-				}
+				sendUnsaid(a_key, a_peer.playerId, unsaid);
 				if (!refused.owners.empty()) {
 					send(a_key, Protocol::Encode(refused), true);
 				}
@@ -4132,6 +4208,92 @@ void Server::Run()
 				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
+		case MT::kScene:
+			// A scene of a shared quest a game plays: the first to say so leads it and is given its cast to run; the others hear
+			// how far that one is (common/SceneBook.h).
+			if (const auto msg = Protocol::DecodeScene(a_data); msg && a_peer.sceneBudget.Take(Clock::now())) {
+				using What = Protocol::SceneWhat;
+				const auto now = Clock::now();
+				const auto player = a_peer.playerId;
+				if (msg->what == What::kOver) {
+					if (scenes.End(player, msg->scene)) {
+						broadcast(Protocol::Encode(Protocol::Scene{ .player = player, .scene = msg->scene, .quest = msg->quest, .what = What::kOver }), true, &a_key);
+					}
+					break;
+				}
+				if (msg->what != What::kPlays || msg->quest == 0) {
+					break;
+				}
+				const auto before = scenes.Leader(msg->scene) == player ? std::optional{ scenes.At(msg->scene) } : std::nullopt;
+				const auto free = [&](const Protocol::NpcKey& a_npc) {
+					const auto owner = npcs.Owner(a_npc);
+					if (fates.IsDead(a_npc) || (a_npc.IsSpawn() ? a_npc.spawner != player : FormIds::IsRuntime(a_npc.id))) {
+						return false;
+					}
+					if (owner == player) {
+						return true;
+					}
+					const auto follows = a_npc.IsSpawn() ? 0 : followers.Owner(a_npc.id);
+					return (follows == 0 || follows == player) && !npcsChanged.contains(a_npc) && !ups.Has(a_npc) && !npcs.InPair(a_npc, now);
+				};
+				const auto together = [&](std::uint32_t a_leader) {
+					using Word = SideRules::SideBook::Word;
+					return sides.Judge(player, msg->quest) == Word::kTaken && sides.Judge(a_leader, msg->quest) == Word::kTaken;
+				};
+				const SceneBook::Place at{ msg->round, msg->phase };
+				const auto             said = scenes.Say(player, msg->scene, at, msg->cast, free, together, now);
+				Protocol::Scene        answer{ .player = said.leader, .scene = msg->scene, .quest = msg->quest, .what = What::kRefused };
+				if (said.answer == SceneBook::Answer::kLeads) {
+					Protocol::NpcOwners changes;
+					Unsaid              unsaid;
+					for (const auto& npc : said.given) {
+						if (const auto was = npcs.Owner(npc); was != player && npcs.Give(player, npc, now)) {
+							handOver(player, npc, was, now, changes, unsaid);
+						}
+					}
+					if (!before) {
+						log(std::format("server: player {} leads the scene {:08X} with {} of its cast", player, msg->scene, said.given.size()));
+					}
+					if (!changes.owners.empty()) {
+						broadcast(Protocol::Encode(changes), true, nullptr);
+					}
+					sendUnsaid(a_key, player, unsaid);
+				}
+				const auto leaderAt = scenes.At(msg->scene);
+				answer.round = static_cast<std::uint16_t>(leaderAt.round);
+				answer.phase = static_cast<std::uint16_t>(leaderAt.phase);
+				if (said.answer == SceneBook::Answer::kLeads) {
+					if (before != at) {
+						answer.what = What::kFollows;
+						const auto packet = Protocol::Encode(answer);
+						for (const auto& [key, peer] : peers) {
+							if (peer.joined && !peer.apart && key != a_key && sides.Judge(peer.playerId, msg->quest) == SideRules::SideBook::Word::kTaken) {
+								send(key, packet, true);
+							}
+						}
+					}
+					answer.what = What::kLeads;
+					answer.cast = said.given;
+				} else if (said.answer == SceneBook::Answer::kFollows) {
+					answer.what = What::kFollows;
+				} else if (said.answer == SceneBook::Answer::kWaits) {
+					answer.what = What::kWaits;
+				}
+				send(a_key, Protocol::Encode(answer), true);
+			}
+			break;
+		case MT::kNpcGuard:
+			// A script in a game took an NPC's protection off, or put it on (common/GuardBook.h).
+			if (auto msg = Protocol::DecodeNpcGuard(a_data); msg && !msg->key.IsSpawn() && !FormIds::IsRuntime(msg->key.id) && a_peer.guardBudget.Take(Clock::now())) {
+				const auto took = guards.Say(a_peer.playerId, *msg, npcs.Runs(a_peer.playerId, msg->key));
+				if (took == GuardBook::Took::kNews) {
+					msg->player = a_peer.playerId;
+					broadcast(Protocol::Encode(*msg), true, &a_key);
+				} else if (took == GuardBook::Took::kRefused) {
+					send(a_key, Protocol::Encode(Protocol::NpcGuard{ .key = msg->key, .guard = msg->guard, .on = false }), true);
+				}
+			}
+			break;
 		case MT::kNpcMinds:
 			// Each NPC's, from its runner or the game that ran it until a moment ago (MindBook::Book::Said), to the others, the
 			// sender named; kept for the next runner and for joiners.
@@ -4759,6 +4921,7 @@ void Server::Run()
 	auto                        nextBookSizes = Clock::now();
 	std::vector<TransportEvent> events;
 	while (!stopRequested) {
+		scenesLost(scenes.Lapsed(Clock::now()), nullptr);
 		if (followers.Lapse(Clock::now())) {
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
 		}

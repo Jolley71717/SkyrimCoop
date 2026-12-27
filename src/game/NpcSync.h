@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -133,6 +134,8 @@ namespace NpcSync
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
 	// One we run is not let go of while it is out of our world (Changes.h). Main thread.
 	void Hold(const Protocol::NpcKey& a_key, bool a_on);
+	// The cast of the scenes our game leads, all of them (Scenes): not let go of for our player's distance from them. Main thread.
+	void HoldCast(std::set<Protocol::NpcKey> a_cast);
 	// One another game runs stands where it is, its AI still, until told otherwise: it is something else in that game, which
 	// sends no states of it (Changes). Main thread.
 	void Stand(const Protocol::NpcKey& a_key, bool a_on);
@@ -151,6 +154,9 @@ namespace NpcSync
 	// For the effect hook (any thread, no lock): whether a_actor is a copy of an NPC another game runs (src/game/Effects.h:
 	// our player's magic on it is dealt in its runner's game).
 	[[nodiscard]] bool                                                             OthersCopy(const RE::Actor* a_actor);
+	// For the movement step's hook (job threads): whether a_actor is a copy that follows its runner and nothing else moves:
+	// no furniture, saddle, pair or knock.
+	[[nodiscard]] bool                                                             Adrift(RE::Actor* a_actor);
 	// For the choice of a kill move (Pairs; any thread, no lock): whether a_actor shows a body a spell in another game has up,
 	// from the moment it stands here.
 	[[nodiscard]] bool                                                             RaisedElsewhere(const RE::Actor* a_actor);

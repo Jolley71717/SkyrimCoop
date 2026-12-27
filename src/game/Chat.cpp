@@ -38,29 +38,14 @@ namespace Chat
 		std::size_t                  drawn = 0;      // lock: lines the HUD has now
 		bool                         hooked = false;
 
-		// The stage's lower left corner in the clip's own units.
-		std::pair<float, float> Corner(RE::GFxMovieView& a_movie, RE::GFxValue& a_clip)
-		{
-			const auto   stage = a_movie.GetVisibleFrameRect();
-			RE::GFxValue point;
-			a_movie.CreateObject(&point);
-			point.SetMember("x", RE::GFxValue{ static_cast<double>(stage.left) });
-			point.SetMember("y", RE::GFxValue{ static_cast<double>(stage.bottom) });
-			a_clip.Invoke("globalToLocal", nullptr, &point, 1);
-			RE::GFxValue x, y;
-			if (point.GetMember("x", &x) && x.IsNumber() && point.GetMember("y", &y) && y.IsNumber()) {
-				return { static_cast<float>(x.GetNumber()), static_cast<float>(y.GetNumber()) };
-			}
-			return { stage.left, stage.bottom };
-		}
-
 		std::size_t Draw(RE::GFxMovieView& a_movie, RE::GFxValue& a_base, const std::vector<ChatRules::Line>& a_lines)
 		{
 			Canvas canvas{ a_movie, a_base, LAYER, MarkerRules::kChatDepth };
 			if (!canvas.Ready()) {
 				return 0;
 			}
-			const auto [x, y] = Corner(a_movie, canvas.Clip());
+			const auto  stage = a_movie.GetVisibleFrameRect();
+			const auto [x, y] = canvas.FromStage(stage.left, stage.bottom);
 			const auto  left = x + ChatRules::LEFT;
 			const auto  lowest = y - ChatRules::ABOVE_BOTTOM;
 			auto        bottom = lowest;

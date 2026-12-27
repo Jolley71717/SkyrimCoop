@@ -163,7 +163,7 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(friends.contains("handBack=remote.handBack;"));
 	CHECK(friends.contains("player->second.handBack=handBack;"));
 	CHECK(friends.contains("ActorEngine::Move(a_this,{at,velocity,heading,height}"));
-	CHECK(friends.contains("a_this->SetPosition(Numbers::Point(RE::NiPoint3{at.x,at.y,at.z},a_this->GetPosition(),\"astand-in'splace\"),true);ActorEngine::NotePlaced(a_this,velocity);a_this->SetHeading(Numbers::Or(heading,"));
+	CHECK(friends.contains("a_this->SetPosition(Numbers::Point(RE::NiPoint3{at.x,at.y,at.z},a_this->GetPosition(),\"astand-in'splace\"),true);ActorEngine::NotePlaced(a_this,velocity);a_this->SetHeading(Numbers::Angle(heading,"));
 	CHECK(friends.contains("if(constautoleft=handBack.Took()){Pairs::NoteHandBack(a_this,*left);}"));
 	CHECK(friends.contains("if(walks&&handBack.Low(ActorEngine::ToVec(a_this->GetPosition()),at,height==EngineDrive::Height::kGround,Clock::now())){Pairs::NoteLifted(a_this,at.z-a_this->GetPositionZ());ActorEngine::Release(a_this,body);}"));
 	// The way back is one body's: the next stand-in starts without it.
@@ -175,7 +175,7 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(copies.contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
 	CHECK(copies.contains("place=copy.handBack.Next("));
 	CHECK(copies.contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},a_actor->GetPosition(),"));
-	CHECK(copies.contains("a_actor->SetHeading(Numbers::Or(heading,"));
+	CHECK(copies.contains("a_actor->SetHeading(Numbers::Angle(heading,"));
 }
 
 TEST("house wiring: whose the houses are is said anew each time our game comes into the session's world")
@@ -360,15 +360,59 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	const auto takes = Body(code, "bool FriendsUseTakes(");
 	CHECK(takes.contains("if(!FriendsRun(a_origin,a_stack)||!ours)"));
 	CHECK(Body(code, "bool FriendsRun(").contains("RemotePlayers::IsStandInId(a_origin.by)"));
-	CHECK(judge.contains("if(!origin.object||!FriendsUseShows(origin,a_stack.stackID,*frame)){returntrue;}a_answer=0;"));  // a box: its one button, never nothing
+	CHECK(judge.contains("a_answer=origin.object?FriendsBox(origin,a_stack.stackID,*frame):std::nullopt;return!a_answer;"));  // a box: its one button, or none of them
+	// a run left open does nothing more: asked before the altars, the gifts, the stages and what follows
+	const auto open = judge.find("if(a_asked.act!=Act::kCountItem&&LeftOpen(origin,a_stack.stackID,a_asked)){returnfalse;}");
+	REQUIRE(open != std::string::npos);
+	for (const auto later : { "Altars::Judge(call)", "QuestGifts::Set(", "Act::kStartScene", "JudgeHold(", "marks.Stage(", "Act::kCharacter" }) {
+		CHECK((judge.find(later) != std::string::npos && open < judge.find(later)));
+	}
+	CHECK(judge.contains("if((a_asked.act==Act::kEnable||a_asked.act==Act::kDisable)&&anyOpen&&LeftOpen(OriginOf(a_stack),a_stack.stackID,a_asked)){returnfalse;}"));
+	// whose run it is, for all that is judged by it: no way past a friend's use
+	CHECK(!judge.contains("WhoseIs(origin)==KeepRules::Whose::kOurs"));
+	CHECK(Body(code, "KeepRules::By WhoseRun(").contains("returnFriendsRun(a_origin,a_stack)?KeepRules::ByFriendsUse(Beside(a_origin.giver)):KeepRules::By{};"));
+	CHECK(Body(code, "bool JudgeHold(").contains("constboolaway=a_origin.object?FriendsRun(a_origin,a_stack):WhoseIs(a_origin).away;"));
+	// a talk's gold, race or change of being makes what it teaches ours alone
+	std::size_t alone = 0;
+	for (auto at = judge.find("QuestGifts::OursAlone("); at != std::string::npos; at = judge.find("QuestGifts::OursAlone(", at + 1)) {
+		++alone;
+	}
+	CHECK(alone == 3);
+	// the font: its bar to our vampire lord, and its night, which is told to who mends the rest
+	CHECK(judge.contains("BeastBloodRules::BarsOurLord(FriendsRun(from,a_stack.stackID),global->GetFormID(),barred)"));
+	CHECK(judge.contains("BeastBlood::Left(QuestName(quest->GetFormID()));returnfalse;"));
+	CHECK(Body(code, "void RevertCoSave()").contains("BeastBlood::Clear();"));
+	CHECK(Body(code, "Origin OriginOf(").contains("out.line=true;out.quest=topic"));
+	CHECK(Body(code, "KeepRules::By WhoseIs(").contains("marks.Of(a_origin.line,a_origin.scene,a_origin.quest,a_origin.function)"));
+	// what lay there and was picked up is gone: never asked for again
+	const auto quests = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(Body(quests, "void StepSwitches(").contains("if(ref&&ref->IsDeleted()){returntrue;}"));
+	CHECK(Body(quests, "void PayOwed(").contains("!ref->IsDeleted()&&ref->IsDisabled()==row.on"));
 	const auto use = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "void Use(const Protocol::Activation& a_use");
 	const auto ready = use.find("Keeps::BeforeUse();");
 	REQUIRE(ready != std::string::npos);
 	CHECK(ready < use.find("ref->ActivateRef(standIn"));
 	CHECK(takes.contains("WorldObjects::FriendsUseMayTake(what)"));
+	// a lever that is furniture gets its use sent, once, and is never activated by the stand-in
+	CHECK(use.contains("facts.pressed?SendTo(ref,\"OnActivate\"sv,standIn):ref->ActivateRef(standIn,0,nullptr,0,false)"));
+	CHECK(use.contains("childStarts.Pressed(ref->GetFormID());"));
 	const auto may = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "bool FriendsUseMayTake(");
 	CHECK(may.contains("UseRules::MayTakeOurs(true,"));
 	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));
+}
+
+TEST("use wiring: whether a use's word is kept is asked in one place")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto text = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp"));
+	std::size_t asked = 0;
+	for (auto at = text.find("QuestHolds("); at != std::string::npos; at = text.find("QuestHolds(", at + 1)) {
+		++asked;
+	}
+	CHECK(asked == 2);  // what it is, and Unkept
+	const auto unkept = Body(text, "bool Unkept(");
+	CHECK(unkept.contains("return!row||!QuestSync::RunsWithNone(row->quest,row->ends);"));
 }
 
 TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ours, taken up again or sent out as it is back")

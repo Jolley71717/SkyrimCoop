@@ -1,13 +1,14 @@
 # A friend sets stages while our player is away from them, and what those stages do for good still happens here: the
 # vision of the Elder Scroll (MQ206 70) teaches Dragonrend's three words, the end of the College's seventh quest (MG07 200)
 # starts the eighth, and the Dark Brotherhood's DB09 75 starts DB10. Our player is not moved and stays where they are.
-# About two and a half minutes.
+# What two such stages switch in the world for good is switched here too, and what a later stage switched back is not. About
+# seven minutes.
 #   tools\fastlane\fastlane.ps1 questaway
 # Load a save before it in which none of these ran (a new character will do; any save before the College and the
 # Brotherhood), from the game's start or the main menu, and load it again afterwards: do not save. It jumps to the
 # Brotherhood's Sanctuary, where DB10's fire would be on the screen, then to Riverwood's inn.
 # Not in the lane: the same from the session's past (a join after the stage), which drops it at once: unit tests.
-title a stage set by a friend far away still teaches its words and starts the next quest, without moving our player
+title a stage set by a friend far away still teaches its words and starts the next quest, without moving our player, and opens what it opened
 
 step setup
 need game
@@ -74,3 +75,50 @@ wait 3
 dev 'quest 0003CEDA'
 expect reply 'quest=DB10 .*enabled=1 completed=0 failed=0 current=1 ' -- its stage (engine state)
 expect exit bot:later 0 -- the bot ended well
+
+step switches
+need game
+dev 'quest 0004D8D6'
+need reply 'quest=DA02 .*completed=0 failed=0 current=0 ' -- Boethiah's quest has not begun in this save
+dev 'quest 0004E4E1'
+need reply 'quest=DA09 .*completed=0 failed=0 current=0 ' -- nor Meridia's
+dev ref 000A2751
+expect reply ' enabled=1 ' -- the rubble lies before Knifepoint Ridge (engine state)
+dev ref 000834FF
+expect reply ' enabled=0 '
+dev ref 000AF38C
+expect reply ' enabled=1 ' -- Kilkreath Temple is shut
+dev ref 0004E4D7
+expect reply ' enabled=0 '
+bot switcher --cell 000243DF --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:4D8D6:20;5:queststage:4E4E1:200;40:queststage:4E4E1:500' --seconds 200 -- a friend in another place (in WarehouseTraps, our player is in Riverwood's inn: beside our player the stages would be made)
+wait until bot:switcher 'do queststage 4E4E1 200' 20
+wait until game 'Quests: 000A2751 .* is off here: DA02 stage 20' 90 -- at once, its scene is not held
+wait until game 'Quests: 000AF38C .* is off here: DA09 stage 200' 90
+wait 3
+dev ref 000A2751
+expect reply ' enabled=0 ' -- the way to Knifepoint Ridge is open (engine state)
+dev ref 000834FF
+expect reply ' enabled=1 ' -- and the champion is there
+dev ref 000AF38C
+expect reply ' enabled=0 ' -- the temple is open
+expect exit bot:switcher 0
+dev ref 0004E4D7
+expect reply ' enabled=0 ' -- the ground in the sky is gone after the last stage, whatever came between
+expect game none 'Quests: our player moved'
+
+step switches-late
+need game
+dev session leave
+wait 3
+dev console 000AF38C.enable -- set-up: as in a world that never heard of it
+dev console 000834FF.disable
+wait 2
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player' 30
+wait 40
+dev ref 000AF38C
+expect reply ' enabled=0 ' -- a join gives it, though the session is past the later stages
+dev ref 000834FF
+expect reply ' enabled=1 '
+dev ref 0004E4D7
+expect reply ' enabled=0 ' -- and not what the later ones switched back

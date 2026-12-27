@@ -9,7 +9,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 104 to 109 | Start new with friends, names, bring my friends | `kRoomWord`, `kRoom`, `kRoomStart`, `kApart`, `kName`, `kBring` |
 | 110 | Catch-up XP | `kSkillShare` |
 | 111 | Looks from mods | `kModLook` |
-| 112 | free | |
+| 112 | Friends in the opening (protocol 52) | `kOpening`: the message it carries, one of `kPlayerState`, `kPlayerLooks`, `kPlayerFace`, `kPlayerActions` and `kModLook`, and whether that player rides; between games in their openings alone |
 | 113, 114 | Sneaking as two (protocol 50) | `kSneakSelf` (skill, light, gear and noise, and whether they move and run, without which noise and gear count for nothing), `kSneakSeen` |
 | 115 to 119 | free | |
 | 120 to 124 | Shared enemy rolls | `kMyLevel`, `kSessionLevel`, `kZoneLevels`, `kRolls`, `kSessionRolls` |
@@ -21,7 +21,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 150 | Minds of NPCs | `kNpcMinds`; 151 to 154 kept for it |
 | 155 to 158 | Dragon attacks | `kDragonAttacks`, `kDragonStandDown`, `kDragonWait`, `kDragonsUp`; 159 kept for it |
 | 160 to 162 | Trigger areas | `kTriggersDone`, `kAskTriggers`, `kHostTriggers` (the areas the host's save remembers); 163 and 164 kept for them |
-| 165, 166 | Gifts of quests' objects | `kQuestGifts`, `kRemoteQuestGifts` |
+| 165, 166 | Gifts of quests' objects; the item may be a word of power (count 1 known, 2 unlocked) or a spell a talk taught | `kQuestGifts`, `kRemoteQuestGifts` |
 | 167 to 169 | free | |
 | 170, 171 | Crime | `kCrimeNews`, `kRemoteCrimeNews` |
 | 172 to 174 | free | |
@@ -34,7 +34,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 195 to 197 | Levers and pillars moved by a use | `kUseMarks`, `kPieceChanges`, `kPieceMarks`; 198 and 199 kept for them |
 | 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
-| 207 | What a ping means, and that it is gone (from 0.4.3; an older game or server passes over it) | `kPingWord` |
+| 207 | What a ping means, that it is gone (from 0.4.3; an older game or server passes over it), and since protocol 52 who is on their way to it: a field more, whose ping the word answers | `kPingWord` |
 | 208 | Raised dead | `kNpcUp`; added after the first 49s: who does not know it passes over it |
 | 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
@@ -43,7 +43,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 220, 221 | Beast forms | `kHover`, `kNpcRace` |
 | 222 to 224 | free | |
 | 225 | Changed targets | `kNpcChanged` |
-| 226, 227 | free | |
+| 226 | A scene that moves a quest (protocol 52) | `kScene` |
+| 227 | Whom a script lets be hurt (protocol 52) | `kNpcGuard` |
 | 228 | The whole group down (protocol 50) | `kGroupDown`; 229 kept for it. The third bit of the first byte of `kRules` is its switch |
 | 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
 | 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
@@ -72,6 +73,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |
 | `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
 | `NpcDeath` | `life` and `ago` (4 bytes each at its end, from protocol 50): which life of a levelled NPC ended, as `Roll::life`, and how many game hours ago (from the host's game and the server; else 0) | Shared enemy rolls |
+| `DroppedItem` | `made` (a count and 16 bytes each at the end of each drop, from protocol 52): what an enchantment its player made does; none on any other item | Dropped items |
 | `LootEntry` | `life` (4 bytes before its kind, from protocol 50): which life of a levelled NPC the holder was in; 0 for any other holder, 0xFFFFFFFF not known (read from a save) | Shared enemy rolls |
 | `Roll` | `wait` (4 bytes at its end, from protocol 50): for a life that follows a death, the game hours the engine waits before it brings one back; 0xFFFFFFFF not known | Shared enemy rolls |
 | `Rolls` | `day` (4 bytes before the count, from protocol 50): from a game, its `GameDaysPassed`; at most 56 rolls a message | Shared enemy rolls |
@@ -89,6 +91,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKDR` | 1, as in 0.3.3 | `DropSync::COSAVE_DROPS` | dropped items |
 | `SKDO` | 1, as in 0.3.3 | `DropSync::COSAVE_OWED` | our own items lying in the session that had no place in the save's world: a count (4), then for each its size (4) and the item as `kDropPlaced` says it |
 | `SKDN` | 1, new | `DropSync::COSAVE_NAMES` | the names of the forms of the items in `SKDO`, in its order, so one whose mod is gone waits whole and comes back with the mod; 0.3.3 passes over it. A count (4), then for each whether it waits (1) and the name of each of its forms: the plugin's length (2) and bytes, and the id within it (4) |
+| `SKDM` | 1, since protocol 52 | `DropSync::COSAVE_MADE` | what the enchantments their player made on those items do, each effect by its plugin's name, in the order of `SKDN`; written only when one has such. An older version passes over it and lets such an item wait; one it saved comes back here without its enchantment |
 | `SKST` | 2, as in 0.3.3 | `RemotePlayers::COSAVE_STANDINS` | stand-ins and copies |
 | `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
 | `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |

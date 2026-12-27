@@ -2,6 +2,7 @@
 
 #include "FormTranslate.h"
 #include "GiftBook.h"
+#include "TaughtRows.h"
 #include "ServerFixture.h"
 #include "SourceTree.h"
 #include "game/GiftRules.h"
@@ -77,6 +78,110 @@ TEST("quest gifts: another run's stage takes no thing along, nor one set long af
 		(void)stacks.Gave(100 + i, { .itemId = RAZOR }, T0 + 10min);
 	}
 	CHECK(stacks.Size() == MAX_STACKS);
+}
+
+TEST("quest gifts: a word taught in a talk and then unlocked is one gift, unlocked; three things are three")
+{
+	constexpr std::uint32_t WORD = 0x44251;
+	Stacks                  stacks;
+	CHECK(!stacks.Gave(7, { .itemId = WORD, .count = WORD_KNOWN }, T0, More::kLevel));
+	CHECK(!stacks.Gave(7, { .itemId = WORD, .count = WORD_UNLOCKED }, T0, More::kLevel));
+	CHECK(!stacks.Gave(7, { .itemId = WORD, .count = WORD_KNOWN }, T0, More::kLevel));  // taught again: no step back
+	const auto took = stacks.Set(7, RAZOR_QUEST, 40, T0);
+	REQUIRE(took.size() == 1);
+	CHECK(took[0].count == WORD_UNLOCKED);
+	const auto after = stacks.Gave(7, { .itemId = WORD + 1, .count = WORD_KNOWN }, T0, More::kLevel);  // past its stage
+	REQUIRE(after);
+	CHECK(after->stage == 40);
+	const auto unlocked = stacks.Gave(7, { .itemId = WORD + 1, .count = WORD_UNLOCKED }, T0, More::kLevel);
+	REQUIRE(unlocked);
+	CHECK(unlocked->count == WORD_UNLOCKED);
+	for (int i = 0; i < 3; ++i) {
+		CHECK(!stacks.Gave(8, { .itemId = 0x64B3F }, T0));
+	}
+	CHECK(stacks.Set(8, RAZOR_QUEST, 40, T0).at(0).count == 3);
+}
+
+TEST("quest gifts: a word is had once known, and unlocked when it was given unlocked")
+{
+	CHECK(WordHad(WORD_KNOWN, true, false));
+	CHECK(!WordHad(WORD_UNLOCKED, true, false));
+	CHECK(WordHad(WORD_UNLOCKED, true, true));
+	CHECK(!WordHad(WORD_KNOWN, false, false));
+	CHECK(!WordHad(WORD_KNOWN, false, true));
+	using QuestRules::NextWordStep;
+	using QuestRules::WordStep;
+	CHECK(NextWordStep(false, false, false, false, false) == WordStep::kTeach);
+	CHECK(NextWordStep(true, false, true, false, false) == WordStep::kDone);  // their own soul is theirs to spend on it
+	CHECK(NextWordStep(true, false, true, false, true) == WordStep::kUnlock);
+	CHECK(NextWordStep(true, false, true, false) == WordStep::kUnlock);
+}
+
+TEST("quest gifts: a talk that makes our player a vampire shares nothing it teaches, before or after")
+{
+	Stacks stacks;
+	CHECK(!stacks.Gave(7, { .itemId = 0x100 }, T0));
+	(void)stacks.OursAlone(7, T0);
+	CHECK(!stacks.Gave(7, { .itemId = 0x200 }, T0));
+	CHECK(stacks.Set(7, RAZOR_QUEST, 110, T0).empty());
+	CHECK(!stacks.Gave(7, { .itemId = 0x300 }, T0));
+	CHECK(!stacks.Gave(8, { .itemId = 0x100 }, T0));  // another talk is another matter
+	CHECK(stacks.Set(8, RAZOR_QUEST, 110, T0).size() == 1);
+	(void)stacks.OursAlone(9, T0);  // the change first
+	CHECK(!stacks.Gave(9, { .itemId = 0x200 }, T0));
+	CHECK(stacks.Set(9, RAZOR_QUEST, 110, T0).empty());
+}
+
+TEST("quest gifts: a spell paid for in the run that teaches it is taken back before it is said, whichever came first")
+{
+	Stacks          stacks;  // Nirya: the stage, the spell, then the gold
+	Book            book;
+	ToSay           say;
+	const QuestGift bought{ .questId = 0x1F251, .stage = 20, .itemId = 0x43323 };
+	CHECK(stacks.Set(7, bought.questId, 20, T0).empty());
+	const auto gave = stacks.Gave(7, { .itemId = 0x43323 }, T0, More::kLevel);
+	REQUIRE(gave);
+	CHECK(book.Ours(*gave));
+	say.Add(*gave, T0 + MORE_WAIT);
+	CHECK(stacks.Set(7, bought.questId, 21, T0).empty());  // another stage does not make it hers to keep
+	const auto back = stacks.OursAlone(7, T0);
+	REQUIRE(back.size() == 1);
+	CHECK(back[0] == bought);
+	for (const auto& gift : back) {
+		book.TakeBack(gift);
+		say.Drop(gift);
+	}
+	CHECK(book.All().empty());
+	CHECK(book.World().empty());  // nor does a host's world say it to who joins
+	CHECK(say.Take(T0 + 1h).empty());
+	CHECK(stacks.OursAlone(8, T0).empty());
+
+	CHECK(book.Heard(bought));  // a friend was given it: their gift is no matter of our purchase
+	book.TakeBack(bought);
+	CHECK(book.All().size() == 1);
+}
+
+TEST("quest gifts: only what the quest itself teaches is taught")
+{
+	CHECK(TaughtRows::Teaches("Skyrim.esm", 0x026C4D, "skyrim.esm", 0x05DD5D));
+	CHECK(TaughtRows::Teaches("Dawnguard.esm", 0x00C73A, "Dawnguard.esm", 0x007CB9));
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x026C4D, "Skyrim.esm", 0x0618C6));  // another quest's
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x01F251, "Skyrim.esm", 0x013018));  // the ward: with no stage, the talker's
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x01F251, "Skyrim.esm", 0x043323));  // sold, not given
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x00C73A, "Skyrim.esm", 0x007CB7));  // the same numbers in another plugin
+	CHECK(!TaughtRows::Teaches("Dawnguard.esm", 0x00C73A, "Mod.esp", 0x007CB7));
+	for (const auto& row : TaughtRows::ROWS) {
+		CHECK(row.form != 0x092C48);  // a werewolf's
+		CHECK(TaughtRows::MayBeOf((row.plugin == "Skyrim.esm" ? 0u : 0x02000000u) | row.quest, (row.plugin == "Skyrim.esm" ? 0u : 0x02000000u) | row.form));
+	}
+
+	GiftBook   book;
+	const auto took = book.Report({ { .questId = 0x26C4D, .stage = 100, .itemId = 0x5DD5D }, { .questId = 0x1F251, .stage = 10, .itemId = 0x5DD5D }, { .questId = 0x240B8, .stage = 100, .itemId = 0x02007CB7 },
+		{ .questId = 0x240B8, .stage = 100, .itemId = 0x240D2 } });
+	REQUIRE(took.news.size() == 2);
+	CHECK(took.news[0].questId == 0x26C4D);
+	CHECK(took.news[1].itemId == 0x240D2);
+	CHECK(book.Size() == 2);
 }
 
 // ---- never lost, never doubled -------------------------------------------------------------------------------------------

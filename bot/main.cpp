@@ -218,6 +218,10 @@ namespace
 		case V::kRaise:
 		case V::kFell:
 		case V::kChanged:
+		case V::kScene:
+		case V::kSceneOver:
+		case V::kSceneSilent:
+		case V::kGuard:
 		case V::kKillMove:
 		case V::kFinish:
 		case V::kKnock:
@@ -235,6 +239,7 @@ namespace
 		case V::kLose:
 		case V::kReady:
 		case V::kApart:
+		case V::kCart:
 		case V::kRoom:
 		case V::kStart:
 			return true;
@@ -448,6 +453,7 @@ int main(int argc, char* argv[])
 	auto          nextBeat = started;
 	auto          nextMod = started;
 	auto          nextTalk = started;
+	auto          nextScenes = started;
 	auto          nextAllies = started;
 	auto          lastStep = started;
 	bool          welcomed = false;
@@ -524,6 +530,13 @@ int main(int argc, char* argv[])
 	std::optional<float>             openingFor;
 	std::optional<Clock::time_point> openingEnds;
 	bool                             apart = false;
+	bool                             onCart = false;  // in its opening: riding to Helgen
+	auto                             nextOpening = started;
+	auto                             nextOpeningLooks = started;
+	std::map<std::uint32_t, std::uint8_t> openingPlaces;  // what others in their openings said last
+	const auto openingPart = [&](std::vector<std::uint8_t> a_said) {
+		return Protocol::Encode(Protocol::OpeningPart{ 0, onCart ? Protocol::OpeningPart::kRiding : Protocol::OpeningPart::kOnFoot, std::move(a_said) });
+	};
 	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
@@ -531,6 +544,7 @@ int main(int argc, char* argv[])
 	std::vector<Protocol::HorseOwner>      horseBook;
 	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
+	std::map<std::uint32_t, Protocol::Scene> scenes;  // scene: those that play in its game, as last said
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
 	std::map<std::uint32_t, std::uint32_t> makers;  // the others' spawns heard of, and whose game made each
 	std::set<std::uint32_t>                followers;  // follower: its player's
@@ -647,6 +661,10 @@ int main(int argc, char* argv[])
 		if (hands) {
 			looks.right = hands->first;
 			looks.left = hands->second;
+		}
+		if (apart) {
+			Net::Send(peer, openingPart(Protocol::Encode(looks)), true);  // for those in their own opening too, and no more than these
+			return;
 		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
@@ -1102,6 +1120,10 @@ int main(int argc, char* argv[])
 			openingEnds.reset();
 			goApart(a_action.on);
 			break;
+		case V::kCart:
+			onCart = a_action.on;
+			nextOpening = Clock::now();
+			break;
 		case V::kRoom:
 			Net::Send(peer, Protocol::Encode(Protocol::RoomWord{ true, false }), true);
 			break;
@@ -1185,6 +1207,7 @@ int main(int argc, char* argv[])
 				if (!a_action.said.empty()) {
 					drop.health = a_action.value;
 					drop.enchantment = a_action.item;
+					drop.made = a_action.made;
 					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
 					drop.charge = static_cast<float>(a_action.ammo) * 0.75f;  // part of it used, so a full one is told from it
 					drop.name = a_action.said;
@@ -1313,7 +1336,7 @@ int main(int argc, char* argv[])
 			}
 			break;
 		case V::kPingWord:
-			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref) }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref), .about = a_action.player }), true);
 			break;
 		case V::kHouse:
 			if (a_action.event == "at") {
@@ -1439,6 +1462,27 @@ int main(int argc, char* argv[])
 			break;
 		case V::kChanged:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcChanged{ .key = key(a_action.ref), .changed = a_action.on }), true);
+			break;
+		case V::kScene:
+			{
+				Protocol::Scene said{ .scene = a_action.ref, .quest = a_action.item, .what = Protocol::SceneWhat::kPlays, .round = static_cast<std::uint16_t>(a_action.count),
+					.phase = static_cast<std::uint16_t>(a_action.ammo) };
+				for (const auto npc : a_action.ids) {
+					said.cast.push_back(key(npc));
+				}
+				scenes[a_action.ref] = said;
+				Net::Send(peer, Protocol::Encode(said), true);
+			}
+			break;
+		case V::kSceneOver:
+			scenes.erase(a_action.ref);
+			Net::Send(peer, Protocol::Encode(Protocol::Scene{ .scene = a_action.ref, .what = Protocol::SceneWhat::kOver }), true);
+			break;
+		case V::kSceneSilent:
+			scenes.erase(a_action.ref);
+			break;
+		case V::kGuard:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcGuard{ .key = key(a_action.ref), .guard = static_cast<Protocol::Guard>(a_action.index), .on = a_action.on }), true);
 			break;
 		case V::kKillMove:
 			{
@@ -1678,6 +1722,19 @@ int main(int argc, char* argv[])
 							std::cout << std::format("npc {:08X} is {} (player {})", msg->key.id, msg->changed ? "changed" : "itself again", msg->runner) << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kScene:
+						if (const auto msg = Protocol::DecodeScene(data)) {
+							constexpr std::string_view words[]{ "plays", "is over", "is ours to lead", "is led by them", "is led by them, on another way", "is not ours to lead", "has lost its leader" };
+							std::cout << std::format("scene {:08X} {} (player {}, round {}, phase {}, cast {})", msg->scene, words[static_cast<std::size_t>(msg->what)], msg->player, msg->round, msg->phase, msg->cast.size())
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcGuard:
+						if (const auto msg = Protocol::DecodeNpcGuard(data)) {
+							constexpr std::string_view words[]{ "ghost", "invulnerable", "essential" };
+							std::cout << std::format("guard {:08X} {} {} (player {})", msg->key.id, words[static_cast<std::size_t>(msg->guard)], msg->on ? "on" : "off", msg->player) << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kRemoteLooks:
 						if (const auto msg = Protocol::DecodeRemoteLooks(data)) {
 							std::cout << std::format("looks of player {}: race {:08X}, {} worn", msg->playerId, msg->looks.race, msg->looks.worn.size()) << std::endl;
@@ -1755,6 +1812,15 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kApart:
 						if (const auto msg = Protocol::DecodeApart(data); msg && msg->playerId != playerId) {
 							std::cout << std::format("player {} is {}", msg->playerId, msg->on ? "in their own opening" : "out of their own opening") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kOpening:
+						if (const auto msg = Protocol::DecodeOpeningPart(data)) {
+							const auto known = openingPlaces.find(msg->playerId);
+							if (known == openingPlaces.end() || known->second != msg->place) {
+								openingPlaces[msg->playerId] = msg->place;
+								std::cout << std::format("player {} in their opening: {}", msg->playerId, msg->place == Protocol::OpeningPart::kRiding ? "rides" : "on foot") << std::endl;
+							}
 						}
 						break;
 					case Protocol::MessageType::kHeartbeatAck:
@@ -1950,6 +2016,9 @@ int main(int argc, char* argv[])
 							if (msg->ownerId != playerId) {
 								if (msg->dropId != 0) {
 									othersDrops.insert(msg->dropId);
+									if (!msg->made.empty()) {
+										std::cout << std::format("drop {} of {:08X} by player {} has its own enchantment: {}", msg->dropId, msg->base, msg->ownerId, MadeWords::Text(msg->made)) << std::endl;
+									}
 								}
 								if (takesDrops && msg->dropId != 0) {
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);
@@ -2285,6 +2354,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodePingWord(data)) {
 							using Word = Protocol::PingWord;
 							std::cout << (msg->word == Word::kPassedOn ? std::string{ "ping words: passed on here" } :
+										  msg->about != 0 ? std::format("player {} is on their way to the ping of player {}", msg->playerId, msg->about) :
 																		 std::format("ping word from player {}: {}", msg->playerId,
 																			 msg->word == 1 ? "enemy" : msg->word == 2 ? "going" : msg->word == Word::kGone ? "gone" : std::to_string(msg->word)))
 									  << std::endl;
@@ -2400,6 +2470,7 @@ int main(int argc, char* argv[])
 					peer = nullptr;
 					talking.clear();
 					kept.clear();
+					scenes.clear();
 					allies.clear();
 					makers.clear();
 					mount = 0;
@@ -2479,6 +2550,25 @@ int main(int argc, char* argv[])
 		if (openingEnds && now >= *openingEnds) {
 			openingEnds.reset();
 			goApart(false);
+		}
+
+		// In its own opening: where it is, for others in theirs, as a game says it (OpeningGhosts.cpp).
+		if (apart && now >= nextOpening) {
+			nextOpening = now + std::chrono::seconds(1);
+			Protocol::PlayerState state;
+			state.sequence = ++sequence;
+			state.cell = cell;
+			state.worldspace = cell ? 0 : worldspace;
+			state.sentMs = Protocol::SentMs(now);
+			state.x = walker.at.x;
+			state.y = walker.at.y;
+			state.z = walker.at.z;
+			state.heading = walker.heading;
+			Net::Send(peer, openingPart(Protocol::Encode(state)), false);
+			if (now >= nextOpeningLooks) {
+				nextOpeningLooks = now + std::chrono::seconds(5);
+				sendLooks();
+			}
 		}
 
 		// Twenty states a second (none while in its own opening): where the walker is (or the recording's sample), and how it moves.
@@ -2589,6 +2679,12 @@ int main(int argc, char* argv[])
 			}
 		}
 		// Talk goes on: said again every 2 s, as a game does while the conversation lasts.
+		if (now >= nextScenes && !apart) {
+			nextScenes = now + std::chrono::seconds(2);
+			for (const auto& [id, said] : scenes) {
+				Net::Send(peer, Protocol::Encode(said), true);
+			}
+		}
 		if (now >= nextTalk && !apart) {
 			nextTalk = now + std::chrono::seconds(2);
 			for (const auto ref : talking) {

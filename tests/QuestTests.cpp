@@ -3184,3 +3184,87 @@ TEST("quests, two games: a friend's reward heard before the host's reset is back
 		CHECK(kept == (loads ? std::vector<std::uint32_t>({ 0x12 }) : std::vector<std::uint32_t>({ 0x10, 0x12 })));
 	}
 }
+
+namespace
+{
+	std::vector<std::pair<std::uint32_t, bool>> Switched(std::string_view a_quest, std::uint16_t a_stage, std::vector<std::uint16_t> a_known, std::string_view a_ran = {})
+	{
+		std::vector<std::pair<std::uint32_t, bool>> out;
+		for (const auto& one : QuestRules::SwitchesOf(QuestRules::STAGE_SWITCHES, a_quest, a_stage, [&](std::uint16_t a_s) { return std::ranges::find(a_known, a_s) != a_known.end(); }, [&](std::string_view a_q) { return a_q == a_ran; })) {
+			out.emplace_back(one.ref, one.on);
+		}
+		return out;
+	}
+}
+
+TEST("quest rules: a stage left out opens Kilkreath Temple and Knifepoint Ridge here, whenever its word comes")
+{
+	const std::pair blocker{ 0x000AF38Cu, false }, beam{ 0x00075369u, true };
+	const auto      now = Switched("DA09", 200, {});
+	CHECK(now.size() == 5);
+	CHECK(std::ranges::find(now, blocker) != now.end());
+	CHECK(std::ranges::find(now, beam) != now.end());
+	CHECK((Switched("da02", 20, { 30, 40, 100 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000A2751, false }, { 0x000834FF, true } }));
+	CHECK(Switched("DA02", 30, {}).empty());
+}
+
+TEST("quest rules: of the stages that switch one thing the last has its word, for who joins or loads late too")
+{
+	// The whole quest is over: of 200 only what no later stage touches.
+	CHECK((Switched("DA09", 200, { 200, 300, 450, 500 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000AF38C, false } }));
+	CHECK(Switched("DA09", 200, { 500 }).size() == 1);
+	CHECK(Switched("DA09", 200, { 200, 300 }).size() == 1);
+	CHECK(Switched("MQ206", 20, { 90 }).size() == 4);  // the two that 100 switches, and the two that nothing does
+	CHECK((Switched("MQ201", 100, { 160 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000A0D63, true } }));
+	CHECK(Switched("DA01", 70, { 75 }).empty());
+
+	// Babette comes back with the next quest: a join after it does not take her away
+	const std::pair babette{ 0x0001D4BCu, false };
+	const auto      before = Switched("DB10", 10, {});
+	const auto      after = Switched("DB10", 10, {}, "DB11");
+	CHECK(std::ranges::find(before, babette) != before.end());
+	CHECK(std::ranges::find(after, babette) == after.end());
+	CHECK(after.size() + 1 == before.size());
+
+	// Every stage heard in any order, all left out: each thing ends as the last stage has it.
+	std::map<std::uint32_t, bool> world;
+	for (const std::uint16_t stage : { 500, 200, 450, 300 }) {
+		for (const auto& [ref, on] : Switched("DA09", stage, { 200, 300, 450, 500 })) {
+			world[ref] = on;
+		}
+	}
+	for (const std::uint32_t ref : { 0x4E4D7u, 0x4E4E0u, 0x75369u, 0xFA21Du, 0x851FEu, 0xAF38Cu, 0x7F829u }) {
+		CHECK((world.contains(ref) && !world[ref]));
+	}
+}
+
+TEST("quest rules: the switches are of stages that are left out, of the base game's references, and name every later one")
+{
+	const auto& rows = QuestRules::STAGE_SWITCHES;
+	CHECK(rows.size() > 40);
+	for (std::size_t i = 0; i < rows.size(); ++i) {
+		const auto& row = rows[i];
+		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, row.editorId, row.stage) == QuestRules::StageVerdict::kMoves);
+		CHECK((row.ref >> 24) == 0);
+		CHECK(row.ref != 0);
+		if (i != 0) {
+			const auto order = QuestRules::CompareName(rows[i - 1].editorId, row.editorId);
+			CHECK((order < 0 || (order == 0 && rows[i - 1].stage <= row.stage)));
+		}
+		const auto names = [&](std::uint16_t a_stage) { return std::ranges::find(row.until, a_stage) != row.until.end(); };
+		for (const auto& other : rows) {
+			if (&other != &row && other.ref == row.ref) {
+				CHECK(QuestRules::CompareName(other.editorId, row.editorId) == 0);
+				CHECK(other.stage != row.stage);
+				CHECK((other.stage < row.stage || names(other.stage)));
+			}
+		}
+		for (const auto stage : row.until) {
+			CHECK((stage == 0 || stage > row.stage));
+			// one that is left out too must say here how it leaves the thing, or nobody would
+			if (stage != 0 && row.editorId != "DA01" && QuestRules::StageRuleOf(QuestRules::STAGE_RULES, row.editorId, stage)) {
+				CHECK(std::ranges::any_of(rows, [&](const auto& a_o) { return a_o.ref == row.ref && a_o.stage == stage; }));
+			}
+		}
+	}
+}

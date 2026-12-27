@@ -99,7 +99,8 @@ TEST("npc protocol: claims, owners, states, actions and gear read back as they w
 	// A dragon's, its flight values with it (protocol 26), and a body that died flying and still crashes.
 	const Protocol::NpcGraph flight{ .turnDelta = -1234, .pitchDelta = 567, .targetSpeed = 1800 };
 	const Protocol::NpcGraph crash{ .turnDelta = 12, .pitchDelta = -3, .targetSpeed = 0, .crash = true };
-	const Protocol::NpcStates dragons{ .runner = 2, .npcs = { { WOLF, 0x000F77F8, StateAt(3, 20.0f), flight }, { GUARD, 0x000F77F8, StateAt(4, 20.0f), crash } } };
+	const Protocol::NpcGraph lands{ .turnDelta = 5, .pitchDelta = 6, .targetSpeed = 700, .landing = true };
+	const Protocol::NpcStates dragons{ .runner = 2, .npcs = { { WOLF, 0x000F77F8, StateAt(3, 20.0f), flight }, { GUARD, 0x000F77F8, StateAt(4, 20.0f), crash }, { ATRONACH_OF_1, 0x000F77F8, StateAt(5, 20.0f), lands } } };
 	CHECK(Protocol::DecodeNpcStates(Protocol::Encode(dragons)) == dragons);
 
 	const Protocol::NpcActions actions{ .runner = 2, .actions = { { GUARD, 1234, "attackStart" }, { WOLF, 0, "FlyStartCruise" } } };
@@ -2276,13 +2277,186 @@ TEST("npc rules: a copy that flies while its runner stands is told to land, stra
 	}
 }
 
+TEST("npc rules: a copy that stands while its runner flies is told to take off, and one turned away is not waited for")
+{
+	using TakingOff = NpcRules::TakingOff;
+	using Step = TakingOff::Step;
+	const NpcRules::Clock::time_point t0{ 100s };
+	TakingOff                         one;
+	CHECK(one.Next(true, true, false, t0) == Step::kNone);
+	CHECK(one.Next(true, true, false, t0 + TakingOff::AFTER - 1ms) == Step::kNone);
+	auto at = t0 + TakingOff::AFTER;
+	CHECK(one.Next(true, true, false, at) == Step::kStraight);
+	CHECK(one.Next(true, true, false, at + TakingOff::BETWEEN - 1ms) == Step::kNone);
+	CHECK(one.Next(true, true, false, at += TakingOff::BETWEEN) == Step::kPlain);
+	one.TurnedAway(at);
+	CHECK(one.Next(true, true, false, at += 1ms) == Step::kState);
+	CHECK(one.Next(true, true, false, at += TakingOff::BETWEEN) == Step::kState);  // it stands again: again
+	// Its runner lands or perches, it flies, or something else has it: from the start.
+	for (int i = 0; i < 3; ++i) {
+		CHECK(one.Next(i != 0, i != 1, i == 2, at) == Step::kNone);
+		CHECK(one.Next(true, true, false, at) == Step::kNone);
+		CHECK(one.Next(true, true, false, at += TakingOff::AFTER) == Step::kStraight);
+	}
+}
+
+namespace
+{
+	// A copy's flight, tick by tick, as the game keeps it: its graph takes no take-off while it lands, and its fly state is
+	// what the graph's words make it. Everything it is told goes in a list.
+	struct FlightModel
+	{
+		using Fly = NpcRules::Fly;
+		using Land = NpcRules::Grounding::Step;
+		using Rise = NpcRules::TakingOff::Step;
+		static constexpr auto TICK = 16ms;
+
+		NpcRules::Clock::time_point                 now{ 100s };
+		NpcRules::FlightMend                        mend;
+		Fly                                         copy = Fly::kCruising;
+		bool                                        takes = true;  // its graph, on the ground
+		std::vector<std::pair<std::chrono::milliseconds, int>> told;  // since the start; a landing's step, or 10 and a take-off's
+		NpcRules::Clock::time_point                 start = now;
+
+		void Run(std::chrono::milliseconds a_for, bool a_runnerStands, bool a_runnerLands)
+		{
+			for (const auto end = now + a_for; now < end; now += TICK) {
+				const auto [land, rise] = mend.Next(a_runnerStands, a_runnerLands, copy, false, now);
+				const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(now - start);
+				if (land != Land::kNone) {
+					told.emplace_back(at, static_cast<int>(land));
+				}
+				if (rise != Rise::kNone) {
+					told.emplace_back(at, 10 + static_cast<int>(rise));
+					if (rise == Rise::kState) {
+						copy = Fly::kCruising;
+					} else if (takes && copy != Fly::kLanding) {
+						copy = Fly::kTakeOff;
+					} else {
+						mend.TurnedAway(now);
+					}
+				}
+			}
+		}
+	};
+}
+
+TEST("npc rules: a copy that is down before its runner is not told to take off as its runner touches down")
+{
+	using Fly = NpcRules::Fly;
+	// As a game had it, from its log: the copy's landing began, ended on the ground 2.6 s later, and 1.3 s after that its
+	// runner was down. Its own landing alone holds the order back (its runner's word of it late), and so does its runner's.
+	for (const bool runnerSays : { false, true }) {
+		FlightModel one;
+		one.Run(1000ms, false, false);
+		if (!runnerSays) {
+			one.copy = Fly::kLanding;
+		}
+		one.Run(2600ms, false, runnerSays);
+		one.copy = Fly::kPerching;  // its fly state then
+		one.Run(1300ms, false, runnerSays);
+		CHECK(one.told.empty());
+		one.copy = Fly::kNone;
+		one.Run(20s, true, false);
+		CHECK(one.told.empty());  // so nothing to land again either
+	}
+}
+
+TEST("npc rules: a take-off a copy truly missed is still made up, once its landing is over")
+{
+	using Fly = NpcRules::Fly;
+	// Its runner landed, stood for a moment and rose: the event came while the copy still landed and was turned away.
+	FlightModel one;
+	one.copy = Fly::kLanding;
+	one.Run(1000ms, false, true);
+	one.Run(500ms, true, false);
+	one.Run(500ms, false, false);
+	one.copy = Fly::kNone;
+	one.Run(NpcRules::LANDING_LASTS + 900ms, false, false);
+	CHECK(one.told.empty());
+	one.Run(200ms, false, false);
+	REQUIRE(one.told.size() == 1);
+	CHECK(one.told[0].second == 10 + static_cast<int>(NpcRules::TakingOff::Step::kStraight));
+	CHECK(one.copy == Fly::kTakeOff);
+	one.copy = Fly::kCruising;
+	one.Run(40s, false, false);
+	CHECK(one.told.size() == 1);
+	// No landing of its own before (it stood for long): after a second, and a graph that takes neither event has its flight begun.
+	FlightModel other;
+	other.copy = Fly::kNone;
+	other.takes = false;
+	other.Run(NpcRules::TakingOff::AFTER + 100ms, false, false);
+	CHECK(other.told.size() == 3);
+	CHECK(other.copy == Fly::kCruising);
+	other.Run(40s, false, false);
+	CHECK(other.told.size() == 3);
+}
+
+TEST("npc rules: an NPC taken over in mid-landing gets free of it, by its graph's word or by ours, and can take off again")
+{
+	using Fly = NpcRules::Fly;
+	using NpcRules::Landing;
+	// The engine's AI takes off from standing, hovering or perching, never from a landing (+722E10).
+	const auto canRise = [](Fly a_fly) { return a_fly == Fly::kNone || a_fly == Fly::kHovering || a_fly == Fly::kPerching; };
+	for (const auto graphSays : { 2000ms, 60000ms }) {  // when its graph says it is down: in time, and never within the look
+		auto                      fly = Fly::kLanding;
+		bool                      ended = false;
+		std::chrono::milliseconds freeAt{ -1 };
+		for (auto t = 0ms; t < 20s; t += 16ms) {
+			if (t >= graphSays) {
+				fly = Fly::kNone;
+			}
+			if (canRise(fly)) {
+				freeAt = t;
+				break;
+			}
+			const auto what = NpcRules::AfterTakeOver(fly == Fly::kLanding, false, t);
+			CHECK(what != Landing::kOver);
+			if (what == Landing::kEnd) {
+				ended = true;
+				fly = Fly::kNone;
+			}
+		}
+		CHECK(ended == (graphSays > NpcRules::LANDING_LASTS));
+		CHECK(freeAt >= 0ms);
+		CHECK(freeAt <= NpcRules::LANDING_LASTS + 32ms);
+	}
+}
+
+TEST("npc rules: an NPC taken over as it landed has its time to get down, then its flight is ended")
+{
+	using NpcRules::AfterTakeOver;
+	using NpcRules::Landing;
+	CHECK(AfterTakeOver(true, false, 0s) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS - 1ms) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS) == Landing::kEnd);
+	CHECK(AfterTakeOver(false, false, 1h) == Landing::kOver);
+	CHECK(AfterTakeOver(true, true, 1h) == Landing::kOver);
+}
+
+TEST("npc rules: in the game, a missed take-off is made up, a perched runner asks for nothing, and one let go of in the air keeps its flight")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	CHECK(code.contains("flightMend.Next(stands, lands, fly, held, a_now)"));
+	CHECK(code.contains("graph.landing = !a_crash && state && state->GetFlyState() == RE::FLY_STATE::kLanding;"));
+	CHECK(code.contains("const bool held = ElseMoves(actor.get()) || Furniture::RunnerSits(key);"));
+	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendTakenLandings(now);"));
+	const auto reset = code.find("void ResetLetGo(bool a_ending = false)");
+	const auto flying = code.find("if (Flying(actor.get())) {", reset);
+	CHECK(reset != std::string::npos && flying < code.find("IdleForceDefaultState", reset));
+	// What the controller made of its last step is read before the placing sets it to none.
+	const auto after = code.find("ActorEngine::NoteAfterStep(a_actor);");
+	CHECK(after != std::string::npos && after < code.find("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x"));
+}
+
 TEST("npc rules: in the game, a copy's missed landing is made up, its flight ends before it is killed, and its glides are told where to")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
-	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendCopyHealth(a_send, now);"));
-	CHECK(code.contains("grounding.Next(stands, true, held, a_now)"));
+	CHECK(code.contains("\t\tTendTakenLandings(now);\n\t\tTendCopyHealth(a_send, now);"));
 	CHECK(code.contains("glideTo(a_actor, &at, &turn);"));
 	CHECK(code.contains("at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), \"where a copy's flight goes\");"));
 	const auto kill = code.find("case CopyHealth::Do::kKill:");

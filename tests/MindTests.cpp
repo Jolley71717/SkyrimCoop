@@ -373,6 +373,10 @@ TEST("mind rules: which effects are held is told by their kind, the value they c
 	}
 	CHECK(MindRules::Carried(kValueModifier, MindRules::AV_AGGRESSION, 10.0f, false));
 	CHECK(MindRules::Carried(kPeakValueModifier, MindRules::AV_CONFIDENCE, 10.0f, false));
+	// Dragonrend: what makes a dragon mortal, and Alduin above all, is asked of the dragon in each game.
+	CHECK(MindRules::Carried(kValueModifier, MindRules::AV_DRAGONREND, 15.0f, false));
+	CHECK(!MindRules::Carried(kValueModifier, MindRules::AV_DRAGONREND, 0.0f, false));
+	CHECK(!MindRules::Paralyses(kValueModifier, MindRules::AV_DRAGONREND));  // so a copy gets it too
 	CHECK(!MindRules::Carried(kValueModifier, AV_HEALTH, 10.0f, false));
 	CHECK(!MindRules::Carried(kScript, 0, 10.0f, false));
 	CHECK(!MindRules::Carried(kStagger, 0, 10.0f, false));
@@ -421,6 +425,23 @@ TEST("mind rules: what a word asks is put on only as one of the mind by this gam
 	CHECK(!MindRules::Bounded(asked, { .archetype = kCalm, .magnitude = 9.0f }));  // its item gives it no time here
 	// One that lasts longer where it was cast is set anew while the word holds.
 	CHECK(MindRules::PlanFor(std::vector{ *bound }, {}, Effects{ Calm(28.0f) }, false, isParalysis).retime.size() == 1u);
+}
+
+TEST("mind rules: Dragonrend said by the game that runs the dragon is put on its copy, with what is left, and ends there with it")
+{
+	// Its item gives it no strength, as the engine gives it 1 by itself.
+	const MindRules::Own           own{ .archetype = EffectRules::kValueModifier, .value = MindRules::AV_DRAGONREND, .magnitude = 0.0f, .seconds = 15.0f, .strengthless = true };
+	const Protocol::MindEffect     said{ .item = 0x00044254, .index = 2, .base = 0x0003EA30, .magnitude = 1.0f, .type = 2, .casting = 1, .castingSource = 2, .seconds = 15.0f, .left = 14.0f, .caster = 1 };
+	const auto                     bound = MindRules::Bounded(said, own);
+	REQUIRE(bound.has_value());
+	CHECK(bound->magnitude == 1.0f);
+	CHECK(bound->left == 14.0f);
+	const auto paralyses = [](const Protocol::MindEffect&) { return MindRules::Paralyses(EffectRules::kValueModifier, MindRules::AV_DRAGONREND); };
+	const std::vector word{ *bound };
+	const auto        plan = MindRules::PlanFor(word, {}, {}, false, paralyses);
+	REQUIRE(plan.put.size() == 1);
+	const std::vector<MindRules::Id> ended{ MindRules::IdOf(*bound) };
+	CHECK(MindRules::PlanFor({}, ended, word, false, paralyses).end.size() == 1);
 }
 
 TEST("mind rules: a paralysis taken over holds, though its item gives it no strength")
