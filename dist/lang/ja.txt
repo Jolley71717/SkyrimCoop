@@ -360,8 +360,11 @@ go.why.air = 空中、または不明な乗り物の上
 go.why.closed = そこからは出られない
 
 crossing.ask.body = {player}はクエストで{place}へ行きました。そこへ通じる道はありません。あなたも行きますか?
+crossing.ask.later = {player}はクエストで{place}へ行きました。そこはあなたの物語よりも先の場面です。そこへ通じる道はありません。あなたも行きますか?
 crossing.go = {place}へ行く
 crossing.go.what = クエストでそこにいるフレンドのところへ、従者と一緒に移動します。このメニューから帰れます。
+crossing.go.alone = そこへ移動します。従者は残ります。このメニューから帰れます。
+crossing.go.book = そこへ移動します。従者は残ります。戦いが終われば、そこにある本で帰れます。
 crossing.leave = {place}を離れる
 crossing.leave.what = 従者と一緒に帰ります。一人でも、クエストの後でも使えます。
 crossing.not_now = 今はやめる

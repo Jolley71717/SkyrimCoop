@@ -360,8 +360,11 @@ go.why.air = in der Luft oder auf einem unbekannten Reittier
 go.why.closed = dort führt kein Weg hinaus
 
 crossing.ask.body = Eine Quest hat {player} an diesen Ort gebracht: {place}. Kein Weg führt dorthin. Möchtest du auch hin?
+crossing.ask.later = Eine Quest hat {player} an diesen Ort gebracht: {place}. Er gehört zu einem späteren Teil der Geschichte als deinem. Kein Weg führt dorthin. Möchtest du auch hin?
 crossing.go = Reisen nach: {place}
 crossing.go.what = Bringt dich und deine Begleiter zu dem Freund, der für eine Quest dort ist. Zurück kommst du über dieses Menü.
+crossing.go.alone = Bringt dich dorthin. Deine Begleiter bleiben zurück. Zurück kommst du über dieses Menü.
+crossing.go.book = Bringt dich dorthin. Deine Begleiter bleiben zurück. Nach dem Kampf bringt dich dort ein Buch zurück.
 crossing.leave = Verlassen: {place}
 crossing.leave.what = Bringt dich und deine Begleiter zurück. Das geht auch allein und nach der Quest.
 crossing.not_now = Jetzt nicht

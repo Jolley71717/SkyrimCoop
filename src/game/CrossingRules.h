@@ -248,6 +248,64 @@ namespace CrossingRules
 		return BringRules::Refuse(a_state);
 	}
 
+	// ---- the landings: a quest that carries its player on a dragon's back ----
+
+	// The ride ends where no road leads, and the quest moves its rider alone: by the flight itself, or by the stage's own fragment,
+	// which is made only for who stood near. So a friend's stage opens the same question and the same row, and the place is a
+	// marker of the game's own. Nothing has to run for the world: the stages do that.
+	struct Landing
+	{
+		std::string_view quest;
+		std::uint16_t    stage = 0;   // they have landed
+		std::uint16_t    before = 0;  // a quest short of this one stands far behind it in the story
+		std::uint16_t    over = 0;    // nothing of it goes on there any more
+		std::string_view plugin;
+		std::uint32_t    marker = 0;
+		float            within = 0.0f;  // so far about the marker is there; 0: its whole world, and what only leads back to it
+		bool             home = false;   // the menu leads home; else the quest does, for whoever is there
+	};
+	inline constexpr std::array LANDINGS{
+		// Odahviing's flight. The marker 60 puts its rider at. Nothing leads out but the portal at its end
+		Landing{ "MQ303", 60, 40, 300, "Skyrim.esm", 0x0004DE49, 0.0f, true },
+		// The ride to Miraak. The temple's marker, at the foot of his summit: the rest of that world is other books'. His book leads home
+		Landing{ "DLC2MQ06", 350, 300, 600, "Dragonborn.esm", 0x0001FEB5, 9000.0f, false },
+	};
+
+	[[nodiscard]] constexpr const Landing* LandingOf(std::string_view a_quest)
+	{
+		for (const auto& one : LANDINGS) {
+			if (PexRead::Same(one.quest, a_quest)) {
+				return &one;
+			}
+		}
+		return nullptr;
+	}
+
+	struct LandNow
+	{
+		bool there = false;       // our player is
+		bool groupThere = false;  // another of the session's players is
+		bool offered = false;     // a friend was heard to land, in this world
+		bool reached = false;     // the landing is done here, or the quest is past it
+		bool runs = false;
+		bool over = false;
+		bool brought = false;     // our player came by a move of the mod's, or was taken along by a friend's stage
+	};
+
+	// There: to a friend; and alone too while their own quest goes on there, as nothing else would ever take them there again.
+	[[nodiscard]] constexpr bool MayGo(const Landing& a_one, const LandNow& a_now)
+	{
+		if (a_now.there || a_now.over) {
+			return false;
+		}
+		return (a_now.groupThere && (a_one.within == 0.0f || a_now.offered || a_now.reached)) || (a_now.reached && a_now.runs);
+	}
+	// Home: whoever did not fly there by themselves, whatever the quest and the session do; and those too once it is over.
+	[[nodiscard]] constexpr bool MayLeave(const Landing& a_one, const LandNow& a_now)
+	{
+		return a_one.home && a_now.there && (a_now.brought || !a_now.runs || a_now.over);
+	}
+
 	// ---- the offer ----
 
 	inline constexpr float   OFFER_NEAR = 3000.0f;
@@ -422,7 +480,18 @@ namespace CrossingRules
 		[[nodiscard]] bool IsLeg(std::uint32_t a_quest, std::string_view a_function) const
 		{
 			const auto one = Find(a_quest);
-			return one && std::ranges::any_of(one->legs, [&](const Leg& a_leg) { return a_leg.known && PexRead::Same(a_leg.function, a_function); });
+			return one && !a_function.empty() && std::ranges::any_of(one->legs, [&](const Leg& a_leg) { return a_leg.known && PexRead::Same(a_leg.function, a_function); });
+		}
+
+		// A landing (LANDINGS): the one leg of its quest, with nothing to run.
+		void Land(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_marker, const Spot& a_at)
+		{
+			if (!a_at.Known() || (!all.contains(a_quest) && all.size() >= MOST)) {
+				return;
+			}
+			auto& one = all[a_quest];
+			one.quest = a_quest;
+			one.legs = { Leg{ .stage = a_stage, .part = Part::kRun, .known = true, .away = true, .marker = a_marker, .at = a_at } };
 		}
 
 		// Our player crosses by themselves.

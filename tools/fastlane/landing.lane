@@ -1,0 +1,108 @@
+# Two rides that carry their rider alone where no road leads (docs/DESIGN.md, "A quest's crossing", "The landings"). About five minutes.
+#   tools\fastlane\fastlane.ps1 landing
+#
+# CLAIM    A friend far away is held by neither the ride to Miraak nor anything else of it, is asked once whether they go too, and gets
+#          there by saying yes. The same for Skuldafn with a quest not begun, and home from there alone, after a load.
+# COVERS   QuestRules::FREES (330), CrossingRules::LANDINGS, Crossings::Heard and Look, the menu's question, WayHome.
+# ENGINE   Read in the game's data: 330 takes movement and activating, 335 gives them back; 350 has no fragment. MQ303 60 moves the
+#          player itself, and is made only for who stood near. Skuldafn has no way out but its portal.
+# SCENE    The console begins the ride's quest (300). The friend is a bot: it stands in Apocrypha, then in Skuldafn, and says the stages.
+# HAPPENED The bot's words are in the log; the menu came up by itself, on "Not now"; our player is in that world by the engine's word.
+# ELSE     The dragon could have brought them: nobody tamed one here. The quest could have moved them to Skuldafn: the log says who did.
+# BREAK    The unit tests, red without each rule. Without them: no question, and no way after the friend.
+# BACK     Load a save afterwards, one with neither quest begun.
+title a friend lands where only their dragon goes: our player is asked, follows, and comes home
+step setup
+need game
+dev session leave
+dev godmode on
+dev console coc WarehouseBookshelves -- scene: far from both
+wait 6
+expect engine 14 3d == 1 60
+dev 'quest DLC2MQ06'
+need reply 'quest=DLC2MQ06 .*current=0 '
+dev 'quest MQ303'
+need reply 'quest=MQ303 .*current=0 '
+dev console startquest DLC2MQ06
+wait 3
+dev console setstage DLC2MQ06 10
+wait 3
+dev console setstage DLC2MQ06 300 -- scene: before the ride
+wait 3
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2500 --y 17500 --z 10553 --radius 0 --seconds 900
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+dev crossings
+expect reply '^go=0 leave=0 ' -- check: a friend in Apocrypha alone opens nothing
+step ride
+need game
+tell bot:friend queststage 40179D7 330
+wait until game 'Quests: made DLC2MQ06 stage 330 here' 30 -- check: at once, though the friend is far
+wait until game 'Keeps: DLC2MQ06 .* would take their controls .*: not done here' 10
+tell bot:friend queststage 40179D7 335
+wait 2
+dev downed
+expect reply 'movement=1 .*controls=' -- check: not held
+tell bot:friend queststage 40179D7 350
+wait until game 'Crossings: player [0-9]+ has landed where DLC2MQ06 took them' 10
+wait until game 'Crossings: 040179D7: our player is asked whether they go too' 15
+dev menu
+expect reply 'open=1 page=crossing .*rows=cross,stay'
+dev menu press to:stay select
+wait 5
+dev menu
+expect reply 'open=0 ' -- check: "Not now" closes it, and it is not asked again
+expect engine 14 cell ~ A0359$ -- check: nobody was moved without their yes
+dev crossings
+expect reply '^go=1 leave=0 ' -- check: the row stays
+dev menu open
+wait 1
+dev menu press to:cross select
+wait until game 'Crossings: 040179D7: our player crosses: there' 10
+expect engine 14 world ~ '1C0B2' 60
+expect engine 14 3d == 1 60
+expect engine 14 z >= 10300 -- check: on the ground at the temple
+wait 3
+dev downed
+expect reply 'movement=1 .*controls='
+dev crossings
+expect reply '^go=0 leave=0 ' -- check: his book is the way home, not the menu
+step skuldafn
+need game
+dev console coc WarehouseBookshelves -- scene: away again
+wait 6
+expect engine 14 3d == 1 60
+tell bot:friend place 0 278DD 195404 -39877 -1188
+wait 2
+tell bot:friend queststage 46EF0 60
+wait until game 'Crossings: 00046EF0: our player is asked whether they go too' 20
+dev menu
+expect reply 'open=1 page=crossing .*rows=cross,stay'
+dev menu press to:cross select
+wait until game 'Crossings: 00046EF0: our player crosses: there' 10
+expect engine 14 world ~ '278DD' 60
+expect engine 14 3d == 1 60
+step home
+need game
+stop bot:friend
+dev session leave
+wait 5
+dev console save SkyrimCoopLaneLanding
+wait 4
+dev console load SkyrimCoopLaneLanding
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev crossings
+expect reply '^go=0 leave=1 ' -- check: alone, the friend and the session gone
+dev menu open
+wait 1
+dev menu press to:cross select
+wait until game 'Crossings: 00046EF0: our player crosses: home' 10
+expect engine 14 cell ~ A0359$ 60 -- check: where our player left from
+expect engine 14 3d == 1 60
+dev downed
+expect reply 'movement=1 .*controls='
+dev godmode off

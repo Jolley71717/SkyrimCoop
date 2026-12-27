@@ -1516,6 +1516,18 @@ TEST("menu: the question whether to go after a friend begins on no, and a key pr
 	const auto    no = Select(model, world, "stay");
 	CHECK((no && *no == close));
 
+	world.crossing.landing = true;
+	world.crossing.later = true;  // far behind the friend: said in the question, and asked all the same
+	model.OpenCrossing();
+	const auto later = model.Show(world);
+	REQUIRE(later.rows.size() == 2);
+	CHECK(later.rows[later.focus].id == "stay");
+	CHECK(later.body != view.body);
+	CHECK(later.body.contains("Lydia"));
+	CHECK(later.rows[0].what != view.rows[0].what);  // no follower comes along
+	world.crossing.book = true;
+	CHECK(model.Show(world).rows[0].what != later.rows[0].what);
+
 	world.crossing = { .leave = true, .place = "Japhet's Folly" };  // the way home, for who has no key for the menu
 	model.OpenCrossing();
 	const auto home = model.Show(world);
