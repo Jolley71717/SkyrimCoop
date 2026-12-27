@@ -2,9 +2,11 @@
 
 #include "game/StashRows.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 // What a player puts by in a holder a stage opens for them (docs/DESIGN.md, "What was put by for the embassy"). A later stage
 // moves it on into a chest they come to, once. In a session that stage may be done here before the holder is filled: a friend was
@@ -17,6 +19,13 @@ namespace PutByRules
 	// The way to the container at Delphine's: the door of her room under the inn, which only her key opens. The first quest at
 	// the inn gives the key (MQ106 200), and the embassy's own stages put it into that container with all else the player carries.
 	inline constexpr std::uint32_t HOMES_DOOR = 0x00093BCD;
+
+	// Whether a stage opens a holder for our player: what the session says of any quest waits until they have shut it (BusyRules).
+	[[nodiscard]] constexpr bool Opens(std::string_view a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(LootRules::LENT, [&](const LootRules::Lent& a_row) { return a_row.opens == a_stage && a_quest == a_row.quest; });
+	}
+	[[nodiscard]] constexpr bool IsHolder(std::uint32_t a_ref) { return a_ref != 0 && std::ranges::contains(LootRules::LENT, a_ref, &LootRules::Lent::holder); }
 
 	enum class To
 	{

@@ -19,6 +19,10 @@
 // friend's later stages end. A scene of a quest a step of the session's was made for within STARTED_BY_SESSION, or that
 // follows such a scene, holds nothing back. A scene our player is first seen in while talking is their own.
 //
+// Nor while the container is on screen that a stage opens for them to put things by in (PutByRules::Opens): a later stage empties
+// it, and what they put in after that would stay there. From the stage made here until it has been shut, or OPENS_WITHIN when it
+// never comes; MAX_TALK at most, and what is put in after that is moved on by PutBy.
+//
 // The wait always ends: a talk's after MAX_TALK (someone left it open), our own scene's after MAX_SCENE, and after
 // MAX_OWN_QUEST when it is a scene of a quest whose own steps wait, since one of those may be what ends it. Whoever was let
 // through waits for nothing more until our player is out of that talk or scene.
@@ -28,6 +32,7 @@ namespace BusyRules
 
 	inline constexpr auto STARTED_BY_SESSION = std::chrono::seconds{ 30 };
 	inline constexpr auto MAX_TALK = std::chrono::minutes{ 5 };
+	inline constexpr auto OPENS_WITHIN = std::chrono::seconds{ 10 };
 	inline constexpr auto MAX_SCENE = std::chrono::minutes{ 2 };
 	inline constexpr auto MAX_OWN_QUEST = std::chrono::seconds{ 30 };
 
@@ -35,6 +40,7 @@ namespace BusyRules
 	struct Player
 	{
 		bool          talking = false;            // the Dialogue Menu is open
+		bool          holder = false;             // the container a stage opened for them is on screen
 		std::uint32_t scene = 0;                  // the scene they are in (0: none)
 		std::uint32_t sceneQuest = 0;             // the quest it belongs to
 		bool          sceneQuestWaiting = false;  // steps of that quest wait here
@@ -53,6 +59,11 @@ namespace BusyRules
 				recent.emplace_back(a_quest, a_now);
 			}
 		}
+
+		// The step made just now opens a container for them.
+		void Opens(Clock::time_point a_now) { opens = a_now; }
+		// ... and is not on screen yet: no more is made in this frame.
+		[[nodiscard]] bool AwaitsHolder() const { return opens.has_value(); }
 
 		// Whether the session's steps wait now.
 		[[nodiscard]] bool Holds(const Player& a_player, Clock::time_point a_now)
@@ -75,6 +86,21 @@ namespace BusyRules
 			}
 			if (talkSince && a_now - *talkSince < MAX_TALK) {
 				return true;
+			}
+			if (a_player.holder) {
+				opens.reset();
+				if (!holderSince) {
+					holderSince = a_now;
+				}
+				if (a_now - *holderSince < MAX_TALK) {
+					return true;
+				}
+			} else {
+				holderSince.reset();
+				if (opens && a_now - *opens < OPENS_WITHIN) {
+					return true;
+				}
+				opens.reset();
 			}
 			if (scene == 0 || sessions) {
 				return false;
@@ -104,6 +130,8 @@ namespace BusyRules
 		bool                             sessions = false;
 		Clock::time_point                sceneSince{};
 		std::optional<Clock::time_point> talkSince;
+		std::optional<Clock::time_point> opens;        // a step made here opens a container, which has not come yet
+		std::optional<Clock::time_point> holderSince;  // it has been on screen since
 		std::vector<Step>                recent;  // the quests steps were made for lately
 		std::optional<Step>              ended;   // the session's scene they last left, by its quest
 	};

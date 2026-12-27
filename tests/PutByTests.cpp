@@ -177,3 +177,20 @@ TEST("put by: it is looked at each tick, forgotten at each load, and leaves ques
 	CHECK(code.contains("!(value.second&&value.second->IsQuestObject())"));
 	CHECK(code.contains(".container=ui&&ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME)"));
 }
+
+TEST("put by: the stage that opens the holder is known, and no other step is made in its frame")
+{
+	CHECK(Opens("MQ201", 70));
+	CHECK(!Opens("MQ201", 90));
+	CHECK(!Opens("MQ202", 70));
+	CHECK(IsHolder(0x00039F1E));
+	CHECK(!IsHolder(0x00039CF1));
+	CHECK(!IsHolder(0));
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	std::erase_if(code, [](char a_c) { return a_c == ' ' || a_c == '\t' || a_c == '\n' || a_c == '\r'; });
+	CHECK(code.contains("if(PutByRules::Opens(name,a_entry.index)){busyWatch.Opens(Clock::now());}"));
+	CHECK(code.contains("i<STEPS_PER_FRAME&&!busy&&!busyWatch.AwaitsHolder();"));
+	CHECK(code.contains(".holder=holder,"));
+}

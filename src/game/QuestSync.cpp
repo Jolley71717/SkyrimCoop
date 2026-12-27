@@ -17,6 +17,7 @@
 #include "game/PlanRules.h"
 #include "game/NpcSync.h"
 #include "game/QuestGifts.h"
+#include "game/PutByRules.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
 #include "game/RemotePlayers.h"
@@ -1984,7 +1985,10 @@ namespace QuestSync
 			const auto ui = RE::UI::GetSingleton();
 			const auto scene = player ? player->GetCurrentScene() : nullptr;
 			const auto quest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0u;
+			const auto container = ui && ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) ? RE::TESObjectREFR::LookupByHandle(RE::ContainerMenu::GetTargetRefHandle()) : nullptr;
+			const bool holder = container && PutByRules::IsHolder(container->GetFormID());
 			const bool holds = busyWatch.Holds({ .talking = ui && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME),
+												   .holder = holder,
 												   .scene = scene ? scene->GetFormID() : 0u,
 												   .sceneQuest = quest,
 												   .sceneQuestWaiting = quest != 0 && maker.Has(quest) },
@@ -1994,9 +1998,10 @@ namespace QuestSync
 				busyHolds = waits;
 				if (waits) {
 					++counts.busyWaits;
-					logs::info("Quests: our player is in a {}: what the session said ({} waiting) is made after it", scene ? "scene" : "talk", maker.Size());
+					logs::info("Quests: our player is in a {}: what the session said ({} waiting) is made after it",
+						holder || busyWatch.AwaitsHolder() ? "container a quest opened for them" : scene ? "scene" : "talk", maker.Size());
 				} else {
-					logs::info("Quests: our player's talk or scene no longer holds what the session said back ({} waiting)", maker.Size());
+					logs::info("Quests: our player's talk, scene or container no longer holds what the session said back ({} waiting)", maker.Size());
 				}
 			}
 			return holds;
@@ -2021,6 +2026,9 @@ namespace QuestSync
 				busyWatch.Made(quest->GetFormID(), Clock::now());
 				warnings.Made(a_entry.questId, a_entry.index);
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
+					if (PutByRules::Opens(name, a_entry.index)) {
+						busyWatch.Opens(Clock::now());
+					}
 					++counts.made;
 					lastMade = std::format("{} {}", name, a_entry.index);
 					logs::info("Quests: made {} stage {} here (the session's word)", name, a_entry.index);
@@ -3585,7 +3593,7 @@ namespace QuestSync
 		if (host) {
 			StartForFriend(a_send, busy, now);
 		}
-		for (int i = 0; i < STEPS_PER_FRAME && !busy; ++i) {
+		for (int i = 0; i < STEPS_PER_FRAME && !busy && !busyWatch.AwaitsHolder(); ++i) {
 			const auto step = maker.Next(now, Look);
 			if (!step) {
 				break;
