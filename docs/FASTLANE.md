@@ -116,6 +116,8 @@ bot's flag left out, before it counts.
 | `place <ref> <x> <y> <z> <angle>` | puts it there (`console player.setpos` and `setangle` for 14, else `moveto` beside our player and `setangle`), then reads `describe <ref>` until place, height and facing are right in two looks a second apart (20 units sideways, 25 up or down, 45 degrees); not so in 5 s, it is moved once more (one who walks off is slowed first, and the answer says how far it goes in a second); still not, the check fails with what was read after each move. For a scene's set-up, before what is judged, never during it |
 | `placed <ref\|'standin N'> <x> <y> <z> <angle>` | the same two looks for up to 10 s, and nobody is moved: for a friend's stand-in, which the bot places |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
+| `fight <ref>[,<ref>...] <seconds> [reach <units>] until <command> <regex>` | our player fights the nearest of them that is there and alive, by the pad: `walkto` (`pathto` when that got stuck), `lookat <ref> aim`, `pad trigger r`, every fifth blow a held one, until the command's answer matches ([below](#a-fight-of-the-lanes-own)) |
+| `shoot <ref> <arrows> until <command> <regex>` | `lookat <ref> aim` until the view is within 3 degrees, the trigger held 1.4 s and let go, then the command for 3 s; the drawn bow is the lane's to give |
 | the game's log | `log path` once, `log flush` before each read |
 
 `ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
@@ -259,6 +261,18 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 - A save holds the switches, so they go back to what they were at the lane's end, and a lane saves only as
   `console save SkyrimCoopLane<name>`: a save of its own, which the runner deletes at the end. The game's own autosaves in
   between are not looked after: play on from a save of your own, never from one made while lanes ran.
+
+## A fight of the lane's own
+
+`fight` and `shoot` play a fight by real input, so a lane need not kill its boss by the console. Each ends, and its line says how:
+the answer matches (PASS, with the blows and seconds); or it FAILS and stops the step: the time or the arrows are over, our player
+died or is down, nobody of them was there and alive for 20 s, one could not be reached for 40 s, the view did not come onto it, the
+question was refused, or the answer matched before the first blow. The stick, the view and the trigger are let go at every end.
+
+The question goes to the game that fights; `game ` or `game2 ` before it asks the other one: `game2 shoot <ref> 3 until 'game ref
+<shield>' ' enabled=0 '`. The lane arms our player, draws the weapon and plugs the pad in first (see `harkon`). It takes a moderate
+weapon where a script waits for a boss's health to pass a mark. `aim` looks 80 units above a reference's place: something much
+taller, smaller or hung elsewhere can't be hit so. Not yet seen in a game; the self-test plays each end against the faked one.
 
 ## The lanes
 
@@ -417,7 +431,8 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `shouts` | anywhere (it jumps to High Hrothgar, then to the Throat of the World), the main story's MQ105 and MQ206 not begun; load a save again after | our player's shout on somebody a friend's game runs: the first lesson (MQ105 25), three phantoms (90), Dragonrend on Alduin (MQ206 180); nothing hurts him before it, our fire does while it holds, and nothing again once it is over |
 | `odahviing` | anywhere (it jumps to Dragonsreach), the main story's MQ301 not begun; load a save again after | Odahviing in a friend's game, ours switched off by stage 120, is seen here; ours, turned on the friend by their blow, fights "the player" for his quest's script (`fights`) |
 | `harkon` | anywhere (it jumps to his hall), Dawnguard's last quest not begun; load a save again after | Harkon run by a friend's game: his script does not begin here, our blows leave him the friend's, his other body dies here on the friend's word though a script holds its death back, and let go of he is led by our script |
-| `harkonswap` | the same | Harkon left by his runner in his other body: this game's script is put on it, goes on, and asks for his first body |
+| `harkonend` | two real games ([below](#two-games)), Dawnguard's last quest begun in neither | Harkon fought to his end with the pad: three times at his shrine, where the friend's arrow from Auriel's Bow brings his shield down in the game that runs him; the quest's end and the opened door in both (not yet seen in a game) |
+| `harkonswap` | the same as `harkon` | Harkon left by his runner in his other body: this game's script is put on it, goes on, and asks for his first body |
 | `minds` | anywhere (it jumps to Riverwood's inn, then to open ground); load the save again after | a friend's Calm on our NPC, and one who joins hears of it; an NPC paralysed in a friend's game is paralysed here once ours; Ice Spike's Deep Freeze with and without its perk; a fury in a friend's game shown and ended on our copy; our own Calm sent to the game that runs the NPC. Not played yet |
 | `menustill` | anywhere outdoors (it goes to cell Tamriel 10,0); load the save again after | an NPC our game runs stands still for the friend while our player's journal is open, is let go of after 5 seconds, walks on in the friend's game from where he stood, and comes back the same way |
 | `menuedges` | as `menustill` | the friend in a menu too, the menu shut as the NPC is let go of, the friend leaving with him, and a fight: he is run by one game, and the fight goes on |
@@ -660,7 +675,7 @@ The game's own check for a second window of itself is answered "none" by the tes
 In a lane:
 
 - `need game2`: the rest of the step needs the second game.
-- `game2 dev|set|aim|press|expect ...`: that line goes to the second game. Its values and samples are its own.
+- `game2 dev|set|aim|press|place|placed|fight|shoot|expect ...`: that line goes to the second game. Its values and samples are its own.
 - `game2` as a source: `wait until game2 '<regex>'`, `expect game2 none '<regex>'`.
 - `expect together <ref> <ref in game2> <max units> [seconds]`: the two stand in the same place within the seconds.
 - What proves a check about one game never proves one about the other.
@@ -669,7 +684,7 @@ A game that does not quit is ended after 60 s, with every thread's stack written
 with its sound switched off (`bEnableAudio=0`) was seen to hang so each time it was asked by `qqq`; `games.ps1` turns
 the volume to 0 instead. That this quits cleanly is not yet seen.
 
-Not yet seen in the game: `twogames.lane` itself. Its lines are read and its runner tested against two faked games only.
+Not yet seen in the game: `twogames.lane` and `harkonend.lane`. Their lines are read and their runner tested against two faked games only.
 
 ## Gaps
 

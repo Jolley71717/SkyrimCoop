@@ -143,11 +143,12 @@ function Read-RulesLine([string[]]$t) {
 	foreach ($s in $out.Skip) { if ($known -notcontains $s) { $out.Why = "expect rules: table '$($t[3])' has no rule '$s' (there is: $($known -join '; '))"; return $out } }
 	return $out
 }
+. (Join-Path $PSScriptRoot 'fight.ps1')
 # Why a line (its words) is not a well-formed directive, or ''.
 function Test-Line([string[]]$t) {
 	$n = $t.Count
 	if ($t[0] -eq 'game2') {
-		if ($n -lt 2 -or $t[1] -notin 'dev', 'dc', 'set', 'aim', 'press', 'place', 'placed', 'expect') { return 'game2 wants dev, set, aim, press, place, placed or expect after it: that line, run in the second game' }
+		if ($n -lt 2 -or $t[1] -notin 'dev', 'dc', 'set', 'aim', 'press', 'place', 'placed', 'fight', 'shoot', 'expect') { return 'game2 wants dev, set, aim, press, place, placed, fight, shoot or expect after it: that line, run in the second game' }
 		if ($t[1] -eq 'expect' -and ($n -lt 3 -or $t[2] -notin 'engine', 'smooth', 'rules', 'samples', 'reply')) { return 'game2 expect wants engine, smooth, rules, samples or reply; its log is a source: expect game2 has|none|count' }
 		if (($t[1..($n - 1)] -join ' ') -match '^(dev|dc) (console )?(save|savegame|saveandquit|savenow)\b') { return 'the second game saves nothing in a lane: its saves are not looked after' }
 		return Test-Line $t[1..($n - 1)]
@@ -190,6 +191,7 @@ function Test-Line([string[]]$t) {
 		'waitfor' { if ($n -ne 4 -or $t[1] -notmatch $SOURCE_RE -or $t[3] -notmatch '^[0-9]+$') { return 'waitfor wants <game|server|bot:name> <regex> <seconds>' } }
 		'aim' { if ($n -lt 2 -or $n -gt 3 -or $t[1] -notmatch $AIM_RE -or ($n -eq 3 -and $t[2] -notmatch '^[1-9][0-9]*$')) { return 'aim wants <refHex|$NAME|name:text> [tries]' } }
 		'press' { if ($n -lt 3 -or $t[1] -notmatch $AIM_RE) { return 'press wants <refHex|$NAME|name:text> <dev command...>' } }
+		{ $_ -in 'fight', 'shoot' } { $why = (Read-FightLine $t).Why; if ($why) { return $why } }
 		'place' { if ($n -ne 6 -or $t[1] -notmatch '^([0-9A-Fa-f]{1,8}|\$\{?[A-Z][A-Z0-9_]*\}?)$' -or @($t[2..5] | Where-Object { $_ -notmatch $NUMBER_RE }).Count) { return 'place wants <refHex|$NAME> <x> <y> <z> <angle> (14 is our player)' } }
 		'placed' { if ($n -ne 6 -or $t[1] -notmatch "($AIM_RE)|(^standin (\d+|\$\{?[A-Z][A-Z0-9_]*\}?)$)" -or @($t[2..5] | Where-Object { $_ -notmatch $NUMBER_RE }).Count) { return 'placed wants <refHex|$NAME|name:text|''standin N''> <x> <y> <z> <angle>' } }
 		'expect' {
@@ -381,7 +383,7 @@ function Move-ToSpot([string]$ref, [double[]]$want) {
 # ---- a second game ----
 # Everything above about "the game" is one game's: its channel, its log, whether it is up. Use-Game puts the other one's in
 # place, so each line runs as it always did, in the game it names.
-$usesGame2 = @($lines | Where-Object { $_.Words[0] -eq 'game2' -or $_.Words[1] -eq 'game2' -or ($_.Words[0] -eq 'log' -and $_.Words[2] -eq 'game2') -or ($_.Words[0] -eq 'expect' -and $_.Words[1] -eq 'together') }).Count -gt 0
+$usesGame2 = @($lines | Where-Object { $_.Words[0] -eq 'game2' -or $_.Words[1] -eq 'game2' -or ($_.Words[0] -in 'fight', 'shoot' -and $_.Words[-2] -like 'game2 *') -or ($_.Words[0] -eq 'log' -and $_.Words[2] -eq 'game2') -or ($_.Words[0] -eq 'expect' -and $_.Words[1] -eq 'together') }).Count -gt 0
 $onGame = 'game'
 $perGame = 'dev', 'devUsed', 'devPort', 'tokenPath', 'gameUp', 'gameLog', 'gameLogFrom', 'joined', 'guarded', 'guardLost', 'known', 'namedBy', 'switchesWere', 'markerPut', 'scaleWas',
 	'sceneRead', 'loadsAsked', 'loadsSeen', 'deathsAsked', 'deathsOver', 'loading'
@@ -749,7 +751,7 @@ try {
 		$text = $t -join ' '
 		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
-		$needsGame = $t[0] -in 'need', 'dc', 'set', 'watch', 'aim', 'press', 'plant', 'place', 'placed' -or ($t[0] -in 'waitfor', 'expect' -and $t[1] -in 'game', 'game2') -or ($t[0] -eq 'log' -and $t[2] -in 'game', 'game2') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
+		$needsGame = $t[0] -in 'need', 'dc', 'set', 'watch', 'aim', 'press', 'plant', 'place', 'placed', 'fight', 'shoot' -or ($t[0] -in 'waitfor', 'expect' -and $t[1] -in 'game', 'game2') -or ($t[0] -eq 'log' -and $t[2] -in 'game', 'game2') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
 		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples', 'report', 'together') { $needsGame = $true }
 		$here = $gameUp -and ($t[0] -ne 'expect' -or $t[1] -ne 'together' -or $otherGame.gameUp)
 		if ($needsGame -and -not $here) {
@@ -957,6 +959,13 @@ try {
 				[void](Dev 'lookat stop')
 				if ((Field $got 'target') -eq $ref) { Say 'PASS' (Name-Of $line "aim $($t[1])") "try $n`: the crosshair is on $ref" }
 				else { Say 'FAIL' (Name-Of $line "aim $($t[1])") "$got (the scenario's aim, not the mod)"; $stopped = 'the crosshair never came onto its reference' }
+			}
+			{ $_ -in 'fight', 'shoot' } {
+				$f = Read-FightLine ([string[]]$t); $what = Name-Of $line $text
+				$end = if ($f.Why) { @{ Ok = $false; Why = $f.Why; Reply = '' } } elseif ($t[0] -eq 'fight') { Invoke-Fight $f } else { Invoke-Shoot $f }
+				$lastReply = $end.Reply
+				if ($end.Ok) { Say 'PASS' $what "$($end.Why): $(Short-Line $end.Reply)" }
+				else { Say 'FAIL' $what "$($end.Why) (last: $(Short-Line $end.Reply))"; $stopped = 'a fight did not end as the lane wants it' }
 			}
 			{ $_ -in 'place', 'placed' } {
 				$ref = $t[1]; $want = $null; $what = Name-Of $line $text

@@ -91,6 +91,8 @@ function Get-LineProof([string[]]$t) {
 		'set' { $p.Shows = @('game'); $reply = $t[3] }
 		'aim' { $p.Check = $true; $p.Shows = @('game', "ref:$($t[1])") }
 		'press' { $p.Shows = @('game', "ref:$($t[1])") }
+		# the runner refuses one whose words hold before the first blow, so a nothing in them is never one that always was
+		{ $_ -in 'fight', 'shoot' } { $p.Check = $true; $p.Shows = @('game', "ref:$(($t[1] -split ',')[0])"); if ($t[-2] -like 'game2 *') { $p.Shows += 'game2' }; $reply = $t[-1] }
 		{ $_ -in 'place', 'placed' } { $p.Check = $true; $p.Shows = @('game', "ref:$($t[1])") }
 		'expect' {
 			$p.Check = $true
@@ -127,7 +129,7 @@ function Get-LineProof([string[]]$t) {
 		foreach ($m in [regex]::Matches($reply, '([A-Za-z][A-Za-z0-9_]*)=([^\s|]*)')) {
 			$k = "reply|$($m.Groups[1].Value)"
 			if ($m.Groups[1].Value -in $STATE_FIELDS) { continue }
-			if ($m.Groups[2].Value -match '^(0+|none|false)(\W|$)' -and $m.Groups[2].Value -notmatch '^0+\\?\.') { $p.Nothing += $k } else { $p.Fields += $k }
+			if ($t[0] -notin 'fight', 'shoot' -and $m.Groups[2].Value -match '^(0+|none|false)(\W|$)' -and $m.Groups[2].Value -notmatch '^0+\\?\.') { $p.Nothing += $k } else { $p.Fields += $k }
 		}
 		# a reply that also wants a field to be something shows by itself that the command had something to say
 		if ($t[0] -eq 'expect' -and $p.Fields.Count) { $p.Nothing = @() }
@@ -140,6 +142,7 @@ function Get-Regexes([string[]]$t) {
 		'waitfor' { return @($t[2]) }
 		'log' { return @($t[3]) }
 		'set' { return @($t[3]) }
+		{ $_ -in 'fight', 'shoot' } { return @($t[-1]) }
 		'expect' {
 			if ($t[1] -eq 'reply') { return @($t[2]) }
 			if ($t[1] -in 'engine', 'samples' -and $t[4] -eq '~') { return @($t[5]) }

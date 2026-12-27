@@ -1,0 +1,112 @@
+# Harkon's last fight (DLC1VQ08) played to its end in two real games, both with the pad (docs/DESIGN.md, "Fights the scripts follow").
+# About ten minutes. Not yet seen in a game.
+#   tools\fastlane\games.ps1 start 1 ; tools\fastlane\games.ps1 start 2      (docs/FASTLANE.md, "Two games")
+#   tools\fastlane\fastlane.ps1 harkonend
+#
+# CLAIM    Led by the one game's script, he goes to his shrine three times; a friend's arrow from Auriel's Bow brings his shield down; he
+#          dies in both, the quest ends in both, and the hall lets both go.
+# COVERS   FightRules::Leads and Book, Fights, the shots a friend's game says (Shots.cpp), the shared stages 60 and 200.
+# ENGINE   Read in the game's data. His script has three marks of his health, and at each he goes to the shrine in his magic body and a
+#          shield is switched on there. A hit on that shield counts only with Auriel's Bow, whoever shoots; without it the shield goes
+#          12 s and more later, when enough of his minions lie dead. Stage 10 shuts his hall's doors to the hand (BlockActivation), 200 opens them and ends the quest.
+# SCENE    The console starts the quest, sets 10 and 60 (no scene plays), arms both players and keeps them from dying. All blows and
+#          arrows are the pad's.
+# HAPPENED fights says who runs him and that his script heard of the fight; the shield is seen up before each arrow.
+# ELSE     The shield could go by itself: two arrows are over about 10 s after it was seen to come, sooner than that. He could die with no
+#          visit to the shrine under too strong a blow: each of the three is waited for.
+# BREAK    A friend's arrow that does not reach the shield in his runner's game leaves enabled=1 after both arrows.
+# BACK     Both games' worlds are their own (games.ps1): the user's saves are neither read nor written.
+title Harkon is fought to his end by two players, and the friend's bow brings his shield down
+step setup
+need game
+need game2
+dev godmode on
+game2 dev godmode on
+dev 'quest DLC1VQ08'
+expect reply 'quest=DLC1VQ08 id=02007C25 .*current=0 ' -- his quest is not begun
+game2 dev 'quest DLC1VQ08'
+game2 expect reply 'quest=DLC1VQ08 id=02007C25 .*current=0 ' -- nor there
+dev console startquest DLC1VQ08
+dev console coc DLC1VampireCastleBossRoom -- scene: the first alone, so that this game runs him
+wait 8
+expect engine 14 3d == 1 60
+dev console setstage DLC1VQ08 10 -- scene: he waits in his hall
+expect engine 0200EC8B 3d == 1 30 -- scene: the one body
+expect engine 0200EC1B 3d == 1 30 -- scene: the other
+wait until game2 'Quests: made DLC1VQ08 stage 10 here' 30
+game2 dev console coc DLC1VampireCastleBossRoom -- scene: the friend comes in
+wait 8
+game2 expect engine 14 3d == 1 60
+game2 expect engine 0200EC8B 3d == 1 30
+dev console player.setav onehanded 100
+dev console player.additem 000139B9 1 -- set-up: a sword, strong enough for ten minutes and no stronger
+dev console player.equipitem 000139B9
+game2 dev console player.additem 02000800 1 -- set-up: Auriel's Bow
+game2 dev console player.additem 020098A1 24 -- and its blessed arrows
+game2 dev console player.equipitem 02000800
+game2 dev console player.equipitem 020098A1
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+game2 dev pad stick l 0 0 100
+wait 3
+dev pad button x 100 -- set-up: drawn
+game2 dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's sword is out
+game2 dev where
+game2 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- the friend's bow too
+dev refs is 02019ED3
+expect reply ' blocked=1' -- happened: the hall is shut
+game2 dev refs is 02019ED3
+game2 expect reply ' blocked=1' -- there too
+game2 place 14 2300 1894 8978 270 -- the friend stands before the shrine
+step begins
+need game
+need game2
+dev console setstage DLC1VQ08 60 -- scene: the fight begins
+wait 6
+dev 'fights 0200EC8B'
+expect reply 'led=02007C25 copy=0 waits=0 heard=1 ' -- check: this game runs him, and his script knows of the fight
+game2 dev 'fights 0200EC8B'
+game2 expect reply 'led=02007C25 copy=1 .*heard=0 combat=1' -- check: a copy there, in the fight, and that game's script leads nothing
+step first
+need game
+need game2
+dev ref 0200F6A0
+expect reply ' enabled=0 ' -- no shield yet
+fight 0200EC8B,0200EC1B 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: he is at the shrine behind his shield
+game2 shoot 0200EC8B 2 until 'game ref 0200F6A0' ' enabled=0 ' -- check: the friend's arrow brings it down in his runner's game
+step second
+need game
+need game2
+fight 0200EC8B,0200EC1B 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: at the shrine again
+game2 dev ref 0200F6A0
+game2 expect reply ' enabled=1 ' -- check: the friend sees the shield they are to shoot
+game2 shoot 0200EC8B 2 until 'game ref 0200F6A0' ' enabled=0 ' -- check
+step third
+need game
+need game2
+fight 0200EC8B,0200EC1B 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: for the last time
+game2 shoot 0200EC8B 2 until 'game ref 0200F6A0' ' enabled=0 ' -- check
+step end
+need game
+need game2
+fight 0200EC8B,0200EC1B 300 until 'quest DLC1VQ08' ' done=\S*\b200\b' -- check: he falls by our blows, and his script ends the quest
+wait until game2 'Quests: made DLC1VQ08 stage 200 here' 30 -- check: it ends for the friend
+game2 dev 'fights 0200EC8B'
+game2 expect reply ' combat=0' -- check: neither of his bodies fights on there
+game2 dev 'fights 0200EC1B'
+game2 expect reply ' combat=0' -- check
+dev refs is 02019ED3
+expect reply ' blocked=0' -- check: the hall lets us go
+game2 dev refs is 02019ED3
+game2 expect reply ' blocked=0' -- check: and the friend
+step left
+need game2
+game2 dev use 02019ED3 -- the friend takes the door
+wait 10
+game2 expect engine 14 3d == 1 60
+game2 dev where
+game2 expect reply '^cell=02000803 ' -- check: out in the castle
+game2 dev godmode off
+dev godmode off
