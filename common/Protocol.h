@@ -296,7 +296,9 @@ namespace Protocol
 	// 52: how puzzles stand (docs/DESIGN.md "Puzzles"; message types 198 and 199): after a use a game says the state and the plain
 	//    values of the scripts it moved, a group of things at a time (kPuzzles), and the server keeps each group whole, for the
 	//    others and for who joins or loads (kPuzzleWords).
-	inline constexpr std::uint16_t VERSION = 52;
+	// 53: a puzzle's thing that has moved on with no use since the last word on it is said too, and that word is out of force
+	//    (Puzzles::moved).
+	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1299,6 +1301,7 @@ namespace Protocol
 	{
 		std::uint32_t playerId = 0;    // kPuzzleWords: whose use it was; 0: kept from before
 		bool          record = false;  // kPuzzles: of the host's world's record, not a use's
+		bool          moved = false;   // the things of it stood so, and have moved on since with no use: that word is out of force
 		PuzzleGroup   group;
 		bool          operator==(const Puzzles&) const = default;
 	};
@@ -4878,7 +4881,8 @@ namespace Protocol
 		return out;
 	}
 
-	// kPuzzles, kPuzzleWords: playerId (kPuzzleWords) or whether it is the host's record's (kPuzzles, a byte), then the group: a count
+	// kPuzzles, kPuzzleWords: playerId and whether they moved on (kPuzzleWords; 4 bytes and 1) or a byte (kPuzzles: 0 after a use, 1 the
+	// host's record's, 2 they moved on), then the group: a count
 	// (1 to MAX_PUZZLE_PARTS) of things, each its ref, its cell and a count (1 to MAX_PUZZLE_SCRIPTS) of scripts, each its type, its
 	// state and a count (to MAX_PUZZLE_VALUES) of values: name, kind, and 4 bytes. None for a group that does not fit (PuzzleFits).
 	inline void WriteGroup(Writer& a_w, const PuzzleGroup& a_group)
@@ -4950,8 +4954,9 @@ namespace Protocol
 		Writer w{ a_type };
 		if (a_type == MessageType::kPuzzleWords) {
 			w.U32(a_msg.playerId);
+			w.U8(a_msg.moved ? 1 : 0);
 		} else {
-			w.U8(a_msg.record ? 1 : 0);
+			w.U8(a_msg.moved ? 2 : a_msg.record ? 1 : 0);
 		}
 		WriteGroup(w, a_msg.group);
 		return w.Data();
@@ -4968,12 +4973,18 @@ namespace Protocol
 		Puzzles msg;
 		if (type == MessageType::kPuzzleWords) {
 			msg.playerId = r.U32();
-		} else {
-			const auto record = r.U8();
-			if (record > 1) {
+			const auto moved = r.U8();
+			if (moved > 1) {
 				return std::nullopt;
 			}
-			msg.record = record == 1;
+			msg.moved = moved == 1;
+		} else {
+			const auto kind = r.U8();
+			if (kind > 2) {
+				return std::nullopt;
+			}
+			msg.record = kind == 1;
+			msg.moved = kind == 2;
 		}
 		auto group = ReadGroup(r);
 		if (!group || !r.AtEnd()) {

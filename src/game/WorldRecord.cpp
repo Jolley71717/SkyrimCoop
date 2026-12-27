@@ -314,6 +314,11 @@ namespace WorldRecord
 		kept.With([&](Record& a_record) { a_record.PuzzleUsed(a_ref); });
 	}
 
+	void PuzzleMoved(const Protocol::PuzzlePart& a_part)
+	{
+		kept.With([&](Record& a_record) { a_record.PuzzleMoved(a_part); });
+	}
+
 	void DropPuzzles()
 	{
 		kept.With([](Record& a_record) { a_record.DropPuzzles(); });

@@ -461,10 +461,19 @@ namespace WorldRecordRules
 			});
 		}
 
-		// a_ref is used: how its group stands is not known until a word on it comes, and what was owed to it is no longer to be made.
 		// This one thing was brought to stand as a_part here, whatever has moved it since but a use.
 		[[nodiscard]] bool PuzzleStood(const Protocol::PuzzlePart& a_part) const { return puzzles.Stands(a_part); }
 
+		// A thing that stood as a_part says has moved on with no use: that is remembered no more, nor owed here.
+		void PuzzleMoved(const Protocol::PuzzlePart& a_part)
+		{
+			puzzles.Moved(a_part);
+			if (owedPuzzles.Stands(a_part)) {
+				owedPuzzles.Forget(a_part.ref);
+			}
+		}
+
+		// a_ref is used: how its group stands is not known until a word on it comes, and what was owed to it is no longer to be made.
 		void PuzzleUsed(std::uint32_t a_ref)
 		{
 			puzzles.Unsay(a_ref);

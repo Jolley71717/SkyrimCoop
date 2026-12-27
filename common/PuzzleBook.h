@@ -32,7 +32,9 @@
 // transports: tests/PuzzleBookTests.cpp.
 //
 // As one of a group's things is used, the group waits: how it stands is no longer known, so it is neither told nor given out until a word
-// on that very thing comes (a use whose scripts are at work too long, or whose place goes away first, is never said).
+// on that very thing comes (a use whose scripts are at work too long, or whose place goes away first, is never said). So it does when
+// one of them has moved on with no use at all (Moved): a gate's old word could shut the way for who joins. The next word on any other
+// thing of that group is then of what it says, and the one that moved on is not of the group till it is said again.
 class PuzzleBook
 {
 public:
@@ -45,6 +47,8 @@ public:
 		kFull,     // the book holds its most, and none of it is its player's
 		kTooBig,   // the group would grow past what one message holds: the word is not taken, what was kept stays
 	};
+
+	static constexpr std::uint32_t MOVED = 0xFFFFFFFF;  // in the place of who used a thing: nobody did, and it moved on
 
 	// One player's fair share of the book: the groups they said last. A new one past it takes the place of the one they said longest ago.
 	static constexpr std::size_t MAX_EACH = Protocol::MAX_PUZZLES / 4;
@@ -77,9 +81,15 @@ public:
 		for (const auto id : ids) {
 			const auto& kept = groups.at(id);
 			for (const auto& part : kept.group.parts) {
-				Join(merged, part);
+				const auto it = kept.waits.find(part.ref);
+				const bool moved = it != kept.waits.end() && it->second == MOVED;
+				if (it != kept.waits.end() && !moved) {
+					waits.insert(*it);
+				}
+				if (!moved) {
+					Join(merged, part);
+				}
 			}
-			waits.insert(kept.waits.begin(), kept.waits.end());
 		}
 		Sort(merged);
 		if (waits.empty() && ids.size() == 1 && merged == groups.at(ids.front()).group) {
@@ -106,7 +116,7 @@ public:
 			groupOf[part.ref] = id;
 		}
 		const bool waiting = !waits.empty();
-		groups.emplace(id, Kept{ merged, id, std::move(waits), a_player, bytes });
+		groups.emplace(id, KeptGroup{ merged, id, std::move(waits), a_player, bytes });
 		a_whole = std::move(merged);
 		return waiting ? Take::kWaits : Take::kNews;
 	}
@@ -117,6 +127,17 @@ public:
 		if (const auto it = groupOf.find(a_ref); it != groupOf.end()) {
 			groups.at(it->second).waits[a_ref] = a_who;
 		}
+	}
+
+	// This thing stood as a_part says, which is what is kept of it, and has moved on with no use. False: something else is kept, or it was
+	// used since.
+	bool Moved(const Protocol::PuzzlePart& a_part)
+	{
+		if (!Stands(a_part)) {
+			return false;
+		}
+		Unsay(a_part.ref, MOVED);
+		return true;
 	}
 
 	// Whether what is kept of this very thing is all a_part says, and it was not used since. Another of its group may have been.
@@ -176,6 +197,12 @@ public:
 		const auto kept = it != groupOf.end() ? &groups.at(it->second) : nullptr;
 		return kept && kept->waits.empty() ? &kept->group : nullptr;
 	}
+	// What is kept of this very thing, in a group that waits too.
+	[[nodiscard]] const Protocol::PuzzlePart* Kept(std::uint32_t a_ref) const
+	{
+		const auto it = groupOf.find(a_ref);
+		return it != groupOf.end() ? groups.at(it->second).group.Find(a_ref) : nullptr;
+	}
 	// Whether a group has it, one that waits too.
 	[[nodiscard]] bool Has(std::uint32_t a_ref) const { return groupOf.contains(a_ref); }
 
@@ -193,14 +220,14 @@ public:
 	// Every one that does not wait, the one said longest ago first.
 	[[nodiscard]] std::vector<Protocol::PuzzleGroup> All() const
 	{
-		std::vector<const Kept*> ordered;
+		std::vector<const KeptGroup*> ordered;
 		ordered.reserve(groups.size());
 		for (const auto& [id, kept] : groups) {
 			if (kept.waits.empty()) {
 				ordered.push_back(&kept);
 			}
 		}
-		std::ranges::sort(ordered, {}, &Kept::order);
+		std::ranges::sort(ordered, {}, &KeptGroup::order);
 		std::vector<Protocol::PuzzleGroup> out;
 		out.reserve(ordered.size());
 		for (const auto* kept : ordered) {
@@ -220,7 +247,7 @@ public:
 
 private:
 	using Waits = std::map<std::uint32_t, std::uint32_t>;  // a thing used, and who used it last
-	struct Kept
+	struct KeptGroup
 	{
 		Protocol::PuzzleGroup group;
 		std::uint64_t         order = 0;
@@ -237,7 +264,7 @@ private:
 		if (a_player == 0) {
 			return !full;
 		}
-		std::vector<const Kept*> theirs;
+		std::vector<const KeptGroup*> theirs;
 		std::size_t              bytes = a_bytes;
 		for (const auto& [id, kept] : groups) {
 			if (kept.player == a_player && std::ranges::find(a_ids, id) == a_ids.end()) {
@@ -248,7 +275,7 @@ private:
 		if (a_bytes > eachBytes || each == 0 || (full && theirs.empty())) {
 			return false;
 		}
-		std::ranges::sort(theirs, {}, &Kept::order);
+		std::ranges::sort(theirs, {}, &KeptGroup::order);
 		std::vector<std::uint32_t> gone;  // by a thing of each: what they point to goes as they do
 		for (std::size_t i = 0; i < theirs.size() && (theirs.size() - i + 1 > each || bytes > eachBytes || (full && i == 0)); ++i) {
 			bytes -= theirs[i]->bytes;
@@ -321,7 +348,7 @@ private:
 	std::size_t                                      max;
 	std::size_t                                      each;
 	std::size_t                                      eachBytes;
-	std::unordered_map<std::uint64_t, Kept>          groups;
+	std::unordered_map<std::uint64_t, KeptGroup>     groups;
 	std::unordered_map<std::uint32_t, std::uint64_t> groupOf;  // by thing
 	std::uint64_t                                    last = 0;
 };

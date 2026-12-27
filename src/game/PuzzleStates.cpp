@@ -44,6 +44,7 @@ namespace PuzzleStates
 			std::uint64_t written = 0;
 			std::uint64_t kept = 0;   // would have been written, and the switch is off
 			std::uint64_t never = 0;
+			std::uint64_t moved = 0;    // on here with no use, and said so
 		} counts;
 
 		// The script machine's stacks, frozen flags and lists of timed updates lie where they are read in these two alone, as far
@@ -544,8 +545,8 @@ namespace PuzzleStates
 		}
 
 		// Whether a group that stood here as the session has it still does: moved by a timer, a quest, a trigger or an arrow, it is not
-		// put back as it next loads.
-		void WatchOne(Clock::time_point a_now)
+		// put back as it next loads, and its word is out of force for the others and for this world's record.
+		void WatchOne(const SendFn& a_send, Clock::time_point a_now)
 		{
 			const auto word = following.ToWatch(a_now);
 			if (!word) {
@@ -573,7 +574,16 @@ namespace PuzzleStates
 					}
 				}
 			}
-			following.Watched(first, read, a_now);
+			auto gone = following.Watched(first, read, a_now);
+			if (gone.empty()) {
+				return;
+			}
+			for (const auto& part : gone) {
+				++counts.moved;
+				logs::info("World: {:08X} has moved on here with no use: how it stood is no longer the session's word", part.ref);
+				WorldRecord::PuzzleMoved(part);
+			}
+			a_send(Protocol::Encode(Protocol::Puzzles{ .moved = true, .group = { std::move(gone) } }, Protocol::MessageType::kPuzzles));
 		}
 	}
 
@@ -611,7 +621,7 @@ namespace PuzzleStates
 		}
 		SayUses(&a_send, now);
 		MakeWords(now);
-		WatchOne(now);
+		WatchOne(a_send, now);
 	}
 
 	void Alone()
@@ -623,6 +633,15 @@ namespace PuzzleStates
 
 	void Heard(const Protocol::Puzzles& a_word)
 	{
+		if (a_word.moved) {
+			for (const auto& part : a_word.group.parts) {
+				if (following.MovedElsewhere(part)) {
+					logs::info("World: {:08X} has moved on in player {}'s game with no use: how it stood is not made here", part.ref, a_word.playerId);
+				}
+				WorldRecord::PuzzleMoved(part);
+			}
+			return;
+		}
 		++counts.heard;
 		following.Heard(a_word.group, false, Clock::now(), WorldRecord::PuzzleStood);
 		if (following.Find(a_word.group.parts.front().ref)) {  // else it is older than a use of our player's
@@ -654,8 +673,8 @@ namespace PuzzleStates
 	{
 		const auto words = DevLine::Words(a_args);
 		if (words.empty()) {
-			return std::format("known={} write={} groups={} waiting={} said={} heard={} same={} written={} left={} never={} gaveup={}/{}", Known() ? 1 : 0, Writes() ? 1 : 0, following.Size(),
-				following.Waiting(), counts.said, counts.heard, counts.same, counts.written, counts.kept, counts.never, settling.GaveUp(), following.GaveUp());
+			return std::format("known={} write={} groups={} waiting={} said={} heard={} same={} written={} left={} never={} moved={} gaveup={}/{}", Known() ? 1 : 0, Writes() ? 1 : 0, following.Size(),
+				following.Waiting(), counts.said, counts.heard, counts.same, counts.written, counts.kept, counts.never, counts.moved, settling.GaveUp(), following.GaveUp());
 		}
 		if (words.size() == 2 && words[0] == "write" && (words[1] == "on" || words[1] == "off")) {
 			writeAnyway = words[1] == "on";

@@ -41,6 +41,8 @@ namespace
 	std::vector<std::uint8_t> Used(PuzzleGroup a_group) { return Protocol::Encode(Puzzles{ .group = std::move(a_group) }, MT::kPuzzles); }
 	std::vector<std::uint8_t> Remembered(PuzzleGroup a_group) { return Protocol::Encode(Puzzles{ .record = true, .group = std::move(a_group) }, MT::kPuzzles); }
 
+	std::vector<std::uint8_t> MovedOn(PuzzleGroup a_group) { return Protocol::Encode(Puzzles{ .moved = true, .group = std::move(a_group) }, MT::kPuzzles); }
+
 	std::vector<std::uint8_t> UseOf(std::uint32_t a_ref) { return Protocol::Encode(Protocol::Activation{ .refId = a_ref }); }
 
 	std::vector<Puzzles> WordsIn(const std::vector<std::vector<std::uint8_t>>& a_packets)
@@ -84,6 +86,16 @@ TEST("puzzles: a group comes back from the wire as it was said, each kind of val
 	auto longer = packet;
 	longer.push_back(0);
 	CHECK(!Protocol::DecodePuzzles(longer));
+	Puzzles gone{ .playerId = 3, .moved = true, .group = said.group };
+	auto    bytes = Protocol::Encode(gone, MT::kPuzzleWords);
+	CHECK(Protocol::DecodePuzzles(bytes) == gone);
+	bytes[5] = 2;
+	CHECK(!Protocol::DecodePuzzles(bytes));
+	gone.playerId = 0;
+	bytes = Protocol::Encode(gone, MT::kPuzzles);
+	CHECK(Protocol::DecodePuzzles(bytes) == gone);
+	bytes[1] = 3;
+	CHECK(!Protocol::DecodePuzzles(bytes));
 }
 
 TEST("puzzles: a name is the same however it is spelled, for a game gives it as it first met it")
@@ -348,6 +360,37 @@ TEST("puzzle book: each player has a share of it, of what they said last, and a 
 	CHECK(!full.Has(0x101));
 }
 
+TEST("puzzle book: a thing that moved on with no use holds its group back, and is of it no more once another of it is used")
+{
+	PuzzleBook  book;
+	PuzzleGroup whole;
+	REQUIRE(book.Add(Group({ Pillar(FIRST, "position02", true), Lever(1) }), whole, 1) == Take::kNews);
+	CHECK(!book.Moved(Lever(2)));                       // not how it stood: an older look
+	CHECK(!book.Moved(Lever(1, "ready", ELSEWHERE)));  // none of ours
+	CHECK(book.Find(FIRST) != nullptr);
+	CHECK(book.Moved(Lever(1)));
+	CHECK(!book.Moved(Lever(1)));  // once
+	CHECK(book.Find(FIRST) == nullptr);
+	CHECK(book.All().empty());
+	REQUIRE(book.Kept(LEVER) != nullptr);
+	CHECK(book.Kept(LEVER)->cell == CELL);
+	auto again = book;
+	// The pillar alone, used after: the lever isn't told with it, for nobody knows how it stands.
+	again.Unsay(FIRST, 2);
+	CHECK(again.Add(Group({ Pillar(FIRST, "position03", false) }), whole, 2) == Take::kNews);
+	CHECK((whole == Group({ Pillar(FIRST, "position03", false) })));
+	CHECK(!again.Has(LEVER));
+	// Said again with the pillar, whoever says it: in force.
+	book.Unsay(FIRST, 2);
+	CHECK(book.Add(Group({ Pillar(FIRST, "position03", false), Lever(0) }), whole, 2) == Take::kNews);
+	CHECK((*book.Find(LEVER) == Group({ Lever(0), Pillar(FIRST, "position03", false) })));
+	// Used after it moved on: it waits for that player's word, as ever.
+	REQUIRE(book.Moved(Lever(0)));
+	book.Unsay(LEVER, 1);
+	CHECK(book.Add(Group({ Pillar(FIRST, "position01", false) }), whole, 2) == Take::kWaits);
+	CHECK(book.Has(LEVER));
+}
+
 TEST("puzzle uses: a group follows a use of one of its things for as long as a game may take to say it")
 {
 	using namespace std::chrono_literals;
@@ -503,6 +546,63 @@ TEST("puzzle server: a puzzle's state follows a use, and after one it is told to
 	CHECK((cy[0].group == Group({ Lever(2), Pillar(FIRST, "position02", true) })));
 }
 
+TEST("puzzle server: a gate opened with no use after the last is told shut to nobody any more, neither who is here nor who joins")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	const auto say = [&] {
+		f.fake->Deliver(2, UseOf(LEVER));
+		f.fake->Deliver(2, Used(Group({ Lever(1, "shut") })));
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= 3; ++peer) {
+			(void)f.fake->Take(peer);
+		}
+	};
+	std::uint32_t sequence = 0;
+	const auto    stand = [&](PeerId a_peer, std::uint32_t a_cell) {
+		Protocol::PlayerState state;
+		state.cell = a_cell;
+		state.worldspace = a_cell == 0 ? 0x3C : 0;
+		state.sequence = ++sequence;
+		f.fake->Deliver(a_peer, Protocol::Encode(state));
+		REQUIRE(f.fake->Settle());
+	};
+	say();
+	f.fake->Deliver(1, MovedOn(Group({ Lever(1, "open") })));  // no word of the session's
+	REQUIRE(f.fake->Settle());
+	CHECK(WordsIn(f.fake->Take(2)).empty());
+	f.fake->Deliver(1, MovedOn(Group({ Lever(1, "shut") })));
+	REQUIRE(f.fake->Settle());
+	CHECK(WordsIn(f.fake->Take(1)).empty());
+	const auto bo = WordsIn(f.fake->Take(2));
+	REQUIRE(bo.size() == 1);
+	CHECK(bo[0].moved);
+	CHECK(bo[0].playerId == 1u);
+	CHECK((bo[0].group == Group({ Lever(1, "shut") })));
+	REQUIRE(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());
+	CHECK(WordsIn(f.fake->Take(4)).empty());
+
+	// A friend's game may say so of a place the host isn't in, and not of one the host sees for themselves.
+	say();
+	stand(1, CELL);
+	f.fake->Deliver(3, MovedOn(Group({ Lever(1, "shut") })));
+	REQUIRE(f.fake->Settle());
+	CHECK(WordsIn(f.fake->Take(2)).empty());
+	f.fake->Deliver(1, MovedOn(Group({ Lever(1, "shut") })));  // they do
+	REQUIRE(f.fake->Settle());
+	CHECK(WordsIn(f.fake->Take(2)).size() == 1);
+	say();
+	stand(1, 0);
+	f.fake->Deliver(3, MovedOn(Group({ Lever(1, "shut") })));
+	REQUIRE(f.fake->Settle());
+	CHECK(WordsIn(f.fake->Take(2)).size() == 1);
+	CHECK(WordsIn(f.fake->Take(3)).empty());
+}
+
 TEST("puzzle server: a player past their share is still passed on, and their oldest is told no more")
 {
 	auto options = Hosted();
@@ -649,6 +749,22 @@ TEST("world record: a use of a thing leaves its group out until it is said, and 
 	CHECK(record.Puzzles() == 1);
 	record.DropPuzzles();
 	CHECK(record.Puzzles() == 0);
+}
+
+TEST("world record: a thing that moved on with no use is remembered no more, nor owed")
+{
+	WorldRecordRules::Record record;
+	REQUIRE(record.Note(Group({ Lever(1, "shut") })));
+	record.PuzzleMoved(Lever(1, "open"));
+	CHECK(record.Puzzles() == 1);
+	record.PuzzleMoved(Lever(1, "shut"));
+	CHECK(record.Puzzles() == 0);
+	CHECK(!record.PuzzleStood(Lever(1, "shut")));
+	REQUIRE(record.Note(Group({ Lever(1, "shut", ELSEWHERE) }), true));
+	record.PuzzleMoved(Lever(1, "open", ELSEWHERE));
+	CHECK(record.OwedPuzzlesOf(std::vector<std::uint32_t>{ ELSEWHERE }).size() == 1);
+	record.PuzzleMoved(Lever(1, "shut", ELSEWHERE));
+	CHECK(record.OwedPuzzlesOf(std::vector<std::uint32_t>{ ELSEWHERE }).empty());
 }
 
 TEST("world record: one with no puzzle is written as before there were any, so an older mod still reads it")

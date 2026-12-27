@@ -47,6 +47,7 @@ namespace WorldRecord
 	bool PuzzleStood(const Protocol::PuzzlePart& a_part);  // one thing of it, whatever has moved it since but a use
 	void DropPuzzle(std::uint32_t a_ref);
 	void PuzzleUsed(std::uint32_t a_ref);  // by anyone: what was kept of its group waits for the word that follows
+	void PuzzleMoved(const Protocol::PuzzlePart& a_part);  // with no use: how it stood is remembered no more
 	void DropPuzzles();                    // every one, as they are no longer kept (PuzzleStates::Keeps)
 	// A trap's word can't be made here: no longer owed.
 	void CantMake(std::uint32_t a_trap);

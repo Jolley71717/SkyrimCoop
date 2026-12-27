@@ -1,6 +1,7 @@
 # How a puzzle stands (docs/DESIGN.md, "Puzzles"): a pillar of Bleak Falls Barrow turned while our game hosts is said with the lever
 # that counts it; in an older save of ours it is written into the scripts there; it is so after a save and a load, and the pillar
-# still turns when used. The writing is switched on for this run alone. What the scripts hold is the engine's. About three minutes.
+# still turns when used. A gate that went on with no use after the last one
+# stays so after a save and a load. The writing is switched on for this run alone. What the scripts hold is the engine's. About five minutes.
 #   tools\fastlane\fastlane.ps1 puzzle
 # Stand anywhere, in a game that has not opened that gate. The lane writes and loads saves of its own (SkyrimCoopLanePuzzle and
 # SkyrimCoopLanePuzzleAfter), and no other. Load a save after it. Our game hosts by itself here (its own port, 7780 unless the ini
@@ -91,6 +92,49 @@ dev puzzle ref 000AA8CB
 expect reply '^(?!.*000AA8CB [^ :]+:$IS )group=read rest=1 ' -- its script ran, is at rest again, and went on from what was written
 dev script 000AA8C3
 # To see by hand: turn the three pillars right, then the lever opens the gate.
+
+step gate
+need game
+dev session host
+wait until game 'Record: told the session of ' 30
+dev console player.moveto 00048390 -- a gate that trigger boxes work too
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+dev puzzle ref 00048390
+wait 3
+dev use 00048390 -- the last use of it
+wait until game 'World: how 00048390 stands after our player.s use said' 30
+set USED 'puzzle ref 00048390' '00048390 ([^|]*[^| ])'
+wait 3
+dev console 00048390.activate 00048390 -- and it goes on with no use of a player's, as a trigger box makes it
+wait until game 'World: 00048390 has moved on here with no use' 30
+dev puzzle ref 00048390
+expect reply '^(?!.*00048390 $USED)group=read rest=1 word=none '
+set SINCE 'puzzle ref 00048390' '00048390 ([^|]*[^| ])'
+bot late --server 127.0.0.1:7780 --seconds 10
+wait 8
+expect bot:late none 'puzzle .*00048390' -- who joins now hears nothing of it
+expect exit bot:late 0
+dev console save SkyrimCoopLanePuzzleAfter
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+dev console load SkyrimCoopLanePuzzleAfter
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 12
+dev puzzle ref 00048390
+expect reply '00048390 $SINCE' -- as it stood when it was saved, not as the last use left it
+dev console coc WhiterunBreezehome
+wait 8
+expect engine 14 3d == 1 60
+dev console player.moveto 00048390
+wait 6
+expect engine 14 3d == 1 60
+wait 12
+dev puzzle ref 00048390
+expect reply '00048390 $SINCE' -- and after its place went away and came back
+# To see by hand: the gate is as open as before the save.
 
 step out
 need game

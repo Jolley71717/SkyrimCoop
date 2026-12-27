@@ -32,7 +32,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 185 to 188 | Asking before a player joins | `kJoinRule`, `kJoinWait`, `kJoinRequests`, `kJoinAnswer` |
 | 189 to 194 | free | |
 | 195 to 197 | Levers and pillars moved by a use | `kUseMarks`, `kPieceChanges`, `kPieceMarks` |
-| 198, 199 | How puzzles stand (since protocol 52) | `kPuzzles`, `kPuzzleWords` |
+| 198, 199 | How puzzles stand (since protocol 52), and that a thing of one has moved on with no use (since 53) | `kPuzzles`, `kPuzzleWords` |
 | 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
 | 207 | What a ping means, and that it is gone (from 0.4.3; an older game or server passes over it) | `kPingWord` |

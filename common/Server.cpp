@@ -2232,6 +2232,28 @@ void Server::Run()
 					}
 					break;
 				}
+				if (said->moved) {
+					// What stood so has moved on with no use (a trigger, a timer, a quest): its word would undo that for who joins or
+					// loads. The host's game says so of its world; another player's of a place, unless the host is in that very interior and
+					// so sees for themselves. Nothing of it is taken over but that the word no longer holds.
+					Protocol::Puzzles gone{ .playerId = a_peer.playerId, .moved = true };
+					const auto        hostSees = [&](std::uint32_t a_cell) {
+						return hostId != 0 && a_cell != 0 && std::ranges::any_of(peers, [&](const auto& a_e) { return a_e.second.joined && !a_e.second.apart && a_e.second.playerId == hostId && a_e.second.place == a_cell; });
+					};
+					for (const auto& part : said->group.parts) {
+						const auto kept = puzzles.Kept(part.ref);
+						if (a_peer.playerId != hostId && kept && hostSees(kept->cell)) {
+							continue;
+						}
+						if (puzzles.Moved(part)) {
+							gone.group.parts.push_back(part);
+						}
+					}
+					if (!gone.group.parts.empty()) {
+						broadcast(Protocol::Encode(gone, MT::kPuzzleWords), true, &a_key);
+					}
+					break;
+				}
 				if (!said->record && !a_peer.puzzleUses.Follows(said->group, Clock::now())) {
 					if (!std::exchange(a_peer.toldNoUse, true)) {
 						log(std::format("server: player {} says how a puzzle stands with no use of it before; not kept (said once)", a_peer.playerId));

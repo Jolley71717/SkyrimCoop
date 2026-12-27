@@ -409,7 +409,8 @@ TEST("puzzle share: a word moved on from with no use, by a timer or a quest, isn
 	following.Watched(LEVER, std::nullopt, T0 + 5s);
 	following.Watched(LEVER, since, T0 + 7s);
 	CHECK(!following.Moved(PILLAR));
-	following.Watched(LEVER, since, T0 + 9s);
+	CHECK((following.Watched(LEVER, since, T0 + 9s) == std::vector{ word.parts[1] }));  // said to the others, as it stood
+	CHECK(following.Watched(LEVER, since, T0 + 9500ms).empty());                         // once
 	CHECK(following.Moved(PILLAR));
 	CHECK(!following.Moved(LEVER));
 	see(T0 + 20s, false);
@@ -472,6 +473,29 @@ TEST("puzzle share: each group is watched in its turn")
 	}
 	CHECK(seen.size() == 16);
 	CHECK(std::ranges::all_of(seen, [](const auto& a_e) { return a_e.second == 2; }));
+}
+
+TEST("puzzle share: what has moved on in another game is not made here, unless it was said anew since")
+{
+	const PuzzleGroup shut{ { Part(LEVER, "shut", 2) } }, open{ { Part(LEVER, "open", 2) } };
+	const auto        due = [&](PuzzleShare::Following& a_following) {
+		a_following.See([](std::uint32_t) { return true; }, T0);
+		return a_following.Due(T0 + 2s).size();
+	};
+	PuzzleShare::Following plain, moved, anew, late;
+	plain.Heard(shut, false, T0);
+	CHECK(due(plain) == 1);
+	moved.Heard(shut, false, T0);
+	CHECK(moved.MovedElsewhere(shut.parts[0]));
+	CHECK(due(moved) == 0);
+	CHECK(moved.Find(LEVER) == nullptr);
+	anew.Heard(shut, false, T0);
+	CHECK(anew.MovedElsewhere(shut.parts[0]));
+	anew.Heard(open, false, T0);
+	CHECK(due(anew) == 1);
+	late.Heard(open, false, T0);
+	CHECK(!late.MovedElsewhere(shut.parts[0]));
+	CHECK(due(late) == 1);
 }
 
 TEST("puzzle share: only a group that stood here is watched, and what was seen before a load counts for nothing after it")

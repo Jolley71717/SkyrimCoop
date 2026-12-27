@@ -378,12 +378,13 @@ namespace PuzzleShare
 			return out;
 		}
 		// What was read of it, at rest. A thing that stands otherwise twice running has moved on by itself: its word is out of force here.
-		// a_here: none when it was not at rest.
-		void Watched(std::uint32_t a_ref, const std::optional<PuzzleGroup>& a_here, Clock::time_point a_now)
+		// a_here: none when it was not at rest. Those that have moved on by this look, as they stood: the others are to hear of it.
+		std::vector<PuzzlePart> Watched(std::uint32_t a_ref, const std::optional<PuzzleGroup>& a_here, Clock::time_point a_now)
 		{
-			const auto group = book.Find(a_ref);
+			std::vector<PuzzlePart> gone;
+			const auto              group = book.Find(a_ref);
 			if (!group) {
-				return;
+				return gone;
 			}
 			auto&                   seen = watched[group->parts.front().ref];
 			std::set<std::uint32_t> other;
@@ -391,13 +392,16 @@ namespace PuzzleShare
 				const auto here = a_here ? a_here->Find(part.ref) : nullptr;
 				if (here && !PuzzleHas(*here, part)) {
 					other.insert(part.ref);
-					if (seen.other.contains(part.ref)) {
-						moved.insert(part.ref);
+					if (seen.other.contains(part.ref) && moved.insert(part.ref).second) {
+						gone.push_back(part);
 					}
 				}
 			}
 			seen = { a_now, std::move(other) };
+			return gone;
 		}
+		// The session says that a_part has moved on in another game: if it is the word we have, it is not made here any more.
+		bool MovedElsewhere(const PuzzlePart& a_part) { return book.Moved(a_part); }
 		[[nodiscard]] bool Moved(std::uint32_t a_ref) const { return moved.contains(a_ref); }
 
 		// Anyone uses one of its things: what the session said before is no longer to be made, now or as they load, until the word that
