@@ -236,13 +236,43 @@ TEST("keep rules: the offer's stage is read from this game, or the end of its qu
 	CHECK(code.substr(gate).starts_with("if (!host && !busy) {"));
 }
 
+TEST("keep rules: the night the blood font begins is its drinker's own")
+{
+	const QuestRules::Facts night{ .type = 0, .editorId = "C03Rampage" };
+	CHECK(QuestRules::OnlyItsPlayerBegins(night));
+	CHECK(!MayBegin(ByFriendsUse(true), QuestRules::OnlyItsPlayerBegins(night), false));
+	CHECK(MayBegin(Whose::kOurs, QuestRules::OnlyItsPlayerBegins(night), false));
+	CHECK(!QuestRules::OnlyItsPlayerBegins({ .type = 0, .editorId = "C03AelaRadiantKicker" }));  // the game's machinery goes on
+}
+
+TEST("keep rules: what a friend's use of an object begins is the session's, and moves our player only beside it")
+{
+	const auto beside = ByFriendsUse(true);
+	CHECK(beside == Whose::kSession);
+	CHECK(!beside.away);
+	const auto elsewhere = ByFriendsUse(false);
+	CHECK(elsewhere == Whose::kSession);
+	CHECK(elsewhere.away);
+	CHECK(!MaySetRace(beside));
+	CHECK(!MayBegin(beside, true, false));  // a quest each player plays for themselves
+	CHECK(MayBegin(beside, false, false));  // everybody's
+	CHECK(MayAddSpellByFriend(true));
+	CHECK(!MayAddSpellByFriend(false));
+
+	Marks marks;  // a stage and a scene such a run starts, down to their fragments
+	marks.Stage(0x10, 20, T0, beside);
+	CHECK(marks.WhoseStage(0x10, 20, false, T0) == Whose::kSession);
+	marks.Scene(0x20, beside);
+	CHECK(marks.PlaysScene(0x20) == Whose::kSession);
+}
+
 // The rule is asked before the call is noted as the session's and made, for a stage set and for a start.
 TEST("keep rules: the script engine's calls ask whether a quest may begin")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp"));
-	const auto whose = code.find("if (const auto whose = WhoseIs(origin); whose != KeepRules::Whose::kOurs) {");
+	const auto whose = code.find("if (const auto whose = WhoseRun(origin, a_stack.stackID); whose != KeepRules::Whose::kOurs) {");
 	REQUIRE(whose != std::string::npos);
 	const auto asked = code.find("if (!KeepRules::MayBegin(whose, QuestSync::OnlyItsPlayerBegins(quest), quest->IsEnabled())) {", whose);
 	REQUIRE(asked != std::string::npos);

@@ -67,9 +67,25 @@ namespace UseRules
 	constexpr bool MayTakeOurs(bool a_friends, ItemKind a_kind) { return !a_friends || a_kind == ItemKind::kNotItem || Lendable(a_kind); }
 
 	// Whether a script's message is kept off our player's screen: a box ("you lack the required item") meant for the friend whose
-	// use began the run. Answered as its one button pressed. One that asks something (more buttons) is shown as ever, for nobody
-	// knows here what the friend answered; a line in the corner stops no one.
-	constexpr bool HidesBox(bool a_friends, bool a_box, std::size_t a_buttons) { return a_friends && a_box && a_buttons <= 1; }
+	// use began the run. One of one button is answered as if it was pressed. One that asks something (more buttons) is the
+	// friend's to answer, and nobody knows here what they say: the run is left open (ObjectRuns::LeaveOpen), and what a yes does
+	// comes from their game. A line in the corner stops no one, and is hidden only in a run left open.
+	enum class Box : std::uint8_t
+	{
+		kShown,
+		kPressed,
+		kLeftOpen,
+	};
+	constexpr Box BoxOf(bool a_friends, bool a_box, std::size_t a_buttons, bool a_open)
+	{
+		if (!a_friends) {
+			return Box::kShown;
+		}
+		return a_open || (a_box && a_buttons > 1) ? Box::kLeftOpen : a_box ? Box::kPressed : Box::kShown;
+	}
+
+	// ... and the answer of a box left open: no button of it.
+	inline constexpr std::int32_t NO_BUTTON = -1;
 
 	// Whose run of an object's script it is: one stack of the script engine, by who the event that began it names (who used the
 	// object, walked into it, hit it). Remembered from the first call asked about, as a script may write over it later.
@@ -88,12 +104,26 @@ namespace UseRules
 				it->last = a_now;
 				return it->friends;
 			}
-			if (runs.size() >= MOST) {
-				runs.pop_front();
+			if (runs.size() >= MOST) {  // one of our own, whose event is read again as it was; a friend's only when all are
+				const auto own = std::ranges::find(runs, false, &Run::friends);
+				runs.erase(own != runs.end() ? own : runs.begin());
 			}
 			runs.push_back({ a_stack, a_object, a_standIn, a_now });
 			return a_standIn;
 		}
+
+		// A friend's run asked something (BoxOf): from here on it does nothing here that is asked about.
+		void LeaveOpen(std::uint32_t a_stack, std::uint32_t a_object)
+		{
+			for (auto& run : runs) {
+				run.open = run.open || (run.friends && run.stack == a_stack && run.object == a_object);
+			}
+		}
+		[[nodiscard]] bool Open(std::uint32_t a_stack, std::uint32_t a_object) const
+		{
+			return std::ranges::any_of(runs, [&](const Run& a_r) { return a_r.open && a_r.stack == a_stack && a_r.object == a_object; });
+		}
+		[[nodiscard]] bool AnyOpen() const { return std::ranges::any_of(runs, &Run::open); }
 
 		void Clear() { runs.clear(); }  // a load: a stack's number says nothing after it
 
@@ -104,6 +134,7 @@ namespace UseRules
 			std::uint32_t     object = 0;
 			bool              friends = false;
 			Clock::time_point last{};
+			bool              open = false;  // LeaveOpen
 		};
 		std::deque<Run> runs;
 	};

@@ -184,6 +184,10 @@ namespace KeepRules
 	// it, nor go on in the vampires' story. One that runs here is moved on and ended as ever (MQ102 160 ends MQ102A).
 	[[nodiscard]] constexpr bool MayBegin(Whose a_whose, bool a_own, bool a_runs) { return a_whose == Whose::kOurs || !a_own || a_runs; }
 
+	// Whether the script of an object a friend used may put a spell on our player: one they cast, as a teacher's. A blessing, a
+	// standing stone's sign, a disease, a werewolf's power is what the friend chose.
+	[[nodiscard]] constexpr bool MayAddSpellByFriend(bool a_ordinary) { return a_ordinary; }
+
 	inline constexpr auto        MADE_FOR = 30s;  // a stage made or a quest started for the session: its event comes within this
 	inline constexpr std::size_t MAX_LEDGER = 4096;
 	inline constexpr int         MAX_COUNT = 1'000'000;
@@ -335,6 +339,12 @@ namespace KeepRules
 			whose(a_whose), away(a_away && a_whose != Whose::kOurs) {}
 		constexpr operator Whose() const { return whose; }
 	};
+
+	inline constexpr float BESIDE = 4096.0f;  // as near as a friend is whose stage may take our player along (QuestSync)
+
+	// ... of a run of an object's script a friend's stand-in began by using the object: the stages and scenes it starts are the
+	// session's, as that friend's word of them would be. a_near: our player is by the object, and so by the friend.
+	[[nodiscard]] constexpr By ByFriendsUse(bool a_near) { return { Whose::kSession, !a_near }; }
 
 	// Which fragments run for the session's word. Before a stage is made here (or a quest started) it is marked; its event
 	// names it, and the fragment the game then runs for it is remembered by its quest and its name, which is how a script

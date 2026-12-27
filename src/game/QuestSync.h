@@ -105,6 +105,10 @@ namespace QuestSync
 	// Whether a script that sets this stage would set off again a quest that is over here (QuestRules::SetsOffAgain), in a
 	// session or not. Reads only the quest's record and what the game holds of it: any thread of the script engine asks.
 	[[nodiscard]] bool SetsOffAgain(RE::TESQuest* a_quest, std::uint16_t a_stage);
+	// The tick: a word of power a friend was taught in a talk (QuestGifts), taught our player too, and unlocked if theirs was.
+	// True: they have it so. Else it is under way, to be asked again.
+	bool TeachWord(RE::TESWordOfPower* a_word, bool a_unlock, std::uint32_t a_quest, std::uint16_t a_stage);
+
 	// QuestRules::OnlyItsPlayerBegins, by the quest's record: any thread asks, as above. A mod's quest
 	// that its rules file, or what its scripts do, makes each player's own is not told here: that list is the main thread's.
 	[[nodiscard]] bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest);

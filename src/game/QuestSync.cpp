@@ -6,6 +6,7 @@
 #include "Text.h"
 
 #include "DevLine.h"
+#include "game/BeastBlood.h"
 #include "game/BusyRules.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
@@ -154,8 +155,21 @@ namespace QuestSync
 			Clock::time_point since{};
 			bool              taught = false;    // Game.TeachWord asked
 			bool              unlocked = false;  // Game.UnlockWord asked
+			bool              unlock = true;     // ... is owed too
+			bool              talk = false;      // a friend was taught it in a talk (TeachWord), no stage left out here
 		};
-		std::vector<OwedWord> owedWords;
+		std::vector<OwedWord>   owedWords;
+		std::set<std::uint32_t> wordsLost;  // words the engine would not teach within OWED_WAIT: not asked for again until a load
+
+		// Things in the world a stage dropped here would have switched, until the game has them so.
+		struct OwedSwitch
+		{
+			QuestRules::StageSwitch row;
+			std::uint32_t           quest = 0;
+			Clock::time_point       since{};
+			bool                    asked = false;
+		};
+		std::vector<OwedSwitch> owedSwitches;
 
 		// A thing an object of a quest gives, given to our player as the quest was made here to its end (HANDED_THINGS).
 		struct Handed
@@ -214,6 +228,7 @@ namespace QuestSync
 			std::uint64_t farBegins = 0;   // ... never held, as it begins a scene, or ends one not begun here (counted in farPast too)
 			std::uint64_t startsHeldFar = 0;    // runs whose start here waited: start-up stage moves the player, host far
 			std::uint64_t startsFarGaveUp = 0;  // ... given up after START_FAR_WAIT with the host still far
+			std::uint64_t owedSwitches = 0;  // things switched here for a stage not made here (STAGE_SWITCHES)
 			std::uint64_t owedWords = 0;    // words of power taught here for a stage not made here (STAGE_OWED)
 			std::uint64_t owedStarts = 0;   // next quests started here for one
 			std::uint64_t owedRefused = 0;  // ... the game would not start
@@ -2080,7 +2095,7 @@ namespace QuestSync
 		{
 			for (auto it = owedWords.begin(); it != owedWords.end();) {
 				const auto word = WordOf(it->form);
-				const auto step = word ? QuestRules::NextWordStep(word->GetKnown(), WordUnlocked(word), it->taught, it->unlocked) : QuestRules::WordStep::kDone;
+				const auto step = word ? QuestRules::NextWordStep(word->GetKnown(), WordUnlocked(word), it->taught, it->unlocked, it->unlock) : QuestRules::WordStep::kDone;
 				if (step == QuestRules::WordStep::kTeach) {
 					it->taught = AskWord("TeachWord", word);
 				} else if (step == QuestRules::WordStep::kUnlock) {
@@ -2088,7 +2103,8 @@ namespace QuestSync
 				} else if (step == QuestRules::WordStep::kDone) {
 					if (word) {
 						++counts.owedWords;
-						logs::info("Quests: the word {} ({:08X}) is taught and unlocked here: {} stage {} teaches it, and was not made here", it->word, it->form, it->quest, it->stage);
+						logs::info("Quests: the word {} ({:08X}) is taught{} here: {} stage {} {}", it->word, it->form, it->unlock ? " and unlocked" : "", it->quest, it->stage,
+							it->talk ? "came with it in a friend's talk" : "teaches it, and was not made here");
 					}
 					it = owedWords.erase(it);
 					continue;
@@ -2096,11 +2112,49 @@ namespace QuestSync
 				if (a_now - it->since >= OWED_WAIT) {
 					logs::warn("Quests: the word {} ({:08X}) that {} stage {} teaches could not be taught here in {} s (known={} unlocked={})", it->word, it->form,
 						it->quest, it->stage, OWED_WAIT.count(), word->GetKnown() ? 1 : 0, WordUnlocked(word) ? 1 : 0);
+					wordsLost.insert(it->form);
 					it = owedWords.erase(it);
 					continue;
 				}
 				++it;
 			}
+		}
+
+		// A thing a stage left out here switches (QuestRules::STAGE_SWITCHES), by the script engine's own Enable and Disable, as the
+		// fragment does: asked for until the game says it is so.
+		std::vector<QuestRules::StageSwitch> SwitchesNow(RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			return QuestRules::SwitchesOf(QuestRules::STAGE_SWITCHES, EditorId(a_quest), a_stage, [&](std::uint16_t a_later) {
+				return StageDone(a_quest, a_later) || view.Known(Entry{ a_quest->GetFormID(), Entry::kStage, a_later, 0 }) != nullptr;
+			});
+		}
+
+		void StepSwitches(Clock::time_point a_now)
+		{
+			std::erase_if(owedSwitches, [&](OwedSwitch& a_o) {
+				const auto& row = a_o.row;
+				const auto  quest = QuestOf(a_o.quest);
+				const auto  still = quest ? SwitchesNow(quest, row.stage) : std::vector<QuestRules::StageSwitch>{};
+				if (std::ranges::none_of(still, [&](const auto& a_s) { return a_s.ref == row.ref; })) {
+					return true;  // a later stage has the word now
+				}
+				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(row.ref);
+				if (ref && ref->IsDisabled() != row.on) {
+					++counts.owedSwitches;
+					logs::info("Quests: {:08X}{} is {} here: {} stage {} does that, and was not made here", row.ref, row.what.empty() ? "" : std::format(" ({})", row.what), row.on ? "on" : "off",
+						row.editorId, row.stage);
+					return true;
+				}
+				if (!a_o.asked) {
+					a_o.asked = ref && (row.on ? Keeps::Enable(ref) : Keeps::Disable(ref));
+				}
+				if (a_now - a_o.since < OWED_WAIT) {
+					return false;
+				}
+				logs::warn("Quests: {:08X}, which {} stage {} switches {}, could not be switched here in {} s ({})", row.ref, row.editorId, row.stage, row.on ? "on" : "off", OWED_WAIT.count(),
+					ref ? "the game would not" : "it is not in this game");
+				return true;
+			});
 		}
 
 		// A stage of the session's that was dropped here, or is below the one its quest is at here: what its fragment would
@@ -2112,10 +2166,17 @@ namespace QuestSync
 			if (!quest) {
 				return;
 			}
+			for (const auto& row : SwitchesNow(quest, a_entry.index)) {
+				std::erase_if(owedSwitches, [&](const OwedSwitch& a_o) { return a_o.row.ref == row.ref; });
+				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(row.ref);
+				if (!ref || ref->IsDisabled() == row.on) {
+					owedSwitches.push_back({ .row = row, .quest = a_entry.questId, .since = a_now });
+				}
+			}
 			for (const auto& owed : QuestRules::OwedOf(QuestRules::STAGE_OWED, EditorId(quest), a_entry.index)) {
 				if (owed.kind == QuestRules::OwedKind::kWord) {
 					const auto word = WordOf(owed.form);
-					if (word && !(word->GetKnown() && WordUnlocked(word)) && std::ranges::none_of(owedWords, [&](const OwedWord& a_w) { return a_w.form == owed.form; })) {
+					if (word && !(word->GetKnown() && WordUnlocked(word)) && std::ranges::none_of(owedWords, [&](OwedWord& a_w) { return a_w.form == owed.form && (a_w.unlock = true); })) {
 						owedWords.push_back({ owed.form, std::string{ owed.what }, EditorId(quest), a_entry.index, a_now });
 					}
 					continue;
@@ -2473,6 +2534,8 @@ namespace QuestSync
 			friendAsks.Clear();
 			friendStarts.Clear();
 			checks.clear();
+			wordsLost.clear();
+		owedSwitches.clear();
 			owedWords.clear();  // the save loaded has its own words; the session's word owes them again
 			handed.clear();     // ... and its own things
 			// What happened before is in the world as it is, not news; its stages were set here all the same (a stop ends
@@ -2649,6 +2712,20 @@ namespace QuestSync
 			return {};
 		}
 		return { .shared = true, .withheld = Withholds(a_questId, 0), .done = StageDone(quest, a_stage) };
+	}
+
+	bool TeachWord(RE::TESWordOfPower* a_word, bool a_unlock, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		if (GiftRules::WordHad(a_unlock ? GiftRules::WORD_UNLOCKED : GiftRules::WORD_KNOWN, a_word->GetKnown(), WordUnlocked(a_word))) {
+			return true;
+		}
+		const auto form = a_word->GetFormID();
+		if (const auto it = std::ranges::find(owedWords, form, &OwedWord::form); it != owedWords.end()) {
+			it->unlock = it->unlock || a_unlock;
+		} else if (!wordsLost.contains(form)) {
+			owedWords.push_back({ .form = form, .word = std::format("{:08X}", form), .quest = QuestName(a_quest), .stage = a_stage, .since = Clock::now(), .unlock = a_unlock, .talk = true });
+		}
+		return false;
 	}
 
 	bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage)
@@ -3570,6 +3647,8 @@ namespace QuestSync
 			StepOffers(now);
 		}
 		StepWords(now);
+		StepSwitches(now);
+		BeastBlood::Tick();
 		StepHanded(now);
 		for (const auto& held : maker.TakeHeld()) {
 			++counts.farHeld;
@@ -3723,6 +3802,8 @@ namespace QuestSync
 		counts.reportsDropped += outDropped + againDropped;
 		maker.Clear();
 		checks.clear();
+		wordsLost.clear();
+		owedSwitches.clear();
 		owedWords.clear();
 		// the host's runs come again with its world; a radiant job this game ran for a run the new world does not have is
 		// stopped here once the runs had START_WAIT to come (StopOrphans)
@@ -4316,7 +4397,7 @@ namespace QuestSync
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
 							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={} "
-							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={} offersBegun={} offersRefused={} handed={}/{}/{} versions={}/{} rules={} warned={} friendRuns={}/{}/{} friendStarts={}/{} restartsLeft={} restartsOwn={}",
+							   "owedWords={} owedWaiting={} owedSwitches={}/{} owedStarts={} owedRefused={} offersBegun={} offersRefused={} handed={}/{}/{} versions={}/{} rules={} warned={} friendRuns={}/{}/{} friendStarts={}/{} restartsLeft={} restartsOwn={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -4335,7 +4416,7 @@ namespace QuestSync
 				locCheck.Held(), locCheck.Samples(), Counted(counts.locUnread), Counted(counts.stopsHeld), Counted(counts.endsSaid), Counted(counts.endedHere),
 				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, lastStartThread, lastRun,
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
-				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.owedWords), owedWords.size(),
+				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.owedWords), owedWords.size(), Counted(counts.owedSwitches), owedSwitches.size(),
 				Counted(counts.owedStarts), Counted(counts.owedRefused), Counted(counts.offersBegun), Counted(counts.offersRefused), Counted(counts.handed), Counted(counts.handedLate), Counted(counts.handedNot), versions.ApartCount(), versions.Size(), modRules.All().size(), Counted(warned), Counted(friendCounts.asked), Counted(friendCounts.taken), Counted(friendCounts.refused),
 				Counted(friendCounts.started), Counted(friendCounts.turnedDown), Counted(counts.restartsLeft), Counted(counts.restartsOwn));
 		}

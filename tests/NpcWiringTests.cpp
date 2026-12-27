@@ -325,7 +325,28 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	const auto takes = Body(code, "bool FriendsUseTakes(");
 	CHECK(takes.contains("if(!FriendsRun(a_origin,a_stack)||!ours)"));
 	CHECK(Body(code, "bool FriendsRun(").contains("RemotePlayers::IsStandInId(a_origin.by)"));
-	CHECK(judge.contains("if(!origin.object||!FriendsUseShows(origin,a_stack.stackID,*frame)){returntrue;}a_answer=0;"));  // a box: its one button, never nothing
+	CHECK(judge.contains("a_answer=origin.object?FriendsBox(origin,a_stack.stackID,*frame):std::nullopt;return!a_answer;"));  // a box: its one button, or none of them
+	// a run left open does nothing more: asked before the altars, the gifts, the stages and what follows
+	const auto open = judge.find("if(a_asked.act!=Act::kCountItem&&LeftOpen(origin,a_stack.stackID,a_asked)){returnfalse;}");
+	REQUIRE(open != std::string::npos);
+	for (const auto later : { "Altars::Judge(call)", "QuestGifts::Set(", "Act::kStartScene", "JudgeHold(", "marks.Stage(", "Act::kCharacter" }) {
+		CHECK((judge.find(later) != std::string::npos && open < judge.find(later)));
+	}
+	CHECK(judge.contains("if((a_asked.act==Act::kEnable||a_asked.act==Act::kDisable)&&anyOpen&&LeftOpen(OriginOf(a_stack),a_stack.stackID,a_asked)){returnfalse;}"));
+	// whose run it is, for all that is judged by it: no way past a friend's use
+	CHECK(!judge.contains("WhoseIs(origin)==KeepRules::Whose::kOurs"));
+	CHECK(Body(code, "KeepRules::By WhoseRun(").contains("returnFriendsRun(a_origin,a_stack)?KeepRules::ByFriendsUse(Beside(a_origin.giver)):KeepRules::By{};"));
+	CHECK(Body(code, "bool JudgeHold(").contains("constboolaway=a_origin.object?FriendsRun(a_origin,a_stack):WhoseIs(a_origin).away;"));
+	// a talk's gold, race or change of being makes what it teaches ours alone
+	std::size_t alone = 0;
+	for (auto at = judge.find("QuestGifts::OursAlone("); at != std::string::npos; at = judge.find("QuestGifts::OursAlone(", at + 1)) {
+		++alone;
+	}
+	CHECK(alone == 3);
+	// the font: its bar to our vampire lord, and its night, which is told to who mends the rest
+	CHECK(judge.contains("BeastBloodRules::BarsOurLord(FriendsRun(from,a_stack.stackID),global->GetFormID(),barred)"));
+	CHECK(judge.contains("BeastBlood::Left(QuestName(quest->GetFormID()));returnfalse;"));
+	CHECK(Body(code, "void RevertCoSave()").contains("BeastBlood::Clear();"));
 	const auto use = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "void Use(const Protocol::Activation& a_use");
 	const auto ready = use.find("Keeps::BeforeUse();");
 	REQUIRE(ready != std::string::npos);

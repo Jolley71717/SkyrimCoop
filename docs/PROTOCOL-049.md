@@ -21,7 +21,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 150 | Minds of NPCs | `kNpcMinds`; 151 to 154 kept for it |
 | 155 to 158 | Dragon attacks | `kDragonAttacks`, `kDragonStandDown`, `kDragonWait`, `kDragonsUp`; 159 kept for it |
 | 160 to 162 | Trigger areas | `kTriggersDone`, `kAskTriggers`, `kHostTriggers` (the areas the host's save remembers); 163 and 164 kept for them |
-| 165, 166 | Gifts of quests' objects | `kQuestGifts`, `kRemoteQuestGifts` |
+| 165, 166 | Gifts of quests' objects; the item may be a word of power (count 1 known, 2 unlocked) or a spell a talk taught | `kQuestGifts`, `kRemoteQuestGifts` |
 | 167 to 169 | free | |
 | 170, 171 | Crime | `kCrimeNews`, `kRemoteCrimeNews` |
 | 172 to 174 | free | |
