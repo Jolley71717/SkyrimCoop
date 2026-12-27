@@ -1083,10 +1083,8 @@ namespace Keeps
 			return;
 		}
 		asked = now;
-		auto       object = ObjectOf(remains, "ObjectReference");
-		const bool plays = object && vm->DispatchMethodCall1(object, "PlayAnimation", RE::MakeFunctionArguments(RE::BSFixedString{ "Stage2" }), none);
-		if (!plays) {
-			return;  // asked again: the roof's going is the sign that it was done
+		if (!remains->NotifyAnimationGraph(RE::BSFixedString{ "Stage2" })) {  // engine-direct: all that a script's PlayAnimation does with a thing that is no actor, +A47370, and it says whether the graph took it
+			return;  // asked again: without it the way stays shut, so the roof stays too, as the sign of that
 		}
 		for (const auto id : KeepRules::BALCONY_OFF) {
 			if (const auto ref = data->LookupForm<RE::TESObjectREFR>(id, PLUGIN); ref && !ref->IsDisabled()) {

@@ -10,6 +10,7 @@
 #          (older) Our game hosts. A friend's word takes his protections off, and our player loads a save from before it: he is
 #          invulnerable and essential there, stays so, and is so in a save made then and loaded after the session. (He is a ghost
 #          again whatever we do: his own script makes him one as he loads. So that one says nothing here.)
+#          Before that they load a save made with the protections off: that is told to the session, as the friend may not have made it.
 # SCENE    A fresh world: the quest begun and set to 50 by the console, the two put on their circles by it, our player on theirs. What
 #          is judged begins with stage 55, by the console too (alone, a trigger in the room sets it). The friend stands between
 #          Karliah's circle and ours, and so does the Brynjolf they run (the bot's keep): 670 from his own circle. On it, his
@@ -20,7 +21,7 @@
 #          gone again within a second of the load (the log's "is no longer invulnerable here"), and the new save has him so.
 # BACK     Load a save afterwards.
 #
-# About 17 minutes:  tools\fastlane\fastlane.ps1 oath -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+# About 19 minutes:  tools\fastlane\fastlane.ps1 oath -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
 title an oath that takes the controls, its cast split between two games
 
 step setup
@@ -216,7 +217,7 @@ dev 'quest MG08'
 need reply 'quest=MG08 .*enabled=1 '
 dev session host
 wait 5
-bot friend --live 1 --server 127.0.0.1:7780 --radius 60 --seconds 400
+bot friend --live 1 --server 127.0.0.1:7780 --radius 60 --seconds 520
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait 5
 dev console 0001E7D8.moveto player
@@ -233,8 +234,16 @@ wait until game 'Guards: 0001E7D8 is no longer essential here' 10
 wait 2
 dev 'guards 1E7D8'
 expect reply '^ghost=. invulnerable=0 essential=0 ofQuest=1' -- off in our game, by the session's word (engine state)
+dev console save SkyrimCoopLaneOathOff
+wait until game 'Save: saving .SkyrimCoopLaneOathOff' 10
+wait 8
+dev console load SkyrimCoopLaneOathOff -- the host loads a world in which it is off, and no script of it runs again
+wait until game 'Load: done' 60
+wait until game 'Guards: 0001E7D8 is no longer invulnerable in the world we loaded: told to the others' 40
+wait until bot:friend 'guard 0001E7D8 .*invulnerable off' 10 -- so a friend whose game had not made it yet still can
 dev console load SkyrimCoopLaneOathSafe -- the host goes back to before it
 wait until game 'Load: done' 60
+wait until game 'Guards: 0001E7D8 is still invulnerable in the world we loaded: told to the others' 40
 expect engine 14 3d == 1 60
 expect engine 0001E7D8 3d == 1 20 -- he is there, so a word that waited would be made
 wait 10
