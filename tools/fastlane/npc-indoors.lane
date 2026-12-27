@@ -128,9 +128,23 @@ wait until game 'NPCs: 00013482, away from here, is let go of: a friend is where
 
 step session-over
 need game
+dev console 00013482.disable -- scene: something holds him as the session ends, so he waits to be put back
+wait 2
 dev session leave
-wait until game 'NPCs: our 00013482 is back where our own world had it, cell 00000000 world 0000003C' 10 -- happened
-expect engine 00013482 cell ~ ^(?!.*133C6$).+ 5 -- check: he is outside again, as before the session
+wait until game 'Session: left' 10
+wait 4
+expect game count 'is back where our own world had it, cell' == 0 -- scene: he waits
+expect engine 00013482 cell ~ 133C6$ -- scene: where the session had him
+dev console coc WarehouseBookshelves -- scene: a hall far from there
+wait 6
+expect engine 14 3d == 1 60
+dev console 00013482.moveto player 100 0 0 -- as a script of the story moves him, after the session
+dev console 00013482.enable
+wait until game 'NPCs: our 00013482 is not put back any more' 10 -- happened
+expect engine 00013482 3d == 1 10
+wait 8
+expect engine 00013482 cell ~ A0359$ -- check: he stays where his own world put him
+expect game count 'is back where our own world had it, cell' == 0 -- check: and was never thrown back
 tell bot:friend quit
 expect exit bot:friend 0
 dev console load SkyrimCoopLane -- the save made while the session had him in his house
@@ -138,5 +152,5 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 expect log game 'Co-save: 1 of our own NPCs, elsewhere for a session, are to be put back' -- happened: that save had him in the house
 wait 5
-expect game count 'NPCs: our 00013482 is back where our own world had it, cell 00000000 world 0000003C' == 2 -- happened: again, for the loaded world
+expect game count 'NPCs: our 00013482 is back where our own world had it, cell 00000000 world 0000003C' == 1 -- happened: he was, in the loaded world
 expect engine 00013482 cell ~ ^(?!.*133C8$).+ -- check: he is not in the house

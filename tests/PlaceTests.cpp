@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "NpcBook.h"
+#include "game/NpcRules.h"
 #include "game/PlaceRules.h"
 
 // One place for each NPC of the load order (src/game/PlaceRules.h; docs/DESIGN.md, "One place for each NPC").
@@ -248,13 +249,17 @@ TEST("npc place: one we run, one not in memory and a place this game lacks move 
 TEST("npc place: a friend's own world keeps where the session first took its NPC from")
 {
 	Homes homes;
-	homes.Moved(0x13482, Outside(5.0f), false);
-	homes.Moved(0x13482, Inside(INN), false);  // moved on, from where the session had it
-	homes.Moved(0x13483, Outside(6.0f), true);  // the host's world is the session's
+	homes.Moved(0x13482, Outside(5.0f), Inside(INN), true, false);
+	homes.Moved(0x13482, Inside(INN), Inside(HOUSE), false, false);  // moved on, from where the session had it
+	homes.Moved(0x13483, Outside(6.0f), Inside(INN), true, true);  // the host's world is the session's
 	REQUIRE(homes.homes.size() == 1);
-	CHECK(homes.homes.at(0x13482) == Outside(5.0f));
+	CHECK((homes.homes.at(0x13482) == Home{ .at = Outside(5.0f), .last = Inside(HOUSE), .awake = true }));
+	homes.Stands(0x13482, Inside(HOUSE, 300.0f));  // its runner's states walk ours about
+	homes.Stands(0x13484, Inside(HOUSE));
+	CHECK(homes.homes.at(0x13482).last == Inside(HOUSE, 300.0f));
+	CHECK(homes.homes.size() == 1);
 	for (std::uint32_t id = 1; homes.homes.size() < MOST_HOMES; ++id) {
-		homes.Moved(id, Outside(1.0f), false);
+		homes.Moved(id, Outside(1.0f), Inside(INN), true, false);
 	}
 	CHECK(!homes.Room(0xFFFFFF, false));  // not moved: it could not be put back
 	CHECK(homes.Room(0x13482, false));
@@ -263,11 +268,18 @@ TEST("npc place: a friend's own world keeps where the session first took its NPC
 
 TEST("npc place: a moved NPC goes home once it can, and is forgotten only when it is home, dead, deleted or follows")
 {
-	const auto      home = Outside(0.0f);
+	const Home      home{ .at = Outside(0.0f), .last = Inside(HOUSE) };
 	const HomeFacts out{ .now = Inside(HOUSE), .free = true };
 	CHECK(Returns(home, out) == Return::kPut);
-	CHECK(Returns(home, { .now = Outside(NEAR_ENOUGH), .free = true }) == Return::kForget);
-	CHECK(Returns(home, { .now = Outside(NEAR_ENOUGH + 1.0f), .free = true }) == Return::kPut);  // fetched across the land
+	const Home across{ .at = Outside(0.0f), .last = Outside(NEAR_ENOUGH) };  // fetched across the land
+	CHECK(Returns(across, { .now = Outside(NEAR_ENOUGH), .free = true }) == Return::kForget);
+	CHECK(Returns(across, { .now = Outside(NEAR_ENOUGH + 1.0f), .free = true }) == Return::kPut);
+
+	// Its own world has moved it since: a prisoner the story freed is not put back into the cell.
+	CHECK(Returns(home, { .now = Inside(INN), .free = true }) == Return::kForget);
+	CHECK(Returns(home, { .now = Inside(HOUSE, NEAR_ENOUGH + 1.0f), .free = true }) == Return::kForget);
+	CHECK(Returns(home, { .now = Inside(HOUSE, NEAR_ENOUGH), .free = true }) == Return::kPut);
+	CHECK(Returns(home, { .now = Inside(INN) }) == Return::kForget);  // though something holds it
 
 	auto scene = out;
 	scene.directed = true;
@@ -290,7 +302,7 @@ TEST("npc place: the homes come back from the co-save, one of a plugin that is g
 	auto                                                 at = Outside(-12.5f);
 	const auto                                           in = Inside(HOUSE, 7.0f);
 	at.heading = 1.5f;
-	const std::map<std::uint32_t, Protocol::PlayerState> homes{ { 0x13482, at }, { 0x01000800, in } };
+	const std::map<std::uint32_t, Home>                  homes{ { 0x13482, { .at = at, .last = Inside(INN, 3.0f), .awake = false } }, { 0x01000800, { .at = at, .last = in } } };
 	const auto                                           words = WriteHomes(homes);
 	const auto                                           same = [](std::uint32_t a_id) { return a_id; };
 	CHECK(ReadHomes(HOMES_VERSION, words, same) == homes);
@@ -304,4 +316,45 @@ TEST("npc place: the homes come back from the co-save, one of a plugin that is g
 	CHECK(!ReadHomes(HOMES_VERSION + 1, words, same));
 	CHECK(!ReadHomes(HOMES_VERSION, std::span{ words }.first(words.size() - 1), same));
 	CHECK(!ReadHomes(HOMES_VERSION, std::span<const std::uint32_t>{}, same));
+}
+
+TEST("npc place: a stage made here that moves ours ends its last runner's word, its own day does not")
+{
+	const std::optional stage{ T0 + 60s };
+	const auto          left = [] {  // its runner let go of it in the house a minute ago; ours is at the forge
+		Word word;
+		word.Said(Inside(HOUSE), 2, T0, 10.0f);
+		word.StoryMoved(Owner::kNobody, Outside(0.0f), std::nullopt, T0 + 59s);
+		return word;
+	};
+	auto word = left();
+	CHECK(!word.StoryMoved(Owner::kNobody, Outside(10.0f), stage, T0 + 61s));  // a few steps
+	CHECK(word.StoryMoved(Owner::kNobody, Inside(INN), stage, T0 + 62s));
+	CHECK(!word.Open());
+	CHECK(word.Judge(Unrun(Inside(INN), true), T0 + 62s, 10.0f) == Do::kNothing);  // the story's place stands
+
+	word = left();
+	CHECK(!word.StoryMoved(Owner::kNobody, Inside(INN), std::nullopt, T0 + 61s));  // by its own day
+	CHECK(word.Judge(Unrun(Inside(INN), true), T0 + 61s, 10.0f) == Do::kFollow);
+	word = left();
+	CHECK(!word.StoryMoved(Owner::kNobody, Inside(INN), stage, T0 + 60s + STAGE_MOVES + 1s));  // long after the stage
+	word = left();
+	CHECK(!word.StoryMoved(Owner::kOther, Inside(INN), stage, T0 + 61s));  // run elsewhere: its runner's word is new
+	word = left();
+	word.Followed(T0 + 60s);  // our own move is not the story's
+	CHECK(!word.StoryMoved(Owner::kNobody, Inside(HOUSE), stage, T0 + 61s));
+	CHECK(!word.StoryMoved(Owner::kNobody, std::nullopt, stage, T0 + 61s));  // out of memory for a while
+	CHECK(word.Open());
+}
+
+TEST("npc place: the host's ask leaves a guard who is after its runner's player, or in a scene there, with its runner")
+{
+	constexpr Protocol::NpcKey GUARD{ 0x13490, 0 };
+	const auto                 ask = Protocol::NpcClaim{ GUARD, NpcRules::WhyOf(NpcRules::Decide({ .owner = NpcRules::Owner::kOther, .ours = 100.0f, .sent = true }, T0 + 1min)) };
+	for (const auto why : { Protocol::ClaimWhy::kCrime, Protocol::ClaimWhy::kScene, Protocol::ClaimWhy::kHave }) {
+		NpcBook::Book book;
+		REQUIRE(book.Claim(2, { GUARD, Protocol::ClaimWhy::kHave }, T0) == NpcBook::Outcome::kGranted);
+		book.Claim(2, { GUARD, why }, T0 + 58s);
+		CHECK(book.Claim(1, ask, T0 + 1min) == (why == Protocol::ClaimWhy::kHave ? NpcBook::Outcome::kGranted : NpcBook::Outcome::kRefused));
+	}
 }

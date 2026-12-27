@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 // One place for each NPC of the load order, in every game (docs/DESIGN.md, "One place for each NPC"). The game that runs it says
@@ -78,6 +79,8 @@ namespace PlaceRules
 	inline constexpr float FETCH_WITHIN = 8000.0f;
 	// How long one of ours that rests is awake once other quests hold it (Word::Rests).
 	inline constexpr auto AWAKE_FOR = 10s;
+	// One of ours that is somewhere else at once, this soon after a stage of a quest was made here: the stage's script moved it.
+	inline constexpr auto STAGE_MOVES = 10s;
 	// The host follows only NPCs it saw go, and no more than this many at one scan.
 	inline constexpr std::size_t HOST_FOLLOWS = 2;
 
@@ -172,9 +175,28 @@ namespace PlaceRules
 			return Follow(a_facts, a_now);
 		}
 
+		// Where ours stands, at each look. True: a stage made here has just moved it, while nobody runs it. What its last runner
+		// said is older than that, and holds no more.
+		bool StoryMoved(Owner a_owner, const std::optional<Protocol::PlayerState>& a_ours, std::optional<Clock::time_point> a_stage, Clock::time_point a_now)
+		{
+			if (!a_ours) {
+				return false;
+			}
+			const auto before = std::exchange(oursAt, a_ours);
+			if (!open || a_owner != Owner::kNobody || !before || !a_stage || a_now - *a_stage > STAGE_MOVES) {
+				return false;
+			}
+			if (const auto apart = Apart(*before, *a_ours); apart && *apart <= NEAR_ENOUGH) {
+				return false;
+			}
+			open = false;
+			return true;
+		}
+
 		// Ours was put there.
 		void Followed(Clock::time_point a_now)
 		{
+			oursAt = at;
 			movedAt = a_now;
 			placed = true;
 		}
@@ -221,6 +243,7 @@ namespace PlaceRules
 		bool                             placed = false;  // where it stands is by our move, for the game that runs it
 		std::optional<std::uint64_t>     restedWith;
 		Clock::time_point                awakeUntil{};
+		std::optional<Protocol::PlayerState> oursAt;  // at the last look
 	};
 
 	// ---- a friend's own world: nothing of the session stays in it ----
@@ -231,10 +254,21 @@ namespace PlaceRules
 	// session's: nothing is noted for it.
 	inline constexpr std::size_t MOST_HOMES = 4096;
 
+	struct Home
+	{
+		Protocol::PlayerState at;
+		// Where the session had it last: our last move of it, or its runner's states while they moved ours. One that stands
+		// somewhere else since was moved by its own world (the story, or its own day), and that stands.
+		Protocol::PlayerState last;
+		bool                  awake = true;  // the engine did its day before we ever stopped that: a script may have it off for good
+
+		bool operator==(const Home&) const = default;
+	};
+
 	enum class Return
 	{
 		kWait,    // not now: out of memory, in no cell, in a scene or a quest's hands, or held by something
-		kForget,  // it is home, or it stays: dead, deleted, our player's follower
+		kForget,  // it is home, or it stays: dead, deleted, our player's follower, or moved by its own world since
 		kPut,
 	};
 	struct HomeFacts
@@ -245,7 +279,7 @@ namespace PlaceRules
 		bool                                 directed = false;  // a quest or a scene that runs here directs it
 		bool                                 free = false;
 	};
-	[[nodiscard]] inline Return Returns(const Protocol::PlayerState& a_home, const HomeFacts& a_facts)
+	[[nodiscard]] inline Return Returns(const Home& a_home, const HomeFacts& a_facts)
 	{
 		if (a_facts.gone || a_facts.follows) {
 			return Return::kForget;
@@ -253,7 +287,11 @@ namespace PlaceRules
 		if (!a_facts.now || a_facts.directed) {
 			return Return::kWait;
 		}
-		const auto apart = Apart(a_home, *a_facts.now);
+		const auto moved = Apart(a_home.last, *a_facts.now);
+		if (!moved || *moved > NEAR_ENOUGH) {
+			return Return::kForget;
+		}
+		const auto apart = Apart(a_home.at, *a_facts.now);
 		if (apart && *apart <= NEAR_ENOUGH) {
 			return Return::kForget;
 		}
@@ -265,51 +303,68 @@ namespace PlaceRules
 	public:
 		// Whether one more can be noted: an NPC whose home can't be is not moved.
 		[[nodiscard]] bool Room(std::uint32_t a_id, bool a_host) const { return a_host || homes.contains(a_id) || homes.size() < MOST_HOMES; }
-		// Moved from a_was: the first place stands.
-		void Moved(std::uint32_t a_id, const Protocol::PlayerState& a_was, bool a_host)
+		// Moved from a_was to a_to: the first place stands.
+		void Moved(std::uint32_t a_id, const Protocol::PlayerState& a_was, const Protocol::PlayerState& a_to, bool a_awake, bool a_host)
 		{
 			if (!a_host) {
-				homes.try_emplace(a_id, a_was);
+				homes.try_emplace(a_id, Home{ .at = a_was, .awake = a_awake }).first->second.last = a_to;
+			}
+		}
+		// Its runner's states have ours at a_at.
+		void Stands(std::uint32_t a_id, const Protocol::PlayerState& a_at)
+		{
+			if (const auto it = homes.find(a_id); it != homes.end()) {
+				it->second.last = a_at;
 			}
 		}
 
-		std::map<std::uint32_t, Protocol::PlayerState> homes;
+		std::map<std::uint32_t, Home> homes;
 	};
 
-	// The co-save's record: how many, then for each its form id, cell, worldspace (ids of that save's load order), and its place
-	// and heading, 28 bytes.
+	// The co-save's record: how many, then for each its form id, whether it was awake, and its two places (home, then the session's
+	// last), each a cell, a worldspace (ids of that save's load order), a point and a heading: 56 bytes.
 	inline constexpr std::uint32_t HOMES_VERSION = 1;
+	inline constexpr std::size_t   HOME_WORDS = 14;
 
-	[[nodiscard]] inline std::vector<std::uint32_t> WriteHomes(const std::map<std::uint32_t, Protocol::PlayerState>& a_homes)
+	[[nodiscard]] inline std::vector<std::uint32_t> WriteHomes(const std::map<std::uint32_t, Home>& a_homes)
 	{
 		std::vector<std::uint32_t> out{ static_cast<std::uint32_t>(a_homes.size()) };
-		for (const auto& [id, at] : a_homes) {
-			for (const auto word : { id, at.cell, at.worldspace, std::bit_cast<std::uint32_t>(at.x), std::bit_cast<std::uint32_t>(at.y), std::bit_cast<std::uint32_t>(at.z),
-					 std::bit_cast<std::uint32_t>(at.heading) }) {
-				out.push_back(word);
+		for (const auto& [id, home] : a_homes) {
+			out.push_back(id);
+			out.push_back(home.awake ? 1u : 0u);
+			for (const auto* at : { &home.at, &home.last }) {
+				for (const auto word : { at->cell, at->worldspace, std::bit_cast<std::uint32_t>(at->x), std::bit_cast<std::uint32_t>(at->y), std::bit_cast<std::uint32_t>(at->z),
+						 std::bit_cast<std::uint32_t>(at->heading) }) {
+					out.push_back(word);
+				}
 			}
 		}
 		return out;
 	}
 	// a_now: an id of that load order in this one, 0 when its plugin is gone (that NPC is left out). None: not a record of ours.
 	template <class Now>
-	[[nodiscard]] std::optional<std::map<std::uint32_t, Protocol::PlayerState>> ReadHomes(std::uint32_t a_version, std::span<const std::uint32_t> a_words, const Now& a_now)
+	[[nodiscard]] std::optional<std::map<std::uint32_t, Home>> ReadHomes(std::uint32_t a_version, std::span<const std::uint32_t> a_words, const Now& a_now)
 	{
-		if (a_version != HOMES_VERSION || a_words.empty() || a_words[0] > MOST_HOMES || a_words.size() != 1 + a_words[0] * std::size_t{ 7 }) {
+		if (a_version != HOMES_VERSION || a_words.empty() || a_words[0] > MOST_HOMES || a_words.size() != 1 + a_words[0] * HOME_WORDS) {
 			return std::nullopt;
 		}
-		std::map<std::uint32_t, Protocol::PlayerState> out;
-		for (std::size_t i = 1; i < a_words.size(); i += 7) {
-			const auto            id = a_now(a_words[i]);
+		const auto place = [&](std::span<const std::uint32_t> a_of) {
 			Protocol::PlayerState at;
-			at.cell = a_words[i + 1] != 0 ? a_now(a_words[i + 1]) : 0;
-			at.worldspace = a_words[i + 2] != 0 ? a_now(a_words[i + 2]) : 0;
-			at.x = std::bit_cast<float>(a_words[i + 3]);
-			at.y = std::bit_cast<float>(a_words[i + 4]);
-			at.z = std::bit_cast<float>(a_words[i + 5]);
-			at.heading = std::bit_cast<float>(a_words[i + 6]);
-			if (id != 0 && SpaceOf(at).Known() && at.IsFinite()) {
-				out.emplace(id, at);
+			at.cell = a_of[0] != 0 ? a_now(a_of[0]) : 0;
+			at.worldspace = a_of[1] != 0 ? a_now(a_of[1]) : 0;
+			at.x = std::bit_cast<float>(a_of[2]);
+			at.y = std::bit_cast<float>(a_of[3]);
+			at.z = std::bit_cast<float>(a_of[4]);
+			at.heading = std::bit_cast<float>(a_of[5]);
+			return at;
+		};
+		const auto good = [](const Protocol::PlayerState& a_at) { return SpaceOf(a_at).Known() && a_at.IsFinite(); };
+		std::map<std::uint32_t, Home> out;
+		for (std::size_t i = 1; i < a_words.size(); i += HOME_WORDS) {
+			const auto id = a_now(a_words[i]);
+			const Home home{ .at = place(a_words.subspan(i + 2, 6)), .last = place(a_words.subspan(i + 8, 6)), .awake = a_words[i + 1] != 0 };
+			if (id != 0 && good(home.at) && good(home.last)) {
+				out.emplace(id, home);
 			}
 		}
 		return out;

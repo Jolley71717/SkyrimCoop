@@ -14,6 +14,7 @@
 #include "game/ModRules.h"
 #include "game/ModRulesFiles.h"
 #include "game/PlanRules.h"
+#include "game/NpcSync.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
@@ -1703,6 +1704,7 @@ namespace QuestSync
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESQuestStageEvent* a_event, RE::BSTEventSource<RE::TESQuestStageEvent>*) override
 			{
 				if (a_event && a_event->formID != 0) {
+					NpcSync::NoteStage();
 					Queue({ a_event->formID, a_event->stage, StageEvent::kStage });
 				}
 				return RE::BSEventNotifyControl::kContinue;

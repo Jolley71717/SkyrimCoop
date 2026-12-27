@@ -221,7 +221,9 @@ namespace NpcRules
 				return since(a_facts.ridden ? CLAIM_EVERY : FOLLOWER_EVERY) ? Ask::kFollower : Ask::kNone;
 			}
 			if (a_facts.sent && !stands) {
-				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;  // refused while its runner's player fights or talks to it, or it follows them
+				// As for a crime: refused while its runner's player fights or talks to it, it follows them, or it is a guard after
+				// them or in a scene there. A fight would take it from the last two.
+				return since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
 			}
 			return a_facts.sought && !stands && since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
 		case Owner::kNobody:

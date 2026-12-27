@@ -936,10 +936,10 @@ TEST("npc rules: the host's game asks for an NPC its quest sent elsewhere, and o
 	using namespace NpcRules;
 	const auto now = Clock::now();
 	Facts      facts{ .owner = Owner::kOther, .ours = 100.0f, .sent = true };
-	CHECK(Decide(facts, now) == Ask::kFight);
+	CHECK(Decide(facts, now) == Ask::kCrime);  // not as a fight, which would take a guard after its runner's player, or in a scene there
 	facts.lastClaim = now;
 	CHECK(Decide(facts, now + 1s) == Ask::kNone);
-	CHECK(Decide(facts, now + FIGHT_EVERY) == Ask::kFight);
+	CHECK(Decide(facts, now + FIGHT_EVERY) == Ask::kCrime);
 	facts.stopped = 1s;  // our world stands still: it could not run it
 	CHECK(Decide(facts, now + FIGHT_EVERY) == Ask::kNone);
 	facts.stopped.reset();
