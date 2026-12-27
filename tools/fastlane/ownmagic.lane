@@ -1,0 +1,77 @@
+# An item with an enchantment its player made themself, dropped for a friend and given by one (docs/DESIGN.md, "Dropped items"). A
+# friend hears what it does; ours is whole again after a take, and after a save and a load; and one a friend made is made here
+# by the game's own maker, and does the same. About four minutes.
+#   tools\fastlane\fastlane.ps1 ownmagic
+# Stand anywhere: the lane jumps to the game's own warehouse of bookshelves (set-up). Our player's bag is emptied. It writes and
+# loads a save of its own (SkyrimCoopLaneMagic), and no other. Load a save after it.
+title an enchantment its player made goes to a friend and comes from one
+
+step ours
+need game
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60
+bot friend --radius 900 --seconds 200 -- hears what our player drops, and takes nothing
+wait until game 'Drops: told the session' 30
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+dev console player.removeallitems -- set-up
+wait 1
+set MADE 'drops enchant 1397E 45D58 3' 'made=([0-9A-F/.+]+) form=FF[0-9A-F]{6}' -- three times as strong as the plugin's: a form of this game's own
+dev drops count 1397E
+expect reply 'count=1$'
+set REF 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+wait 9
+dev drops ref $REF
+expect reply 'inworld=0' -- the session's copy stands for it
+expect bot:friend 'drop [0-9]+ of 0001397E by player [0-9]+ has its own enchantment: [0-9A-F]' -- said by what it does
+dev drops list
+expect reply 'base=0001397E count=1 [^|]*ench=00000000 charge=[^|]* made=[0-9A-F]{8}/[^|]* copy=[0-9A-F]{8} blocked=1' -- our own copy of it is made anew
+set ID 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E'
+dev drops take $ID
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- back in the bag
+
+step saved
+need game
+set AGAIN 'drops drop 1397E 1' 'ref=([0-9A-F]{8})' -- the copy taken up is dropped: read from the item itself
+wait 9
+dev drops list
+expect reply 'base=0001397E [^|]*made=[0-9A-F]{8}/' -- it has it still
+dev session leave
+wait 3
+dev console save SkyrimCoopLaneMagic
+wait until game 'Save: saving .SkyrimCoopLaneMagic' 10
+wait 6
+dev console load SkyrimCoopLaneMagic
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E' -- there after the load
+dev use $BLADE
+wait 2
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set LAST 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+wait 9
+dev drops list
+expect reply 'base=0001397E [^|]*made=[0-9A-F]{8}/' -- and after a save and a load
+
+step theirs
+need game
+bot giver --relative 1 --seconds 60 --do 4.5:at:60:0:60 --do 5:drop:12EB7:1:1.6:$MADE:800:Gift -- a friend beside our player drops an iron sword with an enchantment of their own
+wait until bot:giver 'drop [0-9]+ of 00012EB7 lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=00012EB7 count=1 health=1\.60 [^|]*made=[0-9A-F]{8}/[^|]* named=1 copy=[0-9A-F]{8}' -- made here, by our game's own maker
+dev drops take $GIFT
+wait 3
+dev drops count 12EB7
+expect reply 'count=1$' -- it is in the bag (engine inventory)
+stop bot:giver
+wait 6
+dev drops drop 12EB7 1 -- dropped again: what it does is read from the item our game has
+wait 9
+dev drops list
+expect reply 'base=00012EB7 count=1 health=1\.60 ench=00000000 charge=600 [^|]*made=[0-9A-F]{8}/[^|]* named=1 '
+dev console player.removeallitems
