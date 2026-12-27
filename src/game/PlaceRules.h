@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -248,6 +249,105 @@ namespace PlaceRules
 		Clock::time_point                awakeUntil{};
 		std::optional<Protocol::PlayerState> oursAt;  // at the last look
 	};
+
+	// ---- an NPC's day that we stopped always goes on again ----
+
+	// The engine's flag for it is written into an NPC's own record and read back from it, as it is (1.7.104 +699230, +699900;
+	// 1.5.97 +5F39A0, +5F4150). A reference that is not persistent is written out and freed as its cell leaves memory (+2CF840),
+	// at a time nobody tells us of: stopped, it would come back stopped. So we stop only a persistent one, and only one that is so
+	// by its own record: one a quest made persistent for a while is let go of again (+204BA0, which asks for that mark).
+	struct StopFacts
+	{
+		bool persistent = false;
+		bool byRecord = false;
+		bool goesOn = false;  // the engine's flag: a script or the console may have it off already
+	};
+	[[nodiscard]] constexpr bool MayStop(const StopFacts& a_facts) { return a_facts.persistent && a_facts.byRecord && a_facts.goesOn; }
+
+	// Whose flag is off by us, by form id. None is ever forgotten before the flag is back on it: one that can't be found is owed it,
+	// and the list goes into each save's co-save beside the NPCs' own records.
+	class Stops
+	{
+	public:
+		[[nodiscard]] bool Stopped(std::uint32_t a_id) const { return stopped.contains(a_id); }
+		// Off by us, not by a script: stopped now, or not given back yet.
+		[[nodiscard]] bool ByUs(std::uint32_t a_id) const { return stopped.contains(a_id) || owed.contains(a_id); }
+		void               Stop(std::uint32_t a_id)
+		{
+			owed.erase(a_id);
+			stopped.insert(a_id);
+		}
+		// a_given: it was found, and has its flag again.
+		void GoesOn(std::uint32_t a_id, bool a_given)
+		{
+			if (stopped.erase(a_id) != 0 && !a_given) {
+				owed.insert(a_id);
+			}
+		}
+		// From a save's list: looked at once it is in memory.
+		void Owe(std::uint32_t a_id)
+		{
+			if (!stopped.contains(a_id)) {
+				owed.insert(a_id);
+			}
+		}
+		// a_give(id): whether it was found, and has its flag again.
+		template <class Give>
+		void GiveBack(const Give& a_give)
+		{
+			std::erase_if(owed, a_give);
+		}
+		// Another world, whose co-save says who is owed there.
+		void Forget()
+		{
+			stopped.clear();
+			owed.clear();
+		}
+		[[nodiscard]] const std::set<std::uint32_t>& Now() const { return stopped; }
+		// a_awake: those of them that go on only while the save is written. Named too: should another write of it follow.
+		[[nodiscard]] std::set<std::uint32_t> ForSave(const std::set<std::uint32_t>& a_awake) const
+		{
+			auto out = stopped;
+			out.insert(owed.begin(), owed.end());
+			out.insert(a_awake.begin(), a_awake.end());
+			return out;
+		}
+
+	private:
+		std::set<std::uint32_t> stopped;
+		std::set<std::uint32_t> owed;
+	};
+
+	// The co-save's record: how many, then the form id of each, in that save's load order.
+	inline constexpr std::uint32_t STOPS_VERSION = 1;
+	inline constexpr std::size_t   MOST_STOPS = 65536;
+
+	[[nodiscard]] inline std::vector<std::uint32_t> WriteStops(const std::set<std::uint32_t>& a_ids)
+	{
+		std::vector<std::uint32_t> out{ 0 };
+		for (const auto id : a_ids) {
+			if (out.size() <= MOST_STOPS) {
+				out.push_back(id);
+			}
+		}
+		out[0] = static_cast<std::uint32_t>(out.size() - 1);
+		return out;
+	}
+	// a_now: as for ReadHomes. None: not a record of ours.
+	template <class Now>
+	[[nodiscard]] std::optional<std::set<std::uint32_t>> ReadStops(std::uint32_t a_version, std::span<const std::uint32_t> a_words, const Now& a_now)
+	{
+		if (a_version != STOPS_VERSION || a_words.empty() || a_words[0] > MOST_STOPS || a_words.size() != 1 + a_words[0]) {
+			return std::nullopt;
+		}
+		std::set<std::uint32_t> out;
+		for (const auto word : a_words.subspan(1)) {
+			if (const auto id = a_now(word); id != 0) {
+				out.insert(id);
+			}
+		}
+		return out;
+	}
 
 	// ---- a friend's own world: nothing of the session stays in it ----
 

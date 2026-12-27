@@ -4,6 +4,8 @@
 #include "game/NpcRules.h"
 #include "game/PlaceRules.h"
 
+#include <random>
+
 // One place for each NPC of the load order (src/game/PlaceRules.h; docs/DESIGN.md, "One place for each NPC").
 
 using namespace std::chrono_literals;
@@ -110,6 +112,123 @@ TEST("npc place: ours put where its runner has it does not walk out by its own d
 	CHECK(word.Rests(Owner::kOther, false, 8, T0 + 17s));
 	CHECK(!word.Rests(Owner::kNobody, false, 8, T0 + 17s));
 	CHECK(!word.Rests(Owner::kOther, false, 8, T0 + 17s));  // run again: not by our move any more
+}
+
+TEST("npc rest: only one that never leaves memory has its day stopped, and none that a script stopped")
+{
+	CHECK(MayStop({ .persistent = true, .byRecord = true, .goesOn = true }));
+	CHECK(!MayStop({ .persistent = false, .byRecord = false, .goesOn = true }));  // written out as its cell goes
+	CHECK(!MayStop({ .persistent = true, .byRecord = false, .goesOn = true }));   // a quest's, for a while
+	CHECK(!MayStop({ .persistent = false, .byRecord = true, .goesOn = true }));
+	CHECK(!MayStop({ .persistent = true, .byRecord = true, .goesOn = false }));
+}
+
+// The engine, as far as this goes: an NPC's flag is written into its record as its cell leaves memory, and read back as it comes;
+// a save holds the records. Here any of them may leave memory while stopped, which MayStop is to prevent: whatever happens, one
+// whose flag we took off is in our list, in this world and in every save of it, until the flag is back.
+TEST("npc rest: whatever happens, one whose day we stopped is known until it goes on")
+{
+	constexpr std::uint32_t MANY = 6;
+	struct Npc
+	{
+		bool there = true;
+		bool on = true;
+	};
+	struct Save
+	{
+		std::vector<Npc>           npcs;
+		std::vector<std::uint32_t> words;
+	};
+	std::vector<Npc> npcs(MANY);
+	Stops            stops;
+	const auto       same = [](std::uint32_t a_id) { return a_id; };
+	const auto       known = [&](const std::vector<Npc>& a_npcs, const auto& a_is) {
+		for (std::uint32_t id = 1; id <= MANY; ++id) {
+			if (!a_npcs[id - 1].on && !a_is(id)) {
+				return false;
+			}
+		}
+		return true;
+	};
+	const auto give = [&](std::uint32_t a_id) { return npcs[a_id - 1].there && (npcs[a_id - 1].on = true); };
+	const auto wakeAll = [&] {
+		for (const auto id : std::set{ stops.Now() }) {
+			stops.GoesOn(id, give(id));
+		}
+	};
+	std::vector<Save> saves{ { npcs, WriteStops({}) } };
+	std::mt19937      dice{ 7 };
+	bool              held = true;
+	for (int i = 0; i < 20000 && held; ++i) {
+		const auto id = 1 + dice() % MANY;
+		auto&      npc = npcs[id - 1];
+		switch (dice() % 8) {
+		case 0:
+			npc.there = false;
+			break;
+		case 1:
+			npc.there = true;
+			break;
+		case 2:
+			if (npc.there && npc.on && !stops.Stopped(id)) {
+				stops.Stop(id);
+				npc.on = false;
+			}
+			break;
+		case 3:
+			if (stops.Stopped(id)) {
+				stops.GoesOn(id, give(id));
+			}
+			break;
+		case 4:
+			wakeAll();  // the session's end, or a load that is refused
+			break;
+		case 5:
+			stops.GiveBack(give);
+			break;
+		case 6:
+			// Written with some still stopped: a way of saving that wakes nobody first.
+			saves.push_back({ npcs, WriteStops(stops.ForSave({})) });
+			break;
+		default:
+			{
+				const auto& save = saves[dice() % saves.size()];
+				wakeAll();
+				stops.Forget();
+				npcs = save.npcs;
+				const auto read = ReadStops(STOPS_VERSION, save.words, same);
+				REQUIRE(read);
+				for (const auto one : *read) {
+					stops.Owe(one);
+				}
+			}
+		}
+		held = known(npcs, [&](std::uint32_t a_id) { return stops.ByUs(a_id); });
+	}
+	CHECK(held);
+	// The session is over and all are seen again: every day goes on, and nobody is owed anything.
+	wakeAll();
+	for (auto& npc : npcs) {
+		npc.there = true;
+	}
+	stops.GiveBack(give);
+	CHECK(known(npcs, [](std::uint32_t) { return false; }));
+	CHECK(stops.ForSave({}).empty());
+}
+
+TEST("npc rest: a save names those awake only while it is written too, and its list is read back in this load order")
+{
+	Stops stops;
+	stops.Stop(0x0100AAAA);
+	stops.Stop(0x13482);
+	stops.GoesOn(0x13482, false);  // not found
+	const auto words = WriteStops(stops.ForSave({ 0x13483 }));
+	const auto moved = [](std::uint32_t a_id) { return a_id == 0x0100AAAA ? 0u : a_id | 0x02000000u; };  // one plugin is gone
+	const std::set<std::uint32_t> left{ 0x02013482, 0x02013483 };
+	CHECK(ReadStops(STOPS_VERSION, words, moved) == left);
+	CHECK(!ReadStops(STOPS_VERSION + 1, words, moved));
+	CHECK(!ReadStops(STOPS_VERSION, std::span{ words }.first(2), moved));
+	CHECK(!ReadStops(STOPS_VERSION, {}, moved));
 }
 
 TEST("npc place: a runner not heard of for a while moves nobody")
