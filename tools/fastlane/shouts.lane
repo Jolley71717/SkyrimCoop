@@ -12,7 +12,7 @@
 # HAPPENED The bot hears the shout's effect on the NPC it runs.
 # ELSE     The runner's game could have set the stage: the bot sets none. The phantoms could have died of the shout's harm: it takes 5.
 # BREAK    The unit tests, red without each rule. Each check here is read before the shout as well, and says the opposite there.
-# BACK     Load a save after it: three quests of the main story were begun, and Alduin stands on his mountain.
+# BACK     Load a save after it: two quests of the main story were begun, and Alduin stands on his mountain.
 title a shout on somebody a friend's game runs counts for the quests that wait for it
 step setup
 need game
@@ -52,8 +52,7 @@ dev effects
 expect reply ' told=1\b' -- check: told once
 step setup
 need game
-tell bot:friend release 886B5
-dev console player.teachword 13E23 -- scene: the second word
+dev console player.teachword 13E23 -- scene: the second word. The teacher stays the friend's: let go of, he paid our player back for the shout with a paralysis
 dev console player.unlockword 13E23
 tell bot:friend spawn 2F2DC
 tell bot:friend spawn 2F2DC
@@ -76,14 +75,11 @@ expect reply 'done=[0-9,]*\b90\b' -- check: three hit, the lesson is over
 dev 'lookat stop'
 step setup
 need game
-dev console cow Tamriel 13 -11 -- scene: the mountain's top
+dev console player.moveto 0003F50F -- scene: the level place on the mountain's top where the quest lands him (the middle of that cell is a cliff)
 wait 10
 expect engine 14 3d == 1 60
+expect engine 14 life == 0 -- scene: alive
 dev console startquest MQ206 -- scene: fills the aliases
-wait 3
-dev console 0004424B.enable
-dev console 0004424B.moveto player
-expect engine 0004424B 3d == 1 30 -- scene: Alduin
 dev console player.addshout 44250
 dev console player.teachword 44251
 dev console player.unlockword 44251
@@ -95,9 +91,12 @@ expect exit bot:friend 0
 bot runner --live 1 --relative 1 --at 0,500,0 --radius 0 --seconds 240
 wait until bot:runner 'welcomed as player ([0-9]+)' 15
 set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
-set ALDUIN 'describe 0004424B' '(0004424B)'
-tell bot:runner claim 4424B fight
+tell bot:runner claim 4424B fight -- before he is there: our game would run him first, and keep him for its fight
 wait until bot:runner 'owner 0004424B player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs him
+dev console 0004424B.enable
+dev console 0004424B.moveto player
+expect engine 0004424B 3d == 1 30 -- scene: Alduin
+set ALDUIN 'describe 0004424B' 'id=([0-9A-F]{8})'
 tell bot:runner keep 4424B 4424A
 tell bot:runner dragonup 4424B ground
 wait 4
