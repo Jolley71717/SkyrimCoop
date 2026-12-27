@@ -229,8 +229,11 @@ TEST("guards: an NPC's next life has none of the last one's words, and a script 
 
 TEST("guards server: how one stands in the host's world is the session's word, whoever runs it, unless a script did something since")
 {
-	Fixture f;
-	Join(f, 1);
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };  // whose first player is the host: nobody else says how the session's world stands
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
 	Join(f, 2);
 	Join(f, 3);
 	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcClaims{ .claims = { { ELF, Protocol::ClaimWhy::kHave } } }));
