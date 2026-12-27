@@ -83,7 +83,8 @@ namespace Keeps
 			bool          object = false;
 			std::uint32_t giver = 0;  // that object, when it is known
 			bool          talk = false;  // a line said in a talk began it, or a scene's step: often in one game only
-			std::uint32_t by = 0;     // ... and who the event names first (who used it, walked into it, hit it), a reference
+			bool          line = false;  // a talk's line
+			std::uint32_t by = 0;     // the object's: who the event names first (who used it, walked into it, hit it), a reference
 		};
 
 		Origin OriginOf(const Stack& a_stack)
@@ -114,6 +115,7 @@ namespace Keeps
 				const auto info = form->As<RE::TESTopicInfo>();
 				const auto topic = info ? info->parentTopic : nullptr;
 				out.talk = called;
+				out.line = true;
 				out.quest = topic && topic->ownerQuest ? topic->ownerQuest->GetFormID() : 0;
 			} else if (const auto played = as(RE::FormType::Scene)) {
 				const auto scene = played->As<RE::BGSScene>();
@@ -167,7 +169,7 @@ namespace Keeps
 		// Whose stage a stack runs for. Under the lock.
 		KeepRules::By WhoseIs(const Origin& a_origin)
 		{
-			return a_origin.scene != 0 ? marks.PlaysScene(a_origin.scene) : marks.Runs(a_origin.quest, a_origin.function);
+			return marks.Of(a_origin.line, a_origin.scene, a_origin.quest, a_origin.function);
 		}
 
 		std::string QuestName(std::uint32_t a_quest)
@@ -442,7 +444,8 @@ namespace Keeps
 			++counts.friendsBoxes;
 			logs::info("Keeps: the object {:08X}, used by a friend, would show our player the box {:08X}: not shown{}", a_origin.giver, message ? message->GetFormID() : 0,
 				open ? ", and its script does nothing more here: the friend answers it" : "");
-			return open ? UseRules::NO_BUTTON : 0;
+			const auto file = message ? message->GetFile(0) : nullptr;
+			return !open ? 0 : file ? UseRules::LeftAnswer(file->GetFilename(), message->GetLocalFormID()) : UseRules::NO_BUTTON;
 		}
 
 		// Whether a run is one that asked something only the friend can answer.
@@ -1130,7 +1133,8 @@ namespace Keeps
 			return false;
 		}
 		ActionLog::Did("give back all of", a_from);
-		return vm->DispatchMethodCall1(from, "RemoveAllItems", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to), false, true), none) &&
+		return vm->DispatchMethodCall1(from, "RemoveAllItems", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to), false, false), none) &&  // as the story's script does
+		      
 		       vm->DispatchMethodCall1(to, "SetOutfit", RE::MakeFunctionArguments(static_cast<RE::BGSOutfit*>(a_outfit), false), none);
 	}
 

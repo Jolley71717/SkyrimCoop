@@ -513,6 +513,9 @@ namespace QuestSync
 		// The quest runs here, or has ended here.
 		bool Started(RE::TESQuest* a_quest) { return a_quest->IsEnabled() || a_quest->IsCompleted() || Failed(a_quest); }
 
+		// Whether it runs in this game or ever did.
+		bool Ran(RE::TESQuest* a_quest) { return Started(a_quest) || a_quest->alreadyRun || a_quest->GetCurrentStageID() != 0; }
+
 		// Whether a stage is done in this game: set while it ran (its event), its current stage, or the done bit where
 		// that is trusted (QuestRules::JudgeBit). A stage below the current one is judged apart (QuestRules::Judge:
 		// passed, never set again).
@@ -2126,6 +2129,9 @@ namespace QuestSync
 		{
 			return QuestRules::SwitchesOf(QuestRules::STAGE_SWITCHES, EditorId(a_quest), a_stage, [&](std::uint16_t a_later) {
 				return StageDone(a_quest, a_later) || view.Known(Entry{ a_quest->GetFormID(), Entry::kStage, a_later, 0 }) != nullptr;
+			}, [](std::string_view a_other) {
+				const auto other = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_other);
+				return other && (Ran(other) || view.Reached(other->GetFormID(), 0));
 			});
 		}
 
@@ -2139,6 +2145,9 @@ namespace QuestSync
 					return true;  // a later stage has the word now
 				}
 				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(row.ref);
+				if (ref && ref->IsDeleted()) {
+					return true;
+				}
 				if (ref && ref->IsDisabled() != row.on) {
 					++counts.owedSwitches;
 					logs::info("Quests: {:08X}{} is {} here: {} stage {} does that, and was not made here", row.ref, row.what.empty() ? "" : std::format(" ({})", row.what), row.on ? "on" : "off",
@@ -2169,7 +2178,7 @@ namespace QuestSync
 			for (const auto& row : SwitchesNow(quest, a_entry.index)) {
 				std::erase_if(owedSwitches, [&](const OwedSwitch& a_o) { return a_o.row.ref == row.ref; });
 				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(row.ref);
-				if (!ref || ref->IsDisabled() == row.on) {
+				if (!ref || (!ref->IsDeleted() && ref->IsDisabled() == row.on)) {  // one picked up since is gone for good
 					owedSwitches.push_back({ .row = row, .quest = a_entry.questId, .since = a_now });
 				}
 			}
@@ -2749,6 +2758,12 @@ namespace QuestSync
 	{
 		const auto quest = QuestOf(a_questId);
 		return quest && SharedHere(quest);
+	}
+
+	std::optional<bool> RanHere(std::string_view a_editorId)
+	{
+		const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		return quest ? std::optional{ Ran(quest) } : std::nullopt;
 	}
 
 	std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second)

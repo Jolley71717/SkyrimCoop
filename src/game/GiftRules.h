@@ -45,12 +45,6 @@ namespace GiftRules
 
 	[[nodiscard]] constexpr bool WordHad(std::uint32_t a_taught, bool a_known, bool a_unlocked) { return a_known && (a_unlocked || a_taught < WORD_UNLOCKED); }
 
-	// Which spells a talk's teaching shares: one cast like any other, and a power (the Dark Brotherhood's reward), but not the
-	// werewolf's: who has that chose it (Aela gives it in a talk too). No ability, disease or other kind: those make a player what
-	// they are.
-	inline constexpr std::uint32_t BEAST_POWER = 0x00092C48;
-	[[nodiscard]] constexpr bool Teachable(std::uint32_t a_spell, bool a_ordinary, bool a_power) { return (a_ordinary || a_power) && a_spell != BEAST_POWER; }
-
 	// How a second call for the same thing in one run counts.
 	enum class More : std::uint8_t
 	{

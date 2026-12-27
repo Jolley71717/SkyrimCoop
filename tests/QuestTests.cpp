@@ -3187,10 +3187,10 @@ TEST("quests, two games: a friend's reward heard before the host's reset is back
 
 namespace
 {
-	std::vector<std::pair<std::uint32_t, bool>> Switched(std::string_view a_quest, std::uint16_t a_stage, std::vector<std::uint16_t> a_known)
+	std::vector<std::pair<std::uint32_t, bool>> Switched(std::string_view a_quest, std::uint16_t a_stage, std::vector<std::uint16_t> a_known, std::string_view a_ran = {})
 	{
 		std::vector<std::pair<std::uint32_t, bool>> out;
-		for (const auto& one : QuestRules::SwitchesOf(QuestRules::STAGE_SWITCHES, a_quest, a_stage, [&](std::uint16_t a_s) { return std::ranges::find(a_known, a_s) != a_known.end(); })) {
+		for (const auto& one : QuestRules::SwitchesOf(QuestRules::STAGE_SWITCHES, a_quest, a_stage, [&](std::uint16_t a_s) { return std::ranges::find(a_known, a_s) != a_known.end(); }, [&](std::string_view a_q) { return a_q == a_ran; })) {
 			out.emplace_back(one.ref, one.on);
 		}
 		return out;
@@ -3217,6 +3217,14 @@ TEST("quest rules: of the stages that switch one thing the last has its word, fo
 	CHECK(Switched("MQ206", 20, { 90 }).size() == 4);  // the two that 100 switches, and the two that nothing does
 	CHECK((Switched("MQ201", 100, { 160 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000A0D63, true } }));
 	CHECK(Switched("DA01", 70, { 75 }).empty());
+
+	// Babette comes back with the next quest: a join after it does not take her away
+	const std::pair babette{ 0x0001D4BCu, false };
+	const auto      before = Switched("DB10", 10, {});
+	const auto      after = Switched("DB10", 10, {}, "DB11");
+	CHECK(std::ranges::find(before, babette) != before.end());
+	CHECK(std::ranges::find(after, babette) == after.end());
+	CHECK(after.size() + 1 == before.size());
 
 	// Every stage heard in any order, all left out: each thing ends as the last stage has it.
 	std::map<std::uint32_t, bool> world;

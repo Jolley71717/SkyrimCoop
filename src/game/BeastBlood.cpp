@@ -95,6 +95,7 @@ namespace BeastBlood
 		}
 		seen = {
 			.night = night->running,
+			.drank = QuestSync::RanHere(NIGHT).value_or(true),
 			.left = left,
 			.past = story->first || story->second,
 			.blood = BeastBloodRules::HasBlood(player->HasSpell(power), race ? race->GetFormID() : 0),
@@ -151,7 +152,7 @@ namespace BeastBlood
 
 	std::string Describe()
 	{
-		return std::format("blood={} saysBlood={} saysWerewolf={} firstChange={} night={} left={} past={} aela={:08X} gearPut={} mended={}", seen.blood ? 1 : 0, seen.saysBlood ? 1 : 0,
+		return std::format("blood={} drank={} saysBlood={} saysWerewolf={} firstChange={} night={} left={} past={} aela={:08X} gearPut={} mended={}", seen.blood ? 1 : 0, seen.drank ? 1 : 0, seen.saysBlood ? 1 : 0,
 			seen.saysWerewolf ? 1 : 0, seen.firstChange ? 1 : 0, seen.night ? 1 : 0, seen.left ? 1 : 0, seen.past ? 1 : 0, seen.aela, seen.gearPut ? 1 : 0, mended);
 	}
 }

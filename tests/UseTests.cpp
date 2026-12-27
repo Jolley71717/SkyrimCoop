@@ -869,6 +869,9 @@ TEST("use: a box meant for the friend stays off our screen, and one that asks so
 	CHECK(UseRules::BoxOf(false, true, 1, false) == Box::kShown);  // our own use
 	CHECK(UseRules::BoxOf(false, true, 2, false) == Box::kShown);
 	CHECK(UseRules::NO_BUTTON < 0);
+	CHECK(UseRules::LeftAnswer("Dawnguard.esm", 0x002924) == 1);  // a rod's script takes all but its no for a yes
+	CHECK(UseRules::LeftAnswer("Skyrim.esm", 0x002924) == UseRules::NO_BUTTON);
+	CHECK(UseRules::LeftAnswer("Dawnguard.esm", 0x002925) == UseRules::NO_BUTTON);
 }
 
 TEST("use: a run left open is that one alone, for as long as it is remembered, and other runs never push a friend's out")

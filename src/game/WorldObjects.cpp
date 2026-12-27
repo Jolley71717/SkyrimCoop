@@ -2727,6 +2727,7 @@ namespace WorldObjects
 			.standIn = standIn != nullptr,
 			.standInDistance = standInDistance,
 			.trap = Traps::IsTrap(ref),
+			.usersAlone = ref && std::ranges::any_of(ScriptsOf(ref), [](const Bound& a_bound) { return RefRules::UsersAlone(a_bound.type); }),
 		});
 		// Its effects (what it did in the user's game) are timed from when it was first heard here, made or not: a use not
 		// made here is followed by its effects alone.

@@ -1,5 +1,7 @@
 #include "game/QuestGifts.h"
 
+#include "TaughtRows.h"
+
 #include "FormIds.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
@@ -62,10 +64,19 @@ namespace QuestGifts
 			toSay.Add(a_gift, a_sayAt);
 		}
 
+		// Whether that quest teaches it (TaughtRows).
+		bool TaughtBy(std::uint32_t a_quest, const RE::TESForm* a_form)
+		{
+			const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
+			const auto of = quest ? quest->GetFile(0) : nullptr;
+			const auto from = a_form ? a_form->GetFile(0) : nullptr;
+			return of && from && TaughtRows::Teaches(of->GetFilename(), quest->GetLocalFormID(), from->GetFilename(), a_form->GetLocalFormID());
+		}
+
 		// Under the lock: the same of what a talk taught them.
 		void Learned(const QuestGift& a_gift, Clock::time_point a_sayAt)
 		{
-			if (!book.Ours(a_gift)) {
+			if (!TaughtBy(a_gift.questId, RE::TESForm::LookupByID(a_gift.itemId)) || !book.Ours(a_gift)) {
 				return;
 			}
 			++counts.taught;
@@ -74,12 +85,6 @@ namespace QuestGifts
 			toSay.Add(a_gift, a_sayAt);
 		}
 
-		// GiftRules::Teachable, of a spell's record. A power that comes with another kind of being is no gift by its run (GiftRules::Stacks::OursAlone).
-		bool Teachable(const RE::SpellItem* a_spell)
-		{
-			const auto type = a_spell ? a_spell->GetSpellType() : RE::MagicSystem::SpellType::kAbility;
-			return a_spell && GiftRules::Teachable(a_spell->GetFormID(), type == RE::MagicSystem::SpellType::kSpell, type == RE::MagicSystem::SpellType::kPower);
-		}
 		bool Teaches(const RE::TESForm* a_form) { return a_form && (a_form->GetFormType() == RE::FormType::WordOfPower || a_form->GetFormType() == RE::FormType::Spell); }
 
 		constexpr auto                             SPELL_AGAIN = 5s;
@@ -94,7 +99,7 @@ namespace QuestGifts
 			}
 			const auto spell = a_form->As<RE::SpellItem>();
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			if (!Teachable(spell) || (player && player->HasSpell(spell))) {
+			if (!spell || (player && player->HasSpell(spell))) {
 				return true;
 			}
 			const auto now = Clock::now();
@@ -255,7 +260,7 @@ namespace QuestGifts
 	void Taught(std::uint32_t a_stack, std::uint32_t a_form, std::uint32_t a_level)
 	{
 		const auto form = RE::TESForm::LookupByID(a_form);
-		if (!Teaches(form) || FormIds::IsRuntime(a_form) || (form->As<RE::SpellItem>() && !Teachable(form->As<RE::SpellItem>()))) {
+		if (!Teaches(form) || FormIds::IsRuntime(a_form)) {
 			return;
 		}
 		std::lock_guard guard{ lock };
@@ -425,8 +430,9 @@ namespace QuestGifts
 			if (a_gifts.past && QuestSync::StageHere(gift.questId, gift.stage).withheld) {
 				continue;
 			}
-			if (const auto form = RE::TESForm::LookupByID(gift.itemId); form && form->As<RE::SpellItem>() && !Teachable(form->As<RE::SpellItem>())) {
-				continue;  // no game of ours says one
+			if (const auto form = RE::TESForm::LookupByID(gift.itemId); Teaches(form) && (gift.placed != 0 || !TaughtBy(gift.questId, form))) {
+				++counts.dropped;
+				continue;  // only what the quest itself gives is given
 			}
 			kept.push_back(gift);
 		}

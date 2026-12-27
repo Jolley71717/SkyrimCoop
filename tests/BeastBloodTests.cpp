@@ -34,6 +34,9 @@ TEST("beast blood: the story's yes is taken back from a player who never drank, 
 	CHECK((ToMend(facts) == Mend{ .noBlood = true, .noWerewolf = true, .noFirstChange = true }));
 	facts.blood = true;
 	CHECK(!ToMend(facts).Any());
+	facts.blood = false;
+	facts.drank = true;  // had their own night: by a mod's power, or cured since
+	CHECK(!ToMend(facts).Any());
 	facts = { .past = true, .blood = true, .aela = AELAS_RACE };  // has it, and the story says no
 	CHECK(!ToMend(facts).Any());
 }
@@ -57,6 +60,8 @@ TEST("beast blood: Aela is herself again where the night was left out, her race 
 	facts.aela = AELAS_RACE;
 	CHECK((ToMend(facts) == Mend{ .aelasGear = true }));
 	facts.gearPut = false;
+	CHECK(!ToMend(facts).Any());
+	facts = { .past = true, .aela = BEAST_RACE };  // a werewolf again, long after: her own doing
 	CHECK(!ToMend(facts).Any());
 	facts = { .past = true, .aela = 0, .gearPut = true };
 	CHECK(!ToMend(facts).Any());

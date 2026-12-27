@@ -245,6 +245,17 @@ TEST("keep rules: the night the blood font begins is its drinker's own")
 	CHECK(!QuestRules::OnlyItsPlayerBegins({ .type = 0, .editorId = "C03AelaRadiantKicker" }));  // the game's machinery goes on
 }
 
+TEST("keep rules: what a line of our own talk does is ours, though a stage of the session's has a fragment of that name")
+{
+	Marks marks;
+	marks.Fragment(0x1F251, "Fragment_0", { Whose::kSession });
+	CHECK(marks.Of(false, 0, 0x1F251, "Fragment_0") == Whose::kSession);
+	CHECK(marks.Of(true, 0, 0x1F251, "Fragment_0") == Whose::kOurs);  // the purchase takes its gold
+	marks.Scene(0xA6F59, { Whose::kSession });
+	CHECK(marks.Of(false, 0xA6F59, 0x1F251, "Fragment_1") == Whose::kSession);
+	CHECK(marks.Of(false, 0xA6F5A, 0x1F251, "Fragment_0") == Whose::kOurs);
+}
+
 TEST("keep rules: what a friend's use of an object begins is the session's, and moves our player only beside it")
 {
 	const auto beside = ByFriendsUse(true);

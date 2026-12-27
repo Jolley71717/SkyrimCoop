@@ -1185,13 +1185,15 @@ namespace QuestRules
 	// What a stage left out here switches in the world now (STAGE_SWITCHES). a_later: whether a stage of that quest is done here or
 	// the session has it. A friend may hear of the stage long after, at a join or a load, when a later one has switched the same
 	// thing again, by its own fragment or as left out too: the last word counts, so an earlier one is left be then.
-	template <class Later>
-	[[nodiscard]] std::vector<StageSwitch> SwitchesOf(std::span<const StageSwitch> a_switches, std::string_view a_editorId, std::uint16_t a_stage, Later&& a_later)
+	// a_ran: whether another quest has run here or is the session's (StageSwitch::over).
+	template <class Later, class Ran>
+	[[nodiscard]] std::vector<StageSwitch> SwitchesOf(std::span<const StageSwitch> a_switches, std::string_view a_editorId, std::uint16_t a_stage, Later&& a_later, Ran&& a_ran)
 	{
 		std::vector<StageSwitch> out;
 		std::ranges::copy_if(a_switches, std::back_inserter(out), [&](const StageSwitch& a_s) {
 			return a_s.stage == a_stage && CompareName(a_s.editorId, a_editorId) == 0 &&
-			       std::ranges::none_of(a_s.until, [&](std::uint16_t a_u) { return a_u != 0 && a_later(a_u); });
+			       std::ranges::none_of(a_s.until, [&](std::uint16_t a_u) { return a_u != 0 && a_later(a_u); }) &&
+			       (a_s.over.empty() || !a_ran(a_s.over));
 		});
 		return out;
 	}

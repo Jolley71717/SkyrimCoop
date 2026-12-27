@@ -37,6 +37,7 @@ namespace BeastBloodRules
 	struct Facts
 	{
 		bool          night = false;       // C03Rampage runs here: our player's own, which does all this itself
+		bool          drank = false;       // ... or ever ran: what the story says of them is true, or was their own doing
 		bool          left = false;        // it was left out here for a friend's use
 		bool          past = false;        // C03 25 or 30 is done here: nobody can drink any more
 		bool          blood = false;       // HasBlood
@@ -66,11 +67,12 @@ namespace BeastBloodRules
 			return {};
 		}
 		const bool over = a_facts.left || a_facts.past;
+		const bool never = !a_facts.blood && !a_facts.drank;  // the power alone may be another in a modded game
 		return {
-			.noBlood = !a_facts.blood && a_facts.saysBlood,
-			.noWerewolf = !a_facts.blood && a_facts.saysWerewolf,
-			.noFirstChange = !a_facts.blood && a_facts.past && a_facts.firstChange,
-			.aelasRace = over && a_facts.aela == BEAST_RACE,
+			.noBlood = never && a_facts.saysBlood,
+			.noWerewolf = never && a_facts.saysWerewolf,
+			.noFirstChange = never && a_facts.past && a_facts.firstChange,
+			.aelasRace = over && a_facts.aela == BEAST_RACE && a_facts.gearPut,  // else she is one by her own story, later on
 			.aelasGear = over && a_facts.aela == AELAS_RACE && a_facts.gearPut,
 		};
 	}

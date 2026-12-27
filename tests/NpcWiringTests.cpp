@@ -347,6 +347,12 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	CHECK(judge.contains("BeastBloodRules::BarsOurLord(FriendsRun(from,a_stack.stackID),global->GetFormID(),barred)"));
 	CHECK(judge.contains("BeastBlood::Left(QuestName(quest->GetFormID()));returnfalse;"));
 	CHECK(Body(code, "void RevertCoSave()").contains("BeastBlood::Clear();"));
+	CHECK(Body(code, "Origin OriginOf(").contains("out.line=true;out.quest=topic"));
+	CHECK(Body(code, "KeepRules::By WhoseIs(").contains("marks.Of(a_origin.line,a_origin.scene,a_origin.quest,a_origin.function)"));
+	// what lay there and was picked up is gone: never asked for again
+	const auto quests = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(Body(quests, "void StepSwitches(").contains("if(ref&&ref->IsDeleted()){returntrue;}"));
+	CHECK(Body(quests, "void PayOwed(").contains("!ref->IsDeleted()&&ref->IsDisabled()==row.on"));
 	const auto use = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "void Use(const Protocol::Activation& a_use");
 	const auto ready = use.find("Keeps::BeforeUse();");
 	REQUIRE(ready != std::string::npos);

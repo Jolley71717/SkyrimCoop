@@ -2,6 +2,7 @@
 
 #include "FormTranslate.h"
 #include "GiftBook.h"
+#include "TaughtRows.h"
 #include "ServerFixture.h"
 #include "SourceTree.h"
 #include "game/GiftRules.h"
@@ -160,12 +161,26 @@ TEST("quest gifts: a spell paid for in the run that teaches it is taken back bef
 	CHECK(book.All().size() == 1);
 }
 
-TEST("quest gifts: a spell or a power is shared, a werewolf's never")
+TEST("quest gifts: only what the quest itself teaches is taught")
 {
-	CHECK(Teachable(0x0005DD5D, true, false));
-	CHECK(Teachable(0x000618C6, false, true));
-	CHECK(!Teachable(0x000F5BA0, false, false));  // an ability
-	CHECK(!Teachable(0x00092C48, false, true));
+	CHECK(TaughtRows::Teaches("Skyrim.esm", 0x026C4D, "skyrim.esm", 0x05DD5D));
+	CHECK(TaughtRows::Teaches("Dawnguard.esm", 0x00C73A, "Dawnguard.esm", 0x007CB9));
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x026C4D, "Skyrim.esm", 0x013018));  // another quest's
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x01F251, "Skyrim.esm", 0x043323));  // sold, not given
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x00C73A, "Skyrim.esm", 0x007CB7));  // the same numbers in another plugin
+	CHECK(!TaughtRows::Teaches("Dawnguard.esm", 0x00C73A, "Mod.esp", 0x007CB7));
+	for (const auto& row : TaughtRows::ROWS) {
+		CHECK(row.form != 0x092C48);  // a werewolf's
+		CHECK(TaughtRows::MayBeOf((row.plugin == "Skyrim.esm" ? 0u : 0x02000000u) | row.quest, (row.plugin == "Skyrim.esm" ? 0u : 0x02000000u) | row.form));
+	}
+
+	GiftBook   book;
+	const auto took = book.Report({ { .questId = 0x26C4D, .stage = 100, .itemId = 0x5DD5D }, { .questId = 0x1F251, .stage = 10, .itemId = 0x5DD5D }, { .questId = 0x240B8, .stage = 100, .itemId = 0x02007CB7 },
+		{ .questId = 0x240B8, .stage = 100, .itemId = 0x240D2 } });
+	REQUIRE(took.news.size() == 2);
+	CHECK(took.news[0].questId == 0x26C4D);
+	CHECK(took.news[1].itemId == 0x240D2);
+	CHECK(book.Size() == 2);
 }
 
 // ---- never lost, never doubled -------------------------------------------------------------------------------------------

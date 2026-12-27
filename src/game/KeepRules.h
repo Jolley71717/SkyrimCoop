@@ -415,6 +415,13 @@ namespace KeepRules
 			return a_scene != 0 && it != scenes.end() ? it->second : By{};
 		}
 
+		// Whose a run is. One that a talk's line began is our player's always: a line's fragment and a stage's may have one name
+		// in one quest (Fragment_0), and a friend's stage 10 of MG01 would else make our purchase from Nirya the session's.
+		[[nodiscard]] By Of(bool a_line, std::uint32_t a_scene, std::uint32_t a_quest, std::string_view a_name) const
+		{
+			return a_line ? By{} : a_scene != 0 ? PlaysScene(a_scene) : Runs(a_quest, a_name);
+		}
+
 		void Clear()
 		{
 			scenes.clear();

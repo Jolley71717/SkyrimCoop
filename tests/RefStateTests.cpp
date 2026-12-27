@@ -289,6 +289,10 @@ TEST("refs: a change is reported when our player made it or is near it, and a fr
 	CHECK(JudgeUse({ .loaded = false, .mechanism = true, .standIn = true, .standInDistance = 150.0f }) == UseVerdict::kNotLoaded);
 	CHECK(JudgeUse({ .loaded = true, .mechanism = false, .standIn = true, .standInDistance = 150.0f }) == UseVerdict::kNotMechanism);
 	CHECK(JudgeUse({ .loaded = true, .mechanism = true, .standIn = false }) == UseVerdict::kNoStandIn);
+	CHECK(JudgeUse({ .loaded = true, .mechanism = true, .standIn = true, .standInDistance = 150.0f, .usersAlone = true }) == UseVerdict::kUsersAlone);
+	CHECK(!RefRules::Holds(UseVerdict::kUsersAlone));  // refused at once: its effects need not wait
+	CHECK(RefRules::UsersAlone("valthumeContainerPuzzleScript"));
+	CHECK(!RefRules::UsersAlone("valthumeContainerPuzzle"));
 	CHECK(JudgeUse({ .loaded = true, .mechanism = true, .standIn = true, .standInDistance = RefRules::USE_REACH + 1.0f }) == UseVerdict::kTooFar);
 	CHECK(JudgeUse({ .loaded = true, .mechanism = true, .standIn = true, .standInDistance = -1.0f }) == UseVerdict::kTooFar);
 	CHECK(std::string_view{ RefRules::UseVerdictName(UseVerdict::kNoStandIn) } == "no stand-in");

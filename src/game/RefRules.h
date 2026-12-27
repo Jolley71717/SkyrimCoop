@@ -4,10 +4,12 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -364,6 +366,19 @@ namespace RefRules
 	// but not a stand-in in another room (its use would be refused by the friend's world anyway).
 	inline constexpr float USE_REACH = 1000.0f;
 
+	// Mechanisms whose script takes whoever uses them for our player and asks something of them: run here by a stand-in, it would
+	// go wrong for want of an answer. The use is not made here; what it opened, switched or played in the user's game is, by
+	// itself (a door's open state, UseRules' effects). By the script's name, any case.
+	inline constexpr std::array<std::string_view, 1> USERS_ALONE{
+		"valthumecontainerpuzzlescript",  // Valthume's three vessels: no answer is the wrong one
+	};
+	[[nodiscard]] inline bool UsersAlone(std::string_view a_script)
+	{
+		return std::ranges::any_of(USERS_ALONE, [&](std::string_view a_name) {
+			return std::ranges::equal(a_name, a_script, [](char a_l, char a_r) { return a_l == (a_r >= 'A' && a_r <= 'Z' ? static_cast<char>(a_r - 'A' + 'a') : a_r); });
+		});
+	}
+
 	enum class UseVerdict
 	{
 		kUse,           // the stand-in uses it here
@@ -372,6 +387,7 @@ namespace RefRules
 		kNotLoaded,     // this game holds no loaded reference of that id (another cell, or a plugin's this game lacks)
 		kNotMechanism,  // it is no mechanism here (Of(...).use is false: a door, a chest, an unnamed activator)
 		kTrap,          // a trap this game shares (src/game/Traps.h): the trap's word says what became of it, never a stand-in's use
+		kUsersAlone,    // its script is for the player who uses it alone (USERS_ALONE)
 	};
 
 	struct UseFacts
@@ -381,6 +397,7 @@ namespace RefRules
 		bool  standIn = false;
 		float standInDistance = -1.0f;
 		bool  trap = false;  // a trap this game shares (Traps::IsTrap)
+		bool  usersAlone = false;  // UsersAlone, of one of its scripts
 	};
 
 	constexpr UseVerdict JudgeUse(const UseFacts& a_facts)
@@ -393,6 +410,9 @@ namespace RefRules
 		}
 		if (!a_facts.mechanism) {
 			return UseVerdict::kNotMechanism;
+		}
+		if (a_facts.usersAlone) {
+			return UseVerdict::kUsersAlone;
 		}
 		if (!a_facts.standIn) {
 			return UseVerdict::kNoStandIn;
@@ -428,6 +448,8 @@ namespace RefRules
 			return "not a mechanism";
 		case UseVerdict::kTrap:
 			return "trap";
+		case UseVerdict::kUsersAlone:
+			return "its script is the user's alone";
 		}
 		return "?";
 	}

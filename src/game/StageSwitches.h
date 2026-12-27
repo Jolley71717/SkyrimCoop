@@ -26,6 +26,7 @@ namespace QuestRules
 		std::uint32_t                ref = 0;
 		std::array<std::uint16_t, 3> until{};  // the quest's later stages that switch it again, either way: each has the last word
 		std::string_view             what{};   // for the log
+		std::string_view             over{};   // another quest that switches it again: once it ran, the thing is that quest's
 	};
 
 	inline constexpr std::array STAGE_SWITCHES{
@@ -71,7 +72,7 @@ namespace QuestRules
 		StageSwitch{ "DB10", 10, false, 0x0001BDEB },
 		StageSwitch{ "DB10", 10, false, 0x0001C3AE },
 		StageSwitch{ "DB10", 10, false, 0x0001D4BB },
-		StageSwitch{ "DB10", 10, false, 0x0001D4BC },
+		StageSwitch{ "DB10", 10, false, 0x0001D4BC, {}, "Babette", "DB11" },
 		StageSwitch{ "DB10", 10, false, 0x0003289A },
 		StageSwitch{ "DB10", 10, true, 0x000AF9A4, { 55 } },
 		StageSwitch{ "DB10", 10, true, 0x0001C3B0 },

@@ -3,6 +3,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -86,6 +87,21 @@ namespace UseRules
 
 	// ... and the answer of a box left open: no button of it.
 	inline constexpr std::int32_t NO_BUTTON = -1;
+	// A box whose script asks for the no alone, so that any other answer is a yes: that no is its answer.
+	struct NoOf
+	{
+		std::string_view plugin;
+		std::uint32_t    box = 0;  // its ID in that plugin
+		std::int32_t     answer = 0;
+	};
+	inline constexpr std::array NOES{
+		NoOf{ "Dawnguard.esm", 0x002924, 1 },  // the Soul Cairn's lightning rods: a yes wakes three and uses the rod up
+	};
+	[[nodiscard]] inline std::int32_t LeftAnswer(std::string_view a_plugin, std::uint32_t a_box)
+	{
+		const auto it = std::ranges::find_if(NOES, [&](const NoOf& a_n) { return a_n.box == a_box && a_n.plugin == a_plugin; });
+		return it != NOES.end() ? it->answer : NO_BUTTON;
+	}
 
 	// Whose run of an object's script it is: one stack of the script engine, by who the event that began it names (who used the
 	// object, walked into it, hit it). Remembered from the first call asked about, as a script may write over it later.

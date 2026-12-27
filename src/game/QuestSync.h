@@ -116,6 +116,8 @@ namespace QuestSync
 	// Whether a quest, by its editor ID, runs here, which of two stages it has done and its current one, in a session or not
 	// (ControlsBack).
 	// None: this game has no such quest.
+	// Whether a quest, by its editor ID, runs in this game or ever did; none: this game has no such quest.
+	[[nodiscard]] std::optional<bool> RanHere(std::string_view a_editorId);
 	struct TwoStages
 	{
 		bool running = false;
