@@ -25,6 +25,13 @@ namespace ControlsBack
 	inline constexpr std::uint32_t COSAVE_CONTROLS_VERSION = 1;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// Whether this world is or was in a session, and whether the controls that are off are another mod's business (ControlsRule::Net).
+	inline constexpr std::uint32_t COSAVE_SHARED = 0x544E4B53;  // "SKNT"
+	inline constexpr std::uint32_t COSAVE_SHARED_VERSION = 1;
+	void ReadShared(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// Game.DisablePlayerControls is called (Keeps). a_plugin: the one a script on the way to it stands on, when that is not the game's
+	// own; empty: none is. The script engine's threads.
+	void Taken(std::string a_plugin);
 	// For the developer channel.
 	std::string Describe();
 }

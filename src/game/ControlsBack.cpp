@@ -5,6 +5,7 @@
 #include "game/NewGame.h"
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
+#include "net/Session.h"
 
 #include <algorithm>
 #include <chrono>
@@ -27,9 +28,12 @@ namespace ControlsBack
 		constexpr auto  LOOK_EVERY = std::chrono::seconds{ 1 };
 		constexpr float AT_TRIGGER = 2000.0f;  // units from the trigger box's middle: a big box, and a step or two past it
 
-		std::mutex          lock;  // watch, net
+		std::mutex          lock;  // watch, net, shared, foreign
 		ControlsRule::Watch watch;
 		ControlsRule::Net   net;
+		bool                shared = false;    // this world is in a session, or was
+		std::string         foreign;           // the plugin that is not the game's own whose script took the controls
+		Clock::time_point   foreignAt{};
 		Clock::time_point   nextLook{};
 		std::uint32_t       given = 0;
 		std::string         last = "-";
@@ -195,6 +199,7 @@ namespace ControlsBack
 			}
 			logs::info("Quests: watching the controls for {} stages; quests this game does not have:{}", ROWS.size(), none.empty() ? " none" : none);
 		}
+		const bool inSession = Session::Now().welcomed;
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		ControlsRule::Player ours;
 		ours.canMove = map->IsMovementControlsEnabled();
@@ -219,11 +224,23 @@ namespace ControlsBack
 					all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);
 				}
 			}
-			const bool free = [&] {
+			std::string taker;
+			const auto  what = [&] {
 				std::lock_guard guard{ lock };
+				shared = shared || inSession;
+				if (all.canMove && all.canAct && now - foreignAt > ControlsRule::JUST_TAKEN) {
+					foreign.clear();  // it gave them back
+				}
+				all.shared = shared;
+				all.foreign = !foreign.empty();
+				taker = foreign;
 				return net.Look(all, now);
 			}();
-			if (free) {
+			if (what == ControlsRule::Net::Do::kLeave) {
+				logs::info("Quests: our player's controls are off, and are left alone until they have been on for {} s: {}", ControlsRule::LASTING.count(),
+					taker.empty() ? "they went again, or never came, when they were given back" : std::format("a script of {} took them", taker));
+			}
+			if (what == ControlsRule::Net::Do::kGive) {
 				GiveAll();
 				++given;
 				last = "-";
@@ -261,14 +278,31 @@ namespace ControlsBack
 		std::lock_guard guard{ lock };
 		watch.Forget();
 		net.Forget();
+		shared = false;
+		foreign.clear();
+	}
+
+	void Taken(std::string a_plugin)
+	{
+		if (a_plugin.empty()) {
+			return;
+		}
+		std::lock_guard guard{ lock };
+		foreign = std::move(a_plugin);
+		foreignAt = Clock::now();
 	}
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		const auto bytes = [] {
+		std::uint8_t world = 0;
+		const auto   bytes = [&] {
 			std::lock_guard guard{ lock };
+			world = static_cast<std::uint8_t>((shared ? 1 : 0) | (net.Left() ? 2 : 0));
 			return watch.Save();
 		}();
+		if ((world & 1) != 0 && (!a_intf->OpenRecord(COSAVE_SHARED, COSAVE_SHARED_VERSION) || !a_intf->WriteRecordData(&world, 1))) {
+			logs::warn("Co-save: could not write that this world was in a session");
+		}
 		if (!bytes.empty() && (!a_intf->OpenRecord(COSAVE_CONTROLS, COSAVE_CONTROLS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size())))) {
 			logs::warn("Co-save: could not write which quest holds our player's controls");
 		}
@@ -288,6 +322,18 @@ namespace ControlsBack
 			return;
 		}
 		logs::info("Co-save: a quest held our player's controls as this was saved; should it not give them back, we do");
+	}
+
+	void ReadShared(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::uint8_t world = 0;
+		if (a_version != COSAVE_SHARED_VERSION || a_length != 1 || a_intf->ReadRecordData(&world, 1) != 1) {
+			logs::warn("Co-save: whether this world was in a session can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::lock_guard guard{ lock };
+		shared = (world & 1) != 0;
+		net.Loaded((world & 2) != 0);
 	}
 
 	std::string Describe()

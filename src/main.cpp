@@ -773,6 +773,8 @@ namespace
 				Crossings::ReadCoSave(a_intf, version, length);
 			} else if (type == ControlsBack::COSAVE_CONTROLS) {
 				ControlsBack::ReadCoSave(a_intf, version, length);
+			} else if (type == ControlsBack::COSAVE_SHARED) {
+				ControlsBack::ReadShared(a_intf, version, length);
 			} else if (type == Fights::COSAVE_FIGHTS) {
 				Fights::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {

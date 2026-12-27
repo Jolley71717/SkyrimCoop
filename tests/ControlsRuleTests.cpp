@@ -812,14 +812,17 @@ namespace
 	struct Caught
 	{
 		Net               net;
-		Net::Now          now;
+		Net::Now          now{ .shared = true };
+		int               left = 0;  // times it said that it leaves them alone
 		Clock::time_point at = Clock::time_point{} + std::chrono::hours{ 1 };
 
 		// The seconds until they are given back, -1: not in that time.
 		int Run(int a_seconds)
 		{
 			for (int k = 1; k <= a_seconds; ++k) {
-				if (net.Look(now, at += seconds{ 1 })) {
+				const auto what = net.Look(now, at += seconds{ 1 });
+				left += what == Net::Do::kLeave ? 1 : 0;
+				if (what == Net::Do::kGive) {
 					return k;
 				}
 			}
@@ -863,21 +866,84 @@ TEST("controls net: movement off with nothing to be seen that holds our player i
 	// a stall is no play
 	Caught stall;
 	stall.now.canMove = false;
-	CHECK(!stall.net.Look(stall.now, stall.at));
-	CHECK(!stall.net.Look(stall.now, stall.at += std::chrono::hours{ 1 }));
+	CHECK(stall.net.Look(stall.now, stall.at) == Net::Do::kNothing);
+	CHECK(stall.net.Look(stall.now, stall.at += std::chrono::hours{ 1 }) == Net::Do::kNothing);
 }
 
-TEST("controls net: given back twice for nothing it stops, until they were on for a while")
+TEST("controls net: taken again soon after they were given back, or never come, they are left alone until on for a while")
 {
-	Caught one;
-	one.now.canMove = false;
-	CHECK(one.Run(1000) > 0);
-	CHECK(one.Run(1000) > 0);
-	CHECK(one.Run(5000) == -1);
-	one.now.canMove = true;
-	one.Run(40);
-	one.now.canMove = false;
-	CHECK(one.Run(1000) > 0);
+	// BREAK: a mod's pose or captivity, which takes them again
+	Caught again;
+	again.now.canMove = false;
+	CHECK(again.Run(1000) == FREE);
+	again.now.canMove = true;
+	again.Run(10);
+	again.now.canMove = false;
+	CHECK(again.Run(5000) == -1);
+	CHECK(again.left == 1);
+	// on for a moment only: still that hold
+	again.now.canMove = true;
+	again.Run(10);
+	again.now.canMove = false;
+	CHECK(again.Run(5000) == -1);
+	CHECK(again.left == 1);
+	again.now.canMove = true;
+	again.Run(40);
+	again.now.canMove = false;
+	CHECK(again.Run(1000) == FREE);
+	// taken again between two looks: they never seem to come
+	Caught never;
+	never.now.canMove = false;
+	CHECK(never.Run(1000) == FREE);
+	CHECK(never.Run(5000) == -1);
+	CHECK(never.left == 1);
+	// back for good, and another hold much later
+	Caught later;
+	for (int k = 0; k < 3; ++k) {
+		later.now.canMove = false;
+		CHECK(later.Run(1000) == FREE);
+		later.now.canMove = true;
+		later.Run(40);
+	}
+	CHECK(later.left == 0);
+}
+
+TEST("controls net: a world that never was in a session is left to the game, and what another plugin's script took to that plugin")
+{
+	Caught alone;
+	alone.now.shared = false;
+	alone.now.canMove = false;
+	CHECK(alone.Run(5000) == -1);
+	CHECK(alone.left == 0);
+	alone.now.shared = true;  // it joins one as it stands
+	CHECK(alone.Run(1000) == FREE);
+
+	Caught mods;
+	mods.now.canMove = false;
+	mods.now.foreign = true;
+	CHECK(mods.Run(5000) == -1);
+	CHECK(mods.left == 1);
+	CHECK(mods.net.Left());
+	// saved and loaded: who took them is not known any more, and they stay left alone
+	Caught loaded;
+	loaded.net.Loaded(true);
+	loaded.now.canMove = false;
+	CHECK(loaded.Run(5000) == -1);
+	loaded.now.canMove = true;
+	loaded.Run(40);
+	CHECK(!loaded.net.Left());
+	loaded.now.canMove = false;
+	CHECK(loaded.Run(1000) == FREE);
+}
+
+TEST("controls net: the game's own files are told from a mod's, however they are written")
+{
+	CHECK(ControlsRule::GamesOwn("Skyrim.esm"));
+	CHECK(ControlsRule::GamesOwn("HearthFires.esm"));
+	CHECK(ControlsRule::GamesOwn("DRAGONBORN.ESM"));
+	CHECK(!ControlsRule::GamesOwn("Skyrim.esp"));
+	CHECK(!ControlsRule::GamesOwn("ccBGSSSE001-Fish.esm"));
+	CHECK(!ControlsRule::GamesOwn(""));
 }
 
 TEST("controls net: the Chantry's last hall takes all but movement: given back a minute later where a friend's stage came first")
@@ -915,6 +981,16 @@ TEST("controls wiring: the net is asked what holds our player, and the rows come
 	CHECK(code.contains("all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);"));
 	CHECK(code.contains("net.Given();"));
 	CHECK(code.contains("net.Forget();"));
+	CHECK(code.contains("shared = shared || inSession;"));
+	CHECK(code.contains("all.shared = shared;"));
+	CHECK(code.contains("all.foreign = !foreign.empty();"));
+	CHECK(code.contains("net.Loaded((world & 2) != 0);"));
+	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("ControlsBack::ReadShared(a_intf, version, length);"));
+	CHECK(SourceTree::Read(*root / "src" / "game" / "Keeps.cpp").contains("ControlsBack::Taken(ForeignPlugin(a_stack));"));
+	// BREAK: a load on another thread forgets the net while it is looked at
+	const auto look = code.find("net.Look(all, now)");
+	REQUIRE(look != std::string::npos);
+	CHECK(code.substr(look - 600, 600).contains("std::lock_guard guard{ lock };"));
 	CHECK(code.find("watch.Look(ours, heres, now)") < code.find("net.Look(all, now)"));
 }
 

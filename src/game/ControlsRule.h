@@ -328,18 +328,39 @@ namespace ControlsRule
 		std::array<Clock::duration, ROWS.size()>                     hangs{};            // that scene has not gone on while they are off
 	};
 
-	// The net under the rows: controls off for long, held by nothing that can be seen, are given back whatever took them. It names no
-	// quest, so it covers a mod's too, and a quest of the game's nobody thought of. Everything that holds a player rightly shows: a
-	// talk or a down (busy), a scene that plays, a seat, a fade, the game walking them, a row that waits for its quest. Those that go
-	// on without our player (a town's scenes) only make it slower.
+	// The game's own files. What the game sells beside them (its club's) is a plugin like any mod's.
+	[[nodiscard]] constexpr bool GamesOwn(std::string_view a_file)
+	{
+		const auto same = [&](std::string_view a_name) {
+			return std::ranges::equal(a_file, a_name, [](char a_a, char a_b) { return (a_a >= 'A' && a_a <= 'Z' ? static_cast<char>(a_a + 32) : a_a) == a_b; });
+		};
+		return same("skyrim.esm") || same("update.esm") || same("dawnguard.esm") || same("hearthfires.esm") || same("dragonborn.esm");
+	}
+
+	// The net under the rows: controls off for long, held by nothing that can be seen, are given back. It names no quest, so it covers
+	// one of the game's nobody thought of. Everything of the game's own that holds a player rightly shows: a talk or a down (busy), a
+	// scene that plays, a seat, a fade, the game walking them, a row that waits for its quest. Those that go on without our player (a
+	// town's scenes) only make it slower.
 	// Movement, and activating too: with that off nobody opens a door. Not fighting or sneaking alone: whole stretches of the game take
 	// those from a player who walks about (the embassy's party, the Hall of Valor, the college's first lesson).
+	// Another mod may hold our player on purpose (a pose, a captivity), and shows nothing. So only in a world that is or was in a
+	// session; not where a script of a plugin that is not the game's own took them; and where they go again soon after they were given
+	// back, or never came, whoever took them wants them: left alone until they have been on for LASTING. The game itself keeps no word
+	// of who took them (Game.DisablePlayerControls, +A23EE0, clears bits of one number): only the script's call shows it (Keeps).
 	class Net
 	{
 	public:
 		static constexpr auto FREE = std::chrono::minutes{ 2 };   // no movement, and nothing to be seen that holds them
 		static constexpr auto LONG = std::chrono::minutes{ 15 };  // something goes on; or they can walk, as in a dream that has the rest
 		static constexpr auto LATE = std::chrono::seconds{ 60 };
+		static constexpr auto COMES = std::chrono::seconds{ 5 };  // the script engine takes the call a moment later
+
+		enum class Do : std::uint8_t
+		{
+			kNothing,
+			kGive,
+			kLeave,  // left alone from here on: for the log, once
+		};
 
 		struct Now
 		{
@@ -351,10 +372,12 @@ namespace ControlsRule
 			// friend's 135 was made here before our own scene came to 700, nothing does.
 			bool takes = false;   // that 700 is done
 			bool gives = false;   // that 135 is done
+			bool shared = false;  // this world is in a session, or was in one
+			bool foreign = false; // another plugin's script took them, just now or since
 		};
 
-		// About once a second, never while the game is paused. Whether to give them all back.
-		bool Look(const Now& a_now, Clock::time_point a_at)
+		// About once a second, never while the game is paused.
+		Do Look(const Now& a_now, Clock::time_point a_at)
 		{
 			const auto step = last ? std::min<Clock::duration>(a_at - *last, LONGEST_LOOK) : Clock::duration{ 0 };
 			const bool on = a_now.canMove && a_now.canAct;
@@ -370,22 +393,34 @@ namespace ControlsRule
 			off = !on;
 			lasts = on ? lasts + step : Clock::duration{ 0 };
 			if (lasts >= LASTING) {
-				tries = 0;
+				gave = came = left = false;
 			}
+			came = came || (gave && on);
 			if (on || a_now.busy) {
 				since = alone = {};
-				return false;
+				return Do::kNothing;
+			}
+			if (!a_now.shared || left) {
+				return Do::kNothing;
+			}
+			sinceGave += step;
+			if (a_now.foreign || (gave && (came || sinceGave >= COMES))) {
+				left = true;
+				return Do::kLeave;
 			}
 			since += step;
 			alone = a_now.held ? Clock::duration{ 0 } : alone + step;  // a script may wait between two scenes: that is no end of what holds them
 			const bool soon = (late && a_now.gives && alone >= LATE) || (!a_now.canMove && alone >= FREE);
-			if ((!soon && since < LONG) || tries >= MOST_TRIES) {
-				return false;
+			if (gave || (!soon && since < LONG)) {
+				return Do::kNothing;
 			}
-			since = alone = {};
-			++tries;
-			return true;
+			since = alone = sinceGave = {};
+			gave = true;
+			return Do::kGive;
 		}
+		// For the save: left alone, and off still. As it is loaded it stays so.
+		[[nodiscard]] bool Left() const { return left && off; }
+		void               Loaded(bool a_left) { left = a_left; }
 		// A row gave them back: this one begins anew.
 		void Given() { since = alone = {}; }
 		void Forget() { *this = {}; }
@@ -396,7 +431,10 @@ namespace ControlsRule
 		Clock::duration                  since{};
 		Clock::duration                  alone{};  // ... with nothing to be seen that holds them
 		Clock::duration                  lasts{};
-		std::uint32_t                    tries = 0;
+		Clock::duration                  sinceGave{};
+		bool                             gave = false;  // and not on for LASTING since
+		bool                             came = false;  // they were on after that
+		bool                             left = false;
 		bool                             off = false;
 		bool                             took = false;
 		bool                             late = false;
