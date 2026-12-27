@@ -1,5 +1,7 @@
 #include "game/OpeningGhosts.h"
 
+#include "game/Face.h"
+#include "game/FaceRules.h"
 #include "game/Gear.h"
 #include "game/GhostRules.h"
 #include "game/LocalPlayer.h"
@@ -31,6 +33,7 @@ namespace OpeningGhosts
 		constexpr auto        POSE_AGAIN = 2s;    // asked again while it does not sit
 		constexpr auto        SETTLES = 1500ms;   // seated this long before its hips are read: the pose blends in
 		constexpr auto        PLACE_AGAIN = 5s;
+		constexpr auto        TINT_EVERY = 1s;
 		constexpr int         SOLID_MOST = 3;  // this many figures found solid: something here gives them bodies, and none is shown again
 
 		// How a figure is placed. Another kind (on foot, at its friend's own place) is one more here and in Tend.
@@ -62,6 +65,7 @@ namespace OpeningGhosts
 			bool                                  drawn = false;
 			std::uint64_t                         drawnFrames = 0;
 			Clock::time_point                     posedAt{};
+			Clock::time_point                     tintAt{};
 			std::optional<Clock::time_point>      sitsSince;
 			std::optional<GhostRules::Seat>       seat;
 			Vec                                   own{};  // our own place, as it was given one
@@ -336,6 +340,12 @@ namespace OpeningGhosts
 				a_figure.drawn = false;
 				return;
 			}
+			// The engine gives a head built at run time no face tint, and it is drawn black: the neutral grey, as a stand-in on its
+			// preset's own face has (RemotePlayers, TintStep), looked at again as its 3D may be made anew.
+			if (a_now >= a_figure.tintAt && Face::HasHead(actor.get())) {
+				a_figure.tintAt = a_now + TINT_EVERY;
+				(void)Face::Tint(actor.get(), FaceRules::TINT_GREY, nullptr);
+			}
 			const bool ready = TendCart(a_player, a_figure, actor.get(), a_cart, a_ours->GetActorRuntimeData().unk1E8, a_now);
 			a_figure.drawn = may && ready;
 			if (!a_figure.drawn) {
@@ -477,6 +487,10 @@ namespace OpeningGhosts
 			const auto seat = figure.seat.value_or(GhostRules::Seat{});
 			out += std::format(" | friend player={} id={:08X} place={} drawn={} full={} seat=({:.0f},{:.0f},{:.0f}) turn={:.2f} off={:.1f} solid={}", player, figure.id, figure.place,
 				figure.drawn ? 1 : 0, figure.full ? 1 : 0, seat.hips.x, seat.hips.y, seat.hips.z, seat.turn, figure.off, figure.solid.SolidFrames());
+			if (const auto actor = figure.actor.get(); actor && actor->Is3DLoaded()) {
+				const auto tint = Face::TintShown(actor.get(), FaceRules::TINT_GREY, nullptr);
+				out += std::format(" tintShown={}/{}", tint.set, tint.materials);
+			}
 			if (figure.seat) {
 				out += std::format(" toward=[{}] ahead=[{}]", FarPoint({ seat.hips.x - figure.own.x, seat.hips.y - figure.own.y, 0.0f }), FarPoint({ 0.0f, 1.0f, 0.0f }));
 			}

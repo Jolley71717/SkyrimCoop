@@ -58,6 +58,7 @@ wait 3
 dev 'newgame friends'
 expect reply 'ready=1 .*figures=1 shown=1 ' -- drawn (engine state)
 expect reply ' drawn=1 .* off=[0-9]\.[0-9] ' -- on its place in the cart
+expect reply ' tintShown=([1-9])/\1 ' -- its face has its tint: without it, it is black
 # our player turns to it, then ahead: for whoever watches or takes a picture
 set TOWARD 'newgame friends' 'toward=\[(-?[0-9]+ -?[0-9]+)\]'
 dev 'lookat $TOWARD'
