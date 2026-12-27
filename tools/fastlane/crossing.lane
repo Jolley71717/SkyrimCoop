@@ -3,17 +3,34 @@
 # CLAIM    The friend sails to Japhet's Folly (MS10 0001DBFC, stage 42). The quest's own function runs here for the world: the island's
 #          ship is on, the one in Windhelm off, our player left where they are. They stand by it and are asked; they go. Then the
 #          session ends, they save and load there, the quest is stopped, and the menu's way home still brings them back.
+#          Before all that: somebody on the island with the quest never begun in their world is brought home too.
 # SCENE    A fresh world: the quest begun by the console, our player put on Windhelm's docks by the marker of the quest's way home. The
 #          friend is a bot: it stands there too, is on the island a moment later, as the function moves its player, and says the stage.
 # BACK     Load a save afterwards.
 #
-# About 4 minutes:  tools\fastlane\fastlane.ps1 crossing -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+# About 6 minutes:  tools\fastlane\fastlane.ps1 crossing -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
 title a friend sails to Japhet's Folly: the world has the island, our player follows and comes home alone
 
-step setup
+step lost
 need game
 dev session leave
 wait 2
+dev console player.moveto 0005227E -- set-up: as if a friend had brought them there, with the quest never begun
+expect engine 14 world ~ ':094B35$' 60 -- scene: on the island
+expect engine 14 3d == 1 60
+wait until game 'Crossings: MS10: HeadBackHome takes its player to ' 120 -- the way home is found
+wait 5
+dev crossings
+expect reply '^go=0 leave=1 '
+dev menu open
+wait 1
+dev menu press to:cross select
+wait until game 'Crossings: 0001DBFC: our player crosses: home' 10
+expect engine 14 world ~ ':00003C$' 60 -- back in Skyrim (engine state)
+wait 3
+
+step setup
+need game
 dev console startquest MS10 -- set-up
 wait 3
 dev console player.moveto 000C43EF -- set-up: on the docks

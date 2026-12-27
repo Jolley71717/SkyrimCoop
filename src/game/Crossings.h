@@ -41,7 +41,7 @@ namespace Crossings
 
 	// The co-save: what each such quest's functions have done here, and what our player needs to come home.
 	inline constexpr std::uint32_t COSAVE_CROSSINGS = 0x52434B53;  // "SKCR"
-	inline constexpr std::uint32_t COSAVE_CROSSINGS_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_CROSSINGS_VERSION = 2;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

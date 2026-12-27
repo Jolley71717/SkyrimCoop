@@ -44,6 +44,7 @@ namespace Crossings
 		constexpr auto       RUN_MOST = 60s;        // a run not heard to end is taken to have
 		constexpr auto       FOLLOW_WITHIN = 120s;  // our player's followers come to them once they have arrived
 		constexpr auto       ASK_HOME_EVERY = 300s;
+		constexpr auto       SHUT_IN_AGAIN = 60s;
 		constexpr auto       OLDER_AFTER = 5s;      // after a load, or once in a session
 		constexpr std::size_t MOST_LATER = 32;
 		constexpr std::size_t MOST_STACKS = 16;
@@ -108,7 +109,9 @@ namespace Crossings
 		Clock::time_point                lastLook{};
 		std::optional<Clock::time_point> olderAt;
 		bool                             inSession = false;
-		Place                            shutIn;  // the last place found to have no way out that nothing here leads home from
+		Place                            shutIn;  // the last place looked at in which nothing here leads home
+		bool                             noWayOut = false;  // ... and it has none
+		Clock::time_point                shutInAt{};        // ... and every quest was read for it
 		bool                             wanted = false;
 		std::uint32_t                    openQuest = 0;
 		Open                             open;
@@ -182,6 +185,9 @@ namespace Crossings
 				return;
 			}
 			auto scripts = ScriptsOf(a_quest);
+			if (scripts.empty() && !QuestFlags::Runs(*a_quest)) {
+				return;  // none attached yet, as far as anybody can tell: asked again, never taken for a quest that holds nothing
+			}
 			asked.insert(id);
 			{
 				std::scoped_lock guard{ reads->lock };
@@ -559,6 +565,7 @@ namespace Crossings
 			}
 			Open          next;
 			std::uint32_t nextQuest = 0;
+			bool          sailed = false;
 			for (const auto& [id, one] : all) {
 				const auto out = one.Out();
 				if (!out) {
@@ -570,6 +577,7 @@ namespace Crossings
 				const auto who = std::ranges::find_if(friends, [&](const auto& a_one) { return a_one.state && there({ .cell = a_one.state->cell, .world = a_one.state->worldspace }); });
 				bool carried = false;
 				if (one.sailed && there(here.place)) {
+					sailed = true;
 					if (Carried(quest, home, out->at.place)) {
 						carrierGone.reset();
 					} else if (!carrierGone) {
@@ -616,6 +624,9 @@ namespace Crossings
 					break;
 				}
 			}
+			if (!sailed) {
+				carrierGone.reset();  // away again: whoever sails home has their minute anew the next time
+			}
 			if (next.leave && toldHome != nextQuest) {
 				Show(Text::Format("crossing.home", { { "place", next.place } }));
 				logs::info("Crossings: {:08X}: our player may go home from the menu", nextQuest);
@@ -631,10 +642,18 @@ namespace Crossings
 				askedHome = a_now;
 			}
 			// Shut in with nothing here that leads home: a quest that was over before any of this was kept may be what brought them.
-			if (!open.leave && here.place != shutIn && std::ranges::none_of(all, [&](const auto& a_one) { return a_one.second.Out() && a_one.second.Out()->at.place == here.place; })) {
+			// Again each minute, for a quest whose scripts were not attached yet.
+			if (!open.leave && (here.place != shutIn || (noWayOut && a_now - shutInAt >= SHUT_IN_AGAIN)) &&
+				std::ranges::none_of(all, [&](const auto& a_one) { return a_one.second.Out() && a_one.second.Out()->at.place == here.place; })) {
+				const bool first = here.place != shutIn;
 				shutIn = here.place;
-				if (GoTo::ShutIn(here.place)) {
+				noWayOut = GoTo::ShutIn(here.place);
+				if (noWayOut) {
+					shutInAt = a_now;
 					ReadAll(true);
+					if (first) {
+						logs::info("Crossings: no way out of {:08X}/{:08X} is known: the scripts of {} quests are looked at for one", here.place.cell, here.place.world, asked.size());
+					}
 				}
 			}
 		}
@@ -662,6 +681,7 @@ namespace Crossings
 			heldSince.reset();
 			olderAt.reset();
 			shutIn = {};
+			noWayOut = false;
 			wanted = false;
 			open = {};
 			openQuest = 0;

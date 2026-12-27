@@ -154,4 +154,5 @@ TEST("go: a cave that opens only onto an island with no way off leads back to it
 	auto open = doors;
 	open[DEEP].push_back(TAMRIEL);
 	CHECK(!leads(DEEP, ISLAND, open));
+	CHECK(!leads(CAVE, ISLAND, open));  // the island is next door, and there is a way out as well
 }
