@@ -1937,7 +1937,7 @@ namespace QuestSync
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
 				here.hold = here.hold || Apocrypha::WaitsTillLeft(EditorId(quest), a_entry.index);  // what a friend's leaving ends there
-				here.otherEnd = !here.has && EndsAnotherWay(quest, a_entry.index);
+				here.otherEnd = !here.has && (EndsAnotherWay(quest, a_entry.index) || BranchRules::OtherAnswer(EditorId(quest), a_entry.index, DidStage));
 				{
 					const auto row = RowNow(quest, a_entry.index);
 					const auto file = FileRule(quest, a_entry.index);
@@ -2541,10 +2541,10 @@ namespace QuestSync
 			return branches.Tells(EditorId(quest), a_entry.index, othersIn);
 		}
 
-		void ClearBranches()
+		void PartBranches()
 		{
 			std::lock_guard guard{ branchLock };
-			branches.Clear();
+			branches.Parted();
 		}
 
 		// What a fragment was kept from here is made as the session has it, or by our own world when nobody says.
@@ -2624,7 +2624,7 @@ namespace QuestSync
 			checks.clear();
 			wordsLost.clear();
 			owedSwitches.clear();
-			ClearBranches();
+			PartBranches();
 			owedWords.clear();  // the save loaded has its own words; the session's word owes them again
 			handed.clear();     // ... and its own things
 			// What happened before is in the world as it is, not news; its stages were set here all the same (a stop ends
@@ -3938,7 +3938,7 @@ namespace QuestSync
 		checks.clear();
 		wordsLost.clear();
 		owedSwitches.clear();
-		ClearBranches();
+		PartBranches();
 		owedWords.clear();
 		// the host's runs come again with its world; a radiant job this game ran for a run the new world does not have is
 		// stopped here once the runs had START_WAIT to come (StopOrphans)
@@ -4140,6 +4140,10 @@ namespace QuestSync
 		sessionWorld.Loaded();
 		keeper.Forsake();
 		Forget();
+		{
+			std::lock_guard guard{ branchLock };
+			branches.Clear();  // what the world before owed
+		}
 		seen.clear();  // the loaded world's stages are its own
 		// the jobs that ran for the session's runs in the loaded world (its co-save; none for a new game): stopped here
 		// when no run claims them once the session's runs are asked for again
@@ -4284,6 +4288,7 @@ namespace QuestSync
 			Reopen(false, Clock::now());
 		}
 		TakeAsPast();  // or a long time away fills the queue, and which jobs went on is not known
+		StepBranches(Clock::now());  // an answer the session left out here and never gave
 	}
 
 	void Clear()

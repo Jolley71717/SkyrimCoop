@@ -33,6 +33,7 @@ namespace BranchRules
 		std::uint16_t                asks = 0;
 		std::array<Side, 2>          sides{};
 		std::array<std::uint16_t, 3> by{};  // whose player did one of these answers
+		std::uint16_t                over = 0;  // done: the scene had its end, and no answer is owed any more. 0: none
 	};
 
 	// Season Unending (MQ302). 150: who is angry at the first bargain, Tullius (151) or Ulfric (152), each with a scene for a player who is
@@ -40,7 +41,7 @@ namespace BranchRules
 	// fragments start the scene. Both go by the side of the war its player is on and by a tally each game keeps: what was
 	// bargained so far, and at its beginning who holds what in that world. The bargain is 141, 142 or 143, a line our player picks.
 	inline constexpr std::array ROWS{
-		Row{ "MQ302", 150, { { { 151, { 0x04BA00, 0x04BA01 } }, { 152, { 0x04BA03, 0x04BA04 } } } }, { 141, 142, 143 } },
+		Row{ "MQ302", 150, { { { 151, { 0x04BA00, 0x04BA01 } }, { 152, { 0x04BA03, 0x04BA04 } } } }, { 141, 142, 143 }, 160 },
 		Row{ "MQ302", 180, { { { 181 }, { 182 } } }, { 141, 142, 143 } },
 	};
 
@@ -49,6 +50,26 @@ namespace BranchRules
 	inline constexpr auto ANYBODY_ANSWERS = 25s;
 	inline constexpr auto SCENE_AFTER = 1s;     // the fragment calls for its scene right after the stage
 	inline constexpr auto STAGE_WITHIN = 30s;   // the session's stage is made here within this, or its scene begins without it
+
+	[[nodiscard]] inline bool Same(std::string_view a_a, std::string_view a_b)
+	{
+		return std::ranges::equal(a_a, a_b, [](unsigned char a_x, unsigned char a_y) { return std::tolower(a_x) == std::tolower(a_y); });
+	}
+
+	// Whether our world has the other answer already: two players bargained in one moment, or one did the council before the others. The
+	// session's is not made on top, as the second one's own fragment would start a second scene. a_done(editorId, stage): done here.
+	template <class Done>
+	[[nodiscard]] bool OtherAnswer(std::string_view a_editorId, std::uint16_t a_stage, Done&& a_done)
+	{
+		for (const auto& row : ROWS) {
+			for (std::size_t s = 0; s < 2; ++s) {
+				if (row.sides[s].stage == a_stage && Same(row.editorId, a_editorId)) {
+					return a_done(row.editorId, row.sides[1 - s].stage);
+				}
+			}
+		}
+		return false;
+	}
 
 	// What is owed here for a fragment that was left out.
 	struct Due
@@ -141,12 +162,22 @@ namespace BranchRules
 				if (!one.said && !alone) {
 					continue;
 				}
-				const auto& side = ROWS[r].sides[one.said.value_or(*one.wants)];
-				if (!alone && !a_done(ROWS[r].editorId, side.stage) && waited < STAGE_WITHIN) {
+				const auto& row = ROWS[r];
+				auto        answer = one.said.value_or(*one.wants);
+				const auto  has = [&](std::size_t a_side) { return a_done(row.editorId, row.sides[a_side].stage); };
+				if (!has(answer) && has(1 - answer)) {
+					answer = 1 - answer;  // our world's answer stands, and its scene
+				}
+				const auto& side = row.sides[answer];
+				const bool  done = has(answer);
+				if (!alone && !done && waited < STAGE_WITHIN) {
 					continue;
 				}
 				one.ours = one.ours || alone;
-				const Due due{ ROWS[r].editorId, alone ? side.stage : std::uint16_t{ 0 }, one.scene ? side.scenes[*one.scene] : 0u };
+				Due due{ row.editorId, alone && !done ? side.stage : std::uint16_t{ 0 }, one.scene ? side.scenes[*one.scene] : 0u };
+				if (row.over != 0 && a_done(row.editorId, row.over)) {
+					due = {};  // the talks went on without it: a scene begun now would break into the next one
+				}
 				one.since.reset();
 				one.wants.reset();
 				one.scene.reset();
@@ -157,7 +188,17 @@ namespace BranchRules
 			return out;
 		}
 
-		void Clear() { all = {}; }  // a load, or the host's world anew
+		// Another session, or none, or the host's world anew: what was said and who bargained is of the one before. What is owed here stays:
+		// the stage that asked is done in our world, and nothing else would ever answer it.
+		void Parted()
+		{
+			for (auto& one : all) {
+				one.made = {};
+				one.ours = false;
+				one.said.reset();
+			}
+		}
+		void Clear() { all = {}; }  // our own load: another world
 
 	private:
 		struct One
@@ -175,10 +216,6 @@ namespace BranchRules
 			std::size_t side = 0;
 		};
 
-		[[nodiscard]] static bool Same(std::string_view a_a, std::string_view a_b)
-		{
-			return std::ranges::equal(a_a, a_b, [](unsigned char a_x, unsigned char a_y) { return std::tolower(a_x) == std::tolower(a_y); });
-		}
 		[[nodiscard]] static std::optional<At> Find(std::string_view a_editorId, std::uint16_t a_stage)
 		{
 			for (std::size_t r = 0; r < ROWS.size(); ++r) {

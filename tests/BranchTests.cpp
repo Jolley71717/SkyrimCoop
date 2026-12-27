@@ -111,6 +111,53 @@ TEST("branches: a stage the session never made here holds its scene no longer th
 	b.Did(TALKS, 141);
 	b.Clear();
 	CHECK(!b.MayStage(TALKS, 152, true, T0));  // no word, and not ours
+	b.Clear();
+	CHECK(b.Take(false, false, T0 + 60s, Done({})).empty());  // nor is the world before's answer owed in this one
+}
+
+TEST("branches: a session that ends before the answer leaves it owed, and our own world gives it")
+{
+	Branches b;
+	b.Made(TALKS, 141);
+	CHECK(!b.MayStage(TALKS, 151, true, T0));
+	CHECK(!b.MayScene(0x04BA01, true, T0));
+	b.Said(TALKS, 152);
+	b.Parted();  // the host quit before that stage was made here
+	const auto due = b.Take(false, false, T0 + 2s, Done({ 150 }));
+	REQUIRE(due.size() == 1u);
+	CHECK(due[0].stage == 151);
+	CHECK(due[0].scene == 0x04BA01u);
+	// ... and whoever bargained in the session before answers for nobody in the next
+	Branches c;
+	c.Did(TALKS, 141);
+	c.Parted();
+	CHECK(!c.MayStage(TALKS, 151, true, T0));
+}
+
+TEST("branches: once the scene had its end nothing of it begins here")
+{
+	Branches b;
+	CHECK(!b.MayStage(TALKS, 151, true, T0));
+	CHECK(!b.MayScene(0x04BA00, true, T0));
+	b.Said(TALKS, 152);
+	CHECK(b.Take(true, false, T0 + 5s, Done({ 150, 152, 160 })).empty());
+	CHECK(b.Take(true, false, T0 + 60s, Done({ 150, 152 })).empty());  // and it is not owed again
+}
+
+TEST("branches: a world that has one answer is not given the other")
+{
+	CHECK(OtherAnswer("mq302", 151, Done({ 152 })));
+	CHECK(OtherAnswer(TALKS, 182, Done({ 181 })));
+	CHECK(!OtherAnswer(TALKS, 151, Done({ 151, 181 })));
+	CHECK(!OtherAnswer(TALKS, 160, Done({ 151, 152 })));
+	CHECK(!OtherAnswer("MQ301", 151, Done({ 152 })));
+	Branches b;
+	CHECK(!b.MayScene(0x04BA00, true, T0));
+	b.Said(TALKS, 151);
+	const auto due = b.Take(true, false, T0 + 2s, Done({ 152 }));
+	REQUIRE(due.size() == 1u);
+	CHECK(due[0].stage == 0);
+	CHECK(due[0].scene == 0x04BA03u);  // our world's own
 }
 
 TEST("branches: other stages, scenes and quests are nobody's business")
@@ -141,9 +188,16 @@ TEST("branches: the game's side asks before the stage and the scene, and tells w
 	CHECK(quests.contains("branches.Did(EditorId(quest), a_entry.index);"));
 	CHECK(quests.contains("branches.Said(EditorId(quest), entry.index);"));
 	CHECK(quests.contains("StepBranches(now);"));
-	std::size_t cleared = 0;
-	for (auto at = quests.find("ClearBranches();"); at != std::string::npos; at = quests.find("ClearBranches();", at + 1)) {
-		++cleared;
+	CHECK(quests.contains("BranchRules::OtherAnswer(EditorId(quest), a_entry.index, DidStage)"));
+	std::size_t parted = 0;
+	for (auto at = quests.find("PartBranches();"); at != std::string::npos; at = quests.find("PartBranches();", at + 1)) {
+		++parted;
 	}
-	CHECK(cleared == 2);  // our load or the session's end, and the host's world anew
+	CHECK(parted == 2);  // a session's end or beginning, and the host's world anew
+	const auto within = [&](const char* a_from, const char* a_to) {
+		const auto from = quests.find(a_from);
+		return from == std::string::npos ? std::string{} : quests.substr(from, quests.find(a_to, from) - from);
+	};
+	CHECK(within("void AfterLoad(bool a_worked)", "auto saved = TakeLoadedRuns();").contains("branches.Clear();"));
+	CHECK(within("void Alone()", "void Clear()").contains("StepBranches("));  // what a lost session owes
 }
