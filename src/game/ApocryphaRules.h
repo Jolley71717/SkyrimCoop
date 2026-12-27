@@ -160,6 +160,12 @@ namespace ApocryphaRules
 	// book rises by it, and makes our player the reader. Only at his summit: another Black Book read meanwhile is as ever.
 	[[nodiscard]] constexpr bool ReaderLeftOut(bool a_atSummit, bool a_rides, bool a_fight, bool a_rises) { return a_atSummit && (a_rides || a_fight) && !a_rises; }
 
+	// Miraak's own Black Book takes its reader's controls and, unlike the others, is not told to give them back: the first visit's
+	// scene does that, and its end (a stage of DLC2MQ02) tells the book to do it from then on. In the game of one who was not at that
+	// visit the book was never told, and on the way home from his summit nothing gives them back. As it rises there (RISES) that scene
+	// is long over, so it is told here.
+	[[nodiscard]] constexpr bool TellsBook(bool a_there, bool a_rises, bool a_givesBack) { return a_there && a_rises && !a_givesBack; }
+
 	enum class Hold : std::uint8_t
 	{
 		kNothing,

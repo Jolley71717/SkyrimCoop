@@ -16,6 +16,7 @@ namespace
 
 	const auto Runs = [](Whose a_whose) { return [a_whose](std::uint32_t) { return a_whose; }; };
 	const auto Fights = [](bool a_fights) { return [a_fights](std::uint32_t) { return a_fights; }; };
+	const auto Stands = [](bool a_stands) { return [a_stands](std::uint32_t) { return a_stands; }; };
 
 	std::string Packed(std::string a_text)
 	{
@@ -50,12 +51,12 @@ TEST("fights: a boss two games put in a fight is led by the script of the one th
 	Book       friends;
 	CHECK(runner.Heard(BOSS, true, true, false, t) == Do::kHold);  // nobody runs him yet, in either
 	CHECK(friends.Heard(BOSS, true, true, false, t) == Do::kHold);
-	CHECK(runner.Due(Runs(Whose::kNobody), Fights(true), t + 1s).empty());
-	CHECK(runner.Due(Runs(Whose::kUs), Fights(true), t + 1s) == std::vector<std::uint32_t>{ BOSS });
-	CHECK(friends.Due(Runs(Whose::kOther), Fights(true), t + 60s).empty());
+	CHECK(runner.Due(Runs(Whose::kNobody), Fights(true), Stands(true), t + 1s).empty());
+	CHECK(runner.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 1s) == std::vector<std::uint32_t>{ BOSS });
+	CHECK(friends.Due(Runs(Whose::kOther), Fights(true), Stands(true), t + 60s).empty());
 	CHECK(friends.Owed(BOSS));
 	// Told once, and what comes after goes straight on.
-	CHECK(runner.Due(Runs(Whose::kUs), Fights(true), t + 2s).empty());
+	CHECK(runner.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 2s).empty());
 	CHECK(runner.Heard(BOSS, true, true, false, t + 3s) == Do::kPass);
 	CHECK(runner.Heard(BOSS, false, true, false, t + 4s) == Do::kPass);
 	// Its end is not heard where its beginning was not.
@@ -68,18 +69,29 @@ TEST("fights: the runner left: the next game's script takes the boss up, and onl
 	const auto t = Clock::now();
 	Book       book;
 	CHECK(book.Heard(BOSS, true, true, true, t) == Do::kHold);
-	CHECK(book.Due(Runs(Whose::kOther), Fights(true), t + 30s).empty());
-	CHECK(book.Due(Runs(Whose::kUs), Fights(true), t + 31s).size() == 1);
+	CHECK(book.Due(Runs(Whose::kOther), Fights(true), Stands(true), t + 30s).empty());
+	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 31s).size() == 1);
 	Book over;
 	CHECK(over.Heard(BOSS, true, true, true, t) == Do::kHold);
-	CHECK(over.Due(Runs(Whose::kOther), Fights(false), t + 5s).empty());
-	CHECK(over.Due(Runs(Whose::kUs), Fights(true), t + 6s).empty());
+	CHECK(over.Due(Runs(Whose::kOther), Fights(false), Stands(true), t + 5s).empty());
+	CHECK(over.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 6s).empty());
 	// One no game ever takes is not left without its script.
 	Book nobodys;
 	CHECK(nobodys.Heard(BOSS, true, true, false, t) == Do::kHold);
-	CHECK(nobodys.Due(Runs(Whose::kNobody), Fights(true), t + UNRUN_FOR).size() == 1);
+	CHECK(nobodys.Due(Runs(Whose::kNobody), Fights(true), Stands(true), t + UNRUN_FOR).size() == 1);
 }
 
+TEST("fights: a boss put in his fight far from our player has his script begin as he stands here, once it is known who runs him")
+{
+	const auto t = Clock::now();
+	Book       book;
+	CHECK(book.Heard(BOSS, true, true, false, t) == Do::kHold);
+	CHECK(book.Due(Runs(Whose::kNobody), Fights(true), Stands(false), t + UNRUN_FOR).empty());
+	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(false), t + 60s).empty());
+	CHECK(book.Owed(BOSS));
+	CHECK(book.Due(Runs(Whose::kNobody), Fights(true), Stands(true), t + 61s).empty());  // he came a moment ago: a friend may run him
+	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 62s) == std::vector<std::uint32_t>{ BOSS });
+}
 TEST("fights: whoever else a boss's script moves is run where the script leads him, while he fights")
 {
 	constexpr std::uint32_t QUEST = 0x02007C25;
@@ -87,7 +99,7 @@ TEST("fights: whoever else a boss's script moves is run where the script leads h
 	Book                    book;
 	CHECK(book.Heard(BOSS, true, true, false, t) == Do::kHold);
 	CHECK(!book.LeadsNow(QUEST, Fights(true)));
-	CHECK(book.Due(Runs(Whose::kUs), Fights(true), t).size() == 1);
+	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(true), t).size() == 1);
 	book.Leads(BOSS, QUEST);
 	CHECK(book.LeadsNow(QUEST, Fights(true)));
 	CHECK(!book.LeadsNow(QUEST, Fights(false)));
@@ -122,7 +134,7 @@ TEST("fights: a boss left in his other body gets this game's script, once, and o
 	// His script began here by its own body: not told again, but that body's fight counts as his.
 	Book begun;
 	CHECK(begun.Heard(BOSS, true, true, false, t) == Do::kHold);
-	CHECK(begun.Due(Runs(Whose::kUs), Fights(true), t).size() == 1);
+	CHECK(begun.Due(Runs(Whose::kUs), Fights(true), Stands(true), t).size() == 1);
 	begun.Leads(BOSS, QUEST);
 	begun.BodyFights(BODY, QUEST);
 	CHECK(begun.DueBodies(Runs(Whose::kUs), Fights(true), t).empty());

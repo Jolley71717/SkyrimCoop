@@ -132,6 +132,7 @@ need game
 expect engine 14 world ~ '1C0B2'
 dev apocrypha
 expect reply '^there=1 .* reader=1 ' -- check: his book has risen, and knows our player
+expect reply ' frees=1 ' -- check: and will give the controls back
 dev script 0401FE92
 expect reply 'rewardsShown=0' -- scene: nobody opened it yet
 dev use 040275DA -- the book on its stand
@@ -141,8 +142,8 @@ dev script 0401FE92
 expect reply 'rewardsShown=1' -- happened: it is open, at the way back
 dev use 040275DB
 expect reply '^used'
-watch 60 'cell=000A0359 ' where 'cell=\S+ '
-expect reply 'cell=000A0359 ' -- check: back where our player stood
+watch 60 'cell=000A0359( |$)' where 'cell=\S+ ?'
+expect reply 'cell=000A0359( |$)' -- check: back where our player stood
 expect engine 14 3d == 1 30
 wait 8
 dev downed
