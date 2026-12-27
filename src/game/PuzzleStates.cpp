@@ -490,7 +490,7 @@ namespace PuzzleStates
 					continue;
 				}
 				following.Heard(*group, true, a_now);
-				if (const auto whole = following.Find(id)) {
+				if (const auto whole = following.ForRecord(id)) {
 					WorldRecord::Owe(*whole);  // a friend's words on its other things may have waited for this one
 				}
 				(*a_send)(Protocol::Encode(Protocol::Puzzles{ .group = *group }, Protocol::MessageType::kPuzzles));

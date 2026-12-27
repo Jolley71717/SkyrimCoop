@@ -3,6 +3,7 @@
 #include "game/PexRead.h"
 #include "game/PuzzleScripts.h"
 #include "game/PuzzleShare.h"
+#include "game/WorldRecordRules.h"
 
 #include <algorithm>
 #include <map>
@@ -473,6 +474,44 @@ TEST("puzzle share: each group is watched in its turn")
 	}
 	CHECK(seen.size() == 16);
 	CHECK(std::ranges::all_of(seen, [](const auto& a_e) { return a_e.second == 2; }));
+}
+
+TEST("puzzle share: a use of one thing leaves what has moved on by itself out of this world's record")
+{
+	PuzzleShare::Following   following;
+	WorldRecordRules::Record record;
+	const PuzzleGroup        word{ { Part(LEVER, "shut", 0), Part(PILLAR, "ready", 1) } };
+	const PuzzleGroup        since{ { Part(LEVER, "open", 0), Part(PILLAR, "ready", 1) } };
+	following.Heard(word, false, T0);
+	following.See([](std::uint32_t) { return true; }, T0);
+	following.Done(LEVER, true);
+	REQUIRE(following.ForRecord(LEVER).has_value());
+	CHECK(following.ForRecord(LEVER) == word);
+	following.Watched(LEVER, since, T0 + 3s);
+	for (const auto& part : following.Watched(LEVER, since, T0 + 5s)) {
+		record.PuzzleMoved(part);
+	}
+	REQUIRE(following.Moved(LEVER));
+
+	// our player uses the pillar, whose reading does not take the gate in
+	following.Used(PILLAR, true);
+	const PuzzleGroup alone{ { Part(PILLAR, "ready", 2) } };
+	following.Heard(alone, true, T0 + 10s);
+	const auto owed = following.ForRecord(PILLAR);
+	REQUIRE(owed.has_value());
+	CHECK(owed == alone);
+	record.Note(*owed, true);
+	CHECK(record.OwedPuzzlesOf(std::vector<std::uint32_t>{ 0 }).size() + record.Owed() > 0);
+	CHECK(!record.HasPuzzle(PuzzleGroup{ { word.parts[0] } }));
+	CHECK(following.Find(PILLAR)->Find(LEVER) != nullptr);  // the book keeps it: a second thing that moves on is still seen
+	CHECK(following.Moved(LEVER));
+
+	// all of it moved on: nothing is owed
+	following.Watched(PILLAR, since, T0 + 13s);
+	following.Watched(PILLAR, since, T0 + 15s);
+	CHECK(following.Moved(PILLAR));
+	CHECK(!following.ForRecord(PILLAR).has_value());
+	CHECK(!following.ForRecord(OTHER).has_value());
 }
 
 TEST("puzzle share: what has moved on in another game is not made here, unless it was said anew since")

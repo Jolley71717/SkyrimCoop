@@ -425,6 +425,18 @@ namespace PuzzleShare
 			watched.clear();
 		}
 		[[nodiscard]] const PuzzleGroup* Find(std::uint32_t a_ref) const { return book.Find(a_ref); }
+		// ... for this world's record, which writes it after a load: without the things that have moved on here since, whose word in the
+		// book is how they stood before. None: nothing of it is left.
+		[[nodiscard]] std::optional<PuzzleGroup> ForRecord(std::uint32_t a_ref) const
+		{
+			const auto group = book.Find(a_ref);
+			if (!group) {
+				return std::nullopt;
+			}
+			auto out = *group;
+			std::erase_if(out.parts, [&](const PuzzlePart& a_part) { return moved.contains(a_part.ref); });
+			return out.parts.empty() ? std::nullopt : std::optional{ std::move(out) };
+		}
 		[[nodiscard]] std::size_t        Size() const { return book.Size(); }
 		[[nodiscard]] std::size_t        Waiting() const { return looks.size(); }
 		[[nodiscard]] std::uint64_t      GaveUp() const { return gaveUp; }
