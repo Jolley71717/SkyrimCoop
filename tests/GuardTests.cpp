@@ -334,8 +334,11 @@ TEST("guards server: the others hear it, the sayer named; a late script is answe
 
 TEST("guards server: the host's new world forgets every word, and one said before its game heard of it is dropped")
 {
-	Fixture f;
-	Join(f, 1);
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };  // whose first player is the host: only the host's reset counts
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
 	Join(f, 2);
 	REQUIRE(f.fake->Settle());
 	(void)Words(f, 1);
