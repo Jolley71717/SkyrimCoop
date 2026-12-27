@@ -47,7 +47,9 @@ namespace ControlsRule
 		bool                 rides = false;    // our player sits on or in what carries them between its two stages
 		std::uint16_t        past = 0;         // the quest at this stage or a higher one went past its giving stage; 0: not told so
 		Spot                 spot{};           // instead of a trigger box
-		bool                 quiet = false;    // its giving stage done, a scene of it that still plays here has SCENE_OVER to give them back
+		bool                 quiet = false;    // its giving stage done, a scene of it that still plays here may give them back, while it goes on
+		bool                 whileRuns = false;  // its spot takes them only while the quest runs
+		std::uint16_t        disarms = 0;      // ... or before this stage; once the quest is past (Row::past) again. 0: at any stage
 
 		// Taken by a place our player is in, whatever the quest's stage.
 		[[nodiscard]] constexpr bool ByPlace() const { return trigger != 0 || spot.space != 0; }
@@ -82,10 +84,10 @@ namespace ControlsRule
 		// the Companions' ceremony, in the yard behind their hall: C02CeremonyTriggerScript (the box 000734BE, which deletes itself) takes
 		// them while the quest runs, whatever its stage; the end of the ceremony's scene gives them back and sets 20. A friend may have
 		// been through it, and the quest runs on to 200, which stops that scene and gives nothing back
-		Row{ .quest = "C02", .give = 20, .spot = { .space = 0x0001A26F, .x = 29536.0f, .y = -4080.0f, .z = -2624.0f, .reach = 400.0f }, .quiet = true },
+		Row{ .quest = "C02", .give = 20, .spot = { .space = 0x0001A26F, .x = 29536.0f, .y = -4080.0f, .z = -2624.0f, .reach = 400.0f }, .quiet = true, .whileRuns = true },
 		// Astrid's shack: pDBEntranceQuestScript brings a sleeper there without controls until DB02 30, and only the talk she begins
 		// gives them back. She begins it before DB02 10 alone, which that talk sets: not when a friend had it, nor dead (220)
-		Row{ .quest = "DB02", .give = 10, .past = 220, .spot = { .space = 0x00050F1E, .x = 1764.0f, .y = 1049.0f, .z = 7519.0f, .reach = 2000.0f } },
+		Row{ .quest = "DB02", .give = 10, .past = 220, .spot = { .space = 0x00050F1E, .x = 1764.0f, .y = 1049.0f, .z = 7519.0f, .reach = 2000.0f }, .disarms = 30 },
 	};
 
 	// A row's quest as this game has it now.
@@ -99,6 +101,7 @@ namespace ControlsRule
 		bool inHall = true;      // our player is in its hall (true when it has none, or the cell is not known)
 		bool scene = false;      // a scene of the quest plays here
 		std::uint16_t current = 0;  // the quest's stage
+		std::uint32_t phase = 0;    // how far that scene is
 	};
 
 	// Our player now.
@@ -150,6 +153,13 @@ namespace ControlsRule
 		return a_here.running && taken && !a_here.given && !a_here.past && a_here.inHall;
 	}
 
+	// Whether what is at a row's spot can take them now. Long after its quest nothing there does: somebody else's loss of them in the
+	// yard or the shack is not ours to end.
+	[[nodiscard]] constexpr bool SpotTakes(const Row& a_row, const Here& a_here)
+	{
+		return (!a_row.whileRuns || a_here.running) && (a_row.disarms == 0 || a_here.current < a_row.disarms || a_here.past);
+	}
+
 	class Watch
 	{
 	public:
@@ -186,6 +196,8 @@ namespace ControlsRule
 					silent[k] = here.scene || moved || (ROWS[k].rides && a_player.seated) ? Clock::duration{ 0 } : silent[k] + step;
 				}
 				stage[k] = here.current;
+				hangs[k] = here.scene && here.phase == phase[k] && !a_player.canMove ? hangs[k] + step : Clock::duration{ 0 };
+				phase[k] = here.phase;
 				over[k] = waits && (silent[k] >= SCENE_OVER || still[k] >= SCENE_STUCK);
 				again = (holds && !over[k]) || again;
 				given[k] = here.given;
@@ -193,9 +205,9 @@ namespace ControlsRule
 					takenAt[k] = a_now;
 				}
 				// a stage done long ago says nothing of who took the controls now
-				tookThem[k] = !a_player.canMove && (tookThem[k] || (takenAt[k] && a_now - *takenAt[k] <= JUST_TAKEN) || (wentOff && ROWS[k].take == 0 && here.atTrigger) ||
+				tookThem[k] = !a_player.canMove && (tookThem[k] || (takenAt[k] && a_now - *takenAt[k] <= JUST_TAKEN) || (wentOff && ROWS[k].take == 0 && here.atTrigger && SpotTakes(ROWS[k], here)) ||
 					// a script that takes them and only then moves our player to its spot, a load in between
-					(ROWS[k].spot.space != 0 && here.atTrigger && !sinceLoad && dark <= JUST_TAKEN));
+					(ROWS[k].spot.space != 0 && here.atTrigger && !sinceLoad && dark <= JUST_TAKEN && SpotTakes(ROWS[k], here)));
 			}
 			if (again) {
 				off = Clock::duration{ 0 };
@@ -262,6 +274,10 @@ namespace ControlsRule
 			// is most often over for long, and rightly: only one that never came to its giving stage says something, and later.
 			if (!a_here.running && !row.loadOnly) {
 				if (tookThem[a_row]) {
+					// one that never began: what comes at the spot begins it (Astrid's talk), so it has the time a scene has
+					if (row.spot.space != 0 && a_here.atTrigger && a_here.current == 0 && !a_here.given && !a_here.past && off < SCENE_OVER + row.wait) {
+						return std::nullopt;
+					}
 					return a_here.given ? Why::kGivenAlready : a_here.past ? Why::kPassed : Why::kSceneOver;
 				}
 				if (sinceLoad && a_here.taken && row.take != 0 && !a_here.given && !a_here.past && off >= SCENE_OVER + row.wait) {
@@ -274,7 +290,7 @@ namespace ControlsRule
 				return Why::kSceneOver;
 			}
 			if (row.ByPlace()) {
-				if (!a_here.atTrigger || (row.quiet && a_here.scene && off < SCENE_OVER)) {
+				if (!a_here.atTrigger || (row.quiet && a_here.scene && hangs[a_row] < SCENE_OVER) || (row.spot.space != 0 && !tookThem[a_row] && !sinceLoad)) {
 					return std::nullopt;
 				}
 				return a_here.given ? std::optional{ Why::kGivenAlready } : a_here.past ? std::optional{ Why::kPassed } : std::nullopt;
@@ -308,5 +324,79 @@ namespace ControlsRule
 		std::array<Clock::duration, ROWS.size()>                     still{};            // held with no new stage
 		std::array<Clock::duration, ROWS.size()>                     silent{};           // ... and with no scene of it playing
 		std::array<bool, ROWS.size()>                                over{};
+		std::array<std::uint32_t, ROWS.size()>                       phase{};            // of its scene, as of the last look
+		std::array<Clock::duration, ROWS.size()>                     hangs{};            // that scene has not gone on while they are off
+	};
+
+	// The net under the rows: controls off for long, held by nothing that can be seen, are given back whatever took them. It names no
+	// quest, so it covers a mod's too, and a quest of the game's nobody thought of. Everything that holds a player rightly shows: a
+	// talk or a down (busy), a scene that plays, a seat, a fade, the game walking them, a row that waits for its quest. Those that go
+	// on without our player (a town's scenes) only make it slower.
+	// Movement, and activating too: with that off nobody opens a door. Not fighting or sneaking alone: whole stretches of the game take
+	// those from a player who walks about (the embassy's party, the Hall of Valor, the college's first lesson).
+	class Net
+	{
+	public:
+		static constexpr auto FREE = std::chrono::minutes{ 2 };   // no movement, and nothing to be seen that holds them
+		static constexpr auto LONG = std::chrono::minutes{ 15 };  // something goes on; or they can walk, as in a dream that has the rest
+		static constexpr auto LATE = std::chrono::seconds{ 60 };
+
+		struct Now
+		{
+			bool canMove = true;
+			bool canAct = true;   // activating
+			bool busy = false;    // Player::busy, or in the opening
+			bool held = false;    // moved, seated, a scene plays anywhere here, or a row's quest holds them
+			// In the Chantry's last hall DLC1_BF_DunTempleQST 700 takes all but movement, and only DLC1VQ07 135 gives it back. Where a
+			// friend's 135 was made here before our own scene came to 700, nothing does.
+			bool takes = false;   // that 700 is done
+			bool gives = false;   // that 135 is done
+		};
+
+		// About once a second, never while the game is paused. Whether to give them all back.
+		bool Look(const Now& a_now, Clock::time_point a_at)
+		{
+			const auto step = last ? std::min<Clock::duration>(a_at - *last, LONGEST_LOOK) : Clock::duration{ 0 };
+			const bool on = a_now.canMove && a_now.canAct;
+			if (last && a_now.takes && !took) {
+				tookAt = a_at;
+			}
+			took = a_now.takes;
+			if (last && !on && !off && tookAt && a_at - *tookAt <= JUST_TAKEN) {
+				late = true;
+			}
+			late = late && !on;
+			last = a_at;
+			off = !on;
+			lasts = on ? lasts + step : Clock::duration{ 0 };
+			if (lasts >= LASTING) {
+				tries = 0;
+			}
+			if (on || a_now.busy) {
+				since = {};
+				return false;
+			}
+			since += step;
+			const auto wait = a_now.held ? Clock::duration{ LONG } : late && a_now.gives ? Clock::duration{ LATE } : a_now.canMove ? Clock::duration{ LONG } : Clock::duration{ FREE };
+			if (since < wait || tries >= MOST_TRIES) {
+				return false;
+			}
+			since = {};
+			++tries;
+			return true;
+		}
+		// A row gave them back: this one begins anew.
+		void Given() { since = {}; }
+		void Forget() { *this = {}; }
+
+	private:
+		std::optional<Clock::time_point> last;
+		std::optional<Clock::time_point> tookAt;
+		Clock::duration                  since{};
+		Clock::duration                  lasts{};
+		std::uint32_t                    tries = 0;
+		bool                             off = false;
+		bool                             took = false;
+		bool                             late = false;
 	};
 }

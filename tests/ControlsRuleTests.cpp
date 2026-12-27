@@ -686,6 +686,23 @@ TEST("controls: the Companions' yard walked into after a friend's ceremony: give
 		int  at = 0;
 		CHECK(play.Run(200, seconds{ 1 }, &at).has_value());  // one that hangs keeps nobody for good
 		CHECK(at == 90);
+		auto goes = yard(true);  // one that goes on may take longer than that, and gives them back itself
+		for (int k = 0; k < 6; ++k) {
+			++goes.heres[RowOf("C02")].phase;
+			CHECK(!goes.Run(40).has_value());
+		}
+		CHECK(goes.Run(100).has_value());
+	}
+	{
+		// the quest long over: nothing at that place takes them any more
+		Play  later;
+		auto& here = later.heres[RowOf("C02")];
+		here.given = true;
+		here.current = 200;
+		later.Run(5);
+		here.atTrigger = true;
+		later.player.canMove = false;
+		CHECK(!later.Run(1000).has_value());
 	}
 	{
 		// held in the ceremony, and the friend brings the quest to its end: its scene is stopped
@@ -740,8 +757,22 @@ TEST("controls: Astrid's shack: a sleeper she has no word for is given them back
 		play.player.busy = true;           // and speaks, for as long as our player likes
 		CHECK(!play.Run(1000).has_value());
 		play.player.busy = false;
-		CHECK(!play.Run(25).has_value());
-		CHECK(play.Run(10).has_value());  // she never came to it: free to walk, and she can still be spoken to
+		CHECK(!play.Run(110).has_value());  // BREAK: 30 s, as for a quest that has stopped
+		CHECK(play.Run(20).has_value());    // she never came to it: free to walk, and she can still be spoken to
+	}
+	for (const std::uint16_t stage : { 30, 40, 200 }) {
+		// past her captives no sleep brings anybody there: what takes them in the shack then is something else
+		auto play = shack(true, false, stage != 200);
+		CHECK(play.Run(40).has_value());
+		Play  later;
+		auto& here = later.heres[RowOf("DB02")];
+		here.running = stage != 200;
+		here.given = true;
+		here.current = stage;
+		here.atTrigger = true;
+		later.Run(5);
+		later.player.canMove = false;
+		CHECK(!later.Run(1000).has_value());
 	}
 	{
 		// a save made there, and loaded
@@ -774,6 +805,107 @@ TEST("controls wiring: a row's place is looked at in the game, for the two scrip
 		CHECK((row.spot.space != 0) == (row.quest == "C02" || row.quest == "DB02"));
 		CHECK((row.spot.space == 0 || (row.take == 0 && row.trigger == 0 && row.spot.reach > 0.0f)));
 	}
+}
+
+namespace
+{
+	struct Caught
+	{
+		Net               net;
+		Net::Now          now;
+		Clock::time_point at = Clock::time_point{} + std::chrono::hours{ 1 };
+
+		// The seconds until they are given back, -1: not in that time.
+		int Run(int a_seconds)
+		{
+			for (int k = 1; k <= a_seconds; ++k) {
+				if (net.Look(now, at += seconds{ 1 })) {
+					return k;
+				}
+			}
+			return -1;
+		}
+	};
+	constexpr int FREE = static_cast<int>(std::chrono::duration_cast<seconds>(Net::FREE).count());
+	constexpr int LONG = static_cast<int>(std::chrono::duration_cast<seconds>(Net::LONG).count());
+}
+
+TEST("controls net: movement off with nothing to be seen that holds our player is given back after two minutes, whatever took it")
+{
+	Caught one;
+	CHECK(one.Run(1000) == -1);
+	one.now.canMove = false;
+	CHECK(one.Run(1000) == FREE);
+	// a talk or a down begins it anew, at any length
+	Caught talk;
+	talk.now.canMove = false;
+	CHECK(talk.Run(FREE - 5) == -1);
+	talk.now.busy = true;
+	CHECK(talk.Run(5000) == -1);
+	talk.now.busy = false;
+	CHECK(talk.Run(FREE - 5) == -1);
+	CHECK(talk.Run(10) > 0);
+	// a scene, a ride, a fade, a row that waits: much slower, not never
+	Caught held;
+	held.now.canMove = false;
+	held.now.held = true;
+	CHECK(held.Run(5000) == LONG);
+	// a stall is no play
+	Caught stall;
+	stall.now.canMove = false;
+	CHECK(!stall.net.Look(stall.now, stall.at));
+	CHECK(!stall.net.Look(stall.now, stall.at += std::chrono::hours{ 1 }));
+}
+
+TEST("controls net: given back twice for nothing it stops, until they were on for a while")
+{
+	Caught one;
+	one.now.canMove = false;
+	CHECK(one.Run(1000) > 0);
+	CHECK(one.Run(1000) > 0);
+	CHECK(one.Run(5000) == -1);
+	one.now.canMove = true;
+	one.Run(40);
+	one.now.canMove = false;
+	CHECK(one.Run(1000) > 0);
+}
+
+TEST("controls net: the Chantry's last hall takes all but movement: given back a minute later where a friend's stage came first")
+{
+	const auto hall = [](bool a_gives) {
+		Caught one;
+		one.Run(10);
+		one.now.takes = true;
+		one.Run(1);
+		one.now.canAct = false;
+		one.now.gives = a_gives;
+		return one;
+	};
+	auto late = hall(true);
+	CHECK(late.Run(1000) == 60);
+	CHECK(hall(false).Run(LONG - 1) == -1);  // its own scenes bring that stage
+	auto plays = hall(true);
+	plays.now.held = true;
+	CHECK(plays.Run(LONG - 1) == -1);
+	// long after it, in a dream that takes them too
+	Caught dream;
+	dream.now.takes = dream.now.gives = true;
+	dream.Run(100);
+	dream.now.canAct = false;
+	CHECK(dream.Run(LONG - 1) == -1);
+}
+
+TEST("controls wiring: the net is asked what holds our player, and the rows come first")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "ControlsBack.cpp"));
+	CHECK(code.contains("all.busy = Busy(player, ui) || NewGame::InOpening();"));
+	CHECK(code.contains("all.held = Moved(player, ui) || Seated(player) || AnyScenePlays();"));
+	CHECK(code.contains("all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);"));
+	CHECK(code.contains("net.Given();"));
+	CHECK(code.contains("net.Forget();"));
+	CHECK(code.find("watch.Look(ours, heres, now)") < code.find("net.Look(all, now)"));
 }
 
 TEST("controls: the peace council's talks stop with our player at the table: given back two minutes later, not while they go on")

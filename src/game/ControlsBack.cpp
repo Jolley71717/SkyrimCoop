@@ -2,12 +2,15 @@
 
 #include "game/ControlsRule.h"
 #include "game/LocalPlayer.h"
+#include "game/NewGame.h"
+#include "game/QuestFlags.h"
 #include "game/QuestSync.h"
 
 #include <algorithm>
 #include <chrono>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +29,7 @@ namespace ControlsBack
 
 		std::mutex          lock;  // watch
 		ControlsRule::Watch watch;
+		ControlsRule::Net   net;
 		Clock::time_point   nextLook{};
 		std::uint32_t       given = 0;
 		std::string         last = "-";
@@ -52,10 +56,17 @@ namespace ControlsBack
 		}
 
 		// A scene of the quest plays in this game (BGSScene::isPlaying, as Scene.IsPlaying answers).
-		bool ScenePlays(std::string_view a_quest)
+		// How far it is: its phase; nothing when none plays.
+		std::optional<std::uint32_t> SceneOf(const RE::TESQuest* a_quest)
 		{
-			const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_quest);
-			return quest && std::ranges::any_of(quest->scenes, [](const RE::BGSScene* a_scene) { return a_scene && a_scene->isPlaying; });
+			if (a_quest) {
+				for (const auto* scene : a_quest->scenes) {
+					if (scene && scene->isPlaying) {
+						return scene->currentPhaseIndex;
+					}
+				}
+			}
+			return std::nullopt;
 		}
 
 		ControlsRule::Watch::Heres Look(const RE::PlayerCharacter* a_player)
@@ -75,10 +86,36 @@ namespace ControlsBack
 				here.past = row.past != 0 && quest->current >= row.past;
 				here.atTrigger = AtTrigger(a_player, row.trigger) || AtSpot(a_player, row.spot);
 				here.inHall = row.hall == 0 || !cell || cell->GetFormID() == row.hall;
-				here.scene = ScenePlays(row.quest);
+				const auto phase = SceneOf(RE::TESForm::LookupByEditorID<RE::TESQuest>(row.quest));
+				here.scene = phase.has_value();
+				here.phase = phase.value_or(0);
 				here.current = quest->current;
 			}
 			return heres;
+		}
+
+		// Whether any scene plays in this game. Asked only while our player's controls are off.
+		bool AnyScenePlays()
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			return data && std::ranges::any_of(data->GetFormArray<RE::TESQuest>(), [](const RE::TESQuest* a_quest) { return a_quest && QuestFlags::Runs(*a_quest) && SceneOf(a_quest); });
+		}
+
+		// The quests that run and have come to a stage, for the log: one of them took the controls.
+		std::string Running()
+		{
+			std::string out;
+			const auto  data = RE::TESDataHandler::GetSingleton();
+			int         left = 40;
+			if (data) {
+				for (const auto* quest : data->GetFormArray<RE::TESQuest>()) {
+					if (quest && QuestFlags::Runs(*quest) && quest->currentStage != 0 && left-- > 0) {
+						const std::string_view name = quest->GetFormEditorID() ? quest->GetFormEditorID() : "";
+						out += std::format(" {}:{}", name.empty() ? std::format("{:08X}", quest->GetFormID()) : std::string{ name }, quest->currentStage);
+					}
+				}
+			}
+			return out;
 		}
 
 		// Something of the game's own has our player: it is left to end first.
@@ -170,8 +207,28 @@ namespace ControlsBack
 			return watch.Look(ours, heres, now);
 		}();
 		if (!back) {
+			ControlsRule::Net::Now all{ .canMove = ours.canMove, .canAct = map->IsActivateControlsEnabled() };
+			const auto             temple = QuestSync::StagesHere("DLC1_BF_DunTempleQST", 700, 810);
+			all.takes = temple && temple->first;
+			if (!all.canMove || !all.canAct) {
+				const auto chantry = QuestSync::StagesHere("DLC1VQ07", 135, 135);
+				all.gives = chantry && chantry->first;
+				all.busy = Busy(player, ui) || NewGame::InOpening();
+				all.held = Moved(player, ui) || Seated(player) || AnyScenePlays();
+				for (std::size_t k = 0; k < ROWS.size(); ++k) {
+					all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);
+				}
+			}
+			if (net.Look(all, now)) {
+				GiveAll();
+				++given;
+				last = "-";
+				logs::warn("Quests: our player's controls were off for long (movement {}, activating {}) and nothing to be seen holds them: given back ({} so far). Quests that run:{}",
+					all.canMove ? "on" : "off", all.canAct ? "on" : "off", given, Running());
+			}
 			return;
 		}
+		net.Given();
 		const auto& row = ROWS[back->row];
 		if (back->why == ControlsRule::Why::kGivenUp) {
 			logs::warn("Quests: our player still cannot move: the controls {} took were given back {} times for nothing; left alone until they have been on for {} s",
@@ -196,6 +253,7 @@ namespace ControlsBack
 	{
 		std::lock_guard guard{ lock };
 		watch.Forget();
+		net.Forget();
 	}
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
