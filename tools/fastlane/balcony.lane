@@ -7,7 +7,7 @@
 #          game's own navmesh, so what is solid stops them. The way in drops over a ledge of some 330 units that nobody climbs again:
 #          after the load they walk back down the hall to below it, not out of it.
 # HAPPENED The mod says that it opened the hall only once the animation that moves the way's collision was taken by its graph.
-# ELSE     Without the mend the roof is still there (the scene's own check before it), and the walk ends at it.
+# ELSE     Without the mend the roof is still there (the scene's own check before it), and the walk ends at the shield of ice before the throne.
 # BREAK    Leave the call of Keeps::BalconyFrame in src/main.cpp out: step `hall` fails at its first wait.
 # BACK     Load a save afterwards: the story is far on, and the lane writes one of its own, SkyrimCoopLaneBalcony.
 #
@@ -46,12 +46,20 @@ dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press bef
 wait 2
 dev walkto -14860 -11240 1 60 20
 wait until game 'Pad: walkto arrived to .-14860,-11240. ' 25 -- to the ledge
-dev walkto -14356 -11332 1 60 20
-wait until game 'Pad: walkto arrived to .-14356,-11332. ' 25 -- over it, into the hall
-dev walkto -13780 -11120 1 60 20
-wait until game 'Pad: walkto arrived to .-13780,-11120. ' 25
-dev walkto -13180 -10940 1 60 20
-wait until game 'Pad: walkto arrived to .-13180,-10940. ' 25
+dev walkto -14770 -11211 0.6 30 20
+wait until game 'Pad: walkto arrived to .-14770,-11211. ' 25 -- west of the column of ice that always stands on the ledge's east half (0201A405)
+dev walkto -14640 -11385 0.6 60 20
+wait until game 'Pad: walkto arrived to .-14640,-11385. ' 25 -- over the ledge, south of the column
+dev walkto -14345 -11355 1 60 20
+wait until game 'Pad: walkto arrived to .-14345,-11355. ' 25 -- into the hall
+dev walkto -13770 -11170 1 60 20
+wait until game 'Pad: walkto arrived to .-13770,-11170. ' 25
+dev walkto -13330 -10940 1 60 20
+wait until game 'Pad: walkto arrived to .-13330,-10940. ' 25
+dev walkto -13100 -10910 1 25 20
+wait until game 'Pad: walkto arrived to .-13100,-10910. ' 25
+dev walkto -12820 -10800 1 25 20
+wait until game 'Pad: walkto arrived to .-12820,-10800. ' 25 -- through the narrow place
 dev walkto -12160 -10460 1 60 20
 wait until game 'Pad: walkto arrived to .-12160,-10460. ' 25 -- under the roof that is gone
 dev walkto -11140 -9980 1 60 20
@@ -88,5 +96,9 @@ dev walkto -11140 -9980 1 60 20
 wait until game 'Pad: walkto arrived to .-11140,-9980. ' 25
 dev walkto -12160 -10460 1 60 20
 wait until game 'Pad: walkto arrived to .-12160,-10460. ' 25
-dev walkto -13180 -10940 1 60 20
-wait until game 'Pad: walkto arrived to .-13180,-10940. ' 25 -- and down the hall
+dev walkto -12820 -10800 1 25 20
+wait until game 'Pad: walkto arrived to .-12820,-10800. ' 25
+dev walkto -13100 -10910 1 25 20
+wait until game 'Pad: walkto arrived to .-13100,-10910. ' 25
+dev walkto -13330 -10940 1 60 20
+wait until game 'Pad: walkto arrived to .-13330,-10940. ' 25 -- and down the hall

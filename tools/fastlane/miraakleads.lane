@@ -5,7 +5,7 @@
 #          Before it: a save made as the ride held our player, whose end never comes, lets them go again after the load.
 # COVERS   ApocryphaRules::Count and Souls (the game that leads him), PassesThrough, NpcSync's friends' blows; ControlsRule's end of a row.
 # ENGINE   Read in the game's data: his script counts a dragon only with its game's player in Apocrypha, and lets him die at exactly
-#          three. It pays 3 souls, one for each stolen (one more as the third dies there) and one for each dragon: 7 here.
+#          three. It pays 3 souls, one for each stolen (each dragon he drinks from counts as one: 2) and one for each dragon: 8 here.
 # SCENE    The console starts the quest, sets it to the fight (400), kills one dragon far off and moves our player to the summit. God mode.
 #          The rest is played: he turns on our player, the friend's blows bring him down, his own scenes do the rest.
 # HAPPENED counted=0 with dead=1 before it is put right; he is a ghost as he drinks; the other two die by him; stage 580 by his scene.
@@ -77,7 +77,8 @@ dev npcs 0401FB99
 expect reply ' role=run ' -- scene: our game runs him
 dev apocrypha
 expect reply '^there=1 .* dead=1 counted=1 ' -- check: and it stays so with our player there
-expect engine 0401FB99 health >= 100 -- scene: whole enough
+expect engine 0401FB99 health >= 740 -- scene: whole, at a low level: the blows below are counted for it
+expect engine 0401FB99 health <= 760
 set HP 'describe 0401FB99' ' health=([0-9]+)'
 tell bot:friend hit 401FB99 100
 expect engine 0401FB99 health <= ${HP-60} 4 -- check: a friend's blow takes his health here
@@ -85,7 +86,14 @@ step drinks
 need game
 expect engine 0401D573 dead == 0 -- two dragons live
 expect engine 0401D572 dead == 0
-tell bot:friend hit 401FB99 5000 power -- low enough to drink; his script holds his death back
+tell bot:friend hit 401FB99 115 -- blows of an ordinary size: low enough to drink; his script holds his death back
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
 expect engine 0401FB99 ghost == 1 20 -- happened: he is a ghost as he drinks
 tell bot:friend hit 401FB99 50
 wait until game 'hit [0-9]+ on 0401FB99 goes through it: it is a ghost here' 5 -- check
@@ -94,7 +102,16 @@ expect engine 0401FB99 ghost == 0 90 -- he is none again
 wait 14 -- longer than the count waits before it mends
 dev apocrypha
 expect reply ' dead=2 counted=2 .* mended=1 ' -- check: his script counted this one itself, and once
-tell bot:friend hit 401FB99 5000 power
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
 expect engine 0401FB99 ghost == 1 20
 expect engine 0401D572 dead == 1 90 -- happened: he took the third
 expect engine 0401FB99 ghost == 0 90
@@ -104,17 +121,28 @@ expect reply ' dead=3 counted=3 .* mended=1 ' -- check: and this one
 step dies
 need game
 set SOULS 'keeps' ' souls=([0-9]+) '
-tell bot:friend hit 401FB99 9000 power
+tell bot:friend hit 401FB99 115 -- his last: one huge blow is no blow of the game's, and he may not sit down where he dies after it
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
 watch 240 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ '
 expect reply '[=,]580[, ]' -- check: his end came by his own scene
-watch 90 ' souls=${SOULS+7} ' keeps ' souls=[0-9]+ '
-expect reply ' souls=${SOULS+7} ' -- check: our player's souls, by his script
+watch 90 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
+expect reply ' souls=${SOULS+8} ' -- check: our player's souls, by his script
 expect engine 0401FB99 dead == 1 20
 dev apocrypha
 expect reply ' state=done fought=1 paid=0 ' -- check: we gave none beside them
 wait 10
 dev keeps
-expect reply ' souls=${SOULS+7} ' -- check: once
+expect reply ' souls=${SOULS+8} ' -- check: once
 step loaded
 need game
 dev console save SkyrimCoopLaneMiraakLeads
@@ -124,7 +152,7 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 15
 dev keeps
-expect reply ' souls=${SOULS+7} ' -- check: not again by the load
+expect reply ' souls=${SOULS+8} ' -- check: not again by the load
 dev apocrypha
 expect reply ' state=done .* souls=0 '
 tell bot:friend quit
