@@ -135,7 +135,7 @@ namespace ShutInRules
 	inline constexpr auto AGAIN = 2s;     // while our player can't be moved: a talk, a menu, a fight (BringRules::Refuse)
 	inline constexpr int  MOST = 3;       // moves in one stay: the move that does not get them out is no way out
 
-	inline constexpr auto WAITS = 20min;  // for a friend who still plays there (Row::waits). Not for ever: they may be left there too
+	inline constexpr auto WAITS = 20min;  // for a friend who still plays there (Row::waits). Counted from the last fight; not for ever: they may be left there too
 
 	enum class Way
 	{
@@ -148,8 +148,8 @@ namespace ShutInRules
 	{
 	public:
 		// Where our player is to be moved now. a_friend: somebody is to be gone to. a_proven: Facts.
-		// a_waits: Row::waits, of a friend there now.
-		[[nodiscard]] Way Look(bool a_shutIn, bool a_proven, bool a_friend, Clock::time_point a_now, bool a_waits = false)
+		// a_waits: Row::waits, of a friend there now. a_fights: our player is in a fight.
+		[[nodiscard]] Way Look(bool a_shutIn, bool a_proven, bool a_friend, Clock::time_point a_now, bool a_waits = false, bool a_fights = false)
 		{
 			if (!a_shutIn) {
 				Clear();
@@ -158,6 +158,9 @@ namespace ShutInRules
 			if (!since) {
 				since = a_now;
 				next = a_now + SETTLES;
+			}
+			if (a_fights) {
+				since = a_now;  // a pause in the dragon's fight is no end of it
 			}
 			seen = seen || a_friend;
 			const bool toFriend = a_friend && moves < MOST;

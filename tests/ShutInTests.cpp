@@ -166,6 +166,11 @@ TEST("shut in: not taken home while a friend still plays there, but not kept for
 		CHECK(watch.Look(true, true, false, T0 + std::chrono::seconds(s), true) == Way::kNone);
 	}
 	CHECK(watch.Look(true, true, false, T0 + WAITS + ALONE, true) == Way::kAlone);  // they may be left there both
+	Watch fight;
+	for (int s = 0; s < 2400; ++s) {
+		CHECK(fight.Look(true, true, false, T0 + std::chrono::seconds(s), true, s % 300 < 200) == Way::kNone);  // with pauses
+	}
+	CHECK(fight.Look(true, true, false, T0 + 2400s + WAITS + ALONE, true) == Way::kAlone);
 	Watch other;
 	CHECK(other.Look(true, true, false, T0, true) == Way::kNone);
 	CHECK(other.Look(true, true, false, T0 + 60s, true) == Way::kNone);
@@ -198,7 +203,7 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/ShutIn.cpp"));
 	CHECK(code.contains("Bring::Move(to->id"));
 	CHECK(code.contains("Bring::MoveToSpot(*spot)"));
-	CHECK(code.contains("shutIn && Waits(a_row)"));
+	CHECK(code.contains("shutIn && Waits(a_row), RE::PlayerCharacter::GetSingleton()->IsInCombat())"));
 	CHECK(code.contains("sky->ReleaseWeatherOverride();"));
 	CHECK(code.contains("return !key || RE::PlayerCharacter::GetSingleton()->GetInventoryCounts("));  // whoever has the key walks out
 	CHECK(code.contains("&& Bring::Reachable(one.id, SpotOf(one))"));  // one in Sovngarde or a place this game lacks is passed over

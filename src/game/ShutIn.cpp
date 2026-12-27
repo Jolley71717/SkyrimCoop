@@ -157,7 +157,7 @@ namespace ShutIn
 		{
 			const bool shutIn = ShutInRules::ShutIn(a_seen);
 			const auto to = shutIn ? FriendOut(a_row) : std::nullopt;
-			const auto way = a_watch.Look(shutIn, a_seen.proven, to.has_value(), a_now, shutIn && Waits(a_row));
+			const auto way = a_watch.Look(shutIn, a_seen.proven, to.has_value(), a_now, shutIn && Waits(a_row), RE::PlayerCharacter::GetSingleton()->IsInCombat());
 			if (way == Way::kNone) {
 				return;
 			}
