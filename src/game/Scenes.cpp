@@ -236,8 +236,8 @@ namespace Scenes
 
 	bool Install()
 	{
-		const auto update = REL::RelocationID(23669, 24126).address();
-		const auto sites = CallHook::Find(update, CallHook::SizeOf(update), REL::RelocationID(23675, 24140).address(), 1, "Scenes", "the end of a scene past its last phase");
+		const auto update = REL::RelocationID(23669, 24126).address();  // +3A7970; SE +348490
+		const auto sites = CallHook::Find(update, CallHook::SizeOf(update), REL::RelocationID(23675, 24140).address(), 1, "Scenes", "the end of a scene past its last phase");  // +3A8060; SE +348820
 		if (sites.empty()) {
 			return false;
 		}
