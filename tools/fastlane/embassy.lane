@@ -78,7 +78,7 @@ dev console coc WhiterunDragonsreach -- from one town to another
 wait until game 'Keeps: MQ201 stage 230 says our player has left a place they do not come from' 60 -- check
 expect engine 14 3d == 1 60
 dev quest MQ201
-expect reply 'quest=MQ201 .*current=210 ' -- check: the embassy goes on (engine state)
+expect reply 'quest=MQ201 .*completed=0 .*current=220 .* done=70,90,165,210,220 ' -- check: the embassy goes on: 230 is not done, 220 is the quest's own next (engine state)
 
 step shut-in
 need game
@@ -144,7 +144,7 @@ need game
 dev console 000539EF.additem 1397E 4 -- what they keep there later is theirs
 dev console 00039F1E.additem 1397E 1 -- a late lot
 wait 15
-expect game count 'Quests: what our player put by for MQ201 is moved .bag.' == 2 -- check: moved too
+expect game count 'Quests: what our player put by for MQ201 is moved .bag.' == 1 -- check: moved too (a step counts its own lines)
 dev drops count 1397E
 expect reply 'count=${BEFORE+10}' -- check: the late lot alone
 dev loot inv 000539EF

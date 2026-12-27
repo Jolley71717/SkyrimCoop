@@ -185,3 +185,11 @@ TEST("Miraak: a ghost takes no blow of a friend's, a script kills it")
 	CHECK(PlacesWayHome(false));
 	CHECK(!PlacesWayHome(true));
 }
+
+TEST("Miraak: the book on his summit gives the controls back to who was never at its first visit, once it has risen")
+{
+	CHECK(TellsBook(true, true, false));
+	CHECK(!TellsBook(true, true, true));    // told already
+	CHECK(!TellsBook(true, false, false));  // the first visit: its own scene holds the reader
+	CHECK(!TellsBook(false, true, false));
+}

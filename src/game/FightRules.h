@@ -120,14 +120,21 @@ namespace FightRules
 			return heard || (!waited && !a_othersCopy) ? Do::kPass : Do::kHold;
 		}
 
-		// Whose scripts are to hear of their fight now. a_whose: who runs it; a_fights: whether it is in a fight here still.
-		template <class WhoseFn, class FightsFn>
-		[[nodiscard]] std::vector<std::uint32_t> Due(WhoseFn a_whose, FightsFn a_fights, Clock::time_point a_now)
+		// Whose scripts are to hear of their fight now. a_whose: who runs it; a_fights: whether it is in a fight here still; a_stands:
+		// whether it stands in this game's world. A quest's stage puts a boss in his fight with our player elsewhere, and what his script
+		// then asks of a body that is not there is lost (a death held back), though it begins but once: it waits for him.
+		template <class WhoseFn, class FightsFn, class StandsFn>
+		[[nodiscard]] std::vector<std::uint32_t> Due(WhoseFn a_whose, FightsFn a_fights, StandsFn a_stands, Clock::time_point a_now)
 		{
 			std::vector<std::uint32_t> out;
 			for (auto it = owed.begin(); it != owed.end();) {
 				if (!a_fights(it->first)) {
 					it = owed.erase(it);
+					continue;
+				}
+				if (!a_stands(it->first)) {
+					it->second = a_now;  // who runs him is asked as he comes
+					++it;
 					continue;
 				}
 				const auto whose = a_whose(it->first);

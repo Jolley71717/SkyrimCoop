@@ -19,6 +19,7 @@ WhiterunExterior01 0000961B 0000003C 4,-3
 SolitudeExterior01 0000927B 0000003C -17,25
 WindhelmExterior01 0000B4BB 0000003C 32,8
 MarkarthExterior01 0000717A 0000003C -42,1
+MarkarthOrigin 00020EE7 00016D71 -43,1
 RiftenCityNorthGateExterior 0000BCAF 0000003C 42,-23
 LoreiusFarmExterior 00009102 0000003C 7,6
 MixwaterMillExterior 000095E6 0000003C 26,-2

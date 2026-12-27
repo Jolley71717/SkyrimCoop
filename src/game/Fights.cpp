@@ -203,6 +203,15 @@ namespace Fights
 			return actor && !actor->IsDead() && actor->IsInCombat();
 		}
 
+		// Whether a script's word to a_id's body takes: StartDeferredKill writes into the actor's process of the nearer levels alone, and
+		// is lost with no word where there is none (+6CC910; its end is +6CC950, ID 38618).
+		bool Stands(RE::FormID a_id)
+		{
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			const auto process = actor ? actor->GetActorRuntimeData().currentProcess : nullptr;
+			return process && process->middleHigh && actor->Is3DLoaded();
+		}
+
 		// ---- the engine's word of a fight, to the scripts ----
 		//
 		// The script machine's sink of TESCombatEvent (+9DB950; SE +925DF0, ID 53154) hands it to the scripts on the actor and on its
@@ -313,7 +322,8 @@ namespace Fights
 			{
 				std::scoped_lock l{ lock };
 				if (book.Count() != 0) {
-					due = book.Due(whose, InFight, now);
+					// (the last look of a session: told wherever he is, as Skyrim alone would have)
+					due = book.Due(whose, InFight, [&](RE::FormID a_id) { return a_alone || Stands(a_id); }, now);
 				}
 			}
 			for (const auto id : due) {
