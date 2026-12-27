@@ -33,6 +33,7 @@ namespace PuzzleStates
 		Settling            settling;
 		Following           following;
 		std::optional<bool> writeAnyway;  // the developer channel's
+		bool                saidUnknown = false;
 
 		struct Counts
 		{
@@ -502,7 +503,13 @@ namespace PuzzleStates
 
 	void Frame(const SendFn& a_send)
 	{
-		if (!LocalPlayer::InWorld() || !Machine() || !Known()) {
+		if (!LocalPlayer::InWorld() || !Machine()) {
+			return;
+		}
+		if (!Known()) {
+			if (!std::exchange(saidUnknown, true)) {
+				logs::info("World: how puzzles stand is not shared by this version of the game (only by 1.7.104 and 1.5.97): a pillar turns for everyone, but who joins or loads later may have to solve its puzzle again");
+			}
 			return;
 		}
 		const auto now = Clock::now();

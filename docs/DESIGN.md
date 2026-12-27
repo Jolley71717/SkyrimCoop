@@ -1112,8 +1112,8 @@ A use and what it moved are shared ("What a use did"), so a pillar shows the sam
 - *Again after each load of the things.* Some set themselves back whenever they load (Karthspire's pillars, a lever whose pose follows its own variable). Each time all of a group's things have come in, the word is looked at a second later, for at most 30 seconds, and made if it is not so.
 - *Kept.* The server keeps at most 1024 groups for who joins or loads later, with the doors. The host's world remembers them ("The world's record"; `SKWD` version 4), those not made there yet as owed, and tells them as it hosts. Our own use is remembered with no session too. A cell's reset forgets them.
 - *Switched off,* a word is only compared with what is here, said once in the log, and stays owed. Nothing is written.
-- *Which versions.* Only 1.7.104 and 1.5.97, where the places of the script machine's stacks, its flags and its lists of updates are proven. In others nothing is read, said or written.
-- *Not covered.* A puzzle whose thing is more than one step off. High Gate Ruins has no controller: its flames are enabled or not, which is what a use did and goes with that. The pose of a thing is not a variable and goes with the use too. A change a script makes later by itself, with nobody's use, is not said until the next use.
+- *Which versions.* Only 1.7.104 and 1.5.97, where the places of the script machine's stacks, its flags and its lists of updates are proven. In others nothing is read, said or written, which the log says once.
+- *Not covered.* A puzzle whose thing is more than one step off. High Gate Ruins has no controller: its flames are enabled or not, which is what a use did and goes with that (not seen in a game yet). The pose of a thing is not a variable and goes with the use too. A change a script makes later by itself, with nobody's use, is not said until the next use.
 
 On the developer channel, `puzzle` gives the counts, `puzzle ref <ref>` a thing's group and how it compares with the session's word, `puzzle type <script>` what was read from a script's code (`keeps=1`: left out), and `puzzle write <on | off>` switches the writing for this run.
 
