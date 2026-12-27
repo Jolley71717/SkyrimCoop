@@ -40,6 +40,11 @@ namespace WorldRecord
 	// Whether the host's record has a word on that door still (a reset of its cell takes it). True in any other game.
 	[[nodiscard]] bool Keeps(std::uint32_t a_door);
 	void Owe(const Protocol::UseMark& a_mark);
+	// How a puzzle's things stand (docs/DESIGN.md, "Puzzles"): here now; as the session said and this world doesn't yet (false: the
+	// host's world has it so); and one that can't be made here.
+	void Made(const Protocol::PuzzleGroup& a_group);
+	bool Owe(const Protocol::PuzzleGroup& a_group);
+	void DropPuzzle(std::uint32_t a_ref);
 	// A trap's word can't be made here: no longer owed.
 	void CantMake(std::uint32_t a_trap);
 	// ... or those parts of a piece a use moved: can't be made here, or are a quest's now.
@@ -96,7 +101,7 @@ namespace WorldRecord
 	[[nodiscard]] bool NewGame();
 
 	inline constexpr std::uint32_t COSAVE_WORLD = 0x44574B53;  // "SKWD"
-	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 3;  // WorldRecordRules::Record::VERSION; versions 1 and 2 are read too
+	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 4;  // WorldRecordRules::Record::VERSION; versions 1 to 3 are read too
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

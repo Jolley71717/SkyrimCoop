@@ -1,5 +1,6 @@
 #include "game/OldWords.h"
 #include "game/WorldObjects.h"
+#include "game/PuzzleStates.h"
 
 #include "ActionLog.h"
 #include "MainThread.h"
@@ -1859,6 +1860,7 @@ namespace WorldObjects
 					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.Said() };
 					a_send(Protocol::Encode(use));
 					++counts.usesSent;
+					PuzzleStates::Used(a_event.ref);
 					for (const auto& item : pick.lent) {
 						useCounts.lentSent += item.count;
 					}
@@ -2190,6 +2192,15 @@ namespace WorldObjects
 		WakeReader();
 	}
 
+	const PexRead::Script* ScriptFile(std::string_view a_type) { return ScriptOf(a_type); }
+
+	void OnReader(std::function<void()> a_do)
+	{
+		std::lock_guard guard{ aheadLock };
+		aheadJobs.push_back(std::move(a_do));
+		WakeReader();
+	}
+
 	bool Install()
 	{
 		if (installed) {
@@ -2299,6 +2310,7 @@ namespace WorldObjects
 	{
 		ourId = a_playerId;
 		inSession = true;
+		PuzzleStates::Clear();
 		TakeAllBack();
 		Forget();
 		words.Clear();
@@ -2495,6 +2507,10 @@ namespace WorldObjects
 		for (const auto& event : TakeQueue()) {
 			if (event.kind == Event::Kind::kOpenClose || event.kind == Event::Kind::kLock) {
 				keep(event.ref, event.kind == Event::Kind::kLock ? RefRules::Part::kLock : RefRules::Part::kOpen);
+			} else if (event.kind == Event::Kind::kUse && event.byOurPlayer) {
+				if (const auto ref = RefRules::Shareable(event.ref) ? Find(event.ref) : nullptr; ref && ref->Is3DLoaded() && !Traps::IsTrap(ref) && RefRules::Of(FactsOf(ref)).use) {
+					PuzzleStates::Used(event.ref);
+				}
 			}
 		}
 		const auto now = Clock::now();
@@ -2566,10 +2582,12 @@ namespace WorldObjects
 			book.Forget(id);
 			bookBefore.Forget(id);
 		}
+		PuzzleStates::Forgotten(a_refs);
 	}
 
 	void HostWorldNew()
 	{
+		PuzzleStates::Clear();
 		book.Clear();
 		bookBefore.Clear();
 		pending.Clear();
@@ -3048,6 +3066,7 @@ namespace WorldObjects
 
 	void AfterLoad(bool a_other)
 	{
+		PuzzleStates::Clear();
 		if (a_other) {
 			bookBefore.Clear();
 		} else {
@@ -3064,6 +3083,7 @@ namespace WorldObjects
 
 	void Clear()
 	{
+		PuzzleStates::Clear();
 		ourId = 0;
 		inSession = false;
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it

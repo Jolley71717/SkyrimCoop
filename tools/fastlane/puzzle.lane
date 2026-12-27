@@ -1,0 +1,96 @@
+# How a puzzle stands (docs/DESIGN.md, "Puzzles"): a pillar of Bleak Falls Barrow turned while our game hosts is said with the lever
+# that counts it; in an older save of ours it is written into the scripts there; it is so after a save and a load, and the pillar
+# still turns when used. The writing is switched on for this run alone. What the scripts hold is the engine's. About three minutes.
+#   tools\fastlane\fastlane.ps1 puzzle
+# Stand anywhere, in a game that has not opened that gate. The lane writes and loads saves of its own (SkyrimCoopLanePuzzle and
+# SkyrimCoopLanePuzzleAfter), and no other. Load a save after it. Our game hosts by itself here (its own port, 7780 unless the ini
+# says another).
+title a puzzle written into an older save stands, is saved, and goes on
+
+step before
+need game
+dev session leave
+dev console tgm -- set-up: god mode on
+dev console player.moveto 000AA8CB -- set-up: to the first pillar
+wait 6
+dev console player.moveto 000AA8CB -- again: right after a load the first may be undone
+wait 4
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+wait 5
+dev puzzle
+expect reply '^known=1 write=0 ' -- this version of the game is one it is known for, and nothing is written yet
+dev puzzle ref 000AA8CB
+wait 3
+dev puzzle ref 000AA8CB -- the first asks for the scripts' code to be read
+expect reply '^group=read rest=1 word=none .*000AA8C3' -- at rest, and the lever is of its group
+set WAS 'puzzle ref 000AA8CB' '000AA8CB [^ :]+:([^ ]+)' -- the state the pillar is in
+dev script 000AA8CB -- its scripts and their states, for the log
+dev console save SkyrimCoopLanePuzzle
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+
+step said
+need game
+dev session host
+wait until game 'Record: told the session of ' 30
+wait 5
+dev use 000AA8CB -- our own turn of it
+wait until game 'World: how 000AA8CB stands after our player.s use said' 30
+dev puzzle ref 000AA8CB
+expect reply '^group=read rest=1 word=same '
+set IS 'puzzle ref 000AA8CB' '000AA8CB [^ :]+:([^ ]+)'
+dev record ref 000AA8CB
+expect reply 'kept=puzzle things=[0-9]+ owed=0'
+bot joiner --server 127.0.0.1:7780 --seconds 10
+wait until bot:joiner 'puzzle [0-9]+ thing\(s\).* 000AA8CB' 15 -- one who joins after hears of it
+expect exit bot:joiner 0
+
+step left-alone
+need game
+dev console load SkyrimCoopLanePuzzle -- the older save, where it was not turned
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'World: the puzzle of [0-9A-F]+ stands otherwise here than in the session, and is left so' 45 -- the switch is off
+dev puzzle ref 000AA8CB
+expect reply ' word=other .*000AA8CB [^ :]+:$WAS ' -- as the save had it (the scripts')
+
+step written
+need game
+dev puzzle write on
+expect reply '^write=1'
+dev console load SkyrimCoopLanePuzzle
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'World: the puzzle of [0-9A-F]+, [0-9]+ thing\(s\), made to stand as the session has it' 45
+dev puzzle ref 000AA8CB
+expect reply ' word=same .*000AA8CB [^ :]+:$IS ' -- the pillar's script has the session's state
+dev script 000AA8CB
+dev script 000AA8C3
+# To see by hand: the pillar shows the picture it was turned to, once, and does not turn again.
+
+step saved
+need game
+dev console save SkyrimCoopLanePuzzleAfter
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+dev session leave -- alone: what is there now is the save's
+dev console load SkyrimCoopLanePuzzleAfter
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev puzzle ref 000AA8CB
+expect reply '^group=read rest=1 .*000AA8CB [^ :]+:$IS ' -- it came through the save
+
+step used
+need game
+dev use 000AA8CB -- turned once more
+wait 12
+dev puzzle ref 000AA8CB
+expect reply '^(?!.*000AA8CB [^ :]+:$IS )group=read rest=1 ' -- its script ran, is at rest again, and went on from what was written
+dev script 000AA8C3
+# To see by hand: turn the three pillars right, then the lever opens the gate.
+
+step out
+need game
+dev puzzle write off
+dev console tgm -- god mode off again

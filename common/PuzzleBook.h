@@ -11,11 +11,21 @@
 #include <utility>
 #include <vector>
 
+// Whether a thing standing as a_here has all that a_word says of it.
+[[nodiscard]] inline bool PuzzleHas(const Protocol::PuzzlePart& a_here, const Protocol::PuzzlePart& a_word)
+{
+	return std::ranges::all_of(a_word.scripts, [&](const Protocol::PuzzleScript& a_script) {
+		const auto it = std::ranges::find(a_here.scripts, a_script.type, &Protocol::PuzzleScript::type);
+		return it != a_here.scripts.end() && it->state == a_script.state &&
+		       std::ranges::all_of(a_script.values, [&](const Protocol::PuzzleValue& a_value) { return std::ranges::find(it->values, a_value) != it->values.end(); });
+	});
+}
+
 // How the puzzles of the world stand (docs/DESIGN.md, "Puzzles"): the state and the plain values of the scripts of a pillar, of
 // the lever that counts it, of the controller behind a gate. A pillar without its lever is wrong for good (the lever counts up
 // and down by one), so they are kept, told and written as a group: whole, or not at all. A group has no name. Two that share a
 // thing are one: the pillar said with its lever, then the next pillar with the same lever, and the lever's newest word is the
-// group's. The server keeps one book for the session, and the host's game one in its world's record. Free of the game and of the
+// group's, a value at a time: a use of the lever alone doesn't say how many pillars have counted themselves in. The server keeps one book for the session, and the host's game one in its world's record. Free of the game and of the
 // transports: tests/PuzzleBookTests.cpp.
 class PuzzleBook
 {
@@ -47,12 +57,10 @@ public:
 		auto merged = a_group;
 		for (const auto id : ids) {
 			for (const auto& part : groups.at(id).group.parts) {
-				if (!merged.Find(part.ref)) {
-					merged.parts.push_back(part);
-				}
+				Join(merged, part);
 			}
 		}
-		std::ranges::sort(merged.parts, {}, &Protocol::PuzzlePart::ref);
+		Sort(merged);
 		if (ids.size() == 1 && merged == groups.at(ids.front()).group) {
 			groups.at(ids.front()).order = ++last;
 			return Take::kSame;
@@ -128,6 +136,41 @@ private:
 		Protocol::PuzzleGroup group;
 		std::uint64_t         order = 0;
 	};
+
+	// What was kept of a thing, where the newer word on the group says nothing of it.
+	static void Join(Protocol::PuzzleGroup& a_newer, const Protocol::PuzzlePart& a_kept)
+	{
+		const auto part = std::ranges::find(a_newer.parts, a_kept.ref, &Protocol::PuzzlePart::ref);
+		if (part == a_newer.parts.end()) {
+			a_newer.parts.push_back(a_kept);
+			return;
+		}
+		part->cell = part->cell != 0 ? part->cell : a_kept.cell;
+		for (const auto& script : a_kept.scripts) {
+			const auto to = std::ranges::find(part->scripts, script.type, &Protocol::PuzzleScript::type);
+			if (to == part->scripts.end()) {
+				part->scripts.push_back(script);
+				continue;
+			}
+			for (const auto& value : script.values) {
+				if (std::ranges::find(to->values, value.name, &Protocol::PuzzleValue::name) == to->values.end()) {
+					to->values.push_back(value);
+				}
+			}
+		}
+	}
+
+	// One order for all that says the same.
+	static void Sort(Protocol::PuzzleGroup& a_group)
+	{
+		std::ranges::sort(a_group.parts, {}, &Protocol::PuzzlePart::ref);
+		for (auto& part : a_group.parts) {
+			std::ranges::sort(part.scripts, {}, &Protocol::PuzzleScript::type);
+			for (auto& script : part.scripts) {
+				std::ranges::sort(script.values, {}, &Protocol::PuzzleValue::name);
+			}
+		}
+	}
 
 	static bool Keeps(const Protocol::PuzzleGroup& a_group)
 	{

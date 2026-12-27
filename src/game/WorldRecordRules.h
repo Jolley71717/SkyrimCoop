@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "PuzzleBook.h"
 #include "game/RefRules.h"
 
 #include <algorithm>
@@ -430,6 +431,33 @@ namespace WorldRecordRules
 			}
 		}
 
+		// How a puzzle's things stand in this world now ("Puzzles"), or (a_owed) as the session said they do and this world's do not
+		// yet. Each group is whole: this world's newest word ends what was owed to any of its things. False: this world has all of
+		// an owed group so already, or it is none to keep.
+		bool Note(const Protocol::PuzzleGroup& a_group, bool a_owed = false)
+		{
+			if (!a_owed) {
+				for (const auto& part : a_group.parts) {
+					owedPuzzles.Forget(part.ref);
+				}
+			} else if (std::ranges::all_of(a_group.parts, [&](const Protocol::PuzzlePart& a_part) {
+						   const auto here = puzzles.Find(a_part.ref);
+						   const auto part = here ? here->Find(a_part.ref) : nullptr;
+						   return part && PuzzleHas(*part, a_part);
+					   })) {
+				for (const auto& part : a_group.parts) {
+					owedPuzzles.Forget(part.ref);
+				}
+				return false;
+			}
+			Protocol::PuzzleGroup whole;
+			const auto            took = (a_owed ? owedPuzzles : puzzles).Add(a_group, whole);
+			return took == PuzzleBook::Take::kNews || took == PuzzleBook::Take::kSame;
+		}
+
+		// How the thing a_ref stands can't be made here: its group is no longer owed.
+		void DropOwedPuzzle(std::uint32_t a_ref) { owedPuzzles.Forget(a_ref); }
+
 		// The parts of a_mark this world's piece has already: a word that says no more of them is not made again.
 		[[nodiscard]] UseMark Has(UseMark a_mark) const
 		{
@@ -476,6 +504,14 @@ namespace WorldRecordRules
 				gone.push_back(mark.ref);
 				DropMark(mark);
 			}
+			for (const auto& group : puzzles.All()) {
+				if (In(group, a_cell)) {
+					for (const auto& part : group.parts) {
+						gone.push_back(part.ref);
+					}
+					puzzles.Forget(group.parts.front().ref);
+				}
+			}
 			return gone;
 		}
 
@@ -486,6 +522,18 @@ namespace WorldRecordRules
 			for (const auto ref : a_refs) {
 				if (const auto it = marks.find(ref); it != marks.end() && it->second.owed != 0) {
 					out.push_back(it->second.Of(true));
+				}
+			}
+			return out;
+		}
+
+		// ... and the groups still owed that have any of those things: the server forgets a group whole.
+		[[nodiscard]] std::vector<Protocol::PuzzleGroup> OwedPuzzlesOf(std::span<const std::uint32_t> a_refs) const
+		{
+			std::vector<Protocol::PuzzleGroup> out;
+			for (auto& group : owedPuzzles.All()) {
+				if (std::ranges::any_of(a_refs, [&](std::uint32_t a_ref) { return group.Find(a_ref) != nullptr; })) {
+					out.push_back(std::move(group));
 				}
 			}
 			return out;
@@ -517,7 +565,14 @@ namespace WorldRecordRules
 			for (const auto& mark : owedMarks) {
 				DropMark(mark);
 			}
-			return owedMarks.size() + std::erase_if(doors, [&](const auto& a_e) { return a_e.second.owed && a_e.second.state.cell == a_cell; }) +
+			std::size_t owedGroups = 0;
+			for (const auto& group : owedPuzzles.All()) {
+				if (In(group, a_cell)) {
+					owedPuzzles.Forget(group.parts.front().ref);
+					++owedGroups;
+				}
+			}
+			return owedGroups + owedMarks.size() + std::erase_if(doors, [&](const auto& a_e) { return a_e.second.owed && a_e.second.state.cell == a_cell; }) +
 			       std::erase_if(traps, [&](const auto& a_e) { return a_e.second.owed && a_e.second.trap.cell == a_cell; });
 		}
 
@@ -539,6 +594,7 @@ namespace WorldRecordRules
 					cells.insert(moved.mark.cell);
 				}
 			}
+			AddCells(cells, owedPuzzles);
 			cells.erase(0);
 			return { cells.begin(), cells.end() };
 		}
@@ -555,6 +611,8 @@ namespace WorldRecordRules
 			for (const auto& [id, moved] : marks) {
 				cells.insert(moved.mark.cell);
 			}
+			AddCells(cells, puzzles);
+			AddCells(cells, owedPuzzles);
 			cells.erase(0);
 			return { cells.begin(), cells.end() };
 		}
@@ -569,6 +627,8 @@ namespace WorldRecordRules
 			std::vector<Trap>     owedTraps;
 			std::vector<UseMark>  marks;
 			std::vector<UseMark>  owedMarks;  // the owed parts of them alone
+			std::vector<Protocol::PuzzleGroup> puzzles;      // each with all its things: one in a cell not as it was left keeps back the rest
+			std::vector<Protocol::PuzzleGroup> owedPuzzles;  // of them, those this world is still to be brought to
 			std::size_t           kept = 0;   // not said
 		};
 		template <class Holds>
@@ -605,6 +665,29 @@ namespace WorldRecordRules
 					out.owedMarks.push_back(moved->Of(true));
 				}
 			}
+			const auto holds = [&](const Protocol::PuzzleGroup& a_group) {
+				return std::ranges::all_of(a_group.parts, [&](const Protocol::PuzzlePart& a_part) { return a_part.cell != 0 && a_holds(a_part.cell); });
+			};
+			// Those owed first: the session's word is newer than what this world has of the same things, and the server keeps the
+			// first it hears.
+			for (const auto& group : owedPuzzles.All()) {
+				if (holds(group)) {
+					out.puzzles.push_back(group);
+					out.owedPuzzles.push_back(group);
+				} else {
+					++out.kept;
+				}
+			}
+			for (const auto& group : puzzles.All()) {
+				if (std::ranges::any_of(group.parts, [&](const Protocol::PuzzlePart& a_part) { return owedPuzzles.Find(a_part.ref) != nullptr; })) {
+					continue;
+				}
+				if (holds(group)) {
+					out.puzzles.push_back(group);
+				} else {
+					++out.kept;
+				}
+			}
 			return out;
 		}
 
@@ -623,16 +706,19 @@ namespace WorldRecordRules
 			const auto it = marks.find(a_ref);
 			return it != marks.end() ? &it->second : nullptr;
 		}
+		[[nodiscard]] const Protocol::PuzzleGroup* FindPuzzle(std::uint32_t a_ref, bool a_owed = false) const { return (a_owed ? owedPuzzles : puzzles).Find(a_ref); }
 		[[nodiscard]] std::size_t Marks() const { return marks.size(); }
+		[[nodiscard]] std::size_t Puzzles() const { return puzzles.Size() + owedPuzzles.Size(); }
 		[[nodiscard]] std::size_t Doors() const { return doors.size(); }
 		[[nodiscard]] std::size_t Traps() const { return traps.size(); }
 		[[nodiscard]] std::size_t Owed() const
 		{
 			return static_cast<std::size_t>(std::ranges::count_if(doors, [](const auto& a_e) { return a_e.second.owed; }) +
 											std::ranges::count_if(traps, [](const auto& a_e) { return a_e.second.owed; }) +
-											std::ranges::count_if(marks, [](const auto& a_e) { return a_e.second.owed != 0; }));
+											std::ranges::count_if(marks, [](const auto& a_e) { return a_e.second.owed != 0; })) +
+			       owedPuzzles.Size();
 		}
-		[[nodiscard]] bool Empty() const { return doors.empty() && traps.empty() && areas.empty() && marks.empty(); }
+		[[nodiscard]] bool Empty() const { return doors.empty() && traps.empty() && areas.empty() && marks.empty() && Puzzles() == 0; }
 
 		void Clear()
 		{
@@ -641,20 +727,26 @@ namespace WorldRecordRules
 			areas.clear();
 			areasFullSaid = false;
 			marks.clear();
+			puzzles.Clear();
+			owedPuzzles.Clear();
 			last = 0;
 		}
 
-		// ---- in the co-save (version 3; version 1 ends with the traps, version 2 with the trigger areas) ----
+		// ---- in the co-save (version 4; version 1 ends with the traps, version 2 with the trigger areas, version 3 with the pieces) ----
 		// The world's number, then a count and the doors (ref, cell, open, locked, lock level, owed), then a count and the traps (ref, base, cell, kind,
 		// phase, owed), then (since version 2) a count and the trigger areas set off (ref, cell), then (since version 3) a count and the pieces
-		// uses switched or moved (ref, cell, on, which parts are owed, the event's length and its bytes), each
-		// oldest first; whole numbers of 4 bytes and bytes, little-endian. One of version 1 knows of no area, and none before 3 of a piece.
+		// uses switched or moved (ref, cell, on, which parts are owed, the event's length and its bytes), then (since
+		// version 4) a count and how puzzles stand (owed, the group's length and its bytes as a message has them, Protocol::WriteGroup), each
+		// oldest first; whole numbers of 4 bytes and bytes, little-endian. One of version 1 knows of no area, none before 3 of a piece, and none
+		// before 4 of a puzzle.
 		static constexpr std::size_t DOOR_BYTES = 12;
 		static constexpr std::size_t TRAP_BYTES = 15;
 		static constexpr std::size_t MARK_BYTES = 11;  // and the event's
 		static constexpr std::size_t AREA_BYTES = 8;
-		static constexpr std::size_t MAX_BYTES = 24 + MAX * (DOOR_BYTES + TRAP_BYTES + MARK_BYTES + Protocol::MAX_ANIM_EVENT) + MAX_AREAS * AREA_BYTES;
-		static constexpr std::uint32_t VERSION = 3;
+		static constexpr std::size_t PUZZLE_BYTES = 5;  // and the group's
+		static constexpr std::size_t MAX_BYTES = 24 + MAX * (DOOR_BYTES + TRAP_BYTES + MARK_BYTES + Protocol::MAX_ANIM_EVENT) + MAX_AREAS * AREA_BYTES +
+		                                         4 + 2 * Protocol::MAX_PUZZLES * (PUZZLE_BYTES + Protocol::MAX_PUZZLE_BYTES);
+		static constexpr std::uint32_t VERSION = 4;
 
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
@@ -687,6 +779,16 @@ namespace WorldRecordRules
 				Put(out, moved->mark.cell);
 				out.insert(out.end(), { moved->mark.on, moved->owed, static_cast<std::uint8_t>(length) });
 				out.insert(out.end(), moved->mark.event.begin(), moved->mark.event.begin() + static_cast<std::ptrdiff_t>(length));
+			}
+			Put(out, static_cast<std::uint32_t>(Puzzles()));
+			for (const bool owed : { false, true }) {
+				for (const auto& group : (owed ? owedPuzzles : puzzles).All()) {
+					Protocol::Writer w;
+					Protocol::WriteGroup(w, group);
+					out.push_back(owed ? 1 : 0);
+					Put(out, static_cast<std::uint32_t>(w.Data().size()));
+					out.insert(out.end(), w.Data().begin(), w.Data().end());
+				}
 			}
 			return out;
 		}
@@ -796,10 +898,45 @@ namespace WorldRecordRules
 				out.Note(moved.Of(false));
 				out.Note(moved.Of(true), true);
 			}
+			const auto puzzleCount = a_version >= 4 ? number() : 0;
+			if (!ok || puzzleCount > 2 * Protocol::MAX_PUZZLES) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < puzzleCount; ++i) {
+				const auto owed = byte();
+				const auto length = number();
+				if (!ok || owed > 1 || length == 0 || length > Protocol::MAX_PUZZLE_BYTES || length > a_bytes.size() - at) {
+					return std::nullopt;
+				}
+				Protocol::Reader r{ a_bytes.subspan(at, length) };
+				auto             group = Protocol::ReadGroup(r);
+				at += length;
+				if (!group || !r.AtEnd()) {
+					return std::nullopt;
+				}
+				for (auto& part : group->parts) {
+					part.ref = form(part.ref);  // one whose plugin is gone takes its group with it: a part of one is wrong
+					part.cell = form(part.cell);
+				}
+				static_cast<void>((owed == 1 ? out.owedPuzzles : out.puzzles).Fill(*group));
+			}
 			return at == a_bytes.size() ? std::optional{ std::move(out) } : std::nullopt;
 		}
 
 	private:
+		[[nodiscard]] static bool In(const Protocol::PuzzleGroup& a_group, std::uint32_t a_cell)
+		{
+			return a_cell != 0 && std::ranges::any_of(a_group.parts, [&](const Protocol::PuzzlePart& a_part) { return a_part.cell == a_cell; });
+		}
+		static void AddCells(std::unordered_set<std::uint32_t>& a_cells, const PuzzleBook& a_book)
+		{
+			for (const auto& group : a_book.All()) {
+				for (const auto& part : group.parts) {
+					a_cells.insert(part.cell);
+				}
+			}
+		}
+
 		// The pieces of a_cell with parts owed (or this world's), those parts alone.
 		[[nodiscard]] std::vector<UseMark> MarksOf(std::uint32_t a_cell, bool a_owed) const
 		{
@@ -849,6 +986,8 @@ namespace WorldRecordRules
 		std::unordered_map<std::uint32_t, Area>  areas;
 		bool                                     areasFullSaid = false;
 		std::unordered_map<std::uint32_t, Moved> marks;
+		PuzzleBook                               puzzles;      // this world's
+		PuzzleBook                               owedPuzzles;  // the session's, not made here yet
 		std::uint64_t                            last = 0;
 	};
 

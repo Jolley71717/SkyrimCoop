@@ -3,6 +3,7 @@
 #include "FormTranslate.h"
 #include "PuzzleBook.h"
 #include "ServerFixture.h"
+#include "game/WorldRecordRules.h"
 
 #include <cmath>
 #include <limits>
@@ -27,11 +28,11 @@ namespace
 
 	PuzzlePart Lever(std::int32_t a_solved, std::string a_state = "ready", std::uint32_t a_ref = LEVER)
 	{
-		return { a_ref, CELL, { { "PillarLever", std::move(a_state), { PuzzleValue::Of("numPillarsSolved", a_solved), PuzzleValue::Of("doorOpened", false) } } } };
+		return { a_ref, CELL, { { "PillarLever", std::move(a_state), { PuzzleValue::Of("doorOpened", false), PuzzleValue::Of("numPillarsSolved", a_solved) } } } };
 	}
 	PuzzlePart Pillar(std::uint32_t a_ref, std::string a_state, bool a_solved)
 	{
-		return { a_ref, CELL, { { "Pillar", std::move(a_state), { PuzzleValue::Of("pillarSolved", a_solved), PuzzleValue::Of("doOnce", true) } } } };
+		return { a_ref, CELL, { { "Pillar", std::move(a_state), { PuzzleValue::Of("doOnce", true), PuzzleValue::Of("pillarSolved", a_solved) } } } };
 	}
 	PuzzleGroup Group(std::vector<PuzzlePart> a_parts) { return { std::move(a_parts) }; }
 
@@ -101,10 +102,10 @@ TEST("puzzles: what no game would say is refused whole")
 	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts.push_back(a_g.parts[1].scripts[0]); });
 	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].type.clear(); });
 	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].state = "a state"; });
-	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].values[0].name = "doorOpened"; });
+	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].values[0].name = "numPillarsSolved"; });
 	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].values[0].name.clear(); });
 	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].values[0].kind = 3; });
-	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].values[1].whole = 2; });
+	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].values[0].whole = 2; });
 	refused([](PuzzleGroup& a_g) { a_g.parts[1].scripts[0].values[0] = PuzzleValue::Of("turn", std::numeric_limits<float>::infinity()); });
 	refused([](PuzzleGroup& a_g) {
 		for (std::uint32_t i = 0; i < Protocol::MAX_PUZZLE_PARTS; ++i) {
@@ -175,6 +176,28 @@ TEST("puzzle book: groups that share a thing are one, and each thing's newest wo
 	CHECK(!book.Find(LEVER));
 	CHECK(book.Find(ELSEWHERE));
 	CHECK(book.Size() == 1);
+}
+
+TEST("puzzle book: a word on a thing keeps what it doesn't say of it")
+{
+	PuzzleBook  book;
+	PuzzleGroup whole;
+	CHECK(book.Add(Group({ Lever(2) }), whole) == Take::kNews);
+	const auto alone = [](std::string a_state, bool a_opened) {
+		return Group({ { LEVER, 0, { { "PillarLever", std::move(a_state), { PuzzleValue::Of("doorOpened", a_opened) } }, { "Other", "", {} } } } });
+	};
+	CHECK(book.Add(alone("done", true), whole) == Take::kNews);
+	REQUIRE(whole.parts.size() == 1);
+	CHECK(whole.parts[0].cell == CELL);
+	REQUIRE(whole.parts[0].scripts.size() == 2);
+	const auto& lever = whole.parts[0].scripts[1];
+	CHECK(lever.state == "done");
+	CHECK((lever.values == std::vector{ PuzzleValue::Of("doorOpened", true), PuzzleValue::Of("numPillarsSolved", 2) }));
+	CHECK(book.Add(alone("done", true), whole) == Take::kSame);
+	CHECK(PuzzleHas(whole.parts[0], alone("done", true).parts[0]));
+	CHECK(!PuzzleHas(whole.parts[0], alone("ready", true).parts[0]));
+	CHECK(!PuzzleHas(whole.parts[0], alone("done", false).parts[0]));
+	CHECK(!PuzzleHas(alone("done", true).parts[0], whole.parts[0]));
 }
 
 TEST("puzzle book: the host's record fills in only what the session has no word on, and the book is bounded")
@@ -317,4 +340,90 @@ TEST("puzzle server: a game that says them faster than its budget is not passed 
 	const auto passed = WordsIn(f.fake->Take(2)).size();
 	CHECK(passed >= 16);
 	CHECK(passed < 100);
+}
+
+TEST("world record: puzzles are kept as groups, owed until made, and told whole or not at all")
+{
+	using WorldRecordRules::Record;
+	constexpr std::uint32_t NEXT = 0x013A7D;
+	const auto all = [](std::uint32_t) { return true; };
+	Record     record;
+	CHECK(record.Note(Group({ Pillar(FIRST, "position02", true), Lever(1) })));
+	CHECK(!record.Empty());
+	CHECK(record.Puzzles() == 1);
+	CHECK(record.Owed() == 0);
+	CHECK(!record.Note(Group({ Lever(1) }), true));  // so here already
+	CHECK(record.Owed() == 0);
+	auto far = Pillar(SECOND, "position03", true);
+	far.cell = NEXT;
+	const auto owed = Group({ Lever(2), far });
+	CHECK(record.Note(owed, true));
+	CHECK(record.Owed() == 1);
+	CHECK((record.CellsOwed().size() == 2));
+	CHECK(*record.FindPuzzle(LEVER)->Find(LEVER) == Lever(1));  // this world's stays as it is
+	CHECK(*record.FindPuzzle(LEVER, true)->Find(LEVER) == Lever(2));
+
+	auto said = record.Tell(all);
+	REQUIRE(said.puzzles.size() == 1);  // this world's older word on the lever is not said beside it
+	CHECK(said.puzzles[0] == owed);
+	CHECK(said.owedPuzzles == said.puzzles);
+	said = record.Tell([](std::uint32_t a_cell) { return a_cell == CELL; });
+	CHECK(said.puzzles.empty());  // the pillar's cell is not as it was left: nor is the lever said
+	CHECK(said.kept == 1);
+
+	// the cell of one of its things put back: the group is forgotten whole, the session's stays owed
+	const auto gone = record.ForgetMade(CELL);
+	CHECK(gone.size() == 2);
+	CHECK(record.FindPuzzle(FIRST) == nullptr);
+	CHECK(record.OwedPuzzlesOf(gone) == std::vector{ owed });
+	CHECK(record.OwedPuzzlesOf(std::vector{ ELSEWHERE }).empty());
+
+	// made here: no longer owed
+	CHECK(record.Note(owed));
+	CHECK(record.Owed() == 0);
+	CHECK(record.FindPuzzle(SECOND) != nullptr);
+	CHECK(record.Note(Group({ Lever(3) }), true));
+	CHECK(record.ForgetOwed(NEXT) == 0);
+	CHECK(record.ForgetOwed(CELL) == 1);
+	CHECK(record.Note(Group({ Lever(3) }), true));
+	record.DropOwedPuzzle(LEVER);
+	CHECK(record.Owed() == 0);
+	CHECK(record.Puzzles() == 1);
+	record.Clear();
+	CHECK(record.Empty());
+	CHECK(!record.Note(Group({ Lever(3, "ready", 0xFF000801) })));
+	CHECK(record.Empty());
+}
+
+TEST("world record: puzzles come back from the co-save, by the load order as it is now, and a spoiled one is no record")
+{
+	using WorldRecordRules::Record;
+	const auto same = [](std::uint32_t a_id) { return std::optional{ a_id }; };
+	Record     record;
+	record.world = 7;
+	record.Note(Group({ Pillar(FIRST, "position02", true), Lever(1) }));
+	record.Note(Group({ Lever(5, "ready", 0x02000010), Pillar(0x20, "", true) }));
+	record.Note(Group({ Lever(2) }), true);
+	const auto bytes = record.Save();
+	const auto back = Record::Load(bytes, same);
+	REQUIRE(back);
+	CHECK(back->Save() == bytes);
+	CHECK(back->Puzzles() == 3);
+	CHECK(back->Owed() == 1);
+	CHECK(*back->FindPuzzle(FIRST) == *record.FindPuzzle(FIRST));
+	const auto moved = Record::Load(bytes, [](std::uint32_t a_id) { return a_id >> 24 == 2 ? std::nullopt : std::optional{ a_id }; });
+	REQUIRE(moved);
+	CHECK(moved->Puzzles() == 2);
+	CHECK(moved->FindPuzzle(0x20) == nullptr);  // its lever's plugin is gone, and it goes with it
+	for (std::size_t size = 0; size < bytes.size(); ++size) {
+		CHECK(!Record::Load(std::span{ bytes }.first(size), same));
+	}
+	auto bad = bytes;
+	const auto first = bytes.size() - Protocol::Encode(Puzzles{ .group = Group({ Lever(2) }) }, MT::kPuzzles).size() + 2 - 5;
+	REQUIRE(bad[first] == 1);  // the last one's owed
+	bad[first] = 2;
+	CHECK(!Record::Load(bad, same));
+	bad = bytes;
+	++bad[first + 1];  // its length
+	CHECK(!Record::Load(bad, same));
 }
