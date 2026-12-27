@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/ContainerEvent.h"
 #include "game/NpcSync.h"
 #include "game/ObjectRules.h"
@@ -665,8 +666,8 @@ namespace LooseObjects
 				const auto angles = ObjectRules::AnglesFor(ObjectRules::WorldOf(refPose.rot, senseOfBody), senseOfAngles);
 				if (ObjectRules::Writable(refPose, rootNow.at) && ObjectRules::Finite(angles)) {
 					ActionLog::Often("move", a_ref);
-					a_ref->SetPosition(RE::NiPoint3{ refPose.at.x, refPose.at.y, refPose.at.z });
-					a_ref->SetAngle(RE::NiPoint3{ angles.x, angles.y, angles.z });
+					a_ref->SetPosition(Numbers::Point(RE::NiPoint3{ refPose.at.x, refPose.at.y, refPose.at.z }, refWas, "an object's place"));  // engine-direct: the game's own placing of a reference, +2F0EF0
+					a_ref->SetAngle(Numbers::Point(RE::NiPoint3{ angles.x, angles.y, angles.z }, anglesWas, "an object's turn"));  // engine-direct: the same, turned, +2F0C30
 					a_ref->Update3DPosition(true);
 					refMoved = true;
 					++counts.refWrites;
@@ -687,8 +688,8 @@ namespace LooseObjects
 						// Its 3D made anew otherwise: whole or none, so its reference goes back where it was.
 						if (refMoved) {
 							ActionLog::Often("move", a_ref);
-							a_ref->SetPosition(refWas);
-							a_ref->SetAngle(anglesWas);
+							a_ref->SetPosition(Numbers::Point(refWas, a_ref->GetPosition(), "an object's place before"));  // engine-direct: as above, +2F0EF0
+							a_ref->SetAngle(Numbers::Point(anglesWas, a_ref->GetAngle(), "an object's turn before"));  // engine-direct: as above, +2F0C30
 							a_ref->Update3DPosition(true);
 						}
 						++counts.partsUnlike;
@@ -703,10 +704,14 @@ namespace LooseObjects
 				++counts.writeFails;
 				return false;
 			}
-			const auto          scale = RE::bhkWorld::GetWorldScale();
-			const RE::hkVector4 velocity{ a_velocity.x * scale, a_velocity.y * scale, a_velocity.z * scale, 0.0f };
-			const auto          putAll = [&]() {
+			const auto scale = RE::bhkWorld::GetWorldScale();
+			const auto putAll = [&]() {
 				for (const auto& [body, pose] : puts) {
+					if (!Numbers::Good("an object's pose or speed", pose.at.x, pose.at.y, pose.at.z, pose.rot.x, pose.rot.y, pose.rot.z, pose.rot.w, a_velocity.x, a_velocity.y,
+							a_velocity.z)) {
+						continue;
+					}
+					const RE::hkVector4 velocity{ a_velocity.x * scale, a_velocity.y * scale, a_velocity.z * scale, 0.0f };
 					RE::hkVector4    at{ pose.at.x * scale, pose.at.y * scale, pose.at.z * scale, 0.0f };
 					RE::hkQuaternion rot;
 					rot.vec = RE::hkVector4{ pose.rot.x, pose.rot.y, pose.rot.z, pose.rot.w };

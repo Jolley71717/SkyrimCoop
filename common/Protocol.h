@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Numbers.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -3254,7 +3256,24 @@ namespace Protocol
 		std::uint16_t U16() { return Read<std::uint16_t>(); }
 		std::uint32_t U32() { return Read<std::uint32_t>(); }
 		std::uint64_t U64() { return Read<std::uint64_t>(); }
-		float         F32() { return Read<float>(); }
+		// The only way a float comes off the wire (tests/NumberTests.cpp): one that is no number fails the message as a
+		// read past its end does.
+		float F32()
+		{
+			if (floatReads && !failed && offset + sizeof(float) <= data.size()) {
+				floatReads->push_back(data.data() + offset);
+			}
+			const auto value = Read<float>();
+			if (!Numbers::All(value)) {
+				Numbers::Refuse("a message's (type " + std::to_string(data[0]) + ")");
+				failed = true;
+				return 0.0f;
+			}
+			return value;
+		}
+
+		// Where this thread's readers found floats, for the test that puts a NaN in each: none is kept in a game.
+		inline static thread_local std::vector<const std::uint8_t*>* floatReads = nullptr;
 
 		std::vector<std::uint8_t> Bytes(std::size_t a_size)
 		{

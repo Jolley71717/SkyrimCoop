@@ -3,6 +3,7 @@
 
 #include "DevLine.h"
 #include "MainThread.h"
+#include "Numbers.h"
 #include "game/Allies.h"
 #include "game/EffectRules.h"
 #include "game/HealXpRules.h"
@@ -361,7 +362,7 @@ namespace PlayerHits
 			const auto values = counts ? a_attacker->AsActorValueOwner() : nullptr;
 			if (values) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 1.0f);  // the hit is reckoned within the call (HitData::Populate, +7EFCA0; a projectile's, +7F0030)
-				values->SetActorValue(RE::ActorValue::kAttackDamageMult, ScaleOf(a_attacker, a_leftHand, a_projectile != nullptr));
+				values->SetActorValue(RE::ActorValue::kAttackDamageMult, Numbers::Or(ScaleOf(a_attacker, a_leftHand, a_projectile != nullptr), 1.0f, "a stand-in's blow"));
 				standInBlows.fetch_add(1, std::memory_order_relaxed);
 				if (a_projectile) {
 					standInShots.fetch_add(1, std::memory_order_relaxed);
@@ -662,8 +663,8 @@ namespace PlayerHits
 			const auto sourceForm = hit.source != 0 ? RE::TESForm::LookupByID(hit.source) : nullptr;
 			data.source = sourceForm ? sourceForm->As<RE::TESBoundObject>() : nullptr;
 			data.explosionPoint = caster->GetPosition();
-			data.magnitude = hit.magnitude;
-			data.power = hit.power;
+			data.magnitude = Numbers::Or(hit.magnitude, 0.0f, "a spell's size on our player");
+			data.power = Numbers::Or(hit.power, 1.0f, "a spell's power on our player");
 			data.castingSource = static_cast<RE::MagicSystem::CastingSource>(hit.castingSource);
 			data.areaTarget = (hit.flags & Protocol::kEffectArea) != 0;
 			data.dualCasted = (hit.flags & Protocol::kEffectDual) != 0;

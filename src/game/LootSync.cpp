@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "MainThread.h"
+#include "Numbers.h"
 #include "Text.h"
 
 #include "DevLine.h"
@@ -885,7 +886,7 @@ namespace LootSync
 					return 0;
 				}
 				auto& effect = effects.emplace_back();
-				effect.effectItem.magnitude = one.magnitude;
+				effect.effectItem.magnitude = Numbers::Or(one.magnitude, 0.0f, "an enchantment's size");
 				effect.effectItem.area = one.area;
 				effect.effectItem.duration = one.duration;
 				effect.baseEffect = base;

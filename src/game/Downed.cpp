@@ -1,6 +1,7 @@
 #include "game/Downed.h"
 
 #include "ActionLog.h"
+#include "Numbers.h"
 #include "Text.h"
 #include "game/Bring.h"
 #include "game/Damage.h"
@@ -206,7 +207,7 @@ namespace Downed
 					process->essentialDownTimer = 0.0f;
 					a_player->StopCombat();
 				}
-				values->RestoreActorValue(RE::ActorValue::kHealth, give);
+				values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(give, 0.0f, "our player's health given"));
 				logs::info("Downed: our player is given health: {:.0f} of {:.0f} now", values->GetActorValue(RE::ActorValue::kHealth), most);
 			}
 		}

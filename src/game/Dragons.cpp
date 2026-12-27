@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "DevLine.h"
+#include "Numbers.h"
 #include "game/Console.h"
 #include "game/DragonRules.h"
 #include "game/LocalPlayer.h"
@@ -326,7 +327,7 @@ namespace Dragons
 			}
 			// Papyrus's GlobalVariable.SetValue is this write (+A39EC0).
 			if (const auto due = word.Due(next->value, today, own, a_now)) {
-				next->value = *due;
+				next->value = Numbers::Or(*due, next->value, "the next dragon's day");
 				wait.Seen(*due);
 				++counts.waitPut;
 				return;
@@ -558,7 +559,7 @@ namespace Dragons
 				if (!next || !calendar || !calendar->gameDaysPassed || read.ec != std::errc{}) {
 					return "error: usage: dragons next <days>";
 				}
-				next->value = calendar->gameDaysPassed->value + days;  // what WIFunctionsScript.updateWIDragonTimer does
+				next->value = Numbers::Or(calendar->gameDaysPassed->value + days, next->value, "the next dragon's day");  // what WIFunctionsScript.updateWIDragonTimer does
 				return "set";
 			}
 			if (words[0] == "pretend" && words.size() == 3 && Id(words[1]) && of(2)) {

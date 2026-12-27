@@ -1,12 +1,12 @@
-## 0.6.1-rc1 (Alpha, release candidate)
+## 0.6.1-rc2 (Alpha, release candidate)
 
-**SkyrimCoop 0.6.1 stops your game from taking a friend's summoned creatures, raised dead and followers for enemies.**
+**SkyrimCoop 0.6.1 fixes a freeze in the first dragon fight, at the watchtower near Whiterun. It also stops your game from taking a friend's summoned creatures, raised dead and followers for enemies.**
 
-**0.6.1 plays together with 0.6.0**, but everybody should update. The fix works in the game of whoever sees the creature: if you stay on 0.6.0, your friend's creatures can still count as enemies in your game. It can't play with 0.5.x or older versions.
+**0.6.1 plays together with 0.6.0**, but everybody should update. Both fixes work only in the game that has them: if you stay on 0.6.0, your own game can still freeze in a dragon fight, and your friend's creatures can still count as enemies in it. It can't play with 0.5.x or older versions.
 
 This is a release candidate, an early test build. It has bugs and can crash. Back up your saves before you play with it, and do not use your only save.
 
-It is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Joining, movement, weather, chests, kill moves, riding and shared XP were also tried on 1.5.97, 1.6.640 and 1.6.1170, in 0.5.2. In 0.6.0 we tried one side in the civil war, the dragon priest masks, house chests, your own horse and returning summoned creatures there too, and in 0.6.1 its fix. Every other version from 1.6.317 is experimental.
+It is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Joining, movement, weather, chests, kill moves, riding and shared XP were also tried on 1.5.97, 1.6.640 and 1.6.1170, in 0.5.2. In 0.6.0 we tried one side in the civil war, the dragon priest masks, house chests, your own horse and returning summoned creatures there too, and in 0.6.1 the fix for friends' creatures. Every other version from 1.6.317 is experimental.
 
 What you need: SKSE64 for your version of the game (2.3.1 for 1.7.104, 2.2.6 for 1.6.1170, 2.2.3 for 1.6.640, 2.0.20 for 1.5.97), Address Library for SKSE Plugins (All in One), the latest Microsoft Visual C++ v14 Redistributable (X64; many PCs already have it), and this zip. The steps are in `SkyrimCoop\INSTALL.md` inside the zip. Updating: install it over your older version. If you changed settings in `SkyrimCoop.ini`, keep a copy first, because the zip brings its own. If you go on using a file from 0.3, set `bShareTriggers = true` in it: every 0.3 version had it off, and then ambushes and scenes that start where someone walks aren't shared.
 
@@ -14,12 +14,15 @@ How to play: press **F1**, in the game or on the main menu, to open the mod's me
 
 Fixed in 0.6.1:
 
+- **The freeze in the first dragon fight.** With two players at the watchtower, one player's game froze for good soon after the dragon came. That game took the dragon to be many times faster than it is, and a guard who aimed his bow ahead of it never finished turning. It could have happened in other fights with archers and a dragon too. Everything of a friend's game that yours shows now has the speed it really moves at, and your game no longer aims or turns at a place outside the world.
+- **A dragon that lands or dies in a friend's game** lands and dies in yours too. Yours could go on flying on the spot, and its body could fall through the ground.
 - **A friend's summoned creatures, raised dead and followers** are no longer taken for enemies in your game. You and your own companions leave them alone, and a stray blow of yours no longer starts a fight with them. Real enemies can still fight them, and whoever they strike can fight back. With friendly fire on, or in a duel with that friend, they count as your friend does.
 
 What 0.6.0 brought is in [its notes](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.6.0).
 
 Known issues:
 
+- **Dragons that change hands.** If the player whose game runs a dragon leaves while it is landing, it can hang in place until its landing ends.
 - **Creatures an enemy conjurer summons** can still be judged wrongly in the other players' games.
 - If a friend is somewhere else while a creature or follower of theirs is near you, guards and other people there can still take it for an enemy. You and your own companions don't.
 - **Characters who skipped Helgen.** If the host is the one who skipped it, the stewards may still not offer the host a house. An Imperial who catches up with a friend's story this way doesn't find the extra gold Imperials usually do.
@@ -73,7 +76,9 @@ Known issues:
 - A plain copy of a special thing that an older version left in a friend's chest can stay there.
 - **Enemies that are always the same person or creature**, not picked by level, can still drop dead at once when they come back. If the host's level setting is on "own", that goes for all enemies.
 
-How it was tested: the automatic tests all pass. The fix was then played in one real game on 1.7.104 with a scripted friend. With the fix off, our game took the friend's flame atronach, familiar and raised body for enemies. With it on, none of them was an enemy of our player or our follower. A fight that had begun before was over, and a stray blow of ours began no new one. An enemy could still fight the atronach. A soldier it struck fought back, and his comrade joined him. Soldiers who only stood near when it struck a wolf stayed out of it. The same run passed in one real game on each of Skyrim 1.5.97, 1.6.640 and 1.6.1170.
+How it was tested: the automatic tests all pass. The fights at the watchtower with this candidate are in the notes of 0.6.1. Without the fix, one of two real games froze in every one of three fights.
+
+The fix for friends' creatures was played in one real game on 1.7.104 with a scripted friend. With it off, our game took the friend's flame atronach, familiar and raised body for enemies. With it on, none of them was an enemy of our player or our follower. A fight that had begun before was over, and a stray blow of ours began no new one. An enemy could still fight the atronach. A soldier it struck fought back, and his comrade joined him. Soldiers who only stood near when it struck a wolf stayed out of it. The same run passed in one real game on each of Skyrim 1.5.97, 1.6.640 and 1.6.1170.
 
 The 30-minute run of this candidate is in the notes of 0.6.1. How the earlier features were tested is in the notes of [0.6.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.6.0) and the versions before it.
 
@@ -81,4 +86,4 @@ Not seen in a game yet: the fix with two real players, for a friend's follower, 
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
-File: `SkyrimCoop-0.6.1-rc1.zip` (with the dedicated server, which a normal game does not need).
+File: `SkyrimCoop-0.6.1-rc2.zip` (with the dedicated server, which a normal game does not need).

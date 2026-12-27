@@ -1,6 +1,7 @@
 #include "game/Reactions.h"
 
 #include "ActionLog.h"
+#include "Numbers.h"
 #include "game/Allies.h"
 #include "game/EngineAction.h"
 #include "game/Furniture.h"
@@ -131,9 +132,9 @@ namespace Reactions
 		{
 			const auto values = ReactionRules::Unpack(a_stagger);
 			// engine-direct: the engine's stagger writes these two itself just before its action, +69FC00
-			a_actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
+			a_actor->SetGraphVariableFloat(MagnitudeName(), Numbers::Or(values.magnitude, 0.0f, "a stagger's size"));
 			// engine-direct: as the line above, +69FC00
-			a_actor->SetGraphVariableFloat(DirectionName(), values.direction);
+			a_actor->SetGraphVariableFloat(DirectionName(), Numbers::Or(values.direction, 0.0f, "a stagger's way"));
 		}
 
 		// The engine's stagger (+69FC00, ID 37710; SE +5FA1B0, 36700) step by step: its checks, the size and way on the graph,

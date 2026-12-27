@@ -1718,6 +1718,13 @@ namespace DevCommands
 					add(key, "none");
 				}
 			}
+			// How fast the engine has it go, units a second (ActorEngine::TakeSpeeds): its controller's speed now and the highest
+			// since it was last asked, and the highest of the engine's own steps. "bad": no number.
+			const auto speeds = ActorEngine::TakeSpeeds(a_actor);
+			const auto speed = [](float a_speed) { return std::isfinite(a_speed) ? std::format("{:.0f}", a_speed) : std::string{ "bad" }; };
+			add("ccSpeed", speeds.now ? speed(*speeds.now) : "none");
+			add("ccSpeedMax", speeds.now ? speed(speeds.most) : "none");
+			add("stepSpeedMax", speeds.now ? speed(speeds.step) : "none");
 			add("airborne", flag(charState == 1 || charState == 2));
 			bool inJump = false;
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");

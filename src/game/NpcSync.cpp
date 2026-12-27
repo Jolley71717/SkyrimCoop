@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
 #include "game/CellLists.h"
@@ -1420,9 +1421,9 @@ namespace NpcSync
 			}
 			RemotePlayers::NotPutBy(actor->GetFormID());
 			ActionLog::Did("move", actor);
-			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
+			actor->SetPosition(Numbers::Point(RE::NiPoint3{ a_at.x, a_at.y, a_at.z }, actor->GetPosition(), "a new copy's place"), true);  // engine-direct: the game's own placing, +6770A0
 			ActorEngine::NotePlaced(actor);
-			actor->SetHeading(a_at.heading);
+			actor->SetHeading(Numbers::Or(a_at.heading, actor->GetAngleZ(), "a new copy's heading"));
 			// Another game's summon: nothing to say to it here.
 			BlockActivation(actor);
 			return actor;
@@ -1823,7 +1824,7 @@ namespace NpcSync
 			if (back <= 0.0f) {
 				return;
 			}
-			values->RestoreActorValue(RE::ActorValue::kMagicka, back);
+			values->RestoreActorValue(RE::ActorValue::kMagicka, Numbers::Or(back, 0.0f, "magicka given back"));
 			++counts.magickaTopUps;
 			std::scoped_lock l{ copyLock };
 			if (const auto it = copies.find(a_key); it != copies.end()) {
@@ -3334,9 +3335,9 @@ namespace NpcSync
 					}
 					if (actor && actor->Is3DLoaded() && !actor->IsDead()) {
 						ActionLog::Did("move", actor);
-						actor->SetPosition({ job.at.x, job.at.y, job.at.z }, true);
+						actor->SetPosition(Numbers::Point(RE::NiPoint3{ job.at.x, job.at.y, job.at.z }, actor->GetPosition(), "a far copy's place"), true);  // engine-direct: the game's own placing, +6770A0
 						ActorEngine::NotePlaced(actor.get());
-						actor->SetHeading(job.at.heading);
+						actor->SetHeading(Numbers::Or(job.at.heading, actor->GetAngleZ(), "a far copy's heading"));
 						++counts.farSnaps;
 						bool waits = false;
 						CellKeep::Keep(actor.get(), &waits);
@@ -3470,7 +3471,7 @@ namespace NpcSync
 			const Damage::OnWord word;  // no one's damage
 			const auto           change = CopyHealth::ChangeTo(a_share, a_max, values->GetActorValue(RE::ActorValue::kHealth));
 			if (change > 0.0f) {
-				values->RestoreActorValue(RE::ActorValue::kHealth, change);
+				values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(change, 0.0f, "a copy's health"));
 			} else if (change < 0.0f) {
 				DamageHealth(a_actor, -change);
 			}
@@ -3702,7 +3703,7 @@ namespace NpcSync
 					if (const auto values = a_this->AsActorValueOwner()) {
 						const float health = values->GetActorValue(RE::ActorValue::kHealth);
 						if (std::isfinite(health) && health < 1.0f) {
-							values->RestoreActorValue(RE::ActorValue::kHealth, 1.0f - health);
+							values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(1.0f - health, 0.0f, "a copy's last health"));
 						}
 					}
 					// Our player's: their blow, or a burn of theirs the engine names no attacker for (an effect not flagged hostile).
@@ -5203,6 +5204,7 @@ namespace NpcSync
 		GaitDrive::Values                   legs;
 		WaterRules::SwimTold                swimTold;
 		std::optional<EngineDrive::HandBack::Left> left;  // how a pair just left it
+		EngineDrive::Vec                    velocity;  // how fast its runner's path goes where it is drawn
 		EngineDrive::HandBack::Shift        place;  // out of a pair it goes to its runner's place in a short while, not in one frame
 		std::vector<NpcRules::Event>        events;
 		bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
@@ -5276,6 +5278,8 @@ namespace NpcSync
 				copy.shown = Gait::Anew(sneaks, sample->state);
 				copy.air = {};
 			}
+			const auto way = copy.buffer.PathVelocity(now, EngineDrive::MOST_SPEED);
+			velocity = { way[0], way[1], way[2] };
 			copy.air.See((sample->state.flags & Protocol::kJumping) != 0, copy.buffer.PathVelocity(now)[2]);
 			step = Gait::Next(copy.shown, sample->state, sample->held, copy.air);
 			if (seated) {
@@ -5315,16 +5319,16 @@ namespace NpcSync
 		ActionLog::Often("move", a_actor);
 		// Its AI does not run: where its runner has it, turned its way (a flyer pitched too, and a swimmer under water),
 		// its legs its runner's.
-		a_actor->SetPosition({ sample->state.x + place.off.x, sample->state.y + place.off.y, sample->state.z + place.off.z }, true);  // engine-direct: its AI is held, so no step of the engine's moves it; this is the game's own placing, +6770A0
-		ActorEngine::NotePlaced(a_actor);
+		a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x, sample->state.y + place.off.y, sample->state.z + place.off.z }, a_actor->GetPosition(), "a copy's place"), true);  // engine-direct: its AI is held, so no step of the engine's moves it; this is the game's own placing, +6770A0
+		ActorEngine::NotePlaced(a_actor, velocity);
 		const float heading = sample->state.heading + place.turn;
 		// Its pitch is set every frame (Gait::CopyPitch: a flyer's, a diver's, else level), so a dragon that lands or a
 		// swimmer taken out of the water from under it is level at once.
 		const float pitch = Gait::CopyPitch(sample->state);
 		if (pitch != 0.0f) {
-			a_actor->SetAngle({ pitch, 0.0f, heading });  // engine-direct: the same, turned; placed as above, +6770A0
+			a_actor->SetAngle(Numbers::Point(RE::NiPoint3{ pitch, 0.0f, heading }, a_actor->GetAngle(), "a copy's turn"));  // engine-direct: the same, turned; placed as above, +6770A0
 		} else {
-			a_actor->SetHeading(heading);
+			a_actor->SetHeading(Numbers::Or(heading, a_actor->GetAngleZ(), "a copy's heading"));
 			a_actor->data.angle.x = 0.0f;
 		}
 		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));

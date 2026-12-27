@@ -68,6 +68,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Your house, your chests (new in 0.6.0) | You choose who may use the chests in your houses: everyone, the friends you pick, or only you. Your things in a friend's closed house come back to you. Tried on 1.7.104 with a scripted friend |
 | Your own horse (new in 0.6.0) | Your horse stays yours. A friend can borrow it, and it is back with you once they get off or leave. Tried both ways on 1.7.104 with a scripted friend |
 | The dragon priest masks (new in 0.6.0) | A mask on its altar in Labyrinthian lies there for the whole group, and each player gets their own Konahrik. Tried on 1.7.104 with a scripted friend |
+| Dragon fights with two players (mended in 0.6.1) | One player's game no longer freezes when archers aim at a dragon that a friend's game runs |
 | Friends' creatures are no enemies (new in 0.6.1) | Your game no longer takes a friend's summoned creatures, raised dead and followers for enemies. You and your companions leave them alone, real enemies can fight them, and whoever they strike can fight back. Seen in one real game on each of 1.5.97, 1.6.640, 1.6.1170 and 1.7.104, with a scripted friend |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 

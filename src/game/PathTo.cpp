@@ -1,6 +1,7 @@
 #include "game/PathTo.h"
 
 #include "ActionLog.h"
+#include "Numbers.h"
 #include "game/EngineDelete.h"
 #include "game/PathPlan.h"
 #include "net/Session.h"
@@ -331,7 +332,7 @@ namespace PathTo
 			}
 			to = RE::NiPoint3{ command.x, command.y, command.z };
 			ActionLog::Did("move", placed);
-			placed->SetPosition(to);
+			placed->SetPosition(Numbers::Point(to, placed->GetPosition(), "a walk's end"));  // engine-direct: the game's own placing of a reference, +2F0EF0
 			next.marker = placed->CreateRefHandle();
 			next.target = std::format("({:.0f},{:.0f},{:.0f})", command.x, command.y, command.z);
 		}

@@ -4,6 +4,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "Text.h"
 #include "TokenBucket.h"
 #include "game/EntryHook.h"
@@ -1116,7 +1117,9 @@ namespace Conversations
 					handle.SetOutputModel(model);  // how far an NPC's own lines carry, and how they fade
 				}
 			}
-			handle.SetPosition(a_speaker->GetPosition());
+			if (const auto at = a_speaker->GetPosition(); Numbers::Good("a voice's place", at.x, at.y, at.z)) {
+				handle.SetPosition(a_speaker->GetPosition());
+			}
 			if (const auto root = a_speaker->Get3D()) {
 				handle.SetObjectToFollow(root);
 			}

@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "DevLine.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
 #include "game/EngineAction.h"
@@ -447,7 +448,7 @@ namespace Riding
 				case RideRules::Act::kHold:
 					++counts.holds;
 					ActionLog::Often("move", rider);
-					rider->SetPosition(mountAt, true);
+					rider->SetPosition(Numbers::Point(mountAt, rider->GetPosition(), "a rider's place"), true);  // engine-direct: the game's own placing, +6770A0
 					ActorEngine::NotePlaced(rider.get());
 					break;
 				default:

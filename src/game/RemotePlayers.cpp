@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/Allies.h"
 #include "game/CellLists.h"
@@ -1759,7 +1760,7 @@ namespace RemotePlayers
 			if (Allies::IsFriends(a_attacker->GetFormID()) && Allies::Between(a_attacker, a_target)) {
 				allyBlowsSpared.fetch_add(1, std::memory_order_relaxed);
 				if (const auto values = a_target->AsActorValueOwner(); values && !a_target->IsDead()) {
-					values->RestoreActorValue(RE::ActorValue::kHealth, std::abs(a_damage));
+					values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(std::abs(a_damage), 0.0f, "a friend's blow taken back"));
 				}
 				return;
 			}
@@ -1786,7 +1787,7 @@ namespace RemotePlayers
 			}
 			const auto values = a_target->AsActorValueOwner();
 			if (values && !a_target->IsDead()) {
-				values->RestoreActorValue(RE::ActorValue::kHealth, amount);
+				values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(amount, 0.0f, "a stand-in's blow taken back"));
 				std::scoped_lock l{ lock };
 				if (const auto remote = RemoteOf(a_attacker)) {
 					remote->undone += amount;
@@ -1811,7 +1812,7 @@ namespace RemotePlayers
 			if (lost <= 0.0f) {
 				return 0.0f;
 			}
-			values->RestoreActorValue(RE::ActorValue::kHealth, lost);
+			values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(lost, 0.0f, "a stand-in's health"));
 			return lost;
 		}
 
@@ -2018,9 +2019,9 @@ namespace RemotePlayers
 				}
 				if (!seated && (!walks || !ActorEngine::Move(a_this, { at, velocity, heading, height }, to.cell ? to.cell : to.worldspace, body))) {
 					ActionLog::Often("move", a_this);
-					a_this->SetPosition({ at.x, at.y, at.z }, true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
-					ActorEngine::NotePlaced(a_this);
-					a_this->SetHeading(heading);
+					a_this->SetPosition(Numbers::Point(RE::NiPoint3{ at.x, at.y, at.z }, a_this->GetPosition(), "a stand-in's place"), true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
+					ActorEngine::NotePlaced(a_this, velocity);
+					a_this->SetHeading(Numbers::Or(heading, a_this->GetAngleZ(), "a stand-in's heading"));
 				}
 				ActorEngine::NoteHeight(a_this, 1);
 				{
@@ -2034,7 +2035,7 @@ namespace RemotePlayers
 				if (!seated) {
 					// Aimed where its friend aims while a weapon or a spell is out (the way its arrows and spells leave), pitched
 					// as its friend swims under water, level otherwise.
-					a_this->data.angle.x = aim;
+					a_this->data.angle.x = Numbers::Or(aim, a_this->data.angle.x, "a stand-in's aim");  // engine-direct: its AI, whose turn (+6740B0) would pitch it, is held
 					ShowMoves(a_this, Gait::Bits(step, to));
 					again = FreeStuck(a_this, playerId, step.speed > 0.0f, Gait::MayCorrect(doing), body);
 				}
@@ -2042,7 +2043,7 @@ namespace RemotePlayers
 				GaitDrive::Values values{ again ? 0.0f : step.speed, step.direction };
 				values.look = true;
 				values.lookPitch = Gait::LookPitch(to);
-				drive.Set(a_this, a_this->GetFormID(), values, Clock::now());
+				DriveLegs(a_this, values);
 			}
 			// Getting in or out of furniture, the engine's own update runs for it (its sit procedure is the AI's), for a few
 			// seconds at most (SitRules::ENTRY_MAX, STAND_WAIT).
@@ -2639,7 +2640,7 @@ namespace RemotePlayers
 			}
 			for (const auto value : { RE::ActorValue::kHealth, RE::ActorValue::kMagicka, RE::ActorValue::kStamina }) {
 				if (const float lost = -a_actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, value); lost > 0.0f) {
-					values->RestoreActorValue(value, lost);
+					values->RestoreActorValue(value, Numbers::Or(lost, 0.0f, "a stand-in's health, magicka or stamina"));
 				}
 			}
 		}
@@ -2780,9 +2781,9 @@ namespace RemotePlayers
 			lost.Forget(actor->GetFormID());
 			NoteBare();
 			ActionLog::Did("move", actor);
-			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
+			actor->SetPosition(Numbers::Point(RE::NiPoint3{ a_at.x, a_at.y, a_at.z }, actor->GetPosition(), "a new stand-in's place"), true);  // engine-direct: the game's own placing, +6770A0
 			ActorEngine::NotePlaced(actor);
-			actor->SetHeading(a_at.heading);
+			actor->SetHeading(Numbers::Or(a_at.heading, actor->GetAngleZ(), "a new stand-in's heading"));
 			// Nothing a player does to a stand-in reaches the preset NPC under it: talking, pickpocketing, trading,
 			// follower commands and any other activation are all one activation, blocked here (BlockActivation). It is
 			// a friend, not an NPC with dialogue of its own.
@@ -4058,7 +4059,11 @@ namespace RemotePlayers
 
 	void DriveLegs(RE::Actor* a_actor, GaitDrive::Values a_values)
 	{
-		drive.Set(a_actor, a_actor->GetFormID(), a_values, Clock::now());
+		// All a graph is given of ours (the channels' polls) comes by here: one bad value, and it keeps the last good ones, then
+		// the engine's own (GaitDrive::FRESH).
+		if (Numbers::Good("an actor's walk or flight", a_values.speed, a_values.direction, a_values.turnDelta, a_values.pitchDelta, a_values.targetSpeed, a_values.lookPitch)) {
+			drive.Set(a_actor, a_actor->GetFormID(), a_values, Clock::now());
+		}
 	}
 
 	void StopLegs(RE::Actor* a_actor)
