@@ -18,6 +18,7 @@ namespace DragonSeatRules
 
 	struct Seen
 	{
+		bool  gone = false;        // rider or dragon is disabled or deleted
 		bool  dead = false;        // rider or dragon
 		bool  flying = false;      // the dragon's fly state is any but on the ground, a perch too
 		bool  linked = false;      // somebody has the dragon as their mount, that rider too, or the rider has another mount
@@ -26,9 +27,9 @@ namespace DragonSeatRules
 		// What the check doesn't ask.
 		bool  held = false;        // one of them in a paired animation, or unconscious
 		bool  swims = false;       // one of them
-		// Only at the check itself: they pass by themselves while the rider waits beside the dragon.
+		// Only at the check itself, or just before the seat without the climb: they pass by themselves while the rider waits beside the dragon.
 		bool  flagged = true;      // the dragon's mount flag
-		bool  gettingOn = false;   // the rider is getting on or off already
+		bool  gettingOn = false;   // the rider is getting on or off already, or somebody the dragon
 		bool  inAir = false;       // the rider's body is
 		bool  knocked = false;     // the dragon is knocked, or about to be
 	};
@@ -36,6 +37,7 @@ namespace DragonSeatRules
 	enum class No : std::uint8_t
 	{
 		kNone,
+		kGone,
 		kDead,
 		kFlying,
 		kTaken,
@@ -49,15 +51,17 @@ namespace DragonSeatRules
 	};
 	[[nodiscard]] constexpr std::string_view NoName(No a_no)
 	{
-		constexpr std::string_view NAMES[] = { "none", "dead", "flying", "taken", "apart", "held", "swims", "flag", "busy", "inair", "knocked" };
+		constexpr std::string_view NAMES[] = { "none", "gone", "dead", "flying", "taken", "apart", "held", "swims", "flag", "busy", "inair", "knocked" };
 		return NAMES[static_cast<std::size_t>(a_no)];
 	}
 
-	// Why the rider can't be brought to that dragon's saddle now.
-	[[nodiscard]] constexpr No WhyNot(const Seen& a_seen)
+	// Why the rider can't be brought to that dragon's saddle now. a_air: its game says the two are in the air, where the engine's check
+	// isn't asked (DragonSeat::Direct).
+	[[nodiscard]] constexpr No WhyNot(const Seen& a_seen, bool a_air = false)
 	{
-		return a_seen.dead                                        ? No::kDead :
-		       a_seen.flying                                      ? No::kFlying :
+		return a_seen.gone                                        ? No::kGone :
+		       a_seen.dead                                        ? No::kDead :
+		       a_seen.flying && !a_air                            ? No::kFlying :
 		       a_seen.linked                                      ? No::kTaken :
 		       !a_seen.sameSpace || !(a_seen.apart <= MOST_APART) ? No::kApart :
 		       a_seen.held                                        ? No::kHeld :
@@ -65,14 +69,15 @@ namespace DragonSeatRules
 		                                                            No::kNone;
 	}
 
-	// ... and at the engine's check, whose no was that: kNone makes it a yes.
-	[[nodiscard]] constexpr No WhyNotAtCheck(const Seen& a_seen)
+	// ... and at the engine's check, whose no was that: kNone makes it a yes. The seat without the climb (+6D34A0) skips that check and is
+	// asked this just before, in the air too (a_air).
+	[[nodiscard]] constexpr No WhyNotAtCheck(const Seen& a_seen, bool a_air = false)
 	{
-		const auto no = WhyNot(a_seen);
+		const auto no = WhyNot(a_seen, a_air);
 		return no != No::kNone    ? no :
 		       !a_seen.flagged    ? No::kFlag :
 		       a_seen.gettingOn   ? No::kBusy :
-		       a_seen.inAir       ? No::kInAir :
+		       a_seen.inAir && !a_air ? No::kInAir :
 		       a_seen.knocked     ? No::kKnocked :
 		                            No::kNone;
 	}

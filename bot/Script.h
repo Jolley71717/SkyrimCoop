@@ -34,6 +34,7 @@
 //   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
+//   mount HEX air          that dragon, in the air (Ride::air)
 //   mount spawn            rides the last its game made (spawn), which goes along under it
 //   horse ask PLAYER HEX   asks to borrow that player's horse (kHorseAsk); the answer and the book of whose each is are printed.
 //                          Lent one, its game makes a mount of its own to ride: spawn the horse's base, then mount spawn
@@ -680,8 +681,10 @@ namespace BotScript
 			a.verb = Verb::kMount;
 			if (n == 1 && a_words[1] == "spawn") {
 				a.ref = 0;
+			} else if (n == 2 && a_words[2] == "air" && Hex(a_words[1], a.ref) && a.ref != 0) {
+				a.on = true;
 			} else if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
-				return bad("mount HEX [PLAYER], or mount spawn");
+				return bad("mount HEX [PLAYER|air], or mount spawn");
 			}
 		} else if (verb == "horse") {
 			a.verb = Verb::kHorse;

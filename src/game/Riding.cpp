@@ -39,6 +39,7 @@ namespace Riding
 		{
 			Key                              mount;  // id 0: a mount this game lacks (shown on foot)
 			bool                             on = false;
+			bool                             air = false;  // Protocol::Ride::air
 			std::uint32_t                    sender = 0;  // the game that said it (0: the server's list for a joiner)
 			RideRules::Seat                  seat;
 			RideRules::SaddleWatch           saddle;
@@ -56,6 +57,8 @@ namespace Riding
 			RideRules::Handover              handover;  // an NPC's ride while its runner changes
 			bool                             held = false;  // kept as it was for its new runner to say (`ride`: handover=1)
 			std::uint64_t                    heard = 0;
+			bool                             toFinish = false;  // linked without the climb (DragonSeat::Direct), not in the saddle yet
+			float                            gapMost = 0.0f;    // on a dragon: the farthest from its feet
 			bool                             onDragon = false;  // seated on one, last looked
 			DragonSeatRules::No              dragonNo = DragonSeatRules::No::kNone;  // why it can't get on one (logged as it changes)
 		};
@@ -263,20 +266,20 @@ namespace Riding
 
 		// What our player and each NPC we run rides now: a mount the session knows (NpcSync::KeyOf), or on foot (id 0: on
 		// none, or on one not shared yet: said once it is).
-		std::map<Rider, Key> OursNow()
+		std::map<Rider, RideRules::Said::Mount> OursNow()
 		{
-			std::map<Rider, Key> out;
+			std::map<Rider, RideRules::Said::Mount> out;
 			if (const auto player = RE::PlayerCharacter::GetSingleton()) {
 				const auto mount = MountOf(player);
 				const auto key = mount ? NpcSync::KeyOf(mount.get()) : std::nullopt;
-				out[Rider{ ourId, {} }] = key.value_or(Key{});
+				out[Rider{ ourId, {} }] = { key.value_or(Key{}), DragonSeat::InAir(mount.get()) };
 			}
 			for (const auto& [npc, actor] : NpcSync::RunActors()) {
 				const auto mount = MountOf(actor.get());
 				if (!mount) {
 					continue;  // on foot: an end is said for one said on before (RideRules::Said)
 				}
-				out[Rider{ 0, npc }] = NpcSync::KeyOf(mount.get()).value_or(Key{});
+				out[Rider{ 0, npc }] = { NpcSync::KeyOf(mount.get()).value_or(Key{}), DragonSeat::InAir(mount.get()) };
 			}
 			return out;
 		}
@@ -291,7 +294,7 @@ namespace Riding
 				counts.sent += msg.rides.size();
 				for (const auto& ride : msg.rides) {
 					if (ride.player != 0) {
-						logs::info("Riding: our player {} {}", ride.on ? "rides" : "got off", ride.on ? KeyText(ride.mount) : std::string{});
+						logs::info("Riding: our player {} {}", ride.on ? "rides" : "got off", ride.on ? KeyText(ride.mount) + (ride.air ? " in the air" : "") : std::string{});
 					}
 				}
 				a_send(Protocol::Encode(msg), true);
@@ -400,9 +403,10 @@ namespace Riding
 			const bool dragon = mount && DragonSeat::Takes(mount.get());
 			if (dragon && ready) {
 				DragonSeat::Pair(rider.get(), mount.get());  // before anything is tried, and for the whole ride
+				facts.direct = true;
 				if (!facts.onWanted) {
-					const auto no = DragonSeat::WhyNot(rider.get(), mount.get());
-					facts.direct = true;
+					const auto no = DragonSeat::WhyNot(rider.get(), mount.get(), a_wanted.air);
+					facts.air = a_wanted.air;
 					facts.aloft = no == DragonSeatRules::No::kFlying;
 					facts.ready &= no == DragonSeatRules::No::kNone;
 					if (no != a_wanted.dragonNo) {
@@ -439,7 +443,17 @@ namespace Riding
 				break;
 			case RideRules::Act::kDirect:
 				logs::info("Riding: {} not on the dragon {} yet: seated without the climb", RiderText(a_rider), KeyText(a_wanted.mount));
-				DragonSeat::Direct(rider.get(), mount.get());
+				if (const auto no = DragonSeat::Direct(rider.get(), mount.get(), a_wanted.air); no != DragonSeatRules::No::kNone) {
+					logs::info("Riding: {} is not seated so either: {}", RiderText(a_rider), DragonSeatRules::NoName(no));
+				} else {
+					a_wanted.toFinish = true;
+				}
+				break;
+			case RideRules::Act::kFree:
+				logs::info("Riding: {} still climbs on the dragon {} after {} s: ended", RiderText(a_rider), KeyText(a_wanted.mount),
+					std::chrono::duration_cast<std::chrono::seconds>(RideRules::BUSY_MAX).count());
+				DragonSeat::Free(rider.get(), mount.get());
+				a_wanted.toFinish = facts.onWanted;  // linked already: into the saddle
 				break;
 			case RideRules::Act::kDismount:
 				++counts.dismounts;
@@ -449,10 +463,24 @@ namespace Riding
 			default:
 				break;
 			}
+			// Linked without the climb: finished into the saddle, now or at the first tick the engine names the dragon as its mount.
+			if (a_wanted.toFinish && (!mount || a_wanted.seat.Seated() || act == RideRules::Act::kDirect)) {
+				if (mount && MountOf(rider.get()).get() == mount.get()) {
+					const bool taken = rider->PutActorOnMountQuick();  // engine-direct: the climb is what it is seated without, +6D34A0
+					logs::info("Riding: {} linked to the dragon {}: put in the saddle, taken {}", RiderText(a_rider), KeyText(a_wanted.mount), taken ? 1 : 0);
+					a_wanted.toFinish = false;
+				} else if (!mount) {
+					a_wanted.toFinish = false;
+				}
+			}
 			const bool nowSeated = a_wanted.seat.Seated();
 			if (dragon && nowSeated && !a_wanted.onDragon) {
 				logs::info("Riding: {} is on the dragon {} ({:08X}), by: {}", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID(),
 					RideRules::ActName(a_wanted.seat.SeatedBy()));
+			}
+			if (a_wanted.onDragon && !(dragon && nowSeated)) {
+				logs::info("Riding: {} is off the dragon; the farthest it was from its feet: {:.0f} u", RiderText(a_rider), a_wanted.gapMost);
+				a_wanted.gapMost = 0.0f;
 			}
 			a_wanted.onDragon = dragon && nowSeated;
 			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding(), a_wanted.climb.Step(nowSeated, GettingOnOrOff(rider.get()), a_now));
@@ -465,6 +493,7 @@ namespace Riding
 			if (nowSeated && mount) {
 				const auto mountAt = mount->GetPosition();
 				a_wanted.gap = Distance(rider->GetPosition(), mountAt);
+				a_wanted.gapMost = (std::max)(a_wanted.gapMost, a_wanted.gap);
 				switch (a_wanted.saddle.Step(a_wanted.gap, a_now, dragon ? DragonSeatRules::SADDLE_FAR : RideRules::SADDLE_FAR)) {
 				case RideRules::Act::kQuick:
 					// The engine has it on that mount (its interaction names it) but not in the saddle: finished onto it.
@@ -473,6 +502,9 @@ namespace Riding
 					rider->PutActorOnMountQuick();
 					break;
 				case RideRules::Act::kHold:
+					if (dragon) {
+						break;  // its place is at its feet, not in its saddle
+					}
 					++counts.holds;
 					ActionLog::Often("move", rider);
 					rider->SetPosition(Numbers::Point(mountAt, rider->GetPosition(), "a rider's place"), true);  // engine-direct: the game's own placing, +6770A0
@@ -759,6 +791,7 @@ namespace Riding
 	{
 		WatchOurMount(Clock::now());
 		if (!active) {
+			DragonSeat::Frame();  // a dragon whose rider was still linked as the session ended
 			return;
 		}
 		// An NPC handed to this game that another game said rides is ours to say now: what it rides here goes out, even
@@ -827,6 +860,7 @@ namespace Riding
 			}
 			want.mount = ride.mount;
 			want.on = ride.on;
+			want.air = ride.air;
 			want.sender = a_msg.sender;
 			++want.heard;
 			if (ride.on && ride.mount.id == 0) {
@@ -1033,15 +1067,15 @@ namespace Riding
 		// The rides of the NPCs we run, as said.
 		for (const auto& [rider, mount] : said.Mounts()) {
 			if (rider.player == 0) {
-				out += std::format(" | said npc={} mount={}", KeyText(rider.npc), KeyText(mount));
+				out += std::format(" | said npc={} mount={} air={}", KeyText(rider.npc), KeyText(mount.key), mount.air ? 1 : 0);
 			}
 		}
 		for (const auto& [rider, want] : wanted) {
-			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} ready={} unreadyRounds={} jumpWaits={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
-				RiderText(rider), want.on ? 1 : 0, KeyText(want.mount), want.mountActor, want.riderActor, want.engineOn ? 1 : 0, want.onOther ? 1 : 0, want.busy ? 1 : 0,
+			out += std::format(" | rider {} on={} air={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} ready={} unreadyRounds={} jumpWaits={} gap={:.0f} gapMost={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
+				RiderText(rider), want.on ? 1 : 0, want.air ? 1 : 0, KeyText(want.mount), want.mountActor, want.riderActor, want.engineOn ? 1 : 0, want.onOther ? 1 : 0, want.busy ? 1 : 0,
 				want.seat.Seated() ? 1 : 0, want.seat.Boarding() ? 1 : 0, want.seat.Rounds(), RideRules::ActName(want.seat.LastTried()), RideRules::ActName(want.seat.SeatedBy()), want.seat.GivenUp() ? 1 : 0,
 				want.ready ? 1 : 0, want.seat.UnreadyRounds(), want.seat.JumpWaits(),
-				want.gap, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
+				want.gap, want.gapMost, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
 		}
 		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={} graphsReset={} graphsNotReset={}", counts.sent, counts.heard,
 			counts.notBelieved, counts.lacked, counts.activates, counts.consoles, counts.quicks, counts.dismounts, counts.holds, counts.releases, counts.handedToUs,

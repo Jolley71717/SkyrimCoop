@@ -23,6 +23,7 @@ TEST("dragon seat: the engine's no is a yes when nothing but the perk was missin
 		return DragonSeatRules::WhyNotAtCheck(seen);
 	};
 	CHECK(check([](Seen&) {}) == No::kNone);
+	CHECK(check([](Seen& a) { a.gone = true; }) == No::kGone);
 	CHECK(check([](Seen& a) { a.dead = true; }) == No::kDead);
 	CHECK(check([](Seen& a) { a.flying = true; }) == No::kFlying);
 	CHECK(check([](Seen& a) { a.linked = true; }) == No::kTaken);
@@ -37,6 +38,7 @@ TEST("dragon seat: the engine's no is a yes when nothing but the perk was missin
 	CHECK(check([](Seen& a) { a.inAir = true; }) == No::kInAir);
 	CHECK(check([](Seen& a) { a.knocked = true; }) == No::kKnocked);
 	CHECK(DragonSeatRules::NoName(No::kNone) == "none");
+	CHECK(DragonSeatRules::NoName(No::kGone) == "gone");
 	CHECK(DragonSeatRules::NoName(No::kFlag) == "flag");
 	CHECK(DragonSeatRules::NoName(No::kKnocked) == "knocked");
 }
@@ -48,6 +50,14 @@ TEST("dragon seat: what passes by itself doesn't keep a rider from being brought
 	CHECK(DragonSeatRules::WhyNotAtCheck(passing) != No::kNone);
 	CHECK(DragonSeatRules::WhyNot({ .flying = true }) == No::kFlying);
 	CHECK(DragonSeatRules::WhyNot({ .linked = true }) == No::kTaken);
+	CHECK(DragonSeatRules::WhyNot({ .flying = true }, true) == No::kNone);  // both in the air: seated there
+	CHECK(DragonSeatRules::WhyNot({ .flying = true, .linked = true }, true) == No::kTaken);
+	CHECK(DragonSeatRules::WhyNot({ .dead = true }, true) == No::kDead);
+	// just before the seat without the climb, which skips the engine's check
+	CHECK(DragonSeatRules::WhyNotAtCheck({ .flying = true, .inAir = true }, true) == No::kNone);
+	CHECK(DragonSeatRules::WhyNotAtCheck({ .flying = true, .gettingOn = true }, true) == No::kBusy);
+	CHECK(DragonSeatRules::WhyNotAtCheck({ .flagged = false }, true) == No::kFlag);
+	CHECK(DragonSeatRules::WhyNotAtCheck({ .knocked = true }, true) == No::kKnocked);
 }
 
 TEST("dragon seat: a dragon is a mount while a friend's game says so or somebody is linked to it, and is written only when it differs")
@@ -70,4 +80,5 @@ TEST("dragon seat: a save is written after the stand-ins are off, so no dragon o
 	REQUIRE(off != std::string::npos);
 	REQUIRE(flag != std::string::npos);
 	CHECK(off < flag);
+	CHECK(main.find("RemotePlayers::AfterLoad()") < main.find("DragonSeat::AfterLoad()"));  // nor after a load, once those it brought are gone
 }

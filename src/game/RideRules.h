@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Riding, the rules (docs/DESIGN.md, "Riding"; the game's side is src/game/Riding.cpp, the server's common/RideBook.h).
@@ -36,6 +37,7 @@ namespace RideRules
 	// In a round: the console's activate this long after the first try, and the round over this long after it began.
 	inline constexpr auto CONSOLE_AFTER = 2s;
 	inline constexpr auto DIRECT_AFTER = 4s;  // a dragon only: the engine's seat without the climb, this long after the first try
+	inline constexpr auto BUSY_MAX = 9s;  // a dragon only: a climb still on then hangs (the engine gives one up after 8 s itself)
 	inline constexpr auto ROUND_LENGTH = 6s;
 	inline constexpr auto JUMP_WAIT = 3s;  // a try held for its rider's graph's landing at most (Seat)
 	inline constexpr auto ROUND_GAP = 5s;
@@ -61,6 +63,7 @@ namespace RideRules
 		bool busy = false;       // the engine is getting it on or off now: wait
 		bool jumping = false;    // its graph is in a jump (bInJumpState): a try waits for its landing
 		bool direct = false;     // the engine's seat without the climb may be tried last in a round (a dragon: DragonSeat::Direct)
+		bool air = false;        // its game says that its mount is in the air: only the seat without the climb, and with a mount that can be got on so
 		bool aloft = false;      // not on the wanted mount, which is in the air: nothing is tried, and all of it anew once it is down
 	};
 
@@ -73,6 +76,7 @@ namespace RideRules
 		kDismount,  // off whatever it is on (Actor::StopInteractingQuick)
 		kHold,      // a seated rider put back on its saddle (placed where its mount is)
 		kDirect,    // seated without the climb (DragonSeat::Direct)
+		kFree,      // a climb that hangs is ended (DragonSeat::Free)
 	};
 
 	[[nodiscard]] constexpr std::string_view ActName(Act a_act)
@@ -92,6 +96,8 @@ namespace RideRules
 			return "hold";
 		case Act::kDirect:
 			return "direct";
+		case Act::kFree:
+			return "free";
 		}
 		return "?";
 	}
@@ -149,7 +155,8 @@ namespace RideRules
 		Act Step(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
 			const auto act = Next(a_facts, a_now);
-			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || (a_facts.ready && (roundStart.has_value() || (a_facts.jumping && jumpSince && a_now - *jumpSince < JUMP_WAIT))));
+			// In the air it is shown at its friend's place until it sits: left to the engine it would fall.
+			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || (a_facts.ready && !a_facts.air && (roundStart.has_value() || (a_facts.jumping && jumpSince && a_now - *jumpSince < JUMP_WAIT))));
 			return act;
 		}
 
@@ -193,17 +200,41 @@ namespace RideRules
 					seatedSince = a_now;
 					seatedBy = tried;
 				}
+				const auto climbs = busySince;
+				const auto freed = frees;
 				Reset();
 				rounds = 0;
 				givenUp = false;
+				if (a_facts.busy && a_facts.direct) {  // linked to a dragon, the climb still on
+					busySince = climbs.value_or(a_now);
+					frees = freed;
+					if (a_now - *busySince >= BUSY_MAX && frees < MAX_ROUNDS) {
+						busySince = a_now;
+						++frees;
+						return Act::kFree;
+					}
+				}
 				return Act::kNone;
 			}
 			seatedSince.reset();
+			if (std::exchange(air, a_facts.air) != a_facts.air) {
+				Reset();  // up or down: another way, tried anew
+				rounds = 0;
+				givenUp = false;
+			}
 			if (a_facts.aloft) {
 				Reset();
 				rounds = 0;
 				givenUp = false;
 				return Act::kNone;
+			}
+			busySince = a_facts.busy ? std::optional{ busySince.value_or(a_now) } : std::nullopt;
+			if (a_facts.busy && a_facts.direct && !givenUp && a_now - *busySince >= BUSY_MAX) {
+				busySince.reset();  // looked at again before anything else is tried
+				if (++frees >= MAX_ROUNDS) {
+					givenUp = true;
+				}
+				return Act::kFree;
 			}
 			if (a_facts.busy || givenUp) {
 				return Act::kNone;
@@ -212,11 +243,16 @@ namespace RideRules
 				if (!a_facts.ready || (nextRound && a_now < *nextRound)) {
 					return Act::kNone;
 				}
-				if (jumping) {
+				if (jumping && !air) {
 					++jumpWaits;
 					return Act::kNone;
 				}
 				roundStart = a_now;
+				if (air) {
+					step = 3;
+					unreadyInRound = false;
+					return Tried(Act::kDirect);
+				}
 				step = 1;
 				unreadyInRound = false;
 				return Tried(Act::kActivate);
@@ -224,7 +260,7 @@ namespace RideRules
 			const auto in = a_now - *roundStart;
 			if (!a_facts.ready) {
 				unreadyInRound = true;
-			} else if (jumping) {
+			} else if (jumping && !air) {
 				++jumpWaits;
 				if (step == 1 && in >= CONSOLE_AFTER) {
 					roundStart = a_now - CONSOLE_AFTER;  // its console's try once landed, the round's end after it
@@ -261,16 +297,21 @@ namespace RideRules
 		{
 			roundStart.reset();
 			nextRound.reset();
+			busySince.reset();
+			frees = 0;
 			step = 0;
 		}
 
 		bool                             seated = false;
 		bool                             boarding = false;
 		bool                             givenUp = false;
+		bool                             air = false;  // SeatFacts::air at the last look that wanted a seat
 		int                              rounds = 0;
 		int                              step = 0;
 		std::optional<Clock::time_point> roundStart;
 		std::optional<Clock::time_point> nextRound;
+		std::optional<Clock::time_point> busySince;
+		int                              frees = 0;  // climbs ended since it was last seated, or tried anew
 		std::optional<Clock::time_point> lastDismount;
 		std::optional<Clock::time_point> seatedSince;
 		Act                              tried = Act::kNone;
@@ -414,6 +455,16 @@ namespace RideRules
 	class Said
 	{
 	public:
+		struct Mount
+		{
+			Mount() = default;
+			Mount(Protocol::NpcKey a_key, bool a_air = false) :
+				key(a_key), air(a_air) {}
+
+			Protocol::NpcKey key;
+			bool             air = false;  // Protocol::Ride::air
+			bool operator==(const Mount&) const = default;
+		};
 		struct Rider
 		{
 			std::uint32_t    player = 0;
@@ -422,21 +473,21 @@ namespace RideRules
 		};
 
 		// a_now: every rider of ours and what it rides now (mount id 0: on foot, or on a mount that is shared with no
-		// game). Returns the rides to send: each that began or changed mount, and the end of each said before and not on
+		// game). Returns the rides to send: each that began, changed mount, took off or landed, and the end of each said before and not on
 		// now (gone from the list, or on foot).
-		std::vector<Protocol::Ride> Changes(const std::map<Rider, Protocol::NpcKey>& a_now)
+		std::vector<Protocol::Ride> Changes(const std::map<Rider, Mount>& a_now)
 		{
 			std::vector<Protocol::Ride> out;
 			for (const auto& [rider, mount] : a_now) {
 				const auto said = mounts.find(rider);
-				if (mount.id == 0) {
+				if (mount.key.id == 0) {
 					continue;
 				}
 				if (said != mounts.end() && said->second == mount) {
 					continue;
 				}
 				mounts[rider] = mount;
-				out.push_back(Protocol::Ride{ .player = rider.player, .rider = rider.npc, .mount = mount, .on = true });
+				out.push_back(Protocol::Ride{ .player = rider.player, .rider = rider.npc, .mount = mount.key, .on = true, .air = mount.air });
 			}
 			// Handed to us on a horse another game said it rode, and on foot here: its end, said once.
 			for (const auto& rider : handed) {
@@ -447,7 +498,7 @@ namespace RideRules
 			handed.clear();
 			for (auto it = mounts.begin(); it != mounts.end();) {
 				const auto now = a_now.find(it->first);
-				if (now == a_now.end() || now->second.id == 0) {
+				if (now == a_now.end() || now->second.key.id == 0) {
 					out.push_back(Protocol::Ride{ .player = it->first.player, .rider = it->first.npc, .mount = {}, .on = false });
 					it = mounts.erase(it);
 				} else {
@@ -469,11 +520,11 @@ namespace RideRules
 			handed.clear();
 		}
 		[[nodiscard]] std::size_t Count() const { return mounts.size(); }
-		[[nodiscard]] const std::map<Rider, Protocol::NpcKey>& Mounts() const { return mounts; }
+		[[nodiscard]] const std::map<Rider, Mount>& Mounts() const { return mounts; }
 
 	private:
-		std::map<Rider, Protocol::NpcKey> mounts;
-		std::set<Rider>                   handed;
+		std::map<Rider, Mount> mounts;
+		std::set<Rider>        handed;
 	};
 
 	// ---- An actor leaving the world while in a ride ----

@@ -15,12 +15,17 @@ namespace DragonSeat
 	[[nodiscard]] bool Takes(RE::Actor* a_mount);
 	// Another game says a_rider rides a_mount, both here with their 3D: said every tick for as long as it does.
 	void Pair(RE::Actor* a_rider, RE::Actor* a_mount);
+	// Whether a_mount flies, or sits on a perch: said with a ride of ours (Protocol::Ride::air).
+	[[nodiscard]] bool InAir(const RE::Actor* a_mount);
 	// Why a_rider can't be got on a_mount now, but for what passes by itself (DragonSeatRules::WhyNot).
-	[[nodiscard]] DragonSeatRules::No WhyNot(RE::Actor* a_rider, RE::Actor* a_mount);
-	// The engine's own seat without the climb: it asks only whether the mount is taken.
-	void Direct(RE::Actor* a_rider, RE::Actor* a_mount);
+	[[nodiscard]] DragonSeatRules::No WhyNot(RE::Actor* a_rider, RE::Actor* a_mount, bool a_air);
+	// The engine's own seat without the climb. It links the two as its mounting does, but asks only whether the mount is taken: what else
+	// its check asks is asked here first. kNone: they are linked, and PutActorOnMountQuick finishes the seat once GetMount says so.
+	[[nodiscard]] DragonSeatRules::No Direct(RE::Actor* a_rider, RE::Actor* a_mount, bool a_air);
+	// A climb that hangs is ended: neither is getting on or off any more. The engine may start it again: to be looked at before the next try.
+	void Free(RE::Actor* a_rider, RE::Actor* a_mount);
 
-	// Once a tick after every Pair of it: the pairs not said in it are over, and their dragons' flags are the engine's again
+	// Once a tick after every Pair of it, and out of a session too: the pairs not said in it are over, and their dragons' flags are the engine's again
 	// once nobody is on them.
 	void Frame();
 	void BeforeSave();

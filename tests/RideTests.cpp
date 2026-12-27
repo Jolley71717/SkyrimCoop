@@ -102,7 +102,7 @@ namespace
 
 TEST("ride protocol: rides read back as they were written, as message 55 of protocol 14, and carry forms")
 {
-	const Protocol::Rides rides{ .sender = 2, .full = true, .rides = { PlayerOn(2, HORSE), NpcOn(SOLDIER, PLACED_HORSE_OF_1), NpcOff(PLACED_HORSE_OF_1), PlayerOff(3) } };
+	const Protocol::Rides rides{ .sender = 2, .full = true, .rides = { PlayerOn(2, HORSE), NpcOn(SOLDIER, PLACED_HORSE_OF_1), NpcOff(PLACED_HORSE_OF_1), PlayerOff(3), Ride{ .player = 4, .mount = HORSE, .on = true, .air = true } } };
 	CHECK(Protocol::DecodeRides(Protocol::Encode(rides)) == rides);
 	CHECK(Protocol::PeekType(Protocol::Encode(rides)) == MT::kRides);
 	CHECK(Protocol::DecodeRides(Protocol::Encode(Protocol::Rides{})) == Protocol::Rides{});
@@ -131,8 +131,16 @@ TEST("ride protocol: the longest fits; a ride of nobody, a player's naming an NP
 	withNpc[1 + 4 + 1 + 1 + 4] = 0x01;
 	CHECK(!Protocol::DecodeRides(withNpc));
 	auto badOn = Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } });
-	badOn.back() = 2;
+	badOn.back() = 2;  // in the air, and on nothing
 	CHECK(!Protocol::DecodeRides(badOn));
+	badOn.back() = 4;
+	CHECK(!Protocol::DecodeRides(badOn));
+	badOn.back() = 5;
+	CHECK(!Protocol::DecodeRides(badOn));
+	badOn.back() = 3;
+	REQUIRE(Protocol::DecodeRides(badOn));
+	CHECK(Protocol::DecodeRides(badOn)->rides[0].on);
+	CHECK(Protocol::DecodeRides(badOn)->rides[0].air);
 	auto badFull = Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } });
 	badFull[5] = 2;
 	CHECK(!Protocol::DecodeRides(badFull));
@@ -183,6 +191,20 @@ TEST("ride book: a player says only their own ride, an NPC's only its runner; ea
 	// An end is passed on as an end, whatever mount it names.
 	CHECK(book.Take(1, { Ride{ .player = 1, .rider = {}, .mount = HORSE, .on = false } }, RunsNone()) == std::vector<Ride>({ PlayerOff(1) }));
 	CHECK(book.All() == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+}
+
+TEST("ride book: a mount that takes off or lands is a change, passed on once, and a joiner hears where it is now")
+{
+	RideBook::Book book;
+	const auto     none = [](const Protocol::NpcKey&) { return false; };
+	auto           ride = PlayerOn(1, HORSE);
+	CHECK(book.Take(1, { ride }, none).size() == 1);
+	ride.air = true;
+	CHECK(book.Take(1, { ride }, none) == std::vector<Ride>{ ride });
+	CHECK(book.Take(1, { ride }, none).empty());
+	CHECK(book.All() == std::vector<Ride>{ ride });
+	CHECK(book.On(1, HORSE));
+	CHECK(book.Take(1, { PlayerOff(1) }, none) == std::vector<Ride>{ PlayerOff(1) });
 }
 
 TEST("ride book: a player who leaves takes their ride and their NPCs' with them; owed changes go as their newest state")
@@ -957,6 +979,96 @@ TEST("ride seat: beside a dragon in the air nothing is tried nor given up, and a
 	CHECK(seat.Seated());
 }
 
+TEST("ride seat: a climb onto a dragon that hangs is ended, then the seat without it is tried; three such and it is given up; a horse's waits as before")
+{
+	RideRules::Seat      seat;
+	const auto           t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .direct = true };
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	facts.busy = true;
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	CHECK(seat.Step(facts, t + 1s + RideRules::BUSY_MAX - 100ms) == Act::kNone);
+	CHECK(seat.Step(facts, t + 1s + RideRules::BUSY_MAX) == Act::kFree);
+	CHECK(RideRules::ActName(Act::kFree) == "free");
+	CHECK(seat.Step(facts, t + 1100ms + RideRules::BUSY_MAX) == Act::kNone);  // the engine began again
+	facts.busy = false;
+	CHECK(seat.Step(facts, t + 1200ms + RideRules::BUSY_MAX) == Act::kDirect);
+
+	// linked, and the climb hangs
+	RideRules::Seat linked;
+	facts.busy = facts.onWanted = true;
+	CHECK(linked.Step(facts, t) == Act::kNone);
+	CHECK(linked.Step(facts, t + RideRules::BUSY_MAX - 100ms) == Act::kNone);
+	CHECK(linked.Step(facts, t + RideRules::BUSY_MAX) == Act::kFree);
+	CHECK(linked.Seated());
+	CHECK(linked.Step(facts, t + RideRules::BUSY_MAX + 1s) == Act::kNone);
+	facts.busy = false;
+	CHECK(linked.Step(facts, t + 30s) == Act::kNone);
+	facts.busy = true;
+	CHECK(linked.Step(facts, t + 31s) == Act::kNone);  // from the start again
+	CHECK(linked.Step(facts, t + 31s + RideRules::BUSY_MAX) == Act::kFree);
+	int ended = 1;
+	for (auto in = 41s; in < 200s; in += 1s) {
+		ended += linked.Step(facts, t + in) == Act::kFree ? 1 : 0;
+	}
+	CHECK(ended == RideRules::MAX_ROUNDS);
+	facts.direct = false;
+	RideRules::Seat rides;
+	CHECK(rides.Step(facts, t) == Act::kNone);
+	CHECK(rides.Step(facts, t + 1min) == Act::kNone);
+	facts = { .wanted = true, .ready = true, .direct = true };
+
+	RideRules::Seat hangs;
+	facts.busy = true;
+	int frees = 0;
+	for (auto in = 0s; in < 120s; in += 1s) {
+		frees += hangs.Step(facts, t + in) == Act::kFree ? 1 : 0;
+	}
+	CHECK(frees == RideRules::MAX_ROUNDS);
+	CHECK(hangs.GivenUp());
+
+	RideRules::Seat horse;
+	facts.direct = false;
+	for (auto in = 0s; in < 60s; in += 1s) {
+		CHECK(horse.Step(facts, t + in) == Act::kNone);
+	}
+	CHECK(!horse.GivenUp());
+}
+
+TEST("ride seat: in the air the seat without the climb at once, in rounds, the rider never left to fall; anew as the dragon lands or takes off")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .jumping = true, .direct = true, .air = true };
+	for (int round = 0; round < RideRules::MAX_ROUNDS; ++round) {
+		CHECK(seat.Step(facts, t) == Act::kDirect);  // its graph in a jump or not: it is in the air
+		CHECK(!seat.Boarding());
+		CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kNone);
+		CHECK(seat.Step(facts, t + RideRules::DIRECT_AFTER) == Act::kNone);
+		CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+		CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH + 1s) == Act::kNone);
+		t += RideRules::ROUND_LENGTH + RideRules::ROUND_GAP;
+	}
+	CHECK(seat.GivenUp());
+	facts.air = facts.jumping = false;  // down
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Boarding());
+	facts.air = true;  // up again before it got on
+	CHECK(seat.Step(facts, t + 1s) == Act::kDirect);
+	facts.onWanted = true;
+	CHECK(seat.Step(facts, t + 2s) == Act::kNone);
+	CHECK(seat.SeatedBy() == Act::kDirect);
+	facts.air = false;
+	CHECK(seat.Step(facts, t + 3s) == Act::kNone);
+	CHECK(seat.Seated());
+
+	RideRules::Seat busy;
+	CHECK(busy.Step({ .wanted = true, .ready = true, .busy = true, .direct = true, .air = true }, t) == Act::kNone);
+	CHECK(busy.Boarding());  // the engine has it
+	RideRules::Seat loads;
+	CHECK(loads.Step({ .wanted = true, .direct = true, .air = true }, t) == Act::kNone);
+}
+
 TEST("ride saddle: a seated rider far from its mount for a second is finished onto it, then put back each second; near, or not long, nothing")
 {
 	RideRules::SaddleWatch watch;
@@ -1061,6 +1173,9 @@ TEST("ride said: each ride of ours that begins or changes mount is said once, an
 	CHECK(said.Changes({ { us, {} } }).empty());  // on foot: nothing to say
 	CHECK(said.Changes({ { us, HORSE } }) == std::vector<Ride>({ PlayerOn(1, HORSE) }));
 	CHECK(said.Changes({ { us, HORSE } }).empty());
+	CHECK(said.Changes({ { us, { HORSE, true } } }) == std::vector<Ride>({ Ride{ .player = 1, .mount = HORSE, .on = true, .air = true } }));  // it took off
+	CHECK(said.Changes({ { us, { HORSE, true } } }).empty());
+	CHECK(said.Changes({ { us, HORSE } }) == std::vector<Ride>({ PlayerOn(1, HORSE) }));  // and is down
 	CHECK(said.Changes({ { us, OTHER_HORSE }, { soldier, PLACED_HORSE_OF_1 } }) == std::vector<Ride>({ NpcOn(SOLDIER, PLACED_HORSE_OF_1), PlayerOn(1, OTHER_HORSE) }));
 	// Our player got off; the soldier is no longer ours (or got off): both end.
 	CHECK(said.Changes({ { us, {} } }) == std::vector<Ride>({ NpcOff(SOLDIER), PlayerOff(1) }));

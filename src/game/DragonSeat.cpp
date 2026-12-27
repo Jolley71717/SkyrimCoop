@@ -57,7 +57,7 @@ namespace DragonSeat
 		std::atomic<std::uint64_t> yes{ 0 };
 		std::atomic<std::uint64_t> no{ 0 };
 		std::atomic<No>            lastNo{ No::kNone };
-		std::uint64_t              flagsSet = 0, flagsAnew = 0, direct = 0;
+		std::uint64_t              flagsSet = 0, flagsAnew = 0, direct = 0, freed = 0;
 
 		bool Paired(RE::FormID a_rider, RE::FormID a_mount)
 		{
@@ -82,6 +82,16 @@ namespace DragonSeat
 		}
 
 		bool Linked(const RE::Actor* a_actor) { return a_actor && a_actor->extraList.HasType(RE::ExtraDataType::kInteraction); }
+
+		bool GettingOn(const RE::Actor* a_actor) { return a_actor->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount); }
+
+		// Whether a knock waits for it: it only reads.
+		bool KnockWaits(RE::Actor* a_actor)
+		{
+			using func_t = bool(RE::Actor*);
+			static REL::Relocation<func_t*> func{ REL::RelocationID(36328, 37318) };  // +677C40; SE +5D49C0
+			return func(a_actor);
+		}
 
 		void SetFlag(RE::Actor* a_mount)
 		{
@@ -114,6 +124,7 @@ namespace DragonSeat
 			const auto            rides = a_rider->AsActorState();
 			const auto            carries = a_mount->AsActorState();
 			const auto            world = a_rider->GetWorldspace();
+			out.gone = a_rider->IsDisabled() || a_rider->IsDeleted() || a_mount->IsDisabled() || a_mount->IsDeleted();
 			out.dead = a_rider->IsDead() || a_mount->IsDead();
 			out.flying = !carries || carries->GetFlyState() != RE::FLY_STATE::kNone;
 			out.linked = Linked(a_mount) || Linked(a_rider);
@@ -123,10 +134,10 @@ namespace DragonSeat
 			           (carries && carries->IsUnconscious());
 			out.swims = (rides && rides->IsSwimming()) || (carries && carries->IsSwimming());
 			out.flagged = a_mount->IsAMount();
-			out.gettingOn = a_rider->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount);
+			out.gettingOn = GettingOn(a_rider) || GettingOn(a_mount);
 			const auto controller = a_rider->GetCharController();
 			out.inAir = controller && controller->context.currentState == RE::hkpCharacterStateType::kInAir;
-			out.knocked = carries && carries->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal;
+			out.knocked = (carries && carries->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) || KnockWaits(a_mount);
 			return out;
 		}
 
@@ -192,14 +203,36 @@ namespace DragonSeat
 		SetFlag(a_mount);
 	}
 
-	No WhyNot(RE::Actor* a_rider, RE::Actor* a_mount) { return DragonSeatRules::WhyNot(See(a_rider, a_mount)); }
-
-	void Direct(RE::Actor* a_rider, RE::Actor* a_mount)
+	bool InAir(const RE::Actor* a_mount)
 	{
+		const auto state = Flies(a_mount) ? a_mount->AsActorState() : nullptr;
+		return state && state->GetFlyState() != RE::FLY_STATE::kNone;
+	}
+
+	No WhyNot(RE::Actor* a_rider, RE::Actor* a_mount, bool a_air) { return DragonSeatRules::WhyNot(See(a_rider, a_mount), a_air); }
+
+	No Direct(RE::Actor* a_rider, RE::Actor* a_mount, bool a_air)
+	{
+		if (const auto no = DragonSeatRules::WhyNotAtCheck(See(a_rider, a_mount), a_air); no != No::kNone) {
+			return no;
+		}
 		using func_t = void(RE::Actor*, RE::Actor*, bool);
 		static REL::Relocation<func_t*> func{ REL::RelocationID(37759, 38704) };  // +6D34A0; SE +62EDA0
 		++direct;
-		func(a_rider, a_mount, true);
+		func(a_rider, a_mount, false);  // true would only finish a link that is there
+		return No::kNone;
+	}
+
+	void Free(RE::Actor* a_rider, RE::Actor* a_mount)
+	{
+		using func_t = void(RE::Actor*, bool);
+		static REL::Relocation<func_t*> func{ REL::RelocationID(36464, 37462) };  // +686420; SE +5E1CD0
+		for (const auto actor : { a_rider, a_mount }) {
+			if (GettingOn(actor)) {
+				func(actor, false);
+			}
+		}
+		++freed;
 	}
 
 	void Frame()
@@ -262,7 +295,7 @@ namespace DragonSeat
 
 	std::string Describe()
 	{
-		return std::format("dragons hooked={} kept={} yes={} no={} lastNo={} flagsSet={} flagsAnew={} direct={}", installed ? 1 : 0, kept.size(), yes.load(), no.load(),
-			DragonSeatRules::NoName(lastNo.load()), flagsSet, flagsAnew, direct);
+		return std::format("dragons hooked={} kept={} yes={} no={} lastNo={} flagsSet={} flagsAnew={} direct={} freed={}", installed ? 1 : 0, kept.size(), yes.load(), no.load(),
+			DragonSeatRules::NoName(lastNo.load()), flagsSet, flagsAnew, direct, freed);
 	}
 }

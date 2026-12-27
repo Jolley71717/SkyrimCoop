@@ -69,6 +69,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `ClaimWhy` | 7 `kChange` | Changed targets |
 | `ClaimWhy` | 8 `kTame`, 9 `kLetGo`, 10 `kStillTame` (from protocol 53) | Riding dragons |
 | `NpcOwners` | `tamed` (a count of 1 byte, then a key and a player each, at its end, from protocol 53): those of its owners somebody has tamed, and who; its first byte 2: the no to the reader's `kTame` of each | Riding dragons |
+| `Ride` | its last byte, 0 off and 1 on: 3 on, and the mount is in the air (from protocol 53) | Riding dragons |
 | `PlayerStatus` flags | `1 << 2` `kStatusOpening` | Catch-up XP |
 | `PlayerStatus` flags | `1 << 3` `kStatusInMenu` | NPCs of a player whose world a menu has stand still |
 | `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |

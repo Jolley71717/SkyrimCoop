@@ -295,7 +295,7 @@ namespace Protocol
 	// 52: an NPC's state says whether it is landing (NpcGraph::landing), so a copy that is down before its runner is not told to
 	//    take off again.
 	// 53: a dragon a player tames is theirs until it is let go (docs/DESIGN.md "Riding dragons"; ClaimWhy::kTame and kLetGo,
-	//    NpcOwners::tamed).
+	//    NpcOwners::tamed). A ride says whether its mount is in the air (Ride::air).
 	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -2496,6 +2496,7 @@ namespace Protocol
 		NpcKey        rider;
 		NpcKey        mount;
 		bool          on = false;
+		bool          air = false;  // on, and its mount is not on the ground (a dragon): said again as that changes. From protocol 53
 		bool operator==(const Ride&) const = default;
 	};
 
@@ -6722,7 +6723,7 @@ namespace Protocol
 			w.U32(ride.player);
 			WriteKey(w, ride.player != 0 ? NpcKey{} : ride.rider);
 			WriteKey(w, ride.mount);
-			w.U8(ride.on ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>(ride.on ? (ride.air ? 3 : 1) : 0));
 		}
 		return w.Data();
 	}
@@ -6735,7 +6736,7 @@ namespace Protocol
 		return rider && (a_ride.mount.id != 0 || a_ride.mount.spawner == 0);
 	}
 
-	// None for more than MAX_RIDES, a ride that does not hold (RideHolds), or an on that is not 0 or 1. A mount of id 0
+	// None for more than MAX_RIDES, a ride that does not hold (RideHolds), or an on that is not 0, 1 or 3 (in the air). A mount of id 0
 	// reads: none, or one the reader lacks.
 	inline std::optional<Rides> DecodeRides(std::span<const std::uint8_t> a_data)
 	{
@@ -6756,8 +6757,9 @@ namespace Protocol
 			ride.rider = ReadKey(r);
 			ride.mount = ReadKey(r);
 			const auto on = r.U8();
-			ride.on = on == 1;
-			if (r.Ok() && (on > 1 || !RideHolds(ride))) {
+			ride.on = (on & 1) != 0;
+			ride.air = on == 3;
+			if (r.Ok() && (on > 3 || on == 2 || !RideHolds(ride))) {
 				return std::nullopt;
 			}
 			msg.rides.push_back(ride);

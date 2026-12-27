@@ -828,7 +828,7 @@ int main(int argc, char* argv[])
 					break;
 				}
 				Protocol::Rides rides;
-				rides.rides.push_back({ .player = playerId, .rider = {}, .mount = { what, mountOwner }, .on = a_action.verb == V::kMount });
+				rides.rides.push_back({ .player = playerId, .rider = {}, .mount = { what, mountOwner }, .on = a_action.verb == V::kMount, .air = a_action.verb == V::kMount && a_action.on });
 				Net::Send(peer, Protocol::Encode(rides), true);
 				mount = a_action.verb == V::kMount ? what : 0;
 				watched.insert(what);
@@ -1906,7 +1906,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeRides(data)) {
 							for (const auto& ride : msg->rides) {
 								if (ride.player != 0 && ride.player != playerId) {
-									std::cout << std::format("ride player {} {} {:08X}", ride.player, ride.on ? "on" : "off", ride.mount.id) << std::endl;
+									std::cout << std::format("ride player {} {} {:08X}{}", ride.player, ride.on ? "on" : "off", ride.mount.id, ride.air ? " air" : "") << std::endl;
 								}
 							}
 						}

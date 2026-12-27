@@ -1,11 +1,11 @@
 # Whose a dragon is that a player tames with Bend Will (docs/DESIGN.md, "Riding dragons"): one a friend's game runs is ours to
-# tame, at first asking, and nobody else's while it is ours; one a friend has tamed is not. About seven minutes.
+# tame, at first asking, and nobody else's while it is ours; one a friend has tamed is not. About eight minutes.
 #   tools\fastlane\fastlane.ps1 tames
 # Needs Dragonborn. Load a save where this burial mound never opened, the main quest is not at it, the third word's quest is not under
 # way and no dragon is tamed. Load the save again after: the mound is left open and the dragon tamed. Our player shouts for real, by a
 # pad plugged into the game, so the mouse is not heard meanwhile.
 # Gaps: the friend is a bot, so its dragon stands where it is put, and that the friend's own quest stays empty is not seen here. Nor
-# is a dragon in the air as it changes hands, nor one out of our loaded world that a friend's game goes on running, nor a menu during
+# is a dragon in the air as it changes hands or with a rider put on it there (step air says it flies, and it stands), nor one out of our loaded world that a friend's game goes on running, nor a menu during
 # its landing: those are for two games.
 title a dragon is its first tamer's
 
@@ -71,6 +71,19 @@ wait 3
 dev ride
 expect reply 'dragons hooked=1 kept=0' -- and it is no mount any more
 expect exit bot:cal 0
+
+step air
+need game
+bot dan --relative 1 --at 0,300,0 --seconds 45 --do 5:claim:FDBAF:tame;9:dragonup:FDBAF:ground;14:mount:FDBAF:air;32:dismount;38:claim:FDBAF:letgo
+wait until bot:dan 'owner 000FDBAF player [0-9]+ \(ours\)' 20
+wait until bot:dan 'do mount FDBAF air' 16
+wait until game 'Riding: player [0-9]+ is on the dragon .*, by: direct' 10 -- at once, with no climb; the dragon stands here all the same
+set RIDER 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $RIDER mounted == 1 5 -- on a mount (engine state)
+expect engine 000FDBAF rider ~ '^standin:' 5 -- that dragon
+wait until bot:dan 'do dismount' 25
+expect engine $RIDER mounted == 0 15 -- off it
+expect exit bot:dan 0
 
 step ours
 need game
