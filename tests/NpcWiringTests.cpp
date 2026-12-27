@@ -340,6 +340,15 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(placed != std::string::npos);
 	CHECK(unfaded != std::string::npos);
 	CHECK(placed < unfaded);
+	// A copy's weapon stays out too, as its runner has it: the word goes with its legs' values, before it is told to put it away.
+	CHECK(Body(code, "bool ActionHook(").contains("a_data->source&&KeptOut(a_data)){returnfalse;}"));
+	CHECK(Body(code, "bool KeptOut(").contains("if(ownCalls!=0||copies.load(std::memory_order_relaxed)==0||!IsSheathe(a_data->action)){returnfalse;}"));
+	CHECK(Body(code, "bool KeptOut(").contains("!drive.Drawn(actor,actor->GetFormID(),Clock::now())){returnfalse;}"));
+	const auto npcs = Body(read("NpcSync.cpp"), "bool UpdateCopy(");
+	CHECK(npcs.contains("DriveLegs(a_actor,{.speed=step.speed,.direction=step.direction,.drawn=runnerDrawn});"));
+	const auto told = npcs.find("legs.drawn=runnerDrawn;RemotePlayers::DriveLegs(a_actor,legs);");
+	CHECK(told != std::string::npos);
+	CHECK(told < npcs.find("DrawAsRunner(a_actor,key,runnerDrawn,now);"));
 	CHECK(Body(code, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
 	CHECK(Body(read("Face.cpp"), "Ours OurHead(").contains("ownHead.Judged(raceId,faceRace,out.head)"));
 }

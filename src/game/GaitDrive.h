@@ -39,6 +39,7 @@ namespace GaitDrive
 		float targetSpeed = 0.0f;
 		bool  look = false;
 		float lookPitch = 0.0f;
+		bool  drawn = false;  // an NPC copy whose runner has its weapon, spells or fists out: the game does not put them away here
 
 		bool operator==(const Values&) const = default;
 	};
@@ -72,6 +73,13 @@ namespace GaitDrive
 				return std::nullopt;
 			}
 			return it->second.values;
+		}
+
+		// Whether this actor is a copy moved now by a runner that has its weapon out. One let go of is its own AI's: not any more.
+		[[nodiscard]] bool Drawn(Key a_key, std::uint32_t a_id, time_point a_now) const
+		{
+			const auto values = Get(a_key, a_id, a_now);
+			return values && values->drawn;
 		}
 
 		// Whether any entry has flight values: the flight channels' polls (every actor's graph's) skip the table while none
