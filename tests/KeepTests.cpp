@@ -410,19 +410,35 @@ TEST("keeps: a guard that waits a minute in the world is told of once and looked
 	CHECK(!watch.TellPlayer());
 }
 
-// A real achievement can't be taken back, and a player's own must never be kept from them: the block is a test's alone, sits at
-// the game's one way out, and says it is there only by what is in the game's table.
-TEST("keeps: the balcony's fight does not begin once its story is past it, and one a save holds halfway leaves fast travel on")
+TEST("keeps: the balcony's fight does not begin once its story is past it, and one that runs then is ended")
 {
 	using KeepRules::MayBeginFight;
-	using KeepRules::TravelAgain;
+	using KeepRules::EndsFight;
 	CHECK(MayBeginFight("DLC1_BF_DunTempleQST", false));
 	CHECK(!MayBeginFight("DLC1_BF_DunTempleQST", true));  // its waves were a friend's: they would never be counted
 	CHECK(MayBeginFight("DLC1VQ07", true));
-	CHECK(TravelAgain(true, true, false));
-	CHECK(!TravelAgain(false, true, false));  // our player's own fight, saved in the middle
-	CHECK(!TravelAgain(true, false, false));
-	CHECK(!TravelAgain(true, true, true));    // won: it ends by itself, and the story turns travel on
+	CHECK(EndsFight(true, true, false));    // also with nobody loading a save: a friend was done while ours went on
+	CHECK(!EndsFight(false, true, false));  // our player's own fight
+	CHECK(!EndsFight(true, false, false));
+	CHECK(!EndsFight(true, true, true));    // won: it ends by itself, and the story turns travel on
+}
+
+TEST("keeps: the hall before the balcony is opened where its fight was not won here, and by the fight's own end where it was")
+{
+	using KeepRules::OpensHall;
+	CHECK(OpensHall(true, false, true, true));
+	CHECK(!OpensHall(false, false, true, true));  // the fight is still to come
+	CHECK(!OpensHall(true, true, true, true));    // its own end is at it: the roof goes last there
+	CHECK(!OpensHall(true, false, false, true));  // once
+	CHECK(!OpensHall(true, false, true, false));  // what remains of it must play its animation, which needs it drawn
+	const auto& off = KeepRules::BALCONY_OFF;
+	CHECK(std::ranges::find(off, KeepRules::BALCONY_TRIGGER) != off.end());
+	CHECK(std::ranges::find(off, KeepRules::BALCONY_REMAINS) == off.end());  // it stays, open
+	CHECK(std::ranges::find(off, 0x00505Fu) == off.end());                   // the bow's pedestal: the story may have raised it
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("Keeps::BalconyFrame();"));  // not from a session's tick: who plays alone is shut out as well
 }
 
 TEST("keeps: the balcony turns fast travel off for its fight, and never once its story is past it")
@@ -440,6 +456,8 @@ TEST("keeps: the balcony turns fast travel off for its fight, and never once its
 	CHECK(MaySetTravel(false, false, true));   // any other place's
 }
 
+// A real achievement can't be taken back, and a player's own must never be kept from them: the block is a test's alone, sits at
+// the game's one way out, and says it is there only by what is in the game's table.
 TEST("achievements: kept out only by the test command, at the one way out, and said so by the game's table")
 {
 	const auto root = SourceTree::Root();

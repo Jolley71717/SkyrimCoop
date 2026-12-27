@@ -184,10 +184,29 @@ namespace KeepRules
 	inline constexpr std::string_view BALCONY_STORY = "DLC1VQ07";
 	inline constexpr std::uint16_t    BALCONY_OVER = 140;
 	inline constexpr std::uint16_t    BALCONY_LAST = 700;  // the fight won: from here on it ends by itself
-	// Whether it may begin (its triggers call Start and SetStage), and whether one that a save holds halfway is to have fast travel
-	// turned on again after a load.
+	// Whether it may begin (its triggers call Start and SetStage), and whether one that runs is to be ended for it: its music, the
+	// weather held over the sky and fast travel would stay as the fight has them for good.
 	[[nodiscard]] constexpr bool MayBeginFight(std::string_view a_quest, bool a_over) { return a_quest != BALCONY || !a_over; }
-	[[nodiscard]] constexpr bool TravelAgain(bool a_over, bool a_runs, bool a_won) { return a_over && a_runs && !a_won; }
+	[[nodiscard]] constexpr bool EndsFight(bool a_over, bool a_runs, bool a_won) { return a_over && a_runs && !a_won; }
+	// The fight's end also opens the hall to the balcony, where the prelate and the bow are: a hall whose fight was never won here is
+	// opened for it. a_stands: the roof that end takes away is there still. a_loaded: it and what remains of it are, as the second's
+	// collision goes by its animation (read from its mesh: a box on a node of its own that the animation moves).
+	[[nodiscard]] constexpr bool OpensHall(bool a_over, bool a_won, bool a_stands, bool a_loaded) { return a_over && !a_won && a_stands && a_loaded; }
+	inline constexpr std::uint32_t BALCONY_ROOF = 0x00D093;     // these are of Dawnguard.esm, without its place in the load order
+	inline constexpr std::uint32_t BALCONY_REMAINS = 0x01A3F7;
+	// What the fight's stages 200, 700, 800 and 810 switch off besides the roof. The bow's pedestal is not touched: 810 lowers it, and
+	// the story's 150 raises it, which may be done already.
+	inline constexpr std::array<std::uint32_t, 8> BALCONY_OFF{
+		0x003626,  // the shield of ice about the throne
+		0x019D1C,  // icicles
+		0x002886,  // the fight's lights
+		0x012CE2,  // what hides the balcony
+		0x01959B,  // a trigger that holds a weather over the sky
+		BALCONY_TRIGGER,
+		0x0144F0,  // the triggers of a vampire's sunlight
+		0x0145CA,  // the trigger that keeps a dragon on the ground
+	};
+	inline constexpr std::array<std::uint32_t, 2> BALCONY_ZERO{ 0x00E8D9, 0x0145CB };  // globals: no vampire lord, no flying dragon
 	[[nodiscard]] constexpr bool OfBalcony(std::string_view a_quest, std::uint32_t a_object)
 	{
 		return a_quest == BALCONY || (a_object != 0 && (a_object & 0xFFFFFF) == BALCONY_TRIGGER);

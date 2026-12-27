@@ -11,7 +11,7 @@
 // Temple shut, the rubble before Knifepoint Ridge. Written by hand from the scripts and records, unlike StageRows.h. Only
 // placed references of Skyrim.esm, whose IDs are the same in every game, and none that has an enable parent (its parent is what
 // is switched). An alias that holds an NPC there is one of (a unique one, placed once) holds the same reference in every game too: that
-// NPC is named here. Switched on, ours is where it stood; its quest's packages take it on, and where a friend runs it, it goes as theirs
+// NPC is named here. Switched on, ours is where it stood, or at the marker the stage moves it to (`to`); its quest's packages take it on, and where a friend runs it, it goes as theirs
 // does, or the copy that shows theirs goes once ours is drawn (NpcSync): never both. Sorted as the rows. Not here, on purpose:
 // - a stage that the row's own stage sets and that is no row itself: its word comes by itself and it is made here;
 // - what an alias makes or picks as the quest starts (no ID to name), but where the alias always holds the same reference;
@@ -30,6 +30,7 @@ namespace QuestRules
 		std::array<std::uint16_t, 3> until{};  // the quest's later stages that switch it again, either way: each has the last word
 		std::string_view             what{};   // for the log
 		std::string_view             over{};   // another quest that switches it again: once it ran, the thing is that quest's
+		std::uint32_t                to = 0;   // a marker the stage moves it to before it switches it on
 	};
 
 	inline constexpr std::array STAGE_SWITCHES{
@@ -93,7 +94,7 @@ namespace QuestRules
 		StageSwitch{ "MQ201", 100, true, 0x000A0D63, { 230 } },
 		StageSwitch{ "MQ201", 100, true, 0x001018BE, { 160, 230 } },
 		StageSwitch{ "MQ201", 100, true, 0x00021234, { 160 } },
-		StageSwitch{ "MQ201", 100, true, 0x0003A1D6, { 150 }, "Etienne, the prisoner" },
+		StageSwitch{ "MQ201", 100, true, 0x0003A1D6, { 150 }, "Etienne, the prisoner", {}, 0x000362D6 },
 		StageSwitch{ "MQ206", 20, false, 0x000F25DC },
 		StageSwitch{ "MQ206", 20, false, 0x00064769 },
 		StageSwitch{ "MQ206", 20, false, 0x000430A3, { 90 } },

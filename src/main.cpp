@@ -264,7 +264,6 @@ namespace
 		NewGame::Loaded(a_worked);  // which world the save says it is: another one, or none said, is not the new game begun together
 		WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 		Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
-		Keeps::TravelAfterLoad();
 		QuestSync::AfterLoad(a_worked);  // ... and its quests: the host says them again, a friend asks for the session's
 		QuestRewards::AfterLoad(a_worked);  // ... and its quest rewards: what our player got before is of another world
 		WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
@@ -426,6 +425,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("Keeps::BalconyFrame");
+		Keeps::BalconyFrame();
 		GameThread::Stage("NpcSync::TendHomes");
 		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");

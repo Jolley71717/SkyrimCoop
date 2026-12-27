@@ -3260,6 +3260,9 @@ TEST("quest rules: a stage left out brings the NPC its alias always holds, and t
 TEST("quest rules: the switches are of stages that are left out, of the base game's references, and name every later one")
 {
 	const auto& rows = QuestRules::STAGE_SWITCHES;
+	const auto  prisoner = std::ranges::find(rows, 0x0003A1D6u, &QuestRules::StageSwitch::ref);
+	REQUIRE(prisoner != rows.end());
+	CHECK(prisoner->to == 0x000362D6);  // the embassy's cells: where he is placed is another cell
 	CHECK(rows.size() > 40);
 	for (std::size_t i = 0; i < rows.size(); ++i) {
 		const auto& row = rows[i];

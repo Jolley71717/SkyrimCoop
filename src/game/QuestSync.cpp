@@ -2158,6 +2158,10 @@ namespace QuestSync
 					return true;
 				}
 				if (!a_o.asked) {
+					if (const auto to = ref && row.on && row.to != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(row.to) : nullptr) {
+						ActionLog::Did("move to a reference", ref);
+						ref->MoveTo(to);  // as the fragment does, while it is off still
+					}
 					a_o.asked = ref && (row.on ? Keeps::Enable(ref) : Keeps::Disable(ref));
 				}
 				if (a_now - a_o.since < OWED_WAIT) {
