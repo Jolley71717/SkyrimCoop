@@ -288,6 +288,7 @@ notice.password_for_now = Dein neues Passwort gilt, bis du das Spiel beendest. E
 notice.password_lost = Dein gespeichertes Passwort ist auf diesem PC nicht lesbar. Gib es in den Einstellungen neu ein.
 notice.no_answer = Steam hat dich nicht in das Spiel deines Freundes gelassen. Bitte um eine Einladung oder versuche es noch einmal.
 notice.no_menu = Das SkyrimCoop-Menü konnte nicht geladen werden. Installiere die Mod neu.
+notice.menu_kept_out = Das SkyrimCoop-Menü lädt nicht. Setze in Skyrim.ini unter [Archive] bInvalidateOlderFiles=1.
 report.written = SkyrimCoop-Fehlerbericht: {file}. Ordner: SkyrimCoop-Menü, „Über“.
 report.after_problem = Das Spiel stürzte ab oder hing. Siehe „Über“ im SkyrimCoop-Menü{key}.
 report.failed = Der SkyrimCoop-Fehlerbericht konnte nicht geschrieben werden. In SkyrimCoop.log steht, warum.

@@ -288,6 +288,7 @@ notice.password_for_now = Nowe hasło działa do zamknięcia gry. Nie udało si�
 notice.password_lost = Zapisanego hasła nie da się odczytać na tym komputerze. Wpisz je ponownie w ustawieniach.
 notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
 notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
+notice.menu_kept_out = Menu SkyrimCoop się nie wczytuje. W Skyrim.ini ustaw bInvalidateOlderFiles=1 w sekcji [Archive].
 report.written = Zgłoszenie błędu SkyrimCoop: {file}. Folder: menu SkyrimCoop, „O modzie”.
 report.after_problem = Awaria lub zawieszenie gry. Zobacz „O modzie” w menu SkyrimCoop{key}.
 report.failed = Nie udało się zapisać zgłoszenia błędu SkyrimCoop. Powód jest w SkyrimCoop.log.

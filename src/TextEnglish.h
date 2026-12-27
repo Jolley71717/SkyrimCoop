@@ -311,6 +311,7 @@ namespace Text
 		{ "notice.password_lost", "Your saved password can't be read on this PC. Enter it again in the settings." },
 		{ "notice.no_answer", "Steam did not let you into your friend's game. Ask for an invite, or try again." },
 		{ "notice.no_menu", "The SkyrimCoop menu could not be loaded. Install the mod again." },
+		{ "notice.menu_kept_out", "The SkyrimCoop menu can't load. In Skyrim.ini, set bInvalidateOlderFiles=1 under [Archive]." },  // the game's own setting keeps files outside its archives out
 		{ "report.written", "SkyrimCoop bug report written: {file}. Folder: see \"About\" in the SkyrimCoop menu." },
 		{ "report.after_problem", "The game crashed or froze. See \"About\" in the SkyrimCoop menu{key}." },  // {key}: " (F1)", or nothing with no key set. Short: the HUD's one line shrinks a longer one
 		{ "report.failed", "The SkyrimCoop bug report could not be written. SkyrimCoop.log says why." },
