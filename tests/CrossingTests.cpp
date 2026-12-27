@@ -295,6 +295,13 @@ TEST("crossing world: a quest with no such function leaves nothing behind")
 	CHECK(book.All().empty());
 }
 
+TEST("crossing world: the sign of an older version is what the function takes away, not what it switches on")
+{
+	const auto shape = ShapeOf(Sail());
+	REQUIRE(shape);
+	CHECK(shape->takesOff == std::vector<std::string>{ "::OldShip_var" });
+}
+
 TEST("crossing world: a world from an older version is owed it by the sign alone, and what came after it too")
 {
 	const auto fresh = [] {

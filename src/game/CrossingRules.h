@@ -22,8 +22,8 @@
 // (tests/CrossingTests.cpp); the game's side is src/game/Crossings.cpp.
 //
 // "Rise in the East" sails to Japhet's Folly by a function of the quest's own script, which a talk calls: it moves the player
-// there, switches the ship and the people there on, and sets a stage; another brings them home. A friend's stage is made here
-// without that function, so the island stayed empty here and nobody could follow. So such a function is found by what it does
+// there, takes the ship out of Windhelm, and sets a stage; another brings them home. A friend's stage is made here
+// without that function, so the ship stayed here and nobody could follow. So such a function is found by what it does
 // (ShapesOf); a friend's stage has it run here once for the world, with our player and theirs left where they are; and our
 // player may cross by themselves, there while one of the group is there, and home whenever the quest does not bring them.
 //
@@ -41,7 +41,7 @@ namespace CrossingRules
 		std::string              function;
 		std::uint16_t            stage = 0;
 		std::string              marker;    // the variable that holds where it puts the player
-		std::vector<std::string> switches;  // the variables of what it switches on
+		std::vector<std::string> takesOff;  // the variables of what it switches off
 		std::vector<std::string> along;     // ... of whom else it moves: the way home is the talk of one of these
 
 		friend bool operator==(const Shape&, const Shape&) = default;
@@ -93,9 +93,9 @@ namespace CrossingRules
 					if (auto who = source(on); !who.empty() && std::ranges::find(out.along, who) == out.along.end()) {
 						out.along.push_back(std::move(who));
 					}
-				} else if (Named(i.args[0], { "Enable", "EnableNoWait" }) && !is(on)) {
+				} else if (Named(i.args[0], { "Disable", "DisableNoWait" }) && !is(on)) {
 					if (auto what = source(on); !what.empty()) {
-						out.switches.push_back(std::move(what));
+						out.takesOff.push_back(std::move(what));
 					}
 				} else if (Named(i.args[0], { "SetStage", "SetCurrentStageID" }) && Named(on, { "self" })) {
 					++stages;
@@ -380,9 +380,9 @@ namespace CrossingRules
 			one.legs = std::move(legs);
 			Settle(a_quest);
 		}
-		// A world that got its stages from a version that did not do this: a_done(stage), and a_off(stage): all that its function
-		// switches on is off still. From the first such leg on, every later one that is done is owed too. No sign: nothing.
-		void Older(std::uint32_t a_quest, const std::function<bool(std::uint16_t)>& a_done, const std::function<bool(std::uint16_t)>& a_off)
+		// A world that got its stages from a version that did not do this: a_done(stage), and a_left(stage): all that its function
+		// switches off is on still. From the first such leg on, every later one that is done is owed too. No sign: nothing.
+		void Older(std::uint32_t a_quest, const std::function<bool(std::uint16_t)>& a_done, const std::function<bool(std::uint16_t)>& a_left)
 		{
 			const auto it = all.find(a_quest);
 			if (it == all.end()) {
@@ -390,7 +390,7 @@ namespace CrossingRules
 			}
 			bool owed = false;
 			for (auto& leg : it->second.legs) {
-				if (leg.known && leg.part == Part::kNone && a_done(leg.stage) && (owed || a_off(leg.stage))) {
+				if (leg.known && leg.part == Part::kNone && a_done(leg.stage) && (owed || a_left(leg.stage))) {
 					leg.part = Part::kOwed;
 					owed = true;
 				}

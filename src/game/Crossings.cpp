@@ -245,16 +245,17 @@ namespace Crossings
 				}
 			}
 			std::ranges::sort(legs, {}, &Leg::stage);
-			// The sign of a world that got its stages from an older version: all that the function switches on is there, and off.
+			// The sign of a world that got its stages from an older version: all that the function switches off is there, and on. Who sailed
+			// themself and is home again has the ship back, but not the rest of it. (What it switches on says nothing: Japhet's Folly is on from the start.)
 			const bool                        shared = !legs.empty() && QuestFlags::Runs(*a_quest) && QuestSync::SharesQuest(id);
-			std::map<std::uint16_t, std::pair<bool, bool>> state;  // done, all off
+			std::map<std::uint16_t, std::pair<bool, bool>> state;  // done, all still on
 			for (const auto& one : shared ? found : std::vector<Found>{}) {
-				bool off = !one.shape.switches.empty();
-				for (const auto& what : one.shape.switches) {
-					const auto ref = off ? Held(a_quest, one.script, what) : nullptr;
-					off = ref && ref->IsDisabled();
+				bool left = !one.shape.takesOff.empty();
+				for (const auto& what : one.shape.takesOff) {
+					const auto ref = left ? Held(a_quest, one.script, what) : nullptr;
+					left = ref && !ref->IsDisabled();
 				}
-				state[one.shape.stage] = { Done(a_quest, one.shape.stage), off };
+				state[one.shape.stage] = { Done(a_quest, one.shape.stage), left };
 			}
 			std::lock_guard guard{ lock };
 			book.Learned(id, legs);
