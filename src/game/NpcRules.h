@@ -683,6 +683,51 @@ namespace NpcRules
 		return fresh(a_lastCrashState) || fresh(a_lastFlyingState);
 	}
 
+	// ---- a landing a copy missed ----
+
+	// A flyer's copy lands and takes off by its runner's graph events. One that came while the copy's graph could not take
+	// it is gone: seen in a game, a dragon left its perch and landed (FlyStopHasty) while its copy was still perched here.
+	// Its furniture let go of the copy seconds later, it rose, and flew on the spot for the rest of the fight, turning away
+	// each of its runner's attacks on the ground. It died flying, and its body fell through the ground.
+	//
+	// So a copy that flies while its runner stands is told to land: straight down where it is, then the game's other landing
+	// (the only two of Skyrim.esm's idles for it that are no perch's and no crash's), then its flying is ended in the engine.
+	class Grounding
+	{
+	public:
+		enum class Step : std::uint8_t
+		{
+			kNone,
+			kStraight,  // FlyStopHastyVertical
+			kHasty,     // FlyStopHasty
+			kState,     // the engine's own state of its flight
+		};
+		static constexpr auto AFTER = 1s;    // its runner's own events may still land it
+		static constexpr auto BETWEEN = 3s;  // a landing takes its time
+
+		// a_held: something else has it now (furniture, a pair, a knock).
+		[[nodiscard]] Step Next(bool a_runnerStands, bool a_flies, bool a_held, Clock::time_point a_now)
+		{
+			if (!a_runnerStands || !a_flies || a_held) {
+				*this = {};
+				return Step::kNone;
+			}
+			if (!due) {
+				due = a_now + AFTER;
+			}
+			if (a_now < *due) {
+				return Step::kNone;
+			}
+			due = a_now + BETWEEN;
+			told = told == Step::kNone ? Step::kStraight : told == Step::kStraight ? Step::kHasty : Step::kState;
+			return told;
+		}
+
+	private:
+		std::optional<Clock::time_point> due;
+		Step                             told = Step::kNone;
+	};
+
 	// Whether this game kills now an NPC alive here that the session has dead (CopyHealth::KillsOnLoad): not while it is in
 	// a kill move (the move kills it), nor while it is a copy whose runner's body crashes (HoldsDeath: it follows that body
 	// and is killed where it came to rest). Either is killed afterwards if it still lives; meanwhile it stays the

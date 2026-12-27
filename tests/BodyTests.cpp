@@ -1120,3 +1120,21 @@ TEST("body bones: in the game, a broken bone is counted and kept, and refuses th
 	CHECK(has("return BodyRules::PartedOf(BonesOf(a_actor, Take::kAll));"));
 	CHECK(has("!BodyRules::ReadsBack(JustBones(after.ragdoll), after.carried.size(), fresh.size(), carried.size())"));
 }
+
+TEST("body laying: from as far off as a pose is written, and from any depth under it")
+{
+	const BodyRules::Vec there{ 3659.0f, -14693.0f, -5341.0f };
+	CHECK(BodyRules::MayLay({ 7830.0f, -14633.0f, -4866.0f }, there));   // seen in a game: where the engine put one that fell
+	CHECK(BodyRules::MayLay({ 3676.0f, -14776.0f, -21652.0f }, there));  // seen in a game: as it fell
+	CHECK(BodyRules::MayLay({ 3676.0f, -14776.0f, -900000.0f }, there));
+	CHECK(!BodyRules::MayLay({ 3676.0f, -14776.0f, 9000.0f }, there));
+	CHECK(!BodyRules::MayLay({ 23676.0f, -14776.0f, -21652.0f }, there));
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	CHECK(!BodyRules::MayLay({ nan, 0.0f, 0.0f }, there));
+	CHECK(!BodyRules::MayLay({ 0.0f, 0.0f, 0.0f }, { 0.0f, nan, 0.0f }));
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::Read(*root / "src" / "game" / "Bodies.cpp");
+	CHECK(code.contains("!BodyRules::MayLay(At(actor.get()), there)"));
+	CHECK(code.contains("!BodyRules::MayLay(BodyRules::At(one.bone), BodyRules::At(*to))"));
+}

@@ -485,7 +485,7 @@ namespace Bodies
 			const auto [cell, worldspace] = SpaceOf(actor.get());
 			const bool sameSpace = (cell != 0 && cell == a_rest.cell) || (worldspace != 0 && worldspace == a_rest.worldspace);
 			const Vec  there{ a_rest.x, a_rest.y, a_rest.z };
-			if (!sameSpace || ObjectRules::Distance(At(actor.get()), there) > BodyRules::APPLY_RANGE ||
+			if (!sameSpace || !BodyRules::MayLay(At(actor.get()), there) ||
 				ObjectRules::Distance(At(a_player), there) > ObjectRules::APPLY_RANGE) {
 				return false;
 			}
@@ -516,7 +516,7 @@ namespace Bodies
 			}
 			for (const auto& one : bones) {
 				const auto to = Named(a_rest.bones, one.bone.name);
-				if (ObjectRules::Distance(BodyRules::At(*to), BodyRules::At(one.bone)) > ObjectRules::WRITE_JUMP) {
+				if (!BodyRules::MayLay(BodyRules::At(one.bone), BodyRules::At(*to))) {
 					++counts.tooFar;
 					return true;  // a report never pulls a body across the map
 				}
