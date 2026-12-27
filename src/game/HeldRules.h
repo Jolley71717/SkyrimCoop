@@ -77,6 +77,7 @@ namespace HeldRules
 			one->base = a_base;
 			one->full = a_took;
 			one->own = a_took && a_own;
+			one->theirs = false;
 			one->laying = false;
 		}
 
@@ -96,6 +97,7 @@ namespace HeldRules
 				one.own = true;
 			}
 			one.own = one.own && a_full;
+			one.theirs = false;
 			one.full = a_full;
 			one.laying = false;
 			if (known && one.word && *one.word != a_full) {
@@ -116,7 +118,7 @@ namespace HeldRules
 		[[nodiscard]] bool GivesUs(std::uint32_t a_ref, bool a_certain) const
 		{
 			const auto it = things.find(a_ref);
-			return a_certain || it == things.end() || it->second.full != true || it->second.own;
+			return a_certain || it == things.end() || (it->second.full == true ? it->second.own : !it->second.theirs);
 		}
 
 		// Who the session says laid what lies there; 0: nobody, or not known.
@@ -195,6 +197,7 @@ namespace HeldRules
 			// too, maybe. What we know is not to be gone by.
 			const bool atOnce = one->said && a_now - *one->said < SAME_TIME;
 			if (known && !a_ours && !a_all && !one->use && !atOnce && one->full == full) {
+				one->theirs = full && !one->own;  // if it lies there still, it is no more our player's than it was
 				one->full.reset();
 			}
 		}
@@ -229,6 +232,7 @@ namespace HeldRules
 			it->second.laying = false;
 			if (a_run.count == 0 && !a_moved && !it->second.use) {
 				it->second.full = false;
+				it->second.theirs = false;
 			}
 		}
 		[[nodiscard]] std::vector<std::uint32_t> Open() const
@@ -285,13 +289,13 @@ namespace HeldRules
 
 		// For the save: a count, then each thing whose standing is known: ref, base, cell, 0 empty, 1 full, 2 full of our player's. 3: not
 		// known, and a run of ours is about to fill it. The save has that run in it, and it goes on once loaded: what it lays with
-		// nothing out of our player's bag is a friend's still.
+		// nothing out of our player's bag is a friend's still. 4: not known, and a friend's if it is full; 5: that and 3.
 		static constexpr std::size_t MAX_BYTES = 4 + MAX_THINGS * 16;
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
 			std::vector<std::uint32_t> known;
 			for (const auto& [ref, one] : things) {
-				if (one.full || one.laying) {
+				if (one.full || one.laying || one.theirs) {
 					known.push_back(ref);
 				}
 			}
@@ -308,7 +312,7 @@ namespace HeldRules
 				put(ref);
 				put(one.base);
 				put(one.cell);
-				put(!one.full ? 3 : !*one.full ? 0 : one.own ? 2 : 1);
+				put(!one.full ? (one.theirs ? (one.laying ? 5 : 4) : 3) : !*one.full ? 0 : one.own ? 2 : 1);
 			}
 			return out;
 		}
@@ -340,7 +344,7 @@ namespace HeldRules
 				const auto id = ref != 0 ? a_now(ref) : 0;
 				const auto thing = base != 0 ? a_now(base) : 0;
 				if (id != 0 && thing != 0) {
-					read[id] = One{ .full = full == 3 ? std::nullopt : std::optional{ full != 0 }, .own = full == 2, .laying = full == 3, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
+					read[id] = One{ .full = full >= 3 ? std::nullopt : std::optional{ full != 0 }, .own = full == 2, .theirs = full >= 4, .laying = full == 3 || full == 5, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
 				}
 			}
 			things = std::move(read);
@@ -358,6 +362,7 @@ namespace HeldRules
 		{
 			std::optional<bool>              full;  // here; none: not known
 			bool                             own = false;  // ... with what our player had
+			bool                             theirs = false;  // not known, and what lay there last was a friend's: it is still, if it lies there
 			bool                             laying = false;  // a run of ours is about to fill it
 			bool                             self = false;    // it changed with no use, against the session's word: the host says so
 			std::uint32_t                    base = 0;     // what lies there, or did last

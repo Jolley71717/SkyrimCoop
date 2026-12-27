@@ -657,6 +657,43 @@ TEST("held: another gem in the socket than the session's is taken out first, and
 	CHECK(book.Say(T0 + 8s + HeldRules::SETTLE).empty());
 }
 
+TEST("held: a friend's gem stays the friend's while it isn't known whether it lies there still, over a save too")
+{
+	const auto word = Protocol::Altar{ .ref = 0x100, .playerId = 2, .things = { { CUBE, 1 } }, .cell = PLACE, .each = true, .turn = 1 };
+	const auto again = [&](bool a_own) {
+		Each each;
+		each.Session(true);
+		each.Heard(word, false, false, T0);
+		each.Moved(0x100, CUBE, PLACE, true, a_own, Who::kNobody, T0);
+		auto next = word;
+		next.turn = 2;  // laid anew: something had emptied it there
+		each.Heard(next, false, false, T0 + 60s);
+		return each;
+	};
+	auto theirs = again(false);
+	REQUIRE(!theirs.Full(0x100));
+	CHECK(!theirs.GivesUs(0x100, false));
+	CHECK(theirs.GivesUs(0x100, true));  // a certain thing comes to whoever takes it
+	CHECK(again(true).GivesUs(0x100, false));
+
+	const auto same = [](std::uint32_t a_id) { return a_id; };
+	Each       loaded;
+	REQUIRE(loaded.Load(theirs.Save(), same));
+	CHECK(!loaded.Full(0x100));
+	CHECK(!loaded.GivesUs(0x100, false));
+	theirs.Began(0x100, *theirs.Owes(0x100));  // ... and in the middle of the run that asks after it
+	REQUIRE(loaded.Load(theirs.Save(), same));
+	CHECK(!loaded.GivesUs(0x100, false));
+
+	// Known again: laid out of our player's bag, or found empty.
+	loaded.Moved(0x100, CUBE, PLACE, false, false, Who::kNobody, T0);
+	loaded.Moved(0x100, CUBE, PLACE, true, true, Who::kNobody, T0);
+	CHECK(loaded.GivesUs(0x100, false));
+	theirs.Ran(0x100, Run{}, false);
+	CHECK(theirs.Full(0x100) == false);
+	CHECK(theirs.GivesUs(0x100, false));
+}
+
 TEST("held: whatever two or three players lay, take, leave, load and join late, no world has fewer cubes than the quest gave it, nor a gem more or less than it had, and all stand alike")
 {
 	std::mt19937 dice{ 53 };

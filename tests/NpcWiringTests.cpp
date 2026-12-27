@@ -130,7 +130,7 @@ TEST("held wiring: what a thing that holds an item does near it is no use's effe
 	CHECK(look.contains("capture.Begin(use.seq,a_event.ref,at,holds?UseRules::Capture::Tells::kWaits:UseRules::Capture::Tells::kYes);"));
 	CHECK(Body(world, "void DecideHeld(").contains("capture.Decide(use.seq,!*kept)"));
 	// A friend's use reaches none of its scripts that hold: theirs is not run for one who has nothing to lay here.
-	const auto use = Body(world, "void Use(constProtocol::Activation&a_use,std::optional<Clock::time_point>a_heldSince){");
+	const auto use = Body(world, "void Use(const Protocol::Activation& a_use, std::optional<Clock::time_point> a_heldSince)");
 	const auto stops = use.find("if(constautoheld=HeldAt(ref)){");
 	REQUIRE(stops != std::string::npos);
 	CHECK(stops < use.find("ref->ActivateRef(standIn"));
