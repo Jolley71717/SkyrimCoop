@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 
 // One place for each NPC of the load order, in every game (docs/DESIGN.md, "One place for each NPC"). The game that runs it says
@@ -72,6 +73,8 @@ namespace PlaceRules
 	inline constexpr auto FOLLOW_EVERY = 2s;
 	// The place its runner said has to be this near our player for ours, not loaded, to be fetched there.
 	inline constexpr float FETCH_WITHIN = 8000.0f;
+	// The host follows only NPCs it saw go, and no more than this many at one scan.
+	inline constexpr std::size_t HOST_FOLLOWS = 2;
 
 	enum class Owner
 	{
@@ -84,7 +87,7 @@ namespace PlaceRules
 	{
 		kNothing,
 		kFollow,  // ours is put where its runner has it, or had it last
-		kAsk,     // the host's quest sent ours elsewhere: the host's game asks to run it
+		kAsk,     // the host's quest holds ours elsewhere: the host's game asks to run it
 	};
 
 	struct Facts
@@ -93,7 +96,7 @@ namespace PlaceRules
 		std::optional<Protocol::PlayerState> ours;            // where our own is; none: not in memory
 		bool                                 drawn = false;   // ... and it is seen here (NpcRules::OursHere)
 		bool                                 host = false;    // this is the host's game: its world is everyone's
-		bool                                 sent = false;    // a quest or scene running here directs it (its package is a quest's)
+		bool                                 sent = false;    // a quest or scene running here directs it: never moved from where that has it, in any game
 		bool                                 free = false;    // nothing here holds it: alive, on, no talk, fight, scene, pair or player's follower
 		std::optional<float>                 theirsFromUs;    // how far the runner's place is from our player, where that is loaded
 	};
@@ -103,9 +106,10 @@ namespace PlaceRules
 	{
 	public:
 		// Its runner said where it is.
-		void Said(const Protocol::PlayerState& a_at, Clock::time_point a_now, float a_hours)
+		void Said(const Protocol::PlayerState& a_at, std::uint32_t a_by, Clock::time_point a_now, float a_hours)
 		{
 			at = a_at;
+			by = a_by;
 			saidAt = a_now;
 			hours = a_hours;
 			open = SpaceOf(a_at).Known();
@@ -116,10 +120,14 @@ namespace PlaceRules
 		void Ours()
 		{
 			open = false;
-			shared.reset();
+			seenWith = 0;
 		}
-		// Another world was loaded: ours are where that has them, by nobody's sending.
-		void World() { shared.reset(); }
+		// Another world was loaded: ours are where that has them. Only what a runner goes on saying holds in it (a_run).
+		void World(bool a_run)
+		{
+			seenWith = 0;
+			open = open && a_run;
+		}
 
 		[[nodiscard]] Do Judge(const Facts& a_facts, Clock::time_point a_now, float a_hours)
 		{
@@ -130,43 +138,34 @@ namespace PlaceRules
 			if (!open || !a_facts.ours) {
 				return Do::kNothing;
 			}
-			const auto theirs = SpaceOf(at);
-			const auto ours = SpaceOf(*a_facts.ours);
 			const auto apart = Apart(*a_facts.ours, at);
-			// Sent there by the host's own quest, since both games last had it in one space (or they never did).
-			const bool hostSent = a_facts.host && a_facts.sent && (!shared || *shared != ours);
 			if (a_facts.owner == Owner::kOther) {
 				if (apart) {
-					shared = theirs;
+					seenWith = a_facts.drawn ? by : seenWith;
 					return Do::kNothing;  // in one space: moved by its states (NpcRules::CopyMode)
 				}
 				// Ours not seen here stays at home until it would be: a copy shows the runner's meanwhile (NpcRules::WhoShows).
 				if (!a_facts.drawn || a_now - saidAt > RECENT) {
 					return Do::kNothing;
 				}
-				return hostSent ? Do::kAsk : Follow(a_facts, a_now);
+				return a_facts.sent ? (a_facts.host ? Do::kAsk : Do::kNothing) : Follow(a_facts, a_now);
 			}
 			if (std::abs(a_hours - hours) > WORD_HOURS) {
 				open = false;
 				return Do::kNothing;
 			}
 			if (apart && *apart <= NEAR_ENOUGH) {
-				shared = theirs;
 				open = false;  // taken up: where it goes from here is its own day
 				return Do::kNothing;
 			}
-			if (hostSent || !(a_facts.drawn || (a_facts.theirsFromUs && *a_facts.theirsFromUs <= FETCH_WITHIN))) {
+			if (a_facts.sent || !(a_facts.drawn || (a_facts.theirsFromUs && *a_facts.theirsFromUs <= FETCH_WITHIN))) {
 				return Do::kNothing;
 			}
 			return Follow(a_facts, a_now);
 		}
 
 		// Ours was put there.
-		void Followed(Clock::time_point a_now)
-		{
-			shared = SpaceOf(at);
-			movedAt = a_now;
-		}
+		void Followed(Clock::time_point a_now) { movedAt = a_now; }
 
 		[[nodiscard]] const Protocol::PlayerState& At() const { return at; }
 
@@ -175,6 +174,9 @@ namespace PlaceRules
 
 		[[nodiscard]] Do Follow(const Facts& a_facts, Clock::time_point a_now) const
 		{
+			if (a_facts.host && (by == 0 || seenWith != by)) {
+				return Do::kNothing;  // not one the host saw go
+			}
 			return a_facts.free && (!movedAt || a_now - *movedAt >= FOLLOW_EVERY) ? Do::kFollow : Do::kNothing;
 		}
 
@@ -182,7 +184,43 @@ namespace PlaceRules
 		Clock::time_point                saidAt{};
 		float                            hours = 0.0f;  // of the game's clock, as it was said
 		bool                             open = false;  // not taken up yet
-		std::optional<Space>             shared;        // the space ours and its runner's were last in together, while another game ran it
+		std::uint32_t                    by = 0;        // the player whose game said it
+		std::uint32_t                    seenWith = 0;  // the runner whose NPC stood in one space with ours, seen here
 		std::optional<Clock::time_point> movedAt;
+	};
+
+	// ---- a friend's own world: nothing of the session stays in it ----
+
+	// Where a joiner's own NPCs stood before the session first moved them into another space, by their form id. They are put back
+	// for each save, and when the session is over. The host's world is the session's: nothing is kept for it.
+	class Homes
+	{
+	public:
+		struct Home
+		{
+			Protocol::PlayerState                at;
+			bool                                 over = false;  // the session is over: to be put back as soon as that can be
+			std::optional<Protocol::PlayerState> back;          // out of the session's place for a save: where it goes again
+		};
+		// About to be moved from a_was.
+		void Moved(std::uint32_t a_id, const Protocol::PlayerState& a_was, bool a_host)
+		{
+			if (a_host) {
+				return;
+			}
+			homes.try_emplace(a_id, Home{ .at = a_was }).first->second.over = false;  // the first place stands
+		}
+		void Over()
+		{
+			for (auto& [id, home] : homes) {
+				home.over = true;
+				home.back.reset();
+			}
+		}
+		// Whether one at a_now is to be put back: in its own space it stands as any copy of a friend's does.
+		[[nodiscard]] static bool Out(const Home& a_home, const Protocol::PlayerState& a_now) { return !Apart(a_home.at, a_now); }
+		void Clear() { homes.clear(); }  // another world
+
+		std::map<std::uint32_t, Home> homes;
 	};
 }

@@ -142,6 +142,7 @@ namespace NpcSync
 		std::map<Key, AwayOne>          away;
 		std::map<Key, PlaceRules::Word> places;
 		std::set<Key>                   sentHere;
+		PlaceRules::Homes               homes;  // main thread; outlives the session until each is back
 		std::set<Key>                   placeOwed;  // to be put where its last runner had it, and not yet: not asked for from here meanwhile
 		NpcRules::LeftBehind  leftBehind;  // the load order's NPCs still in the engine's buffer, in a cell our player left
 		// Our own spawns (a summon of our player's) gone from `loaded` because our engine deleted them, not unloaded: their
@@ -2064,11 +2065,86 @@ namespace NpcSync
 			flush();
 		}
 
-		// Whether a quest that runs here says what it does: its package is a quest's, or it plays in a scene.
+		// Whether a quest that runs here says what it does: it plays in a scene, or its package is the quest's, or one of those the
+		// quest gave it as it filled an alias with it (a package need not name its quest). A quest's script that only moved it
+		// leaves nothing to see here.
 		bool QuestSends(RE::Actor* a_actor)
 		{
 			const auto package = a_actor->GetCurrentPackage();
-			return a_actor->GetCurrentScene() || (package && package->ownerQuest && QuestFlags::Runs(*package->ownerQuest));
+			if (a_actor->GetCurrentScene() || (package && package->ownerQuest && QuestFlags::Runs(*package->ownerQuest))) {
+				return true;
+			}
+			const auto held = package ? a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+			if (!held) {
+				return false;
+			}
+			RE::BSReadLockGuard l{ held->lock };
+			return std::ranges::any_of(held->aliases, [&](const RE::BGSRefAliasInstanceData* a_one) {
+				return a_one && a_one->quest && a_one->instancedPackages && QuestFlags::Runs(*a_one->quest) && std::ranges::find(*a_one->instancedPackages, package) != a_one->instancedPackages->end();
+			});
+		}
+
+		// Its place is our own world's to say: the session's is not undone for it any more.
+		bool KeepsItsPlace(RE::Actor* a_actor)
+		{
+			return a_actor->IsDeleted() || a_actor->IsDead() || a_actor->IsPlayerTeammate() || a_actor->GetCommandingActor() || Followers::IsFollower(a_actor->GetFormID()) || QuestSends(a_actor);
+		}
+
+		bool PutAt(RE::Actor* a_actor, const Protocol::PlayerState& a_at, bool a_atOnce)
+		{
+			ActionLog::Did("move", a_actor);
+			if (!CellKeep::PutInto(a_actor, a_at.cell, a_at.worldspace, Numbers::Point(RE::NiPoint3{ a_at.x, a_at.y, a_at.z }, a_actor->GetPosition(), "an NPC's place"),
+					Numbers::Or(a_at.heading, a_actor->GetAngleZ(), "an NPC's heading"), a_atOnce)) {
+				return false;
+			}
+			ActorEngine::NotePlaced(a_actor);
+			return true;
+		}
+
+		// A save is about to be written: a friend's own NPCs stand in it where their own world had them.
+		void HomeForSave()
+		{
+			std::size_t home = 0;
+			for (auto it = homes.homes.begin(); it != homes.homes.end();) {
+				auto&      one = it->second;
+				const auto own = RE::TESForm::LookupByID<RE::Actor>(it->first);
+				const auto now = own ? PlaceOf(own) : std::nullopt;
+				if (!now || KeepsItsPlace(own)) {
+					it = homes.homes.erase(it);
+					continue;
+				}
+				if (PlaceRules::Homes::Out(one, *now)) {
+					{
+						std::scoped_lock l{ copyLock };
+						if (const auto copy = copies.find(Key{ it->first, 0 }); copy != copies.end() && !copy->second.spawned && copy->second.mirror) {
+							LetCopyGo(own);  // the hook moves it no more until it is back
+							copy->second.mirror = false;
+						}
+					}
+					if (PutAt(own, one.at, true)) {
+						++home;
+						if (!one.over) {
+							one.back = now;
+						}
+					}
+				}
+				it = one.over ? homes.homes.erase(it) : std::next(it);
+			}
+			if (home > 0) {
+				logs::info("Save: {} of our own NPCs, elsewhere for the session, saved where our world had them", home);
+			}
+		}
+
+		// The first frame after it: where the session has them again.
+		void BackFromSave()
+		{
+			for (auto& [id, one] : homes.homes) {
+				if (const auto back = std::exchange(one.back, std::nullopt)) {
+					if (const auto own = RE::TESForm::LookupByID<RE::Actor>(id); own && !own->IsDeleted() && !own->IsDead()) {
+						PutAt(own, *back, true);
+					}
+				}
+			}
 		}
 
 		// Whether ours may be put somewhere else now: nothing here holds it or would be cut off.
@@ -2077,7 +2153,7 @@ namespace NpcSync
 			return !a_actor->IsDeleted() && !a_actor->IsDisabled() && !a_actor->IsDead() && !Reanimated(a_actor) && !a_actor->IsOnMount() &&
 			       RiddenByOf(a_actor, RE::PlayerCharacter::GetSingleton()) == RiddenBy::kNobody &&
 			       !a_actor->IsPlayerTeammate() && !a_actor->GetCommandingActor() && !Followers::IsFollower(a_key.id) && !Followers::IsUnseen(a_key.id) && !Horses::IsUnseen(a_key.id) &&
-			       !Horses::Named(a_key.id) && !a_actor->GetCurrentScene() && !a_actor->IsInKillMove() && !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && Conversations::TalkTarget() != a_key.id &&
+			       !Horses::Named(a_key.id) && !a_actor->GetCurrentScene() && !a_actor->IsInCombat() && !a_actor->AsActorState()->IsBleedingOut() && !a_actor->IsInKillMove() && !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && Conversations::TalkTarget() != a_key.id &&
 			       !FoughtLately(a_key.id, a_now) && !LootSync::MenuShows(a_key.id) && !Changes::Told(a_key) && !kept.contains(a_key) && !standing.contains(a_key) && !stood.contains(a_key) &&
 			       !storyLeft.Has(a_key.id) && !sessionDead.contains(a_key);
 		}
@@ -2099,7 +2175,12 @@ namespace NpcSync
 			if (!LocalPlayer::InWorld()) {
 				return;
 			}
-			const auto hours = HoursNow();
+			std::erase_if(homes.homes, [](const auto& a_one) {
+				const auto own = RE::TESForm::LookupByID<RE::Actor>(a_one.first);
+				return own && KeepsItsPlace(own);
+			});
+			std::size_t hostMoves = 0;
+			const auto  hours = HoursNow();
 			for (auto& [key, word] : places) {
 				if (!word.Open()) {
 					continue;
@@ -2128,10 +2209,8 @@ namespace NpcSync
 					{
 						const auto& at = word.At();
 						GameThread::Stage("NpcSync::TendPlaces", key.id);
-						ActionLog::Did("move", own);
-						if (!MovedAsCopy(key) && CellKeep::PutInto(own, at.cell, at.worldspace, Numbers::Point(RE::NiPoint3{ at.x, at.y, at.z }, own->GetPosition(), "an NPC's place in its runner's game"),
-								Numbers::Or(at.heading, own->GetAngleZ(), "an NPC's heading in its runner's game"))) {
-							ActorEngine::NotePlaced(own);
+						if (!MovedAsCopy(key) && !(facts.host && hostMoves++ >= PlaceRules::HOST_FOLLOWS) && PutAt(own, at, false)) {
+							homes.Moved(key.id, *facts.ours, facts.host);
 							word.Followed(a_now);
 							++counts.placesTaken;
 							logs::info("NPCs: our {:08X} goes from cell {:08X} world {:08X} to where {} it, cell {:08X} world {:08X} ({:.0f},{:.0f},{:.0f})", key.id, facts.ours->cell,
@@ -4798,6 +4877,7 @@ namespace NpcSync
 		if (fewer != 0) {
 			NoteStood();
 		}
+		BackFromSave();
 		TendOurUps(a_send, now);  // before their health is asked of, below
 		const auto friends = RemotePlayers::FriendStates();
 		const auto stopped = stoppedClock.See(Party::Stopped(), now);
@@ -4952,6 +5032,7 @@ namespace NpcSync
 			lastKills.clear();
 		}
 		sequences.Clear();
+		homes.Over();  // each goes back as soon as nothing holds it (TendHomes)
 		away.clear();
 		places.clear();
 		sentHere.clear();
@@ -5098,7 +5179,7 @@ namespace NpcSync
 			// (a state older than the newest says nothing of whose the key is now)
 			const bool newer = copy.buffer.Push(npc.state, now);
 			if (newer && !npc.key.IsSpawn() && (places.size() < Protocol::MAX_NPCS || places.contains(npc.key))) {
-				places[npc.key].Said(npc.state, now, hours);
+				places[npc.key].Said(npc.state, a_msg.runner, now, hours);
 			}
 			if (newer && copy.holder.Said(npc.base, a_msg.runner, npc.key.spawner)) {
 				copy.replace = copy.spawned;
@@ -5785,8 +5866,34 @@ namespace NpcSync
 		return it != sessionDead.end() && (it->second.flags & Protocol::kDeathFollower) != 0;
 	}
 
+	void TendHomes()
+	{
+		if (homes.homes.empty() || !LocalPlayer::InWorld()) {
+			return;
+		}
+		const auto ui = RE::UI::GetSingleton();
+		const bool talk = ui && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME);
+		std::erase_if(homes.homes, [&](const auto& a_one) {
+			const auto& [id, home] = a_one;
+			if (!home.over) {
+				return false;
+			}
+			const auto own = RE::TESForm::LookupByID<RE::Actor>(id);
+			const auto now = own ? PlaceOf(own) : std::nullopt;
+			if (!now || KeepsItsPlace(own) || !PlaceRules::Homes::Out(home, *now)) {
+				return true;
+			}
+			if (talk || own->IsInCombat() || own->IsInKillMove() || own->IsOnMount() || Conversations::TalkTarget() == id || LootSync::MenuShows(id) || !PutAt(own, home.at, false)) {
+				return false;  // in a moment
+			}
+			logs::info("NPCs: our {:08X} is back where our own world had it, cell {:08X} world {:08X}: the session is over", id, home.at.cell, home.at.worldspace);
+			return true;
+		});
+	}
+
 	void ForgetWorld()
 	{
+		homes.Clear();  // that world's
 		borrowing.reset();
 		givenBack.clear();
 		if (!active) {
@@ -5857,7 +5964,8 @@ namespace NpcSync
 		sentHere.clear();
 		placeOwed.clear();
 		for (auto& [key, word] : places) {
-			word.World();
+			const auto owner = owners.find(key);
+			word.World(owner != owners.end() && owner->second != ourId);
 		}
 		std::scoped_lock f{ fightLock };
 		ourHits.clear();
@@ -5866,6 +5974,7 @@ namespace NpcSync
 
 	void BeforeSave()
 	{
+		HomeForSave();
 		// Our own body that shows a friend's raised one is saved as the body it is: loaded without them it lies dead. The bits
 		// alone, for as long as the save is written (the engine's setter would have its 3D and its process follow).
 		for (auto& [key, one] : stood) {

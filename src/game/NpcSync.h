@@ -46,6 +46,8 @@ namespace NpcSync
 	void Frame(const SendFn& a_send);
 	// The session ended: nothing is run or copied any more; copies of spawns go.
 	void Clear();
+	// Each frame, in a session or not: a friend's own NPCs the session had moved into another space go back (PlaceRules::Homes).
+	void TendHomes();
 
 	void Owners(const Protocol::NpcOwners& a_msg);
 	void States(const Protocol::NpcStates& a_msg);

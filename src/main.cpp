@@ -412,6 +412,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("NpcSync::TendHomes");
+		NpcSync::TendHomes();  // in a session or not
 		GameThread::Stage("WayBack::Frame");
 		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");

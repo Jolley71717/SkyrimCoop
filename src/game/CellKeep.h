@@ -28,5 +28,6 @@ namespace CellKeep
 	// Puts an actor into another space, loaded here or not, as a script's MoveTo does: inside (a_cell) or outside (a_world, the
 	// cell found by the place). It is taken out of its furniture, its 3D goes or comes with the cell it is in, and its AI goes on
 	// from there. False: this game lacks the place, or a cell concerned was attached only just (ask again in a moment).
-	bool PutInto(RE::Actor* a_actor, std::uint32_t a_cell, std::uint32_t a_world, const RE::NiPoint3& a_position, float a_heading);
+	// a_atOnce: that is not waited for (a save is written now); no more than a quest's script does as its cell loads.
+	bool PutInto(RE::Actor* a_actor, std::uint32_t a_cell, std::uint32_t a_world, const RE::NiPoint3& a_position, float a_heading, bool a_atOnce = false);
 }

@@ -62,9 +62,9 @@ TEST("npc place: kept by its runner, it is refused to the game that still has it
 TEST("npc place: ours at the forge goes into the house its runner has it in")
 {
 	Word word;
-	word.Said(Outside(100.0f), T0, 10.0f);
+	word.Said(Outside(100.0f), 2, T0, 10.0f);
 	CHECK(word.Judge(Seen(Outside(100.0f)), T0, 10.0f) == Do::kNothing);  // in one space: its states move it
-	word.Said(Inside(HOUSE), T0 + 1s, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0 + 1s, 10.0f);
 	auto facts = Seen(Outside(100.0f));
 	facts.free = false;  // our player talks with it
 	CHECK(word.Judge(facts, T0 + 1s, 10.0f) == Do::kNothing);
@@ -80,54 +80,110 @@ TEST("npc place: ours at the forge goes into the house its runner has it in")
 TEST("npc place: ours that walks out again by its own day is put back, not every frame")
 {
 	Word word;
-	word.Said(Inside(HOUSE), T0, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
 	REQUIRE(word.Judge(Seen(Outside(0.0f)), T0, 10.0f) == Do::kFollow);
 	word.Followed(T0);
-	word.Said(Inside(HOUSE), T0 + 1s, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0 + 1s, 10.0f);
 	CHECK(word.Judge(Seen(Outside(0.0f)), T0 + 1s, 10.0f) == Do::kNothing);
-	word.Said(Inside(HOUSE), T0 + 2s, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0 + 2s, 10.0f);
 	CHECK(word.Judge(Seen(Outside(0.0f)), T0 + FOLLOW_EVERY, 10.0f) == Do::kFollow);
 }
 
 TEST("npc place: a runner not heard of for a while moves nobody")
 {
 	Word word;
-	word.Said(Inside(HOUSE), T0, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
 	CHECK(word.Judge(Seen(Outside(0.0f)), T0 + 6s, 10.0f) == Do::kNothing);
 	CHECK(word.Judge(Seen(Outside(0.0f)), T0 + 4s, 10.0f) == Do::kFollow);
 }
 
-TEST("npc place: one the host's quest sent elsewhere is asked for by the host, not fetched back")
+TEST("npc place: one a running quest holds here is moved in no game, and the host asks to run it")
 {
 	auto facts = Seen(Inside(HOUSE));
-	facts.host = true;
 	facts.sent = true;
 	Word word;
-	word.Said(Outside(0.0f), T0, 10.0f);
-	CHECK(word.Judge(facts, T0, 10.0f) == Do::kAsk);  // the two never had it in one place
-	auto joiner = facts;
-	joiner.host = false;
-	CHECK(word.Judge(joiner, T0, 10.0f) == Do::kFollow);
-	auto idle = facts;
-	idle.sent = false;  // at home by its day alone
-	CHECK(word.Judge(idle, T0, 10.0f) == Do::kFollow);
+	word.Said(Outside(0.0f), 2, T0, 10.0f);
+	CHECK(word.Judge(facts, T0, 10.0f) == Do::kNothing);  // a friend's own quest has it in front of them
+	facts.host = true;
+	CHECK(word.Judge(facts, T0, 10.0f) == Do::kAsk);
 
-	// Both had it outside, then the host's went in: asked for. Both had it inside, then its runner's went out: followed.
-	Word went;
-	went.Said(Outside(0.0f), T0, 10.0f);
-	REQUIRE(went.Judge(Seen(Outside(0.0f)), T0, 10.0f) == Do::kNothing);
-	CHECK(went.Judge(facts, T0, 10.0f) == Do::kAsk);
+	// Nor once both had it in one place, and its runner's went out of it.
 	Word left;
-	left.Said(Inside(HOUSE), T0, 10.0f);
-	REQUIRE(left.Judge(Seen(Inside(HOUSE)), T0, 10.0f) == Do::kNothing);
-	left.Said(Outside(0.0f), T0 + 1s, 10.0f);
-	CHECK(left.Judge(facts, T0 + 1s, 10.0f) == Do::kFollow);
+	left.Said(Inside(HOUSE), 2, T0, 10.0f);
+	REQUIRE(left.Judge(facts, T0, 10.0f) == Do::kNothing);
+	left.Said(Outside(0.0f), 2, T0 + 1s, 10.0f);
+	CHECK(left.Judge(facts, T0 + 1s, 10.0f) == Do::kAsk);
+	facts.host = false;
+	CHECK(left.Judge(facts, T0 + 1s, 10.0f) == Do::kNothing);
+
+	auto unrun = Unrun(Inside(HOUSE), true);
+	unrun.sent = true;
+	CHECK(left.Judge(unrun, T0 + 1s, 10.0f) == Do::kNothing);
+	unrun.sent = false;
+	CHECK(left.Judge(unrun, T0 + 1s, 10.0f) == Do::kFollow);
+}
+
+TEST("npc place: the host follows only an NPC it saw go")
+{
+	const auto host = [](Facts a_facts) { a_facts.host = true; return a_facts; };
+	Word       word;
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
+	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);
+	CHECK(word.Judge(host(Unrun(Outside(0.0f), true)), T0, 10.0f) == Do::kNothing);
+
+	word.Said(Outside(0.0f), 2, T0, 10.0f);
+	auto unseen = host(Seen(Outside(0.0f)));
+	unseen.drawn = false;
+	REQUIRE(word.Judge(unseen, T0, 10.0f) == Do::kNothing);
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
+	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);  // in one space, but not seen
+
+	word.Said(Outside(0.0f), 2, T0, 10.0f);
+	REQUIRE(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);
+	word.Said(Inside(HOUSE), 3, T0, 10.0f);
+	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);  // another's game says so
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
+	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kFollow);
+	CHECK(word.Judge(host(Unrun(Outside(0.0f), true)), T0, 10.0f) == Do::kFollow);
+}
+
+TEST("npc place: over a load only what a runner goes on saying holds")
+{
+	Word run, unrun;
+	run.Said(Inside(HOUSE), 2, T0, 10.0f);
+	unrun.Said(Inside(HOUSE), 2, T0, 10.0f);
+	run.World(true);
+	unrun.World(false);
+	CHECK(run.Judge(Seen(Outside(0.0f)), T0, 10.0f) == Do::kFollow);
+	CHECK(!unrun.Open());
+	CHECK(unrun.Judge(Unrun(Outside(0.0f), true), T0, 10.0f) == Do::kNothing);
+}
+
+TEST("npc place: a friend's own world gets its NPC back where the session first took it from")
+{
+	Homes homes;
+	homes.Moved(0x13482, Outside(5.0f), false);
+	homes.Moved(0x13482, Inside(INN), false);  // moved on, from where the session had it
+	homes.Moved(0x13483, Outside(6.0f), true);  // the host's world is the session's
+	REQUIRE(homes.homes.size() == 1);
+	auto& home = homes.homes.at(0x13482);
+	CHECK(home.at == Outside(5.0f));
+	CHECK(!home.over);
+	CHECK(Homes::Out(home, Inside(HOUSE)));
+	CHECK(!Homes::Out(home, Outside(900.0f)));
+	home.back = Inside(HOUSE);
+	homes.Over();
+	CHECK(home.over);
+	CHECK(!home.back);  // the save written as the session ended does not put it there again
+	homes.Moved(0x13482, Inside(HOUSE), false);  // the next session, before it was back
+	CHECK(!home.over);
+	CHECK(home.at == Outside(5.0f));
 }
 
 TEST("npc place: the next runner takes it up where the last one had it, once")
 {
 	Word word;
-	word.Said(Inside(HOUSE), T0, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
 	CHECK(word.Judge(Unrun(Outside(0.0f), true), T0 + 1min, 10.3f) == Do::kFollow);  // seen here, elsewhere than its last runner had it
 	word.Followed(T0 + 1min);
 	CHECK(word.Judge(Unrun(Inside(HOUSE), false), T0 + 1min, 10.3f) == Do::kNothing);
@@ -138,45 +194,42 @@ TEST("npc place: the next runner takes it up where the last one had it, once")
 TEST("npc place: ours at home is fetched to a last place our player is at, not to a far one")
 {
 	Word word;
-	word.Said(Inside(HOUSE), T0, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
 	CHECK(word.Judge(Unrun(Inside(INN), false), T0, 10.0f) == Do::kNothing);
 	CHECK(word.Judge(Unrun(Inside(INN), false, FETCH_WITHIN + 1.0f), T0, 10.0f) == Do::kNothing);
 	CHECK(word.Judge(Unrun(Inside(INN), false, 400.0f), T0, 10.0f) == Do::kFollow);
 	auto dead = Unrun(Inside(INN), false, 400.0f);
 	dead.free = false;
 	CHECK(word.Judge(dead, T0, 10.0f) == Do::kNothing);
-	auto sent = Unrun(Inside(INN), false, 400.0f);
-	sent.host = sent.sent = true;
-	CHECK(word.Judge(sent, T0, 10.0f) == Do::kNothing);  // the host's quest has it there
 }
 
 TEST("npc place: a few steps off is the same place, across the village is not")
 {
 	Word steps;
-	steps.Said(Outside(0.0f), T0, 10.0f);
+	steps.Said(Outside(0.0f), 2, T0, 10.0f);
 	CHECK(steps.Judge(Unrun(Outside(NEAR_ENOUGH), true), T0, 10.0f) == Do::kNothing);
 	CHECK(!steps.Open());
 	Word across;
-	across.Said(Outside(0.0f), T0, 10.0f);
+	across.Said(Outside(0.0f), 2, T0, 10.0f);
 	CHECK(across.Judge(Unrun(Outside(NEAR_ENOUGH + 1.0f), true), T0, 10.0f) == Do::kFollow);
 }
 
 TEST("npc place: an hour of the game later its day has gone on, and the last place says nothing")
 {
 	Word word;
-	word.Said(Inside(HOUSE), T0, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
 	CHECK(word.Judge(Unrun(Outside(0.0f), true), T0, 10.0f + WORD_HOURS) == Do::kFollow);
 	CHECK(word.Judge(Unrun(Outside(0.0f), true), T0, 10.1f + WORD_HOURS) == Do::kNothing);
 	CHECK(!word.Open());
 	Word back;  // a save from before was loaded: the clock went back
-	back.Said(Inside(HOUSE), T0, 10.0f);
+	back.Said(Inside(HOUSE), 2, T0, 10.0f);
 	CHECK(back.Judge(Unrun(Outside(0.0f), true), T0, 5.0f) == Do::kNothing);
 }
 
 TEST("npc place: one we run, one not in memory and a place this game lacks move nobody")
 {
 	Word word;
-	word.Said(Inside(HOUSE), T0, 10.0f);
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
 	auto none = Seen(Outside(0.0f));
 	none.ours.reset();
 	CHECK(word.Judge(none, T0, 10.0f) == Do::kNothing);
@@ -185,7 +238,7 @@ TEST("npc place: one we run, one not in memory and a place this game lacks move 
 	CHECK(word.Judge(ours, T0, 10.0f) == Do::kNothing);
 	CHECK(!word.Open());
 	Word lacks;
-	lacks.Said({}, T0, 10.0f);
+	lacks.Said({}, 2, T0, 10.0f);
 	CHECK(!lacks.Open());
 	CHECK(lacks.Judge(Seen(Outside(0.0f)), T0, 10.0f) == Do::kNothing);
 }
