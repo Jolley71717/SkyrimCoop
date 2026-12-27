@@ -10,7 +10,6 @@
 
 namespace
 {
-	using DragonSeatRules::Flag;
 	using DragonSeatRules::No;
 	using DragonSeatRules::Seen;
 }
@@ -68,16 +67,14 @@ TEST("dragon seat: a dead dragon, or one that is unloaded or out of the world, c
 	CHECK(!DragonSeatRules::Carries(false, false, false));
 }
 
-TEST("dragon seat: a dragon is a mount while a friend's game says so or somebody is linked to it, and is written only when it differs")
+TEST("dragon seat: a dragon has a tamed one's keyword while a friend's game says so or somebody is linked to it, and in a save only while linked")
 {
-	CHECK(DragonSeatRules::FlagOf(true, false, false) == Flag::kSet);
-	CHECK(DragonSeatRules::FlagOf(true, true, true) == Flag::kLeave);
-	CHECK(DragonSeatRules::FlagOf(false, true, true) == Flag::kLeave);  // the friend's word ended, its stand-in still on it
-	CHECK(DragonSeatRules::FlagOf(false, true, false) == Flag::kSet);   // an activate took it meanwhile
-	CHECK(DragonSeatRules::FlagOf(false, false, true) == Flag::kAnew);
-	CHECK(DragonSeatRules::FlagOf(false, false, false) == Flag::kAnew);
-	CHECK(DragonSeatRules::FlagInSave(true) == Flag::kLeave);
-	CHECK(DragonSeatRules::FlagInSave(false) == Flag::kAnew);  // a friend's word alone keeps it out of no save
+	CHECK(DragonSeatRules::HasKeyword(true, false));
+	CHECK(DragonSeatRules::HasKeyword(false, true));  // the friend's word ended, its stand-in still on it: the getting off asks for it
+	CHECK(!DragonSeatRules::HasKeyword(false, false));
+	CHECK(!DragonSeatRules::HasKeyword(true, false, true));
+	CHECK(DragonSeatRules::HasKeyword(true, true, true));
+	CHECK(DragonSeatRules::HasKeyword(false, true, true));
 }
 
 TEST("dragon seat: a save is written after the stand-ins are off, so no dragon of theirs is a mount in it")

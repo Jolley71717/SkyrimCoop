@@ -795,7 +795,7 @@ namespace Riding
 	{
 		WatchOurMount(Clock::now());
 		if (!active) {
-			DragonSeat::Frame();  // a dragon whose rider was still linked as the session ended
+			DragonSeat::Frame(false);  // a dragon whose rider was still linked as the session ended
 			return;
 		}
 		// An NPC handed to this game that another game said rides is ours to say now: what it rides here goes out, even
@@ -829,7 +829,7 @@ namespace Riding
 				++it;
 			}
 		}
-		DragonSeat::Frame();
+		DragonSeat::Frame(true);
 		TendGotOff(now);
 	}
 
@@ -903,7 +903,7 @@ namespace Riding
 				actor->StopInteractingQuick(true);
 			}
 		}
-		DragonSeat::Frame();  // nobody was said since the last: the dragons nobody is on are no mounts again
+		DragonSeat::Frame(true);  // nobody was said since the last: the dragons nobody is on are no mounts again
 		wanted.clear();
 		gotOff.clear();
 		said.Clear();

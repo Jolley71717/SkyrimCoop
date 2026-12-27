@@ -251,7 +251,7 @@ namespace RideRules
 				if (!a_facts.ready || (nextRound && a_now < *nextRound)) {
 					return Act::kNone;
 				}
-				if (jumping && !air) {
+				if (jumping || (air && a_facts.jumping)) {  // in the air for as long as it takes: the seat there asks for no jump, and takes no other way
 					++jumpWaits;
 					return Act::kNone;
 				}

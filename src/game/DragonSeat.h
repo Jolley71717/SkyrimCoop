@@ -8,7 +8,7 @@
 // Everything else of the ride is Riding's. Main thread, but the two hooks, which may be called on any.
 namespace DragonSeat
 {
-	// The two hooks, both or neither: without them friends are shown on foot by their dragon (says so).
+	// The check's hook and the keyword's, once the plugins are loaded: without them friends are shown on foot by their dragon (says so).
 	void Install();
 
 	// Whether a_mount is a dragon another game runs, and the hooks are in: only then the rest is asked.
@@ -29,7 +29,8 @@ namespace DragonSeat
 
 	// Once a tick after every Pair of it, and out of a session too: the pairs not said in it are over, and their dragons' flags are the engine's again
 	// once nobody is on them.
-	void Frame();
+	// a_session: also flags a save kept, on other dragons that come near; out of one those may be another mod's.
+	void Frame(bool a_session);
 	void BeforeSave();
 	// Another world: no pair is known.
 	void Forget();

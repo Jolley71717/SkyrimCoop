@@ -1068,8 +1068,14 @@ TEST("ride seat: in the air the seat without the climb at once, in rounds, the r
 	RideRules::Seat      seat;
 	auto                 t = Steady::now();
 	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .jumping = true, .direct = true, .air = true };
+	CHECK(seat.Step(facts, t) == Act::kNone);  // its graph in a jump: no round is spent on it, however long
+	CHECK(seat.Step(facts, t + 1min) == Act::kNone);
+	CHECK(!seat.Boarding());
+	CHECK(seat.Rounds() == 0);
+	facts.jumping = false;
+	t += 1min;
 	for (int round = 0; round < RideRules::MAX_ROUNDS; ++round) {
-		CHECK(seat.Step(facts, t) == Act::kDirect);  // its graph in a jump or not: it is in the air
+		CHECK(seat.Step(facts, t) == Act::kDirect);
 		CHECK(!seat.Boarding());
 		CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kNone);
 		CHECK(seat.Step(facts, t + RideRules::DIRECT_AFTER) == Act::kNone);
@@ -1078,7 +1084,7 @@ TEST("ride seat: in the air the seat without the climb at once, in rounds, the r
 		t += RideRules::ROUND_LENGTH + RideRules::ROUND_GAP;
 	}
 	CHECK(seat.GivenUp());
-	facts.air = facts.jumping = false;  // down
+	facts.air = false;  // down
 	CHECK(seat.Step(facts, t) == Act::kActivate);
 	CHECK(seat.Boarding());
 	facts.air = true;  // up again before it got on

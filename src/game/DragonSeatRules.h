@@ -6,9 +6,10 @@
 // A friend in the saddle of a dragon, the rules (docs/DESIGN.md, "Riding dragons"; the game's side is src/game/DragonSeat.cpp).
 // The engine puts a rider on a dragon as on a horse, but its check of the mount (+6D3720, ID 38706; SE +62F000, ID 37761) wants of
 // the rider of anything but a horse a perk that no stand-in has, and of the dragon the mount flag, which it works out anew at every
-// activate (+6ACD20, ID 37918; SE +606AC0, ID 36894) from a keyword the copy lacks. So for a pair another game says (that rider, that
-// dragon) the flag is kept, and the check's no is made a yes when nothing but the perk was missing. Its no doesn't say what it was
-// for, so all of what it asks is asked here again.
+// activate (+6ACD20, ID 37918; SE +606AC0, ID 36894) from a keyword only the tame quest gives. The animations of getting on and off ask
+// for that keyword too, and with none of them no way of getting on works. So for a pair another game says (that rider, that dragon) the
+// dragon has the keyword for the engine, and the check's no is made a yes when nothing but the perk was missing. Its no doesn't say what
+// it was for, so all of what it asks is asked here again.
 // No game here: tests/DragonSeatTests.cpp.
 namespace DragonSeatRules
 {
@@ -86,19 +87,9 @@ namespace DragonSeatRules
 	// when their friend's game says so: that word may come late, and meanwhile they would lie with it, or hang where it was last loaded.
 	[[nodiscard]] constexpr bool Carries(bool a_dead, bool a_gone, bool a_loaded) { return !a_dead && !a_gone && a_loaded; }
 
-	// The mount flag of one dragon we kept it on.
-	enum class Flag : std::uint8_t
-	{
-		kLeave,
-		kSet,
-		kAnew,  // worked out by the engine again: off, unless the dragon is one our own player may ride
-	};
-	// a_paired: another game says that somebody shown here rides it. a_linked: the engine has it as somebody's mount, or its last rider on
-	// one: a link with no flag is a mount the engine doesn't find, so the flag stays till the link is gone, whatever the other game says.
-	[[nodiscard]] constexpr Flag FlagOf(bool a_paired, bool a_linked, bool a_flagged)
-	{
-		return a_paired || a_linked ? (a_flagged ? Flag::kLeave : Flag::kSet) : Flag::kAnew;
-	}
-	// ... around a save, which holds the flag: only what is ridden keeps it. The next tick sets the others' again.
-	[[nodiscard]] constexpr Flag FlagInSave(bool a_linked) { return a_linked ? Flag::kLeave : Flag::kAnew; }
+	// Whether a dragon we know has the keyword of a tamed one for the engine, and by that its mount flag. a_said: another game says that
+	// somebody shown here rides it. a_linked: the engine has it as somebody's mount, or its last rider on one: without the keyword the engine
+	// wouldn't find that mount, nor play the getting off, so it stays till the link is gone, whatever the other game says. a_saving: a save
+	// holds the flag, so around one only what is ridden keeps it.
+	[[nodiscard]] constexpr bool HasKeyword(bool a_said, bool a_linked, bool a_saving = false) { return a_linked || (a_said && !a_saving); }
 }
