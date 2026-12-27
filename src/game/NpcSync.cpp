@@ -126,6 +126,7 @@ namespace NpcSync
 			bool                             raisedUnrun = false;  // raised here on purpose while another game ran it: asked for until it is ours
 			std::uint64_t                    castsSent = 0;  // its graph's cast events said (SpellRules::CastEvent), while we ran it
 			bool                             flying = false;  // the last state sent of it said it flies
+			bool                             landing = false;  // ... and that it lands
 			NpcRules::Crash                  crash;           // its body's fall, once it died flying
 		};
 		std::map<Key, Loaded> loaded;
@@ -240,7 +241,9 @@ namespace NpcSync
 			std::optional<Clock::time_point> crashAt;
 			std::optional<Clock::time_point> flyingAt;  // when a state last said it flies
 			std::uint64_t                    crashStates = 0;
-			NpcRules::Grounding              grounding;  // a landing it missed
+			NpcRules::FlightMend             flightMend;  // a landing or a take-off it missed
+			RE::FLY_STATE                    flew = RE::FLY_STATE::kNone;  // its fly state last tick (LandCopies)
+			Clock::time_point                nextFlightLog{};              // UpdateCopy
 		};
 		std::mutex                                copyLock;
 		std::map<Key, Copy>                       copies;
@@ -329,6 +332,8 @@ namespace NpcSync
 		{
 			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, handedInMenu = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t landingsTold = 0, landingsForced = 0;  // of copies that flew while their runners stood (LandCopies)
+			std::uint64_t takeOffsTold = 0, takeOffsForced = 0;  // ... and that stood while they flew
+			std::uint64_t landingsEnded = 0;                     // of NPCs taken over as they landed (TendTakenLandings)
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
 			std::uint64_t spawnsEnded = 0, spawnsGone = 0;  // our spawns our engine deleted, said; friends' said so, heard
 			std::uint64_t spawnsEndedLate = 0;  // our spawns let go of first, their end seen and said after
@@ -371,6 +376,7 @@ namespace NpcSync
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 storyCopyIds;   // ... the ones of our own world that are leaders of a story each world has to itself (StoryLives.h; NoteStory)
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 storyGuardedIds;  // ... of them, those essential here at some time of this session
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 placedCopyIds;  // of them, the copies placed for NPCs of the load order (NpcRules::WhoShows) and the bodies placed again (Copy::asBody)
+		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 followingIds;  // the copies that follow their runners (Copy::mirror): Adrift
 		// This thread places a copy for an NPC of the load order, or a body again: its base, and whether the scripts of that base were kept off
 		// it yet (ScriptsHook).
 		struct Placing
@@ -831,15 +837,23 @@ namespace NpcSync
 			return value;
 		}
 
+		// What the log says of flights, for a test that reads it: so many lines a session.
+		constexpr std::uint64_t    FLIGHTS_LOGGED = 400;
+		constexpr auto             FLIGHT_LOG_EVERY = 1s;
+		std::atomic<std::uint64_t> flightsLogged{ 0 };
+
+		static_assert(std::to_underlying(NpcRules::Fly::kNone) == std::to_underlying(RE::FLY_STATE::kNone) &&
+		              std::to_underlying(NpcRules::Fly::kLanding) == std::to_underlying(RE::FLY_STATE::kLanding) &&
+		              std::to_underlying(NpcRules::Fly::kPerching) == std::to_underlying(RE::FLY_STATE::kPerching) &&
+		              std::to_underlying(NpcRules::Fly::kAction) == std::to_underlying(RE::FLY_STATE::kAction));
+
 		bool Flying(RE::Actor* a_actor)
 		{
 			const auto state = a_actor->AsActorState();
 			if (!state) {
 				return false;
 			}
-			using FS = RE::FLY_STATE;
-			const auto fly = state->GetFlyState();
-			return fly == FS::kTakeOff || fly == FS::kCruising || fly == FS::kHovering || fly == FS::kLanding || fly == FS::kAction;
+			return NpcRules::InTheAir(static_cast<NpcRules::Fly>(std::to_underlying(state->GetFlyState())));
 		}
 
 		// How far a_at is from our player, none in another space or not known.
@@ -948,6 +962,8 @@ namespace NpcSync
 				graph.turnDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "TurnDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
 				graph.pitchDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "PitchDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
 				graph.targetSpeed = Protocol::PackGraphValue(GraphFloat(a_actor, "TargetSpeed", 0.0f), Protocol::GRAPH_SPEED_SCALE);
+				const auto state = a_actor->AsActorState();
+				graph.landing = !a_crash && state && state->GetFlyState() == RE::FLY_STATE::kLanding;
 			}
 			return graph;
 		}
@@ -1196,6 +1212,27 @@ namespace NpcSync
 		// Since when our player is in the world without a break (NpcRules::GraphResetWaits): none, not in it now.
 		std::optional<Clock::time_point> inWorldSince;
 
+		// Changes an actor's flight in the engine: its fly state, and its controller flying or on the ground with it, as the
+		// graph's own words of a flight do (FlightLandHandler, +7CD760; SE +721AE0). Main thread: those handlers put it off to
+		// there themselves.
+		void SetFlight(RE::Actor* a_actor, RE::FLY_STATE a_state)
+		{
+			using func_t = bool (*)(RE::Actor*, std::uint32_t);
+			static REL::Relocation<func_t> setFlyState{ RELOCATION_ID(36922, 37947) };  // +6AE9C0; SE +608560
+			ActionLog::Did(a_state == RE::FLY_STATE::kNone ? "end the flight of" : "begin the flight of", a_actor);
+			setFlyState(a_actor, std::to_underlying(a_state));
+		}
+		void EndFlight(RE::Actor* a_actor) { SetFlight(a_actor, RE::FLY_STATE::kNone); }
+
+		RE::FLY_STATE FlyStateOf(RE::Actor* a_actor)
+		{
+			const auto state = a_actor->AsActorState();
+			return state ? state->GetFlyState() : RE::FLY_STATE::kNone;
+		}
+
+		// NPCs let go of as they landed, and since when (NpcRules::AfterTakeOver). Main thread.
+		std::unordered_map<RE::FormID, std::pair<RE::ActorHandle, Clock::time_point>> takenLandings;
+
 		// Main thread, outside copyLock (it calls the game: a graph's notify, which the graph event hook hears).
 		// a_ending: the session is over: no pair is waited for, nobody would look again.
 		void ResetLetGo(bool a_ending = false)
@@ -1248,11 +1285,52 @@ namespace NpcSync
 					state->IsBleedingOut()) {
 					continue;
 				}
+				// One in the air: its graph's flight is what its own AI goes on with. Its default state is one on the ground, and
+				// the word that ends a landing would never come from there: its fly state would say so for good.
+				if (Flying(actor.get())) {
+					if (FlyStateOf(actor.get()) != RE::FLY_STATE::kLanding) {
+						continue;
+					}
+					if (!a_ending) {
+						takenLandings.insert_or_assign(actor->GetFormID(), std::pair{ handle, now });
+						continue;
+					}
+					EndFlight(actor.get());  // nobody would look again
+				}
 				GameThread::Stage("NpcSync::ResetLetGo", actor->GetFormID());
 				ActionLog::Often("animation event to", actor);
 				if (actor->NotifyAnimationGraph(Name("IdleForceDefaultState"))) {
 					++counts.graphsReset;
 				}
+			}
+		}
+
+		// Each tick: the landings of NPCs that were copies as they began.
+		void TendTakenLandings(Clock::time_point a_now)
+		{
+			for (auto it = takenLandings.begin(); it != takenLandings.end();) {
+				const auto actor = it->second.first.get();
+				const bool here = actor && actor->GetFormID() == it->first && !actor->IsDeleted() && !actor->IsDead() && actor->Is3DLoaded();
+				bool       copyAgain = false;
+				if (here) {
+					std::scoped_lock l{ copyLock };
+					const auto byActor = copyByActor.find(actor.get());
+					const auto copy = byActor == copyByActor.end() ? copies.end() : copies.find(byActor->second);
+					copyAgain = copy != copies.end() && copy->second.mirror;
+				}
+				const auto what = NpcRules::AfterTakeOver(here && FlyStateOf(actor.get()) == RE::FLY_STATE::kLanding, copyAgain, a_now - it->second.second);
+				if (what == NpcRules::Landing::kWait) {
+					++it;
+					continue;
+				}
+				if (what == NpcRules::Landing::kEnd) {
+					EndFlight(actor.get());
+					ActionLog::Often("animation event to", actor.get());
+					actor->NotifyAnimationGraph(Name("IdleForceDefaultState"));  // engine-direct: its AI ends a landing nowhere, +722E10
+					++counts.landingsEnded;
+					logs::info("NPCs: {:08X} was taken over as it landed and never got down: its flight ended", it->first);
+				}
+				it = takenLandings.erase(it);
 			}
 		}
 
@@ -1374,6 +1452,7 @@ namespace NpcSync
 		{
 			std::vector<std::uint32_t> others;
 			std::vector<std::uint32_t> placedOurs;
+			std::vector<std::uint32_t> following;
 			for (const auto& [key, copy] : copies) {
 				if (copy.actorId == 0) {
 					continue;
@@ -1386,9 +1465,14 @@ namespace NpcSync
 				if (placed) {
 					placedOurs.push_back(copy.actorId);
 				}
+				if (copy.mirror && copy.othersRun) {
+					following.push_back(copy.actorId);
+				}
 			}
 			std::ranges::sort(placedOurs);
 			placedCopyIds.Assign(placedOurs);
+			std::ranges::sort(following);
+			followingIds.Assign(following);
 			std::ranges::sort(others);
 			if (others != othersCopyList) {
 				if (!othersCopyIds.Assign(others) && !saidCopyIdsFull) {
@@ -1425,7 +1509,7 @@ namespace NpcSync
 			ActionLog::Did("move", actor);
 			actor->SetPosition(Numbers::Point(RE::NiPoint3{ a_at.x, a_at.y, a_at.z }, actor->GetPosition(), "a new copy's place"), true);  // engine-direct: the game's own placing, +6770A0
 			ActorEngine::NotePlaced(actor);
-			actor->SetHeading(Numbers::Or(a_at.heading, actor->GetAngleZ(), "a new copy's heading"));
+			actor->SetHeading(Numbers::Angle(a_at.heading, actor->GetAngleZ(), "a new copy's heading"));
 			// Another game's summon: nothing to say to it here.
 			BlockActivation(actor);
 			return actor;
@@ -2541,6 +2625,10 @@ namespace NpcSync
 				if (!dead) {
 					npc.flying = (state->flags & Protocol::kFlying) != 0;
 				}
+				const auto graph = GraphOf(actor.get(), npc.kind, dead);
+				if (std::exchange(npc.landing, graph.landing) != graph.landing && flightsLogged++ < FLIGHTS_LOGGED) {
+					logs::info("NPCs: {:08X}, run here, {}", npc.id, graph.landing ? "lands" : npc.flying ? "lands no more, and flies" : "is down");
+				}
 				std::optional<float> nearest;
 				const auto           consider = [&](const Protocol::PlayerState& a_player) {
 					if (SameSpace(*state, a_player)) {
@@ -2558,7 +2646,7 @@ namespace NpcSync
 				npc.nextState = a_now - npc.nextState < every ? npc.nextState + every : a_now + every;
 				state->sequence = sequences.Next(key);
 				state->sentMs = Protocol::SentMs(a_now);
-				states.npcs.push_back({ key, BaseOf(actor.get()), *state, GraphOf(actor.get(), npc.kind, dead) });
+				states.npcs.push_back({ key, BaseOf(actor.get()), *state, graph });
 				if (states.npcs.size() >= Protocol::MAX_NPC_STATES) {
 					flush();
 				}
@@ -3339,7 +3427,7 @@ namespace NpcSync
 						ActionLog::Did("move", actor);
 						actor->SetPosition(Numbers::Point(RE::NiPoint3{ job.at.x, job.at.y, job.at.z }, actor->GetPosition(), "a far copy's place"), true);  // engine-direct: the game's own placing, +6770A0
 						ActorEngine::NotePlaced(actor.get());
-						actor->SetHeading(Numbers::Or(job.at.heading, actor->GetAngleZ(), "a far copy's heading"));
+						actor->SetHeading(Numbers::Angle(job.at.heading, actor->GetAngleZ(), "a far copy's heading"));
 						++counts.farSnaps;
 						bool waits = false;
 						CellKeep::Keep(actor.get(), &waits);
@@ -4174,49 +4262,107 @@ namespace NpcSync
 			flush();
 		}
 
-		// Ends an actor's flight in the engine: its fly state none, its controller on the ground, as the graph's own word of a
-		// landing does (FlightLandHandler, +7CD760; SE +721AE0). Main thread: that handler puts it off to there itself.
-		void EndFlight(RE::Actor* a_actor)
+		// Whether something else than its runner's states moves a copy now.
+		bool ElseMoves(RE::Actor* a_actor)
 		{
-			using func_t = bool (*)(RE::Actor*, std::uint32_t);
-			static REL::Relocation<func_t> setFlyState{ RELOCATION_ID(36922, 37947) };  // +6AE9C0; SE +608560
-			ActionLog::Did("end the flight of", a_actor);
-			setFlyState(a_actor, std::to_underlying(RE::FLY_STATE::kNone));
+			RE::NiPointer<RE::Actor> rider;
+			return Furniture::Held(a_actor) || Furniture::Assisted(a_actor) || Riding::Seated(a_actor) || Pairs::Held(a_actor) || Knocks::Held(a_actor) ||
+			       (a_actor->GetMountedBy(rider) && rider && rider->IsPlayerRef());
 		}
 
-		// The copies that fly on while their runners stand, told to land (NpcRules::Grounding).
+		// A copy that stands while its runner flies: the next step of its take-off.
+		void LiftCopy(const Key& a_key, RE::Actor* a_actor, NpcRules::TakingOff::Step a_step, Clock::time_point a_now)
+		{
+			using Step = NpcRules::TakingOff::Step;
+			if (a_step == Step::kState) {
+				SetFlight(a_actor, RE::FLY_STATE::kCruising);
+				++counts.takeOffsForced;
+				logs::info("NPCs: copy {:08X} stood on while its runner flies: its flight begun", a_actor->GetFormID());
+				return;
+			}
+			const std::string_view event = a_step == Step::kStraight ? "TakeOff_Vertical" : "TakeOff";
+			ActionLog::Often("animation event to", a_actor);
+			const bool taken = a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: a copy's flight is its graph's events; the AI's own take-off (+6A42F0) needs a path of its own
+			++counts.takeOffsTold;
+			logs::info("NPCs: copy {:08X} stands while its runner flies: told to take off ({}, {})", a_actor->GetFormID(), event, taken ? "taken" : "turned away");
+			if (!taken) {
+				std::scoped_lock l{ copyLock };
+				if (const auto it = copies.find(a_key); it != copies.end()) {
+					it->second.flightMend.TurnedAway(a_now);
+				}
+			}
+		}
+
+		// How far a copy is from where its graph was told a landing goes, for the log.
+		std::string GlideText(RE::Actor* a_actor)
+		{
+			RE::NiPoint3 to;
+			if (!a_actor->GetGraphVariableNiPoint3(Name("TweenPosition"), to)) {
+				return "its graph has no place for it";
+			}
+			return std::format("to ({:.0f},{:.0f},{:.0f}), {:.0f} u from it", to.x, to.y, to.z, a_actor->GetPosition().GetDistance(to));
+		}
+
+		// The copies that fly on while their runners stand, told to land (NpcRules::Grounding), and those that stand while their
+		// runners fly, told to take off (NpcRules::TakingOff), unless either is landing (NpcRules::FlightMend). A runner on a
+		// perch, or getting on or off it, does neither.
 		void LandCopies(Clock::time_point a_now)
 		{
 			struct Flyer
 			{
 				Key                      key;
 				RE::NiPointer<RE::Actor> actor;
-				bool                     stands = false;
+				bool                     stands = false;  // its runner
+				bool                     lands = false;   // its runner
+				NpcRules::Fly            fly{};           // the copy
 			};
 			std::vector<Flyer> flyers;
+			std::vector<std::pair<RE::NiPointer<RE::Actor>, bool>> landing;  // begun since the last tick; whether its runner stands
 			{
 				std::scoped_lock l{ copyLock };
 				for (auto& [key, copy] : copies) {
 					if (copy.actorId == 0 || !copy.mirror || !copy.othersRun || !copy.hasDrawn) {
-						copy.grounding = {};
+						copy.flightMend = {};
 						continue;
 					}
-					if (const auto actor = copy.handle.get(); actor && actor->GetFormID() == copy.actorId && actor->Is3DLoaded() && !actor->IsDead() && Flying(actor.get())) {
-						flyers.push_back({ key, actor, (copy.lastDrawn.flags & Protocol::kFlying) == 0 && !NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now) });
+					const auto actor = copy.handle.get();
+					const bool there = actor && actor->GetFormID() == copy.actorId && actor->Is3DLoaded() && !actor->IsDead();
+					const bool flies = there && Flying(actor.get());
+					const bool runnerFlies = (copy.lastDrawn.flags & Protocol::kFlying) != 0;
+					const auto fly = there ? FlyStateOf(actor.get()) : RE::FLY_STATE::kNone;
+					if (there) {
+						if (const auto was = std::exchange(copy.flew, fly); fly == RE::FLY_STATE::kLanding && was != fly) {
+							landing.emplace_back(actor, !runnerFlies);
+						}
+					}
+					if (there && (flies || (runnerFlies && !NpcRules::HoldsDeath(copy.crashAt, std::nullopt, a_now)))) {
+						flyers.push_back({ key, actor, !runnerFlies && !NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now), copy.graph.landing,
+							static_cast<NpcRules::Fly>(std::to_underlying(fly)) });
 					} else {
-						copy.grounding = {};
+						copy.flightMend = {};
 					}
 				}
 			}
+			for (const auto& [actor, stands] : landing) {
+				if (flightsLogged++ < FLIGHTS_LOGGED) {
+					logs::info("NPCs: copy {:08X} lands while its runner {}: its graph glides {}", actor->GetFormID(), stands ? "stands" : "flies", GlideText(actor.get()));
+				}
+			}
 			using Step = NpcRules::Grounding::Step;
-			for (const auto& [key, actor, stands] : flyers) {
-				const bool held = Furniture::Held(actor.get()) || Furniture::Assisted(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get());
-				auto       step = Step::kNone;
+			using Rise = NpcRules::TakingOff::Step;
+			for (const auto& [key, actor, stands, lands, fly] : flyers) {
+				const bool held = ElseMoves(actor.get()) || Furniture::RunnerSits(key);
+				NpcRules::FlightMend::Told told;
 				{
 					std::scoped_lock l{ copyLock };
 					if (const auto it = copies.find(key); it != copies.end() && it->second.actorId == actor->GetFormID()) {
-						step = it->second.grounding.Next(stands, true, held, a_now);
+						told = it->second.flightMend.Next(stands, lands, fly, held, a_now);
 					}
+				}
+				const auto [step, rise] = told;
+				if (rise != Rise::kNone) {
+					LiftCopy(key, actor.get(), rise, a_now);
+					continue;
 				}
 				if (step == Step::kNone) {
 					continue;
@@ -4668,6 +4814,7 @@ namespace NpcSync
 		TendCopies(now, here);
 		NoteStory();
 		LandCopies(now);
+		TendTakenLandings(now);
 		TendCopyHealth(a_send, now);
 	}
 
@@ -4701,6 +4848,7 @@ namespace NpcSync
 			storyCopyIds.Assign({});
 			storyGuardedIds.Assign({});
 			placedCopyIds.Assign({});
+			followingIds.Assign({});
 			othersCopyList.clear();
 		}
 		{
@@ -4730,6 +4878,13 @@ namespace NpcSync
 		theirMade.clear();
 		madeToSay.clear();
 		ResetLetGo(true);
+		for (const auto& [id, taken] : takenLandings) {  // nobody would look again
+			if (const auto actor = taken.first.get(); actor && actor->GetFormID() == id && !actor->IsDeleted() && !actor->IsDead() && FlyStateOf(actor.get()) == RE::FLY_STATE::kLanding) {
+				EndFlight(actor.get());
+			}
+		}
+		takenLandings.clear();
+		flightsLogged = 0;
 		{
 			std::scoped_lock l{ eventLock };
 			runIds.clear();
@@ -5276,6 +5431,7 @@ namespace NpcSync
 		std::vector<NpcRules::Event>        events;
 		bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
 		std::size_t                         logLeft = 0;          // its runner's events turned away it may still log
+		bool                                sayFlight = false;    // a line of its flight is due
 		// A copy our player sits on is ridden here: the engine moves it until its runner hands it over (a mount goes
 		// with its rider, NpcRules::Facts::ridden). A copy seated on its mount (Riding.h) is carried by the engine: not
 		// placed, and its walk not told.
@@ -5367,6 +5523,10 @@ namespace NpcSync
 			}
 			copy.lastDrawn = sample->state;
 			copy.hasDrawn = true;
+			sayFlight = (sample->state.flags & Protocol::kFlying) != 0 && now >= copy.nextFlightLog;
+			if (sayFlight) {
+				copy.nextFlightLog = now + FLIGHT_LOG_EVERY;
+			}
 			++copy.drawn;
 			swimTold = copy.swimTold;
 			if (!seated) {
@@ -5384,6 +5544,14 @@ namespace NpcSync
 			return true;
 		}
 		ActionLog::Often("move", a_actor);
+		const auto after = ActorEngine::NoteAfterStep(a_actor);
+		if (sayFlight && flightsLogged.fetch_add(1, std::memory_order_relaxed) < FLIGHTS_LOGGED) {
+			const auto   controller = a_actor->GetCharController();
+			std::int32_t graphState = -1;
+			a_actor->GetGraphVariableInt(Name("iState"), graphState);
+			logs::info("NPCs: copy {:08X} follows its runner's flight: path {:.0f} u/s, controller after the step {:.0f} u/s (its state {}, fly state {}, graph iState={})", a_actor->GetFormID(),
+				velocity.Length(), after.value_or(-1.0f), controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1, std::to_underlying(FlyStateOf(a_actor)), graphState);
+		}
 		// Its AI does not run: where its runner has it, turned its way (a flyer pitched too, and a swimmer under water),
 		// its legs its runner's.
 		a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x, sample->state.y + place.off.y, sample->state.z + place.off.z }, a_actor->GetPosition(), "a copy's place"), true);  // engine-direct: its AI is held, so no step of the engine's moves it; this is the game's own placing, +6770A0
@@ -5393,9 +5561,9 @@ namespace NpcSync
 		// swimmer taken out of the water from under it is level at once.
 		const float pitch = Gait::CopyPitch(sample->state);
 		if (pitch != 0.0f) {
-			a_actor->SetAngle(Numbers::Point(RE::NiPoint3{ pitch, 0.0f, heading }, a_actor->GetAngle(), "a copy's turn"));  // engine-direct: the same, turned; placed as above, +6770A0
+			a_actor->SetAngle(Numbers::Turn(RE::NiPoint3{ pitch, 0.0f, heading }, a_actor->GetAngle(), "a copy's turn"));  // engine-direct: the same, turned; placed as above, +6770A0
 		} else {
-			a_actor->SetHeading(Numbers::Or(heading, a_actor->GetAngleZ(), "a copy's heading"));
+			a_actor->SetHeading(Numbers::Angle(heading, a_actor->GetAngleZ(), "a copy's heading"));
 			a_actor->data.angle.x = 0.0f;
 		}
 		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));
@@ -5408,7 +5576,7 @@ namespace NpcSync
 			using func_t = void (*)(RE::Actor*, const RE::NiPoint3*, const RE::NiPoint3*);
 			static REL::Relocation<func_t> glideTo{ RELOCATION_ID(37033, 38061) };  // +6B6920; SE +60F970
 			const auto                     at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), "where a copy's flight goes");
-			const RE::NiPoint3             turn{ 0.0f, 0.0f, Numbers::Or(sample->state.heading, a_actor->GetAngleZ(), "the way a copy's flight ends") };
+			const RE::NiPoint3             turn{ 0.0f, 0.0f, Numbers::Angle(sample->state.heading, a_actor->GetAngleZ(), "the way a copy's flight ends") };
 			glideTo(a_actor, &at, &turn);
 		}
 		// Its swim as the engine's own update would make it (that update does not run for it): by the water here.
@@ -5612,7 +5780,9 @@ namespace NpcSync
 		storyCopyIds.Assign({});
 		storyGuardedIds.Assign({});
 		placedCopyIds.Assign({});
+		followingIds.Assign({});
 		othersCopyList.clear();
+		takenLandings.clear();
 		madeEnding.clear();
 		// Our spawns of the old world: the new one has them again, or their ids are nobody's or another's (TendLeft).
 		endedSpawns.clear();
@@ -5859,7 +6029,7 @@ namespace NpcSync
 		}
 		if (words.empty()) {
 			return std::format(
-				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} handedInMenu={} letGo={} graphsReset={} landingsTold={} landingsForced={} statesSent={} statesIn={} "
+				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} handedInMenu={} letGo={} graphsReset={} landingsTold={} landingsForced={} takeOffsTold={} takeOffsForced={} landingsEnded={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
 				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsEndedLate={} spawnsGone={} keysReused={} spawnsPlaced={} spawnsTaken={} spawnsBack={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
@@ -5867,7 +6037,7 @@ namespace NpcSync
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} scriptsKept={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={} upsOurs={} upsTheirs={} upsShown={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
-				counts.hands, counts.handedInMenu, counts.letGo, counts.graphsReset, counts.landingsTold, counts.landingsForced, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
+				counts.hands, counts.handedInMenu, counts.letGo, counts.graphsReset, counts.landingsTold, counts.landingsForced, counts.takeOffsTold, counts.takeOffsForced, counts.landingsEnded, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsEndedLate, counts.spawnsGone, counts.keysReused, counts.spawnsPlaced, counts.spawnsTaken, counts.spawnsBack, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
@@ -6271,6 +6441,11 @@ namespace NpcSync
 	bool OthersCopy(const RE::Actor* a_actor)
 	{
 		return a_actor && othersCopyIds.Contains(a_actor->GetFormID());
+	}
+
+	bool Adrift(RE::Actor* a_actor)
+	{
+		return a_actor && followingIds.Contains(a_actor->GetFormID()) && !ElseMoves(a_actor);
 	}
 
 	bool RaisedElsewhere(const RE::Actor* a_actor)

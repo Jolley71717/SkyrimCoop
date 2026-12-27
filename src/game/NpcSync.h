@@ -138,6 +138,9 @@ namespace NpcSync
 	// For the effect hook (any thread, no lock): whether a_actor is a copy of an NPC another game runs (src/game/Effects.h:
 	// our player's magic on it is dealt in its runner's game).
 	[[nodiscard]] bool                                                             OthersCopy(const RE::Actor* a_actor);
+	// For the movement step's hook (job threads): whether a_actor is a copy that follows its runner and nothing else moves:
+	// no furniture, saddle, pair or knock.
+	[[nodiscard]] bool                                                             Adrift(RE::Actor* a_actor);
 	// For the choice of a kill move (Pairs; any thread, no lock): whether a_actor shows a body a spell in another game has up,
 	// from the moment it stands here.
 	[[nodiscard]] bool                                                             RaisedElsewhere(const RE::Actor* a_actor);

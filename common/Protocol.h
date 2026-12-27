@@ -10,6 +10,7 @@
 #include <compare>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -291,7 +292,9 @@ namespace Protocol
 	//    which quests make a story with two sides (kSideRows), each game says which side its own world took (kOwnSides), and
 	//    the server says which is the group's and who stands apart from it (kSides); who is about to choose is said to
 	//    everyone (kSideAsk).
-	inline constexpr std::uint16_t VERSION = 51;
+	// 52: an NPC's state says whether it is landing (NpcGraph::landing), so a copy that is down before its runner is not told to
+	//    take off again.
+	inline constexpr std::uint16_t VERSION = 52;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -560,6 +563,10 @@ namespace Protocol
 		return std::isfinite(a_v) && std::fabs(a_v) < 16777216.0f;
 	}
 
+	// The fastest any actor goes, in units a second: a dragon in flight, by the game's data. A state that says more is read
+	// as this much.
+	inline constexpr float MOST_SPEED = 7400.0f;
+
 	enum StateFlags : std::uint8_t
 	{
 		kNone = 0,
@@ -595,7 +602,7 @@ namespace Protocol
 
 		[[nodiscard]] bool IsFinite() const
 		{
-			return InWorld(x) && InWorld(y) && InWorld(z) && std::isfinite(heading) && std::isfinite(speed);
+			return InWorld(x) && InWorld(y) && InWorld(z) && Numbers::AllAngles(heading) && std::isfinite(speed);
 		}
 
 		bool operator==(const PlayerState&) const = default;
@@ -1985,6 +1992,7 @@ namespace Protocol
 	inline constexpr std::uint8_t TINT_TYPES = 15;          // TintMask::Type: freckles ... dirt
 	// FaceData's own "not set" (its kDefault): a slider or a preset part the character never had one for.
 	inline constexpr std::uint32_t FACE_UNSET = 0x7F7FFFFF;
+	inline constexpr float         MAX_FACE_MORPH = 100.0f;  // the game's own go from -1 to 1
 
 	// A colour as four bytes: red, green, blue, alpha (lowest byte first).
 	[[nodiscard]] constexpr std::uint32_t PackColor(std::uint8_t a_r, std::uint8_t a_g, std::uint8_t a_b, std::uint8_t a_a)
@@ -2056,7 +2064,7 @@ namespace Protocol
 		std::uint32_t              faceDetails = 0;  // the complexion: a BGSTextureSet id
 		std::uint32_t              skin = 0;         // the body's skin: a TESObjectARMO id (0: the race's)
 		float                      height = 1.0f;
-		std::array<float, FACE_MORPHS>          morphs{};   // FaceData's sliders (any finite value, FACE_UNSET's bits too)
+		std::array<float, FACE_MORPHS>          morphs{};   // FaceData's sliders (up to MAX_FACE_MORPH either way; one past it is read as FACE_UNSET's bits)
 		std::array<std::uint32_t, FACE_PRESETS> presets{};  // FaceData's preset parts (signed; FACE_UNSET: not set)
 		std::vector<FaceTint>      tints;         // at most MAX_FACE_TINTS
 		std::uint32_t              bodyTint = 0;  // the skin tone (PackColor)
@@ -2159,13 +2167,14 @@ namespace Protocol
 	// diving, flapping or gliding: docs/DESIGN.md, "Dragons"). TurnDelta and PitchDelta in thousandths (the graph's own
 	// units), TargetSpeed in whole units per second; all 0 for an NPC whose race does not fly (its copy's graph keeps the
 	// engine's). crash: the NPC died flying and its body still falls or slides (NpcRules::Crash): its runner goes on
-	// sending where it is, and every copy follows it there before it dies.
+	// sending where it is, and every copy follows it there before it dies. landing: a flyer whose landing has begun and is not over.
 	struct NpcGraph
 	{
 		std::int16_t turnDelta = 0;
 		std::int16_t pitchDelta = 0;
 		std::int16_t targetSpeed = 0;
 		bool         crash = false;
+		bool         landing = false;
 
 		bool operator==(const NpcGraph&) const = default;
 	};
@@ -2270,6 +2279,7 @@ namespace Protocol
 
 	// At most this many hits, answers, healths and deaths in one message (a full list of deaths to a joiner: MAX_NPCS).
 	inline constexpr std::size_t MAX_NPC_HITS = 64;
+	inline constexpr float       MAX_HIT_POINTS = 1.0e9f;  // a hit that took more is read as this much
 	inline constexpr std::size_t MAX_NPC_HEALTHS = 128;
 
 	// A share of an NPC's most health, as one is sent: a number from 0 to 1.
@@ -3376,7 +3386,7 @@ namespace Protocol
 		state.y = a_reader.F32();
 		state.z = a_reader.F32();
 		state.heading = a_reader.F32();
-		state.speed = a_reader.F32();
+		state.speed = std::clamp(a_reader.F32(), 0.0f, MOST_SPEED);
 		state.flags = a_reader.U8();
 		state.sentMs = a_reader.U32();
 		state.direction = a_reader.U8();
@@ -3861,6 +3871,7 @@ namespace Protocol
 		face.height = a_reader.F32();
 		for (auto& v : face.morphs) {
 			v = a_reader.F32();
+			v = std::fabs(v) <= MAX_FACE_MORPH ? v : (std::numeric_limits<float>::max)();  // FACE_UNSET, as a float
 		}
 		for (auto& v : face.presets) {
 			v = a_reader.U32();
@@ -5836,7 +5847,7 @@ namespace Protocol
 			d.z = a_r.F32();
 			d.angle = a_r.F32();
 			if (!a_r.Ok() || d.nonce == 0 || d.count == 0 || d.count > MAX_DROP_COUNT || d.soul > MAX_SOUL || !DropAmount(d.health) ||
-				!DropAmount(d.charge) || !InWorld(d.x) || !InWorld(d.y) || !InWorld(d.z) || !std::isfinite(d.angle) || std::fabs(d.angle) > 100.0f) {
+				!DropAmount(d.charge) || !InWorld(d.x) || !InWorld(d.y) || !InWorld(d.z) || !Numbers::AllAngles(d.angle)) {
 				return std::nullopt;
 			}
 			return d;
@@ -6202,7 +6213,7 @@ namespace Protocol
 			w.U16(static_cast<std::uint16_t>(graph.turnDelta));
 			w.U16(static_cast<std::uint16_t>(graph.pitchDelta));
 			w.U16(static_cast<std::uint16_t>(graph.targetSpeed));
-			w.U8(graph.crash ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>((graph.crash ? 1 : 0) | (graph.landing ? 2 : 0)));
 		}
 		return w.Data();
 	}
@@ -6227,7 +6238,9 @@ namespace Protocol
 			npc.graph.turnDelta = static_cast<std::int16_t>(r.U16());
 			npc.graph.pitchDelta = static_cast<std::int16_t>(r.U16());
 			npc.graph.targetSpeed = static_cast<std::int16_t>(r.U16());
-			npc.graph.crash = r.U8() != 0;
+			const auto bits = r.U8();
+			npc.graph.crash = (bits & 1) != 0;
+			npc.graph.landing = (bits & 2) != 0;
 			if (r.Ok() && (npc.key.id == 0 || !npc.state.IsFinite())) {
 				return std::nullopt;
 			}
@@ -6397,7 +6410,7 @@ namespace Protocol
 			hit.seq = r.U32();
 			hit.share = r.F32();
 			hit.flags = r.U8();
-			hit.points = r.F32();
+			hit.points = (std::min)(r.F32(), MAX_HIT_POINTS);
 			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || !std::isfinite(hit.points) || hit.points < 0.0f || (hit.flags & ~kHitAllFlags) != 0 ||
 			                (hit.flags & (kHitScript | kHitEssential)) == kHitEssential)) {
 				return std::nullopt;
@@ -7236,7 +7249,7 @@ namespace Protocol
 	[[nodiscard]] inline bool BringHolds(const Bring& a_msg)
 	{
 		if (a_msg.kind == Bring::kAsk) {
-			return InWorld(a_msg.x) && InWorld(a_msg.y) && InWorld(a_msg.z) && std::isfinite(a_msg.heading);
+			return InWorld(a_msg.x) && InWorld(a_msg.y) && InWorld(a_msg.z) && Numbers::AllAngles(a_msg.heading);
 		}
 		return a_msg.kind == Bring::kAnswer && a_msg.to != 0 && a_msg.answer < BRING_ANSWERS;
 	}
@@ -8580,7 +8593,7 @@ namespace Protocol
 	inline constexpr float       MAX_HEAL_SHARE = 1.0f;
 
 	// share: of what the effect gives, 1 for all of it; for a held spell, the seconds of it. A message of a held spell lasts a
-	// second at most, so MAX_HEAL_SHARE is the most of either (the server cuts what is over it).
+	// second at most, so MAX_HEAL_SHARE is the most of either (what is over it is read as that much).
 	struct HealRestored
 	{
 		std::uint32_t seq = 0;
@@ -8630,7 +8643,7 @@ namespace Protocol
 		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
 			HealRestored heal;
 			heal.seq = r.U32();
-			heal.share = r.F32();
+			heal.share = (std::min)(r.F32(), MAX_HEAL_SHARE);
 			if (r.Ok() && (heal.seq == 0 || !std::isfinite(heal.share) || heal.share <= 0.0f)) {
 				return std::nullopt;
 			}
@@ -8963,7 +8976,7 @@ namespace Protocol
 	[[nodiscard]] inline bool GroupDownHolds(const GroupDown& a_msg)
 	{
 		const auto in = [](const GroupPoint& a_at) { return InWorld(a_at.x) && InWorld(a_at.y) && InWorld(a_at.z); };
-		return a_msg.kind <= GroupDown::kStart && in(a_msg.lies) && in(a_msg.at) && std::isfinite(a_msg.heading);
+		return a_msg.kind <= GroupDown::kStart && in(a_msg.lies) && in(a_msg.at) && Numbers::AllAngles(a_msg.heading);
 	}
 
 	inline std::vector<std::uint8_t> Encode(const GroupDown& a_msg)
@@ -10660,7 +10673,7 @@ namespace Protocol
 		RestDo msg;
 		msg.ask = r.U32();
 		msg.what = r.U8();
-		msg.hours = r.F32();
+		msg.hours = (std::min)(r.F32(), static_cast<float>(MAX_REST_HOURS));
 		if (!r.AtEnd() || msg.ask == 0 || msg.what > RestDo::WHAT_MAX || !std::isfinite(msg.hours) || msg.hours < 0.0f || (msg.what != RestDo::kDone && msg.hours != 0.0f)) {
 			return std::nullopt;
 		}

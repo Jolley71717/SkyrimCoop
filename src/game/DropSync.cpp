@@ -510,7 +510,7 @@ namespace DropSync
 			}
 			NoteThread("a dropped item's copy placed");
 			const RE::NiPoint3 at{ a_item.x, a_item.y, a_item.z };
-			const auto         placed = data->CreateReferenceAtLocation(base, at, RE::NiPoint3{ 0.0f, 0.0f, a_item.angle }, cell, cell ? nullptr : world, nullptr, nullptr,
+			const auto         placed = data->CreateReferenceAtLocation(base, at, RE::NiPoint3{ 0.0f, 0.0f, Numbers::Angle(a_item.angle, 0.0f, "a dropped item's heading") }, cell, cell ? nullptr : world, nullptr, nullptr,
 						RE::ObjectRefHandle(), false, true)
 			                        .get();
 			const auto ref = placed.get();

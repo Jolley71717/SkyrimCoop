@@ -2021,7 +2021,7 @@ namespace RemotePlayers
 					ActionLog::Often("move", a_this);
 					a_this->SetPosition(Numbers::Point(RE::NiPoint3{ at.x, at.y, at.z }, a_this->GetPosition(), "a stand-in's place"), true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
 					ActorEngine::NotePlaced(a_this, velocity);
-					a_this->SetHeading(Numbers::Or(heading, a_this->GetAngleZ(), "a stand-in's heading"));
+					a_this->SetHeading(Numbers::Angle(heading, a_this->GetAngleZ(), "a stand-in's heading"));
 				}
 				ActorEngine::NoteHeight(a_this, 1);
 				{
@@ -2035,7 +2035,7 @@ namespace RemotePlayers
 				if (!seated) {
 					// Aimed where its friend aims while a weapon or a spell is out (the way its arrows and spells leave), pitched
 					// as its friend swims under water, level otherwise.
-					a_this->data.angle.x = Numbers::Or(aim, a_this->data.angle.x, "a stand-in's aim");  // engine-direct: its AI, whose turn (+6740B0) would pitch it, is held
+					a_this->data.angle.x = Numbers::Angle(aim, a_this->data.angle.x, "a stand-in's aim");  // engine-direct: its AI, whose turn (+6740B0) would pitch it, is held
 					ShowMoves(a_this, Gait::Bits(step, to));
 					again = FreeStuck(a_this, playerId, step.speed > 0.0f, Gait::MayCorrect(doing), body);
 				}
@@ -2783,7 +2783,7 @@ namespace RemotePlayers
 			ActionLog::Did("move", actor);
 			actor->SetPosition(Numbers::Point(RE::NiPoint3{ a_at.x, a_at.y, a_at.z }, actor->GetPosition(), "a new stand-in's place"), true);  // engine-direct: the game's own placing, +6770A0
 			ActorEngine::NotePlaced(actor);
-			actor->SetHeading(Numbers::Or(a_at.heading, actor->GetAngleZ(), "a new stand-in's heading"));
+			actor->SetHeading(Numbers::Angle(a_at.heading, actor->GetAngleZ(), "a new stand-in's heading"));
 			// Nothing a player does to a stand-in reaches the preset NPC under it: talking, pickpocketing, trading,
 			// follower commands and any other activation are all one activation, blocked here (BlockActivation). It is
 			// a friend, not an NPC with dialogue of its own.
