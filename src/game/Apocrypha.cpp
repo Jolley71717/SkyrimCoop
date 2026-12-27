@@ -1,6 +1,7 @@
 #include "game/Apocrypha.h"
 
 #include "ActionLog.h"
+#include "Numbers.h"
 #include "game/ApocryphaRules.h"
 #include "game/LocalPlayer.h"
 #include "game/QuestFlags.h"
@@ -178,7 +179,7 @@ namespace Apocrypha
 			const auto due = SoulsDue(stolen ? stolen->value : 0.0f, static_cast<std::uint32_t>(DRAGONS));  // he dies at three, no less
 			ActionLog::Did("dragon souls", a_player);
 			// as his script does it for its own player: Papyrus' ModActorValue (+A01320, ID 54721) is the permanent modifier (0)
-			a_player->AsActorValueOwner()->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kDragonSouls, static_cast<float>(due));
+			a_player->AsActorValueOwner()->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kDragonSouls, Numbers::Or(static_cast<float>(due), 0.0f, "dragon souls"));
 			given += due;
 			logs::info("Apocrypha: Miraak died by a friend's game's script, and our player was in the fight: they get their {} dragon souls", due);
 		}
