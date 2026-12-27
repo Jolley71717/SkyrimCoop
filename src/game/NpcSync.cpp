@@ -4395,16 +4395,17 @@ namespace NpcSync
 		// A quest's script may hold an actor's death back (its StartDeferredKill) until it says so, a boss's in every game as his hall
 		// loads: the engine's kill only counts then and leaves it alive (+6A9E50, ID 37896; SE +603B30, ID 36872). For one that died
 		// in its runner's game the script here never says so: ended by the engine's own function, as the script's end is, before
-		// the kill, so that one names its killer. Kind 0 is the scripts' own; another kind is left as it is.
+		// the kill, so that one names its killer. A hold that is not a script's is left as it is (CopyHealth::HeldByScript).
 		void EndDeferredKill(RE::Actor* a_actor)
 		{
 			using EndFn = void (*)(RE::Actor*, std::uint8_t);
 			static REL::Relocation<EndFn> end{ REL::RelocationID(37664, 38618) };  // +6CC950; SE +6282A0
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			const auto high = process ? process->middleHigh : nullptr;
-			if (high && high->unk2F8 != 0) {  // how many kills wait, and one for the holding back itself
+			if (high && CopyHealth::HeldByScript(high->unk2F8, *reinterpret_cast<const std::uint8_t*>(&high->inDeferredKill))) {
 				logs::info("NPCs: {:08X}'s death was held back by a script here: it dies as its runner says", a_actor->GetFormID());
-				end(a_actor, 0);
+				high->unk2F8 = 1;  // engine-direct: the hold alone. With a kill waiting its end kills at once, in our own player's name (+728620); the kill after this names who did it
+				end(a_actor, CopyHealth::SCRIPTS_HOLD);
 			}
 		}
 

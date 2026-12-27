@@ -819,6 +819,12 @@ namespace CopyHealth
 	// as a thrall or a zombie (life state kReanimate), which is still a body, its caster's summon until it ends.
 	inline constexpr int  KILL_TRIES = 5;
 
+	// A death held back (a script's StartDeferredKill; the engine's own for a kill move): the process counts the kills that wait, one
+	// for the hold itself, and says whose hold it is. The scripts' two functions both pass 1 (+A03B90, +A03BA0), the engine 0, and
+	// only the same word ends it (+6CC950, ID 38618; +728620). Whether it is a script's, which the word of an NPC's death ends.
+	inline constexpr std::uint8_t SCRIPTS_HOLD = 1;
+	[[nodiscard]] constexpr bool HeldByScript(std::uint32_t a_waiting, std::uint8_t a_whose) { return a_waiting != 0 && a_whose == SCRIPTS_HOLD; }
+
 	enum class DeadDo : std::uint8_t
 	{
 		kNothing,
