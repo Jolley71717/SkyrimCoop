@@ -1501,7 +1501,7 @@ namespace MenuModel
 				if (a_world.role == Role::kNone || !a_world.welcomed) {
 					return Text::Get(a_world.role == Role::kHost ? "menu.starting" : "menu.joining");
 				}
-				return Text::Get(a_world.room.started ? "menu.room.started" : "menu.room.body");
+				return Text::Get(a_world.room.started ? "menu.room.started" : "menu.room.body") + "\n" + Text::Get("menu.room.intro");
 			case Page::kChat:
 				return a_world.chat.empty() ? Text::Get("chat.none") : std::string{};
 			case Page::kPlayers:

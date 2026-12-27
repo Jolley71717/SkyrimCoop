@@ -136,7 +136,7 @@ namespace Text
 		{ "menu.hosting", "You are hosting." },
 		{ "menu.joined", "You are in a friend's game." },
 		{ "menu.ping", "Ping: {ms} ms." },
-		{ "menu.pings", "Ping {key}: tap for \"look here\", twice for \"enemy here\", hold for \"going here\"." },
+		{ "menu.pings", "Ping {key}: tap for \"look here\", twice for \"enemy here\", hold to choose. Tap a friend's ping for \"on my way\"." },
 		{ "menu.nobody", "Nobody else is here yet." },
 		{ "menu.with", "Playing with: {players}" },
 		{ "menu.keys", "Arrows: move    Enter: select    Esc: back" },
@@ -152,6 +152,7 @@ namespace Text
 		{ "menu.room.in_world", "A new game is waiting for you. Go back to the main menu to join it." },
 		{ "menu.room.body", "Everyone who joins you here starts a new game with you. The host starts it once everyone is ready." },
 		{ "menu.room.started", "The new game has started. Each of you plays your own opening, and you meet once you are out of Helgen." },
+		{ "menu.room.intro", "During the wagon ride, friends sit in your wagon with you if there is room. After it you don't see each other until you are out of Helgen." },
 		{ "menu.room.member", "A player in the waiting room." },
 		{ "menu.ready", "I'm ready" },
 		{ "menu.ready.what", "Say you are ready to start. Select it again to take it back." },
@@ -163,6 +164,9 @@ namespace Text
 		{ "menu.apart", "You are in the game's opening, on your own. You meet the others once you are out of Helgen." },
 		{ "apart.still", "Still in the opening: {names}" },
 		{ "apart.out", "{name} is in the shared world now." },
+		{ "apart.making", "{name} is making their character." },
+		{ "apart.keep", "{name} is in Helgen Keep." },
+		{ "apart.cave", "{name} is in the cave under Helgen." },
 		{ "room.not_at_menu", "The new game started without you. Go to the main menu and choose \"Start my new game\"." },
 		{ "value.ready", "Ready" },
 		{ "value.waiting", "Not ready" },
@@ -248,7 +252,7 @@ namespace Text
 		{ "set.chatkey", "Chat key" },
 		{ "set.chatkey.what", "The key that opens the chat, to type to everyone in the session." },
 		{ "set.pingkey", "Ping key" },
-		{ "set.pingkey.what", "Tap: look here. Tap twice: enemy here. Hold: going here. Tap your own ping to take it away." },
+		{ "set.pingkey.what", "Tap: look here. Tap twice: enemy here. Hold: choose on a wheel. Tap your own ping to take it away, a friend's to say that you are on your way." },
 		{ "set.restkey", "Agree key" },
 		{ "set.restkey.what", "The key that agrees when a friend asks to sleep or wait." },
 		{ "set.agreerest", "Always agree to sleep and wait" },
@@ -344,6 +348,15 @@ namespace Text
 		{ "ping.going", "{player}: going here" },
 		{ "ping.elsewhere", "{player} pointed something out, but it is not where you are." },
 		{ "ping.too_far", "That is too far away to point out." },
+		// Answers to a ping ({other}: whose it is), a ping's mark with how many are on their way to it, and the wheel's four words.
+		{ "ping.answer", "{player}: on my way to {other}'s ping" },
+		{ "ping.answer_to_us", "{player}: on my way to your ping" },
+		{ "ping.answer_ours", "On your way to {other}'s ping" },
+		{ "ping.coming", "{mark}, on the way: {count}" },
+		{ "ping.wheel.look", "Look here" },
+		{ "ping.wheel.enemy", "Enemy here" },
+		{ "ping.wheel.going", "Going here" },
+		{ "ping.wheel.answer", "On my way" },
 
 		// --- Fast travel together: a friend near us fast travelled or took a carriage, and we may follow; why following was
 		// refused (src/game/TravelTogether.cpp) ---
@@ -472,7 +485,9 @@ namespace Text
 		{ "follow.back", "{name} follows you again." },
 		{ "horse.taken", "Somebody is riding {player}'s horse already." },
 		{ "horse.ended", "You can't ride {player}'s horse any longer." },
-		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name) ---
+		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name), and before it one our player dropped that friends can't have ---
+		{ "drops.toomuch", "{item} stays yours alone: its enchantment is stronger than friends can be given." },
+		{ "drops.bare", "{item} is yours again, but this save no longer has its enchantment." },
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---
 		{ "loot.own_back", "Your own things are back in your bag. This body won't last." },

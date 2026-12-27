@@ -168,6 +168,7 @@ A scene that did not hold is the largest class of test fault. *Planned:* an incl
 | `pad button`, `pad trigger` | the real input path | not that the game acted on it: read the hand, the menu, the swing |
 | `lookat`, `pickinfo` | the crosshair's own target | read it after the turn has ended |
 | `use`, `pickups take` | the engine's activation | not the crosshair's way: prompts and reach are not tested |
+| `drops enchant <item hex> <enchantment hex> <times>` | gives our player one with an enchantment of their own, by the game's own maker | `made=` is what it does, `form=` its ID in this game alone; the table itself is not used |
 | `drops count`, `loot inv` | the engine's inventory | what was there before counts too: compare with a number read before |
 | `drops`, `pickups`, `loot`, `record` | the mod's own book | what the mod believes, not what the world shows |
 | `refs is` | open, locked, switched on, its use blocked by a script; with a faction's id, whether an actor is in it | the thing has to be loaded, but for its lock, the block and the faction |

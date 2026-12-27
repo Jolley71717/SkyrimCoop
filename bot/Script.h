@@ -96,7 +96,8 @@
 //   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
 //                          again; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
-//                          (1.6), with that enchantment (hex) and charge, called NAME (one word)
+//                          (1.6), with that enchantment (hex) and charge, called NAME (one word).
+//                          ENCH as EFFECT/SIZE/AREA/SECONDS, + before each further one: one the bot's player made
 //   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops, and those they dropped since it joined that still lie there
 //   helpall on|off         helps up each player that says it is down
@@ -129,6 +130,8 @@
 //   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
 //   apart on|off           apart from the world now, or back
+//   cart on|off            in its own opening, it rides the cart to Helgen, or is on foot (kOpening, said each second while apart)
+//   cart making|keep|cave  ... or is there: makes its character, is in the keep, in the cave under it
 //   room                   opens the waiting room (the server takes it only from the host: --host-identity, --identity)
 //   start                  starts the new game once everyone in the room is ready (the host's)
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
@@ -145,6 +148,7 @@
 //                          of the houses, and a move the session did not take, are printed; it owns none until it says so
 //   ping [HEX]             points out where the bot is, or HEX there (kPing)
 //   pingplayer ID          points out that player, where the bot is
+//   pinganswer ID          says it is on its way to that player's last ping (kPingWord)
 //   pingword WORD          of its last ping: enemy, going, look or gone, or a number (kPingWord)
 //   waypoint [X Y Z]       puts its own map marker there (none given: where the bot is), in the worldspace it is in (kWaypoint)
 //   nowaypoint             takes it off its map
@@ -206,6 +210,7 @@
 //
 // No game or network dependency: tests/BotTests.cpp.
 
+#include "MadeWords.h"
 #include "Protocol.h"
 #include "Replay.h"
 
@@ -305,6 +310,7 @@ namespace BotScript
 		kReady,
 		kOpening,
 		kApart,
+		kCart,
 		kRoom,
 		kStart,
 		kSit,
@@ -400,6 +406,7 @@ namespace BotScript
 		std::vector<Protocol::SideMark> marks;  // siderows
 		std::vector<std::uint32_t> ids;  // house: the houses, containers or players (event what, index the rule, ref the house of chests and at)
 		std::string        said;        // say, chat: the line; drop: the item's name
+		std::vector<Protocol::MadePart> made;  // drop: an enchantment of its dropper's own
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
@@ -585,11 +592,16 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 86400.0f) {
 				return bad("opening SECONDS");
 			}
-		} else if (verb == "apart") {
-			a.verb = Verb::kApart;
+		} else if (const auto place = verb == "cart" && n == 1 ? std::string{ a_words[1] } : std::string{}; place == "making" || place == "keep" || place == "cave") {
+			using Part = Protocol::OpeningPart;
+			a.verb = Verb::kCart;
+			a.on = false;
+			a.value = place == "making" ? Part::kMaking : place == "keep" ? Part::kKeep : Part::kCave;
+		} else if (verb == "apart" || verb == "cart") {
+			a.verb = verb == "apart" ? Verb::kApart : Verb::kCart;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
 			if (!on) {
-				return bad("apart on|off");
+				return bad(std::string(verb) + (verb == "cart" ? " on|off|making|keep|cave" : " on|off"));
 			}
 			a.on = *on;
 		} else if (verb == "room" || verb == "start") {
@@ -720,6 +732,12 @@ namespace BotScript
 			a.verb = Verb::kPing;
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("pingplayer ID");
+			}
+		} else if (verb == "pinganswer") {
+			a.verb = Verb::kPingWord;
+			a.ref = Protocol::PingWord::kOnMyWay;
+			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
+				return bad("pinganswer ID");
 			}
 		} else if (verb == "pingword") {
 			a.verb = Verb::kPingWord;
@@ -1058,10 +1076,15 @@ namespace BotScript
 			}
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;
+			if (n == 6) {
+				if (auto made = MadeWords::Read(a_words[4])) {  // an enchantment of the bot's own, by what it does
+					a.made = std::move(*made);
+				}
+			}
 			if ((n != 2 && n != 6) || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000 ||
-				(n == 6 && (!Replay::detail::Number(a_words[3], a.value) || !(a.value > 1.0f && a.value < 100.0f) || !Hex(a_words[4], a.item) ||
+				(n == 6 && (!Replay::detail::Number(a_words[3], a.value) || !(a.value > 1.0f && a.value < 100.0f) || (a.made.empty() && !Hex(a_words[4], a.item)) ||
 							   !Replay::detail::Number(a_words[5], a.ammo) || a.ammo == 0 || a.ammo > 0xFFFF))) {
-				return bad("drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH CHARGE NAME]");
+				return bad("drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
 			}
 			if (n == 6) {
 				a.said = a_words[6];

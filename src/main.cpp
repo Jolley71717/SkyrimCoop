@@ -49,6 +49,7 @@
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
+#include "game/OpeningGhosts.h"
 #include "game/OutOfSight.h"
 #include "game/PathGuard.h"
 #include "game/PathTo.h"
@@ -72,8 +73,10 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Dragons.h"
+#include "game/Effects.h"
 #include "game/Minds.h"
 #include "game/Party.h"
+#include "game/PingWheelHud.h"
 #include "game/Pings.h"
 #include "game/SaveCall.h"
 #include "game/SaveGuard.h"
@@ -209,6 +212,7 @@ namespace
 		if (!load.Died()) {
 			Session::WorldGone("another save is loaded");
 		}
+		Pings::CallOff();  // the look goes back to our player: no load gives it back
 		NewGame::Loading();  // whether it is in the opening is read once it is up
 		HostWorld::Loading(load.Name());  // whose save it is
 		PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
@@ -238,6 +242,7 @@ namespace
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
+		OpeningGhosts::ForgetWorld();
 		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 		MapShare::AfterLoad();            // no read of our map across the load is news
 		WorldRecord::BeforeLoad();        // a load that fails even so leaves this world's record standing
@@ -309,6 +314,7 @@ namespace
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
+		OpeningGhosts::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		SharedRolls::AfterLoad();
 		Conversations::BeforeLoad();
@@ -345,6 +351,7 @@ namespace
 			if (everInWorld && !load.Loading() && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
 				if (!std::exchange(mainMenuSince, true)) {
 					Session::WorldGone("back at the main menu");
+					NpcSync::RevertCoSave();
 					SharedRolls::RevertCoSave();  // that world is gone, and no co-save is read for one a coc starts
 				}
 			}
@@ -420,6 +427,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("NpcSync::TendHomes");
+		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");
 		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");
@@ -529,6 +538,7 @@ namespace
 		Sneaking::Install();  // friends noticed by their own sneaking, and sneak attacks on copies (each part says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
+		Effects::Install();  // the scripts' word of an effect told already (says why if not)
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
@@ -541,7 +551,9 @@ namespace
 		SkillXp::Install();  // our player's use of skills, for catch-up XP and shared combat XP (says why if not)
 		// Friends on the compass and the maps, their names over their heads, and the chat's lines on the HUD, by one hook of it
 		// (each says why if not).
-		Chat::Install(FriendMarkers::Install());
+		const bool hudHooked = FriendMarkers::Install();
+		Chat::Install(hudHooked);
+		PingWheelHud::Install(hudHooked);
 		Pings::Install();  // the key that points something out (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		Bring::Install();  // the key that asks every friend to come to us (says why if not)
@@ -553,6 +565,7 @@ namespace
 			}
 		});  // a load the game refuses undoes nothing of ours (says why if not)
 		SaveCall::Install(DropSync::AfterSave);  // our items lying in a session are in our saves (says why if not)
+		NpcSync::LetRest(SaveCall::InstallOther(NpcSync::WakeForSave));  // no save may hold an NPC whose day we stopped (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		HelpBoxes::Frame();  // the rig only: no tutorial box
@@ -671,7 +684,7 @@ namespace
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
 	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
-	// take armor or weapons, and whose it is (Altars). Nothing else of a
+	// take armor or weapons, and whose it is (Altars); and where our own NPCs stood that a session moved (NpcSync). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -687,6 +700,7 @@ namespace
 		Altars::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
+		NpcSync::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -709,6 +723,8 @@ namespace
 				DropSync::ReadOwed(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_NAMES) {
 				DropSync::ReadNames(a_intf, version, length);
+			} else if (type == DropSync::COSAVE_MADE) {
+				DropSync::ReadMade(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
 			} else if (type == SharedRolls::COSAVE_HARDER) {
@@ -729,6 +745,10 @@ namespace
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
 				WorldRecord::ReadCoSave(a_intf, version, length);
+			} else if (type == NpcSync::COSAVE_HOMES) {
+				NpcSync::ReadCoSave(a_intf, version, length);
+			} else if (type == NpcSync::COSAVE_STOPS) {
+				NpcSync::ReadStops(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -761,6 +781,7 @@ namespace
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
+		OpeningGhosts::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		HouseChests::RevertCoSave();
@@ -772,6 +793,7 @@ namespace
 		Keeps::RevertCoSave();
 		QuestGifts::RevertCoSave();
 		WorldRecord::RevertCoSave();
+		NpcSync::RevertCoSave();
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.

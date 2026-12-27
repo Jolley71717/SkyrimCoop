@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string_view>
 
 // A scene of the game's own that its quest waits for, as each game plays it (docs/DESIGN.md, "Scenes that move a quest"): which
@@ -198,6 +199,33 @@ namespace SceneRules
 		std::uint32_t                leader = 0;
 		std::optional<std::uint32_t> first;
 		std::optional<Place>         at;
+	};
+
+	// ---- the scenes another game leads ----
+
+	// By the server's word, whether ours plays them or not: nobody of such a scene is asked for (PlaceRules::Facts::ledElsewhere).
+	class Elsewhere
+	{
+	public:
+		static constexpr std::size_t MOST = 64;
+
+		void Heard(std::uint32_t a_scene, Protocol::SceneWhat a_what)
+		{
+			using What = Protocol::SceneWhat;
+			if (a_what == What::kFollows || a_what == What::kWaits) {
+				if (scenes.size() < MOST) {
+					scenes.insert(a_scene);
+				}
+			} else if (a_what != What::kPlays) {
+				scenes.erase(a_scene);  // over, lost, or ours
+			}
+		}
+		void Clear() { scenes.clear(); }
+
+		[[nodiscard]] const std::set<std::uint32_t>& Scenes() const { return scenes; }
+
+	private:
+		std::set<std::uint32_t> scenes;
 	};
 
 	// ---- whose steps are done ----

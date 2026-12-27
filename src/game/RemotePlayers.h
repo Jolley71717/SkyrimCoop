@@ -127,6 +127,15 @@ namespace RemotePlayers
 		RE::ActorHandle                      standIn;
 	};
 	[[nodiscard]] std::vector<Friend> Friends();
+	// A figure of a friend who plays their own opening while ours runs (OpeningGhosts.h, which places and draws it): an actor
+	// made as a stand-in is, with a stand-in's peace, its way out of the world and out of every save, but never a body in the
+	// physics: neither on its way in nor when its 3D is made anew. Main thread. None placed: null.
+	[[nodiscard]] bool GhostsReady();
+	[[nodiscard]] RE::Actor* PlaceGhost(RE::FormID a_race, bool a_female, const RE::NiPoint3& a_at, float a_heading);
+	// It goes. a_actor: none, the game has it no more.
+	void GhostGoes(RE::FormID a_id, RE::Actor* a_actor, RE::FormID a_base, std::chrono::steady_clock::time_point a_placedAt);
+	// How often the engine asked for a body for one and got none.
+	[[nodiscard]] std::uint64_t PhysicsRefused();
 	// Whether a form id is one of this game's stand-ins, or one of ours on its way out of the world, and whether there is
 	// any: with no lock, for the engine hooks on any thread (StandInPeace.h, PeaceRules::IdSet).
 	[[nodiscard]] bool IsStandInId(RE::FormID a_id);

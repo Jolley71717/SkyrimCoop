@@ -37,7 +37,7 @@
 //   item some game lacks is that game's own), a batch left with none dropped; in a game's own moves going out (kLoot) and
 //   in the answers to them (kLootAnswer) each becomes 0 instead, so every move is still answered once (the server
 //   refuses a move of no holder);
-// - a dropped item (kReportDrop, kDropPlaced, each of a kDropList) whose base, enchantment or poison has no ID on the
+// - a dropped item (kReportDrop, kDropPlaced, each of a kDropList) whose base, enchantment, made effect or poison has no ID on the
 //   other side has its base made 0: going out, the server refuses it (the session can't name that item, so it stays its
 //   dropper's own); coming in, this game places no copy of it (it would be another item), and still knows the drop, so
 //   it hears who takes it. Its place is a place or nowhere (both 0), as a player's state's is: nowhere is placed by none;
@@ -73,6 +73,7 @@
 // - a raised body (kNpcUp) that has none is not sent (kDrop).
 // - a scene (kScene) whose scene or quest has none is not sent (kDrop), and one of its cast that has none is left out; an NPC's
 //   protection (kNpcGuard) whose NPC has none is not sent (kDrop).
+// - what a player in their opening is like (kOpening) goes as the message it carries does.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -230,6 +231,7 @@ namespace FormTranslate
 		case MT::kSideRows:
 		case MT::kFriendRun:
 		case MT::kFriendRunAnswer:
+		case MT::kOpening:  // in the message it carries
 			return true;
 		case MT::kOwnSides:  // stories by their number
 		case MT::kSides:
@@ -681,17 +683,19 @@ namespace FormTranslate
 			}
 		}
 
-		// A dropped item's forms: its base, enchantment and poison all, or its base 0 (this side lacks one of them: another
+		// A dropped item's forms: its base, enchantment (each effect of a made one) and poison all, or its base 0 (this side lacks one of them: another
 		// item); its place, or nowhere.
 		inline void MapDrop(Context& a_ctx, Protocol::DroppedItem& a_drop)
 		{
 			auto base = a_drop.base;
 			auto enchantment = a_drop.enchantment;
 			auto poison = a_drop.poison;
-			if (a_ctx.Key(base) && a_ctx.Key(enchantment) && a_ctx.Key(poison)) {
+			auto made = a_drop.made;
+			if (a_ctx.Key(base) && a_ctx.Key(enchantment) && a_ctx.Key(poison) && std::ranges::all_of(made, [&](Protocol::MadePart& a_part) { return a_ctx.Key(a_part.effect); })) {
 				a_drop.base = base;
 				a_drop.enchantment = enchantment;
 				a_drop.poison = poison;
+				a_drop.made = std::move(made);
 			} else if (a_drop.base != 0) {
 				a_drop.base = 0;
 				++a_ctx.out.fields;
@@ -1769,6 +1773,16 @@ namespace FormTranslate
 			break;
 		case MT::kFriendRunAnswer:
 			detail::ApplyFriendRunAnswer(a_packet, ctx);
+			break;
+		// The message it carries, as that one alone would be (one in another is not read, so this goes one deep).
+		case MT::kOpening:
+			if (auto part = Protocol::DecodeOpeningPart(a_packet)) {
+				out = Translate(a_mapper, a_way, part->said);
+				if (out.kind == Result::Kind::kChanged) {
+					part->said = std::move(out.packet);
+					out.packet = Protocol::Encode(*part);
+				}
+			}
 			break;
 		default:
 			break;

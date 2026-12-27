@@ -262,6 +262,19 @@ TEST("form translate: a plugin full in one game and light in the other, and a fo
 	CHECK(result.entries == 1u);
 }
 
+TEST("form translate: what a player in their opening is like is translated as the message it carries")
+{
+	const TwoGames g;
+	const auto     state = Protocol::Encode(StateIn(0, 0x0200003C));
+	const auto     alone = Translate(g.guestEdge, Way::kToSession, state);
+	REQUIRE(alone.kind == Result::Kind::kChanged);  // else the next line shows nothing
+	const auto carried = Translate(g.guestEdge, Way::kToSession, Protocol::Encode(Protocol::OpeningPart{ 3, Protocol::OpeningPart::kRiding, state }));
+	REQUIRE(carried.kind == Result::Kind::kChanged);
+	CHECK((Protocol::DecodeOpeningPart(carried.packet) == Protocol::OpeningPart{ 3, Protocol::OpeningPart::kRiding, alone.packet }));
+	const auto own = Protocol::Encode(Protocol::OpeningPart{ 3, 0, Protocol::Encode(StateIn(0, 0x0000003C)) });
+	CHECK(Translate(g.guestEdge, Way::kToSession, own).kind == Result::Kind::kSame);
+}
+
 TEST("form translate: a packet that can't be read, and every message that names no form, are left as they are")
 {
 	const TwoGames g;

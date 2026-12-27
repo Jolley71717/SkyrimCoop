@@ -283,8 +283,8 @@ namespace Shots
 					rd.velocity = now;
 				}
 				rd.linearVelocity = now;
-				a_projectile->data.angle.x = a_aim.pitch;
-				a_projectile->data.angle.z = a_aim.heading;
+				a_projectile->data.angle.x = Numbers::Angle(a_aim.pitch, 0.0f, "a shot's way");
+				a_projectile->data.angle.z = Numbers::Angle(a_aim.heading, 0.0f, "a shot's way");
 			}
 			return error;
 		}
@@ -622,7 +622,7 @@ namespace Shots
 				++counts.full;
 				return;
 			}
-			RE::Projectile::LaunchData data(base, actor.get(), origin, RE::Projectile::ProjectileRot{ a_shot.pitch, a_shot.heading });
+			RE::Projectile::LaunchData data(base, actor.get(), origin, RE::Projectile::ProjectileRot{ Numbers::Angle(a_shot.pitch, 0.0f, "a friend's shot's"), Numbers::Angle(a_shot.heading, 0.0f, "a friend's shot's") });
 			data.combatController = nullptr;  // no combat aim: the shooter's own aim is the one
 			data.desiredTarget = nullptr;
 			data.weaponSource = a_shot.weapon != 0 ? RE::TESForm::LookupByID<RE::TESObjectWEAP>(a_shot.weapon) : nullptr;

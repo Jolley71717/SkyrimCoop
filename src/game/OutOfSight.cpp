@@ -32,6 +32,7 @@ namespace OutOfSight
 		std::set<std::uint32_t>  asked;   // of those, Keep's
 		std::set<std::uint32_t>  bodies;  // and KeepBodies'
 		std::set<std::uint32_t>  horses;  // and KeepHorses'
+		std::set<std::uint32_t>  drawn;   // KeepDrawn's: in ids, never in kept
 		bool                     ready = false;
 
 		std::atomic<std::uint64_t> ghosts{ 0 };
@@ -169,6 +170,17 @@ namespace OutOfSight
 
 	namespace
 	{
+		// What the hooks ask. Those drawn come first: they must touch nothing, whatever else is out of sight.
+		void Publish()
+		{
+			std::vector<std::uint32_t> now{ drawn.begin(), drawn.end() };
+			now.insert(now.end(), kept.begin(), kept.end());
+			if (!ids.Assign(now)) {
+				logs::warn("Out of sight: {} at once, more than the {} there is room for", now.size(), MOST);
+			}
+			count.store(now.size(), std::memory_order_release);
+		}
+
 		void KeepAll()
 		{
 			MainThread::Assert("OutOfSight: actors hidden and shown");
@@ -185,9 +197,7 @@ namespace OutOfSight
 					kept.insert(id);
 				}
 			}
-			const std::vector<std::uint32_t> now{ kept.begin(), kept.end() };
-			ids.Assign(now);
-			count.store(now.size(), std::memory_order_release);
+			Publish();
 			// One that is something else in a friend's game stays unseen for that: Changes brings it back.
 			for (const auto id : before) {
 				if (const auto actor = kept.contains(id) || Changes::Unseen(id) ? nullptr : RE::TESForm::LookupByID<RE::Actor>(id)) {
@@ -202,6 +212,15 @@ namespace OutOfSight
 	{
 		asked = a_ids;
 		KeepAll();
+	}
+
+	void KeepDrawn(const std::set<std::uint32_t>& a_ids)
+	{
+		MainThread::Assert("OutOfSight: figures that touch nothing");
+		if (ready && a_ids != drawn) {
+			drawn = a_ids;
+			Publish();
+		}
 	}
 
 	void KeepBodies(const std::set<std::uint32_t>& a_ids)

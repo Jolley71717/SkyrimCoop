@@ -47,6 +47,22 @@ namespace NpcSync
 	void Frame(const SendFn& a_send);
 	// The session ended: nothing is run or copied any more; copies of spawns go.
 	void Clear();
+	// Each frame while no session goes on: our own NPCs a friend's session had moved go back (PlaceRules::Homes), each once it is
+	// in memory, its cell is settled and nothing holds it. Who is still owed is in the co-save.
+	void TendHomes();
+	// Our NPCs whose day stands still (PlaceRules::Word::Rests) are awake while a save is written: BeforeSave does it, and
+	// SaveCall before it, should SKSE not tell of one. LetRest(false), as at first: none ever rests.
+	void WakeForSave();
+	void LetRest(bool a_may);
+	// A quest's stage was made here (any thread): its script may move an NPC (PlaceRules::Word::StoryMoved).
+	void NoteStage();
+	inline constexpr std::uint32_t COSAVE_HOMES = 0x4D484B53;  // "SKHM"; its layout and version: PlaceRules.h
+	// ... and those whose day we stopped, and still owe its going on: a record of its own, written and read beside it.
+	inline constexpr std::uint32_t COSAVE_STOPS = 0x534E4B53;  // "SKNS"; its layout and version: PlaceRules.h
+	void ReadStops(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void WriteCoSave(SKSE::SerializationInterface* a_intf);
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void RevertCoSave();
 
 	void Owners(const Protocol::NpcOwners& a_msg);
 	void States(const Protocol::NpcStates& a_msg);
@@ -144,6 +160,9 @@ namespace NpcSync
 	// For the effect hook (any thread, no lock): whether a_actor is a copy of an NPC another game runs (src/game/Effects.h:
 	// our player's magic on it is dealt in its runner's game).
 	[[nodiscard]] bool                                                             OthersCopy(const RE::Actor* a_actor);
+	// For the movement step's hook (job threads): whether a_actor is a copy that follows its runner and nothing else moves:
+	// no furniture, saddle, pair or knock.
+	[[nodiscard]] bool                                                             Adrift(RE::Actor* a_actor);
 	// For the choice of a kill move (Pairs; any thread, no lock): whether a_actor shows a body a spell in another game has up,
 	// from the moment it stands here.
 	[[nodiscard]] bool                                                             RaisedElsewhere(const RE::Actor* a_actor);

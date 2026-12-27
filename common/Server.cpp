@@ -168,12 +168,17 @@ namespace
 		// 32 a second (four a second of each at most). Past it dropped; that one fell is always taken.
 		bool        readsUps = false;
 		TokenBucket upBudget{ 64.0, 32.0 };
+		// What its player is like in their own opening (kOpening), passed to others in theirs: a place a second and looks
+		// every five; past it dropped, as both are said again.
+		TokenBucket   openingBudget{ 16.0, 4.0 };
+		std::uint64_t openingsDropped = 0;
 		// Pings passed on (kPing): of the moment, so past the budget dropped (said once).
 		TokenBucket   pingBudget{ Protocol::PING_BURST, Protocol::PING_PER_SECOND };
 		std::uint64_t pingsDropped = 0;
 		// Words about them (kPingWord): of the last ping passed on alone, so none of one the others did not get.
 		TokenBucket pingWordBudget{ Protocol::PING_WORD_BURST, Protocol::PING_WORDS_PER_SECOND };
 		bool        pingPassed = false;  // the last ping they sent went to the others, and they have not taken it away
+		std::set<std::uint32_t> pingAnswered;  // who said that they are on their way to it
 		// The player's own custom map marker (kWaypoint; worldspace 0: none), kept for whoever joins and passed on like the
 		// status: the same again is not, and past the budget the newest is owed.
 		Protocol::Waypoint waypoint;
@@ -3333,6 +3338,25 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kOpening:
+			// Between games in their own openings alone, and never kept: who is in the world neither says nor hears it.
+			if (auto part = Protocol::DecodeOpeningPart(a_data); part && a_peer.apart && ApartRules::ShownInOpening(Protocol::PeekType(part->said).value_or(MT::kOpening))) {
+				if (!a_peer.openingBudget.Take(Clock::now())) {
+					if (a_peer.openingsDropped++ == 0) {
+						log(std::format("server: player {} says more of their opening than the server passes on; the rest is dropped", a_peer.playerId));
+					}
+					break;
+				}
+				part->playerId = a_peer.playerId;
+				const auto packet = Protocol::Encode(*part);
+				const bool reliable = Protocol::PeekType(part->said) != MT::kPlayerState;  // as the message it carries goes
+				for (const auto& [key, peer] : peers) {
+					if (peer.joined && peer.apart && key != a_key) {
+						send(key, packet, reliable);
+					}
+				}
+			}
+			break;
 		case MT::kPing:
 			// Something a player points out: to the others with the player named, within its budget. One in a place the
 			// session can't name is nowhere for anyone.
@@ -3347,9 +3371,23 @@ void Server::Run()
 				ping->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*ping), true, &a_key);
 				a_peer.pingPassed = true;
+				a_peer.pingAnswered.clear();
 			}
 			break;
 		case MT::kPingWord:
+			if (auto answer = Protocol::DecodePingWord(a_data); answer && answer->about != 0) {
+				// To somebody else's ping, once for each that is up. It goes to its sender too, whose game shows it only then: one that
+				// crosses with that ping's end, or with their next one, reads the same on every screen.
+				const auto to = answer->about != a_peer.playerId ? peerOf(answer->about) : std::nullopt;
+				const auto pinger = to ? peers.find(*to) : peers.end();
+				if (pinger == peers.end() || !pinger->second.pingPassed || pinger->second.pingAnswered.contains(a_peer.playerId) || !a_peer.pingWordBudget.Take(Clock::now())) {
+					break;
+				}
+				pinger->second.pingAnswered.insert(a_peer.playerId);
+				answer->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*answer), true, nullptr);
+				break;
+			}
 			if (auto said = Protocol::DecodePingWord(a_data); said && said->word != Protocol::PingWord::kPassedOn && a_peer.pingPassed && a_peer.pingWordBudget.Take(Clock::now())) {
 				said->playerId = a_peer.playerId;
 				a_peer.pingPassed = said->word != Protocol::PingWord::kGone;

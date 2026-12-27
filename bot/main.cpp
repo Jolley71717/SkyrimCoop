@@ -239,6 +239,7 @@ namespace
 		case V::kLose:
 		case V::kReady:
 		case V::kApart:
+		case V::kCart:
 		case V::kRoom:
 		case V::kStart:
 			return true;
@@ -529,6 +530,13 @@ int main(int argc, char* argv[])
 	std::optional<float>             openingFor;
 	std::optional<Clock::time_point> openingEnds;
 	bool                             apart = false;
+	std::uint8_t                     openingPlace = Protocol::OpeningPart::kOnFoot;  // where in its opening
+	auto                             nextOpening = started;
+	auto                             nextOpeningLooks = started;
+	std::map<std::uint32_t, std::uint8_t> openingPlaces;  // what others in their openings said last
+	const auto openingPart = [&](std::vector<std::uint8_t> a_said) {
+		return Protocol::Encode(Protocol::OpeningPart{ 0, openingPlace, std::move(a_said) });
+	};
 	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
@@ -653,6 +661,10 @@ int main(int argc, char* argv[])
 		if (hands) {
 			looks.right = hands->first;
 			looks.left = hands->second;
+		}
+		if (apart) {
+			Net::Send(peer, openingPart(Protocol::Encode(looks)), true);  // for those in their own opening too, and no more than these
+			return;
 		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
@@ -1108,6 +1120,10 @@ int main(int argc, char* argv[])
 			openingEnds.reset();
 			goApart(a_action.on);
 			break;
+		case V::kCart:
+			openingPlace = a_action.on ? Protocol::OpeningPart::kRiding : static_cast<std::uint8_t>(a_action.value);
+			nextOpening = Clock::now();
+			break;
 		case V::kRoom:
 			Net::Send(peer, Protocol::Encode(Protocol::RoomWord{ true, false }), true);
 			break;
@@ -1191,6 +1207,7 @@ int main(int argc, char* argv[])
 				if (!a_action.said.empty()) {
 					drop.health = a_action.value;
 					drop.enchantment = a_action.item;
+					drop.made = a_action.made;
 					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
 					drop.charge = static_cast<float>(a_action.ammo) * 0.75f;  // part of it used, so a full one is told from it
 					drop.name = a_action.said;
@@ -1319,7 +1336,7 @@ int main(int argc, char* argv[])
 			}
 			break;
 		case V::kPingWord:
-			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref) }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref), .about = a_action.player }), true);
 			break;
 		case V::kHouse:
 			if (a_action.event == "at") {
@@ -1797,6 +1814,15 @@ int main(int argc, char* argv[])
 							std::cout << std::format("player {} is {}", msg->playerId, msg->on ? "in their own opening" : "out of their own opening") << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kOpening:
+						if (const auto msg = Protocol::DecodeOpeningPart(data)) {
+							const auto known = openingPlaces.find(msg->playerId);
+							if (known == openingPlaces.end() || known->second != msg->place) {
+								openingPlaces[msg->playerId] = msg->place;
+								std::cout << std::format("player {} in their opening: {}", msg->playerId, msg->place == Protocol::OpeningPart::kRiding ? "rides" : msg->place == Protocol::OpeningPart::kMaking ? "makes the character" : msg->place == Protocol::OpeningPart::kKeep ? "in the keep" : msg->place == Protocol::OpeningPart::kCave ? "in the cave" : "on foot") << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kHeartbeatAck:
 						acks += Protocol::DecodeHeartbeat(data).has_value();
 						break;
@@ -1990,6 +2016,9 @@ int main(int argc, char* argv[])
 							if (msg->ownerId != playerId) {
 								if (msg->dropId != 0) {
 									othersDrops.insert(msg->dropId);
+									if (!msg->made.empty()) {
+										std::cout << std::format("drop {} of {:08X} by player {} has its own enchantment: {}", msg->dropId, msg->base, msg->ownerId, MadeWords::Text(msg->made)) << std::endl;
+									}
 								}
 								if (takesDrops && msg->dropId != 0) {
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);
@@ -2325,6 +2354,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodePingWord(data)) {
 							using Word = Protocol::PingWord;
 							std::cout << (msg->word == Word::kPassedOn ? std::string{ "ping words: passed on here" } :
+										  msg->about != 0 ? std::format("player {} is on their way to the ping of player {}", msg->playerId, msg->about) :
 																		 std::format("ping word from player {}: {}", msg->playerId,
 																			 msg->word == 1 ? "enemy" : msg->word == 2 ? "going" : msg->word == Word::kGone ? "gone" : std::to_string(msg->word)))
 									  << std::endl;
@@ -2520,6 +2550,25 @@ int main(int argc, char* argv[])
 		if (openingEnds && now >= *openingEnds) {
 			openingEnds.reset();
 			goApart(false);
+		}
+
+		// In its own opening: where it is, for others in theirs, as a game says it (OpeningGhosts.cpp).
+		if (apart && now >= nextOpening) {
+			nextOpening = now + std::chrono::seconds(1);
+			Protocol::PlayerState state;
+			state.sequence = ++sequence;
+			state.cell = cell;
+			state.worldspace = cell ? 0 : worldspace;
+			state.sentMs = Protocol::SentMs(now);
+			state.x = walker.at.x;
+			state.y = walker.at.y;
+			state.z = walker.at.z;
+			state.heading = walker.heading;
+			Net::Send(peer, openingPart(Protocol::Encode(state)), false);
+			if (now >= nextOpeningLooks) {
+				nextOpeningLooks = now + std::chrono::seconds(5);
+				sendLooks();
+			}
 		}
 
 		// Twenty states a second (none while in its own opening): where the walker is (or the recording's sample), and how it moves.

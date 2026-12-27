@@ -47,10 +47,18 @@ namespace ApartRules
 		case MT::kChat:
 		case MT::kRemoteChat:
 		case MT::kChatRefused:
+		// What a player in their opening is like, for the others in theirs: the server passes it between those alone.
+		case MT::kOpening:
 			return true;
 		default:
 			return false;
 		}
+	}
+
+	// What the server passes on of what a player in their opening is like (Protocol::OpeningPart): only what is shown.
+	[[nodiscard]] constexpr bool ShownInOpening(Protocol::MessageType a_said)
+	{
+		return a_said == Protocol::MessageType::kPlayerState || a_said == Protocol::MessageType::kPlayerLooks;
 	}
 
 	// Our game's side: what to do as its opening begins and ends. The server's word that we are back (the same turn as our

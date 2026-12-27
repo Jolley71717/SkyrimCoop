@@ -46,6 +46,8 @@ namespace NewGame
 	bool Look();
 	// ... as the last look had it.
 	[[nodiscard]] bool InOpening();
+	// The opening's stage (MQ101's), as the last look read it.
+	[[nodiscard]] std::uint16_t Stage();
 	// Our player is out of the opening of the new game started from the waiting room (or of its beginning, when an alternate
 	// start leaves Helgen out), or back from the race menu in the world they left for it: that world is the others' too.
 	[[nodiscard]] bool PlayedTogether();

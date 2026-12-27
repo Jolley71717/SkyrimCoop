@@ -22,6 +22,7 @@
 static_assert(MindRules::AV_AGGRESSION == std::to_underlying(RE::ActorValue::kAggression));
 static_assert(MindRules::AV_CONFIDENCE == std::to_underlying(RE::ActorValue::kConfidence));
 static_assert(MindRules::AV_PARALYSIS == std::to_underlying(RE::ActorValue::kParalysis));
+static_assert(MindRules::AV_DRAGONREND == std::to_underlying(RE::ActorValue::kDragonRend));
 static_assert(EffectRules::kCalm == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kCalm));
 static_assert(EffectRules::kDemoralize == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kDemoralize));
 static_assert(EffectRules::kFrenzy == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kFrenzy));

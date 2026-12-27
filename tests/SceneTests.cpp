@@ -47,6 +47,30 @@ namespace
 	}
 }
 
+TEST("scenes: one another game leads is known, played here or not, until it is over, lost or ours")
+{
+	using What = Protocol::SceneWhat;
+	SceneRules::Elsewhere elsewhere;
+	const auto            led = [&] { return elsewhere.Scenes().contains(AUDIENCE); };
+	elsewhere.Heard(AUDIENCE, What::kFollows);
+	CHECK(led());
+	elsewhere.Heard(OTHER, What::kOver);
+	elsewhere.Heard(AUDIENCE, What::kFollows);  // its next phase
+	CHECK(led());
+	for (const auto end : { What::kOver, What::kLost, What::kLeads, What::kRefused }) {
+		elsewhere.Heard(AUDIENCE, What::kWaits);  // on another way through the quest: led all the same
+		CHECK(led());
+		elsewhere.Heard(AUDIENCE, end);
+		CHECK(!led());
+	}
+	for (std::uint32_t id = 1; id <= 100; ++id) {
+		elsewhere.Heard(id, What::kFollows);
+	}
+	CHECK(elsewhere.Scenes().size() == SceneRules::Elsewhere::MOST);
+	elsewhere.Clear();
+	CHECK(elsewhere.Scenes().empty());
+}
+
 TEST("scenes: the first game to play one leads it with its cast, and a second follows")
 {
 	SceneBook::Book book;

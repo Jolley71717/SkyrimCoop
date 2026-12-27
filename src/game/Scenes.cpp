@@ -52,6 +52,7 @@ namespace Scenes
 		Clock::time_point                      lastLook{};
 		std::map<RE::FormID, Playing>          playing;
 		std::map<RE::FormID, std::uint32_t>    rounds;
+		SceneRules::Elsewhere                  elsewhere;
 
 		// Whether a fragment of a scene moves a quest on: read from its scripts' files once, on the reading thread.
 		struct Moves
@@ -257,6 +258,15 @@ namespace Scenes
 		active = false;
 		ForgetWorld();
 		rounds.clear();
+		elsewhere.Clear();
+	}
+
+	bool LedElsewhere(const RE::Actor* a_actor)
+	{
+		return a_actor && std::ranges::any_of(elsewhere.Scenes(), [&](std::uint32_t a_id) {
+			const auto scene = RE::TESForm::LookupByID<RE::BGSScene>(a_id);
+			return scene && scene->parentQuest && std::ranges::any_of(scene->actors, [&](const auto a_alias) { return scene->parentQuest->GetAliasedRef(a_alias).get().get() == a_actor; });
+		});
 	}
 
 	void ForgetWorld()
@@ -270,6 +280,9 @@ namespace Scenes
 
 	void Heard(const Protocol::Scene& a_msg)
 	{
+		if (active) {
+			elsewhere.Heard(a_msg.scene, a_msg.what);
+		}
 		const auto it = playing.find(a_msg.scene);
 		if (!active || it == playing.end()) {
 			return;  // not ours to play

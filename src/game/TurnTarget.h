@@ -48,7 +48,11 @@ namespace TurnTarget
 	{
 		switch (a_target.mode) {
 		case 1:
-			return Numbers::Good("the heading an actor is to turn to", a_target.heading);
+			if (Numbers::AllAngles(a_target.heading)) {
+				return true;
+			}
+			Numbers::Refuse("the heading an actor is to turn to");
+			return false;
 		case 2:
 		case 3:
 			return InWorld(a_target.x, a_target.y, a_target.z, "the point an actor is to turn to");

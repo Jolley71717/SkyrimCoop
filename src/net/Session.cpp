@@ -53,6 +53,7 @@
 #include "game/HouseChests.h"
 #include "game/Houses.h"
 #include "game/Duels.h"
+#include "game/OpeningGhosts.h"
 #include "game/OutOfSight.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
@@ -685,6 +686,7 @@ namespace Session
 		{
 			if (a_word.playerId == playerId) {
 				if (door.Answered(a_word)) {
+					OpeningGhosts::Clear();  // the friends still in theirs are shown no more
 					const bool joins = NewGame::PlayedTogether();
 					logs::info("Session: our own opening is over: in the session's world{} ({} other player(s) still in theirs)", joins ? ", which began with ours" : "", othersApart.size());
 					EnterWorld(joins);
@@ -707,6 +709,7 @@ namespace Session
 				return;
 			}
 			othersApart.erase(a_word.playerId);
+			OpeningGhosts::Left(a_word.playerId);
 			if (!door.Shut()) {
 				RemotePlayers::Joined(a_word.playerId, name->second);
 				QuestSync::PlayerJoined(a_word.playerId);
@@ -908,6 +911,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					names.erase(msg->playerId);
 					mods.erase(msg->playerId);
+					OpeningGhosts::Left(msg->playerId);
 					if (othersApart.erase(msg->playerId) == 0 && !door.Shut()) {
 						OtherGone(msg->playerId);
 					}
@@ -1158,8 +1162,12 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kPingWord:
-				if (const auto msg = Protocol::DecodePingWord(a_data); msg && (msg->word == Protocol::PingWord::kPassedOn ? msg->playerId == 0 : names.contains(msg->playerId))) {
-					Pings::Heard(*msg);
+				if (const auto msg = Protocol::DecodePingWord(a_data); msg) {
+					// An answer to a ping comes to who gave it too, and may be to ours.
+					const auto here = [&](std::uint32_t a_id) { return a_id == playerId || names.contains(a_id); };
+					if (msg->word == Protocol::PingWord::kPassedOn ? msg->playerId == 0 : msg->about != 0 ? here(msg->playerId) && here(msg->about) : names.contains(msg->playerId)) {
+						Pings::Heard(*msg);
+					}
 				}
 				break;
 			case Protocol::MessageType::kWaypoint:
@@ -1323,6 +1331,13 @@ namespace Session
 			case Protocol::MessageType::kApart:
 				if (const auto msg = Protocol::DecodeApart(a_data)) {
 					HeardApart(*msg);
+				}
+				break;
+			case Protocol::MessageType::kOpening:
+				if (const auto msg = Protocol::DecodeOpeningPart(a_data); msg && msg->playerId != playerId && door.Shut() && names.contains(msg->playerId)) {
+					if (const auto news = OpeningGhosts::Heard(*msg); !news.empty()) {
+						Notice(Text::Format(news, { { "name", names[msg->playerId] } }));
+					}
 				}
 				break;
 			case Protocol::MessageType::kPlayerHits:
@@ -1643,6 +1658,7 @@ namespace Session
 					Steam::Leave();
 				}
 			}
+			OpeningGhosts::Clear();
 			if (!door.Shut()) {
 				LeaveWorld(true);
 			}
@@ -1949,6 +1965,10 @@ namespace Session
 			GameThread::Stage("NewGame::Frame");
 			SayName(Clock::now());
 			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+		}
+		if (welcomed && door.Shut()) {
+			GameThread::Stage("OpeningGhosts::Frame");
+			OpeningGhosts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		}
 		if (welcomed && !door.Shut()) {
 			GameThread::Stage("PlayerActions::Sample");
