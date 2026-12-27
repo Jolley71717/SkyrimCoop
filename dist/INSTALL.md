@@ -79,6 +79,10 @@ your texts in a file of your own beside the mod's log, `Documents\My Games\Skyri
 it): the same `key = text` lines, only the ones you change, keeping the `{placeholders}`. Your texts go over the mod's
 and no update touches the file. Corrections are welcome on the mod's GitHub page.
 
+## Removing the mod
+
+Sail home before you remove it: if you followed a friend to Japhet's Folly (the quest "Rise in the East"), only the mod's menu takes you back from there.
+
 ## Reporting a problem
 
 Use the bug form at <https://github.com/Jolley71717/SkyrimCoop/issues/new/choose> and attach the bug report file:

@@ -21,10 +21,21 @@
 
 namespace GoTo
 {
+	using GoRules::Place;
+
+	Place PlaceOf(const RE::TESObjectREFR* a_ref)
+	{
+		const auto cell = a_ref->GetParentCell();
+		if (cell && cell->IsInteriorCell()) {
+			return { .cell = cell->GetFormID() };
+		}
+		const auto world = a_ref->GetWorldspace();
+		return { .world = world ? world->GetFormID() : 0 };
+	}
+
 	namespace
 	{
 		using Clock = std::chrono::steady_clock;
-		using GoRules::Place;
 		using GoRules::Why;
 
 		std::optional<std::uint32_t>                    wanted;  // who to go to, once the menu is gone
@@ -49,16 +60,6 @@ namespace GoTo
 		void Show(const std::string& a_text)
 		{
 			RE::SendHUDMessage::ShowHUDMessage(a_text.c_str());
-		}
-
-		Place PlaceOf(const RE::TESObjectREFR* a_ref)
-		{
-			const auto cell = a_ref->GetParentCell();
-			if (cell && cell->IsInteriorCell()) {
-				return { .cell = cell->GetFormID() };
-			}
-			const auto world = a_ref->GetWorldspace();
-			return { .world = world ? world->GetFormID() : 0 };
 		}
 
 		const std::map<Place, std::vector<RE::FormID>>& Doors()
@@ -142,36 +143,39 @@ namespace GoTo
 				location && location->HasKeywordID(LOC_TYPE_JAIL));
 		}
 
-		bool Closed(const Protocol::PlayerState& a_state)
+		// Where the load doors in a place lead now.
+		std::vector<Place> NextOf(const Place& a_place)
 		{
-			const auto& all = Doors();
-			const Place from{ .cell = a_state.cell, .world = a_state.worldspace };
-			if (all.empty() || from == Place{}) {
-				return false;  // nothing known: nobody is kept away
-			}
-			const auto next = [&](const Place& a_place) {
-				std::vector<Place> out;
-				if (const auto it = all.find(a_place); it != all.end()) {
-					for (const auto door : it->second) {
-						if (const auto to = LeadsTo(door)) {
-							out.push_back(*to);
-						}
+			const auto&        all = Doors();
+			std::vector<Place> out;
+			if (const auto it = all.find(a_place); it != all.end()) {
+				for (const auto door : it->second) {
+					if (const auto to = LeadsTo(door)) {
+						out.push_back(*to);
 					}
 				}
-				return out;
-			};
+			}
+			return out;
+		}
+
+		bool Closed(const Place& a_from)
+		{
+			const Place from = a_from;
+			if (Doors().empty() || from == Place{}) {
+				return false;  // nothing known: nobody is kept away
+			}
 			const auto  began = Clock::now();
 			std::size_t places = 0;
 			const bool  closed = !GoRules::WayOut(from, [&](const Place& a_place) {
 				++places;
 				return TravelFrom(a_place);
-			}, next);
+			}, NextOf);
 			const auto took = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began);
 			++searches;
 			if (took > longestSearch) {
 				longestSearch = took;
-				logs::info("GoTo: the longest search for a way out so far: {} us, {} places, from cell {:08X} world {:08X}, closed={}", took.count(), places, a_state.cell,
-					a_state.worldspace, closed ? 1 : 0);
+				logs::info("GoTo: the longest search for a way out so far: {} us, {} places, from cell {:08X} world {:08X}, closed={}", took.count(), places, from.cell,
+					from.world, closed ? 1 : 0);
 			}
 			return closed;
 		}
@@ -204,7 +208,7 @@ namespace GoTo
 				out.mounted = (a_friend->state->flags & Protocol::kMounted) != 0;
 				out.mountFlies = Riding::MountFlies(a_friend->id);
 				out.jailed = Jailed(*a_friend->state);
-				out.closed = Closed(*a_friend->state);
+				out.closed = Closed({ .cell = a_friend->state->cell, .world = a_friend->state->worldspace });
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				out.together = player && PlaceOf(player) == Place{ .cell = a_friend->state->cell, .world = a_friend->state->worldspace };
 			}
@@ -249,6 +253,10 @@ namespace GoTo
 			Show(Text::Format("bring.going", { { "player", who } }));
 		}
 	}
+
+	bool ShutIn(const Place& a_place) { return Closed(a_place); }
+
+	bool LeadsBackTo(const Place& a_from, const Place& a_to) { return GoRules::LeadsBackTo(a_from, a_to, TravelFrom, NextOf); }
 
 	void Ask(std::uint32_t a_playerId)
 	{

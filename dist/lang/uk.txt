@@ -359,6 +359,17 @@ go.why.opening = ще у вступі
 go.why.air = у повітрі або на невідомому скакуні
 go.why.closed = звідти немає виходу
 
+crossing.ask.body = Завдання привело гравця {player} сюди: {place}. Дороги туди немає. Хочете вирушити теж?
+crossing.go = Вирушити: {place}
+crossing.go.what = Переносить вас і ваших супутників до друга, який там за завданням. Повернутися можна через це меню.
+crossing.leave = Залишити: {place}
+crossing.leave.what = Переносить вас і ваших супутників назад. Працює і наодинці, і після завдання.
+crossing.not_now = Не зараз
+crossing.open = {player} зараз тут: {place}. Туди можна потрапити через меню SkyrimCoop.
+crossing.home = Це місце можна залишити через меню SkyrimCoop: {place}.
+crossing.cant = Зараз ви не можете вирушити в дорогу ({why}).
+crossing.somewhere = віддалене місце
+
 rest.menu = Спати чи чекати разом
 rest.menu.what = Час спільний для всіх, тому спершу питають друзів. Виберіть, скільки його мине щонайбільше.
 rest.hours = Години: {hours}

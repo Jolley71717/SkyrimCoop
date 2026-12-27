@@ -19,6 +19,7 @@
 #include "game/Chat.h"
 #include "TokenBucket.h"
 #include "game/Conversations.h"
+#include "game/Crossings.h"
 #include "game/Crime.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
@@ -1898,6 +1899,8 @@ namespace Session
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();
 		OutOfSight::Frame();  // 3D made anew since the last frame
+		GameThread::Stage("Crossings::Frame");
+		Crossings::Frame();  // the way home is there alone too
 		Horses::Tick();
 		TryAgain();
 		if (dropsKept && !client && !keeper.Trying()) {

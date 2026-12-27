@@ -41,6 +41,7 @@
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/Conversations.h"
+#include "game/Crossings.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
 #include "game/MemoryGuard.h"
@@ -1117,6 +1118,12 @@ namespace DevCommands
 		std::string AltarsCommand(std::string_view a_args)
 		{
 			return Altars::Command(a_args);
+		}
+
+		// crossings [status | cross]: the quests that take their player where no road leads, and the menu's row (Crossings)
+		std::string CrossingsCommand(std::string_view a_args)
+		{
+			return Crossings::Command(a_args);
 		}
 
 		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
@@ -2339,6 +2346,7 @@ namespace DevCommands
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
 			{ "altars", AltarsCommand },
+			{ "crossings", CrossingsCommand },
 			{ "record", RecordCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },

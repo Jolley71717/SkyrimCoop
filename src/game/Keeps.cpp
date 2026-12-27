@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "game/Altars.h"
 #include "game/BeastBlood.h"
+#include "game/Crossings.h"
 #include "game/BeastBloodRules.h"
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
@@ -169,6 +170,9 @@ namespace Keeps
 		// Whose stage a stack runs for. Under the lock.
 		KeepRules::By WhoseIs(const Origin& a_origin)
 		{
+			if (a_origin.quest != 0 && !a_origin.line && a_origin.scene == 0 && Crossings::OurRun(a_origin.quest, a_origin.function)) {
+				return { KeepRules::Whose::kSession, true };  // a friend's crossing, run for the world
+			}
 			return marks.Of(a_origin.line, a_origin.scene, a_origin.quest, a_origin.function);
 		}
 
@@ -549,6 +553,20 @@ namespace Keeps
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (origin.quest != 0 && !origin.line && origin.scene == 0 && (a_asked.act == Act::kSetStage || a_asked.act == Act::kHold) && Crossings::OurRun(origin.quest, origin.function)) {
+				const auto who = frame->self.IsObject() ? frame->self.Unpack<RE::TESForm*>() : nullptr;
+				if (a_asked.act == Act::kSetStage && who && who->GetFormID() == origin.quest) {
+					return false;  // the friend's stage, made here already
+				}
+				if (a_asked.act == Act::kHold && a_asked.function == "MoveTo") {
+					return Crossings::MayMove(who ? who->As<RE::TESObjectREFR>() : nullptr, arg(0).IsObject() ? arg(0).Unpack<RE::TESObjectREFR*>() : nullptr);
+				}
+			}
+			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+				if (const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr) {
+					Crossings::SetStage(a_stack.stackID, quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()));
+				}
+			}
 			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {  // whoever's script it is: a trigger box's too
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
@@ -664,7 +682,13 @@ namespace Keeps
 			}
 
 			if (a_asked.act == Act::kHold) {
-				return JudgeHold(*a_asked.hold, *frame, origin, a_stack.stackID, arg);
+				const bool made = JudgeHold(*a_asked.hold, *frame, origin, a_stack.stackID, arg);
+				if (made && a_asked.function == "MoveTo") {
+					if (const auto who = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr; who && who->GetFormID() == PLAYER_REF) {
+						Crossings::MovedOurs(a_stack.stackID);
+					}
+				}
+				return made;
 			}
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;

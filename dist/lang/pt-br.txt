@@ -359,6 +359,17 @@ go.why.opening = ainda na abertura
 go.why.air = no ar ou em uma montaria desconhecida
 go.why.closed = lá não há saída
 
+crossing.ask.body = Uma missão levou {player} para {place}. Nenhuma estrada chega lá. Você também quer ir?
+crossing.go = Ir para {place}
+crossing.go.what = Leva você e seus seguidores até o amigo que está lá por uma missão. Você pode voltar por este menu.
+crossing.leave = Sair de {place}
+crossing.leave.what = Leva você e seus seguidores de volta. Também funciona sozinho e depois da missão.
+crossing.not_now = Agora não
+crossing.open = {player} está em {place}. Você pode ir até lá pelo menu do SkyrimCoop.
+crossing.home = Você pode sair de {place} pelo menu do SkyrimCoop.
+crossing.cant = Você não pode viajar agora ({why}).
+crossing.somewhere = um lugar remoto
+
 rest.menu = Dormir ou esperar juntos
 rest.menu.what = O tempo é o mesmo para todos, então seus amigos são consultados primeiro. Escolha quanto dele deve passar no máximo.
 rest.hours = Horas: {hours}
