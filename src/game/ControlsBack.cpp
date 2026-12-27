@@ -11,6 +11,8 @@
 
 namespace ControlsBack
 {
+	using namespace std::string_literals;
+
 	namespace
 	{
 		using ControlsRule::Clock;
@@ -61,7 +63,7 @@ namespace ControlsBack
 				here.past = row.past != 0 && quest->current >= row.past;
 				here.atTrigger = AtTrigger(a_player, row.trigger);
 				here.inHall = row.hall == 0 || !cell || cell->GetFormID() == row.hall;
-				here.scene = (row.hall != 0 || row.scenes) && ScenePlays(row.quest);
+				here.scene = ScenePlays(row.quest);
 				here.current = quest->current;
 			}
 			return heres;
@@ -71,8 +73,7 @@ namespace ControlsBack
 		bool Busy(RE::PlayerCharacter* a_player, RE::UI* a_ui)
 		{
 			const auto state = a_player->AsActorState();
-			if (a_player->IsDead() || a_player->IsInKillMove() || (state && state->IsBleedingOut()) || a_player->GetPlayerFlags().aiControlledToPos ||
-				a_player->GetPlayerFlags().aiControlledPackage) {
+			if (a_player->IsDead() || a_player->IsInKillMove() || (state && state->IsBleedingOut())) {
 				return true;
 			}
 			if (a_ui && (a_ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) || a_ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME))) {
@@ -82,6 +83,20 @@ namespace ControlsBack
 			const auto quest = scene ? scene->parentQuest : nullptr;
 			const std::string_view name = quest && quest->GetFormEditorID() ? quest->GetFormEditorID() : "";
 			return scene && std::ranges::none_of(ROWS, [&](const ControlsRule::Row& a_row) { return a_row.quest == name; });
+		}
+
+		// The game moves our player itself, or fades the screen. The fader menu is always open: it says itself whether a fade goes on
+		// (its byte 0x38, asked at +92BF20, SE).
+		bool Moved(RE::PlayerCharacter* a_player, RE::UI* a_ui)
+		{
+			const auto fader = a_ui ? a_ui->GetMenu<RE::FaderMenu>() : nullptr;
+			return a_player->GetPlayerFlags().aiControlledToPos || a_player->GetPlayerFlags().aiControlledPackage || (fader && fader->GetRuntimeData().isActive);
+		}
+
+		bool Seated(RE::PlayerCharacter* a_player)
+		{
+			const auto state = a_player->AsActorState();
+			return a_player->IsOnMount() || (state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal);
 		}
 
 		bool Call(const char* a_function, RE::BSScript::IFunctionArguments* a_arguments)
@@ -103,6 +118,11 @@ namespace ControlsBack
 				RE::MakeFunctionArguments(true, bool{ all }, bool{ all }, bool{ all }, bool{ all }, bool{ all }, true, bool{ all }, std::int32_t{ 0 }));
 			return (!a_row.saving || Call("SetInChargen", RE::MakeFunctionArguments(false, false, false))) && asked;
 		}
+	}
+
+	void GiveAll()
+	{
+		(void)Give(ControlsRule::Row{});
 	}
 
 	void Frame()
@@ -130,6 +150,8 @@ namespace ControlsBack
 		ControlsRule::Player ours;
 		ours.canMove = map->IsMovementControlsEnabled();
 		ours.busy = !ours.canMove && Busy(player, ui);
+		ours.moved = !ours.canMove && Moved(player, ui);
+		ours.seated = !ours.canMove && Seated(player);
 		const auto back = watch.Look(ours, Look(player), now);
 		if (!back) {
 			return;
@@ -146,7 +168,7 @@ namespace ControlsBack
 		const auto why = back->why == ControlsRule::Why::kNotThere ?
 		                     std::format("its stage {} took them for a scene our player is not at", row.take) :
 		                 back->why == ControlsRule::Why::kSceneOver ?
-		                     std::format("its stage {} took them, and nothing of its scene goes on here any more", row.take) :
+		                     std::format("{} took them, and nothing of its scene goes on here any more", row.take != 0 ? std::format("its stage {}", row.take) : "its trigger"s) :
 		                 back->why == ControlsRule::Why::kPassed ?
 		                     std::format("its stage {}, which gives them back, was left out here and the quest is past it", row.give) :
 		                     std::format("its stage {}, which gives them back, is done already", row.give);

@@ -1,0 +1,228 @@
+#include "Test.h"
+
+#include "SourceTree.h"
+#include "game/ShutInRules.h"
+
+#include <algorithm>
+#include <initializer_list>
+#include <string_view>
+
+using namespace ShutInRules;
+
+namespace
+{
+	const Clock::time_point T0 = Clock::time_point{} + 1h;
+
+	constexpr At In(float a_x, float a_y, float a_z = 0.0f) { return { .cell = PARTY, .x = a_x, .y = a_y, .z = a_z }; }
+	constexpr At Out(float a_x, float a_y, float a_z) { return { .world = TAMRIEL, .x = a_x, .y = a_y, .z = a_z }; }
+}
+
+TEST("shut in: the party's side of the locked doors is the hall, the bar, the passage and the front court")
+{
+	for (const auto& at : { In(-287, 500), In(-596, 18), In(-300, -300), In(900, -100), In(-500, -660), In(-1000, 20), In(-1660, -90), In(-1500, -600), Out(-79908, 114476, -2273), Out(-79289, 111760, -2545) }) {
+		CHECK(PartySide(at));
+	}
+	// the kitchen with its chest, the guards' rooms, upstairs, the yard behind, the road outside, the hills beside the court
+	for (const auto& at : { In(-911, -152), In(-1200, -260), In(-900, -600), In(-363, -844), In(1000, -1440), In(-1400, -1100, 288), In(-1400, -600, 288), Out(-80776, 114700, -2280), Out(-81244, 116429, -2124),
+			 Out(-79214, 111400, -2571), Out(-78300, 113000, -2500) }) {
+		CHECK(!PartySide(at));
+	}
+	CHECK(!PartySide({ .cell = 0x0007DCFC, .x = -287, .y = 500 }));  // another room at the same spot
+	CHECK(!PartySide({ .cell = PARTY + 1, .world = TAMRIEL, .x = -80000, .y = 113000, .z = -2500 }));
+}
+
+TEST("shut in: a friend past the doors is in one of the embassy's other rooms")
+{
+	CHECK(Beyond(In(-911, -152), EMBASSY));
+	CHECK(Beyond({ .cell = 0x0007DCFC }, EMBASSY));
+	CHECK(!Beyond(In(-287, 500), EMBASSY));          // still at the party
+	CHECK(!Beyond({ .cell = BARRACKS }, EMBASSY));   // that leads back to the court
+	CHECK(!Beyond({ .cell = 0x000133C6 }, 0x00013163));  // at the inn
+	CHECK(!Beyond(Out(-81244, 116429, -2124), EMBASSY));
+}
+
+TEST("shut in: only with every way out locked, from the stage that locks them to the one that ends it")
+{
+	const Facts all{ .shut = true, .inside = true, .locked = true };
+	CHECK(ShutIn(all));
+	for (const auto change : std::initializer_list<void (*)(Facts&)>{ [](Facts& a_f) { a_f.shut = false; }, [](Facts& a_f) { a_f.over = true; }, [](Facts& a_f) { a_f.inside = false; }, [](Facts& a_f) { a_f.locked = false; } }) {
+		auto facts = all;
+		change(facts);
+		CHECK(!ShutIn(facts));
+	}
+}
+
+TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over, and the embassy before and after the group has left")
+{
+	REQUIRE(ROWS.size() == 6);
+	const auto& [valor, home, before, after, tower, house] = ROWS;
+	CHECK(std::string_view{ valor.quest } == "MQ305" && valor.shuts == 100 && valor.over == 300);
+	CHECK(valor.inside({ .cell = VALOR }) && !valor.inside({ .world = SOVNGARDE }) && !valor.inside(In(-287, 500)));
+	CHECK(std::ranges::none_of(valor.locks, [](std::uint32_t a_door) { return a_door == 0; }));
+	// only to one on the field: whoever is at home would take them away from the end of the story
+	CHECK(valor.friendOut({ .world = SOVNGARDE }, 0) && !valor.friendOut({ .cell = VALOR }, 0) && !valor.friendOut({ .world = TAMRIEL }, 0));
+	CHECK(valor.door != 0 && valor.world == SOVNGARDE && valor.proof[0] == 0);
+
+	CHECK(std::string_view{ home.quest } == "MQ305" && home.shuts == 300 && home.over == 260 && home.controls);
+	CHECK(home.inside({ .cell = VALOR }) && home.inside({ .world = SOVNGARDE }) && !home.inside({ .world = TAMRIEL }));
+	CHECK(!home.friendOut && home.locks[0] == 0 && home.marker != 0);
+
+	CHECK(before.shuts == 165 && before.over == 230 && before.proof[0] == 180);
+	CHECK(before.inside(In(-287, 500)) && before.inside(Out(-79908, 114476, -2273)));
+	CHECK(before.friendOut({ .cell = 0x0007DCFC }, EMBASSY) && !before.friendOut({ .cell = 0x000133C6 }, 0x00013163));
+	CHECK(!PartySide(before.spot) && before.spot.cell == PARTY && !before.door && !before.marker);  // past the doors, not out: the gate is locked still
+
+	CHECK(after.shuts == 230 && after.over == 0 && after.proof[0] == 0);
+	CHECK(after.inside(In(-287, 500)) && !after.inside(Out(-79908, 114476, -2273)));  // in the court: the gate can be picked
+	CHECK(after.friendOut({ .cell = 0x000133C6 }, 0) && !after.friendOut(In(-300, 0), EMBASSY));
+	CHECK(after.door == 0x0007C98F && after.world == TAMRIEL);
+	// the tower: locked before 70 too, as the quest wants it. A friend who is on to the Sanctuary is not gone to
+	CHECK(std::string_view{ tower.quest } == "DB09" && tower.shuts == 70 && tower.over == 200 && tower.proof[0] == 0);
+	CHECK(tower.inside({ .cell = TOWER }) && !tower.inside({ .world = SOLITUDE }));
+	CHECK(tower.locks[0] == 0x000199D9 && tower.locks[1] == 0x00075B5B);
+	CHECK(tower.friendOut({ .world = SOLITUDE }, 0) && !tower.friendOut({ .cell = TOWER }, 0) && !tower.friendOut({ .world = TAMRIEL }, 0));
+	CHECK(tower.door == 0x000199D9 && tower.world == SOLITUDE);
+	CHECK(std::string_view{ house.quest } == "DA10" && house.shuts == 500 && house.over == 0 && house.proof[0] == 0);
+	CHECK(house.inside({ .cell = HOUSE }) && !house.inside({ .world = MARKARTH }));
+	CHECK(house.friendOut({ .world = MARKARTH }, 0) && !house.friendOut({ .cell = HOUSE }, 0) && !house.friendOut({ .world = SOLITUDE }, 0));
+	CHECK(house.locks[0] == 0x00018BF9 && house.door == 0x00018BF9 && house.world == MARKARTH);
+	for (const auto& row : ROWS) {
+		CHECK((row.waits != nullptr) == (&row == &home));
+		CHECK((row.door != 0) + (row.marker != 0) + (row.spot.cell != 0) == 1);  // one way out for whoever is alone
+	}
+}
+
+namespace
+{
+	// In a place where the game played alone may have put them: no proof.
+	bool ToFriend(Watch& a_watch, bool a_shutIn, bool a_friend, Clock::time_point a_now) { return a_watch.Look(a_shutIn, false, a_friend, a_now) == Way::kFriend; }
+}
+
+TEST("shut in: brought after ten seconds, asked again while they can't be, three times at most")
+{
+	Watch watch;
+	CHECK(!ToFriend(watch, true, true, T0));
+	CHECK(!ToFriend(watch, true, true, T0 + SETTLES - 1s));
+	CHECK(ToFriend(watch, true, true, T0 + SETTLES));  // a fight: not moved
+	CHECK(!ToFriend(watch, true, true, T0 + SETTLES + 1s));
+	CHECK(ToFriend(watch, true, true, T0 + SETTLES + AGAIN));
+	auto now = T0 + SETTLES + AGAIN;
+	for (int k = 0; k < MOST; ++k) {
+		watch.Moved(Way::kFriend, now);
+		CHECK(!ToFriend(watch, true, true, now + 1s));  // the move is under way
+		now += SETTLES;
+		CHECK(ToFriend(watch, true, true, now) == (k + 1 < MOST));
+	}
+	CHECK(!ToFriend(watch, false, true, now + 2h));  // out: another time is another time
+	CHECK(!ToFriend(watch, true, true, now + 3h));
+	CHECK(ToFriend(watch, true, true, now + 3h + SETTLES));
+}
+
+TEST("shut in: where the game played alone may have done it nobody is moved until a friend was past the doors")
+{
+	Watch watch;
+	for (int s = 0; s < 600; ++s) {
+		CHECK(watch.Look(true, false, false, T0 + std::chrono::seconds(s)) == Way::kNone);
+	}
+	CHECK(watch.Look(true, false, true, T0 + 600s) == Way::kFriend);  // in a talk: not moved
+	// and they quit
+	for (int s = 601; s < 620; ++s) {
+		CHECK(watch.Look(true, false, false, T0 + std::chrono::seconds(s)) == Way::kNone);
+	}
+	CHECK(watch.Look(true, false, false, T0 + 620s) == Way::kAlone);
+	// a stay begins anew
+	CHECK(watch.Look(false, false, false, T0 + 700s) == Way::kNone);
+	CHECK(watch.Look(true, false, false, T0 + 701s) == Way::kNone);
+	CHECK(watch.Look(true, false, false, T0 + 800s) == Way::kNone);
+}
+
+TEST("shut in: a friend who quits before our player is brought to them leaves nobody behind")
+{
+	Watch watch;
+	CHECK(watch.Look(true, false, true, T0) == Way::kNone);
+	CHECK(watch.Look(true, false, false, T0 + 1s) == Way::kNone);
+	CHECK(watch.Look(true, false, false, T0 + ALONE) == Way::kAlone);
+}
+
+TEST("shut in: with no friend to go to, put where the row says, once")
+{
+	Watch watch;
+	CHECK(watch.Look(true, true, false, T0) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + ALONE - 1s) == Way::kNone);  // a session may be on its way
+	CHECK(watch.Look(true, true, false, T0 + ALONE) == Way::kAlone);      // a talk: not moved
+	CHECK(watch.Look(true, true, false, T0 + ALONE + 1s) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + ALONE + AGAIN) == Way::kAlone);
+	watch.Moved(Way::kAlone, T0 + ALONE + AGAIN);
+	for (int s = 0; s < 120; ++s) {
+		CHECK(watch.Look(true, true, false, T0 + 60s + std::chrono::seconds(s)) == Way::kNone);
+	}
+	CHECK(watch.Look(true, true, true, T0 + 1h) == Way::kFriend);  // still to a friend who comes
+}
+
+TEST("shut in: not taken home while a friend still plays there, but not kept for ever")
+{
+	Watch watch;
+	for (int s = 0; s < 1200; ++s) {
+		CHECK(watch.Look(true, true, false, T0 + std::chrono::seconds(s), true) == Way::kNone);
+	}
+	CHECK(watch.Look(true, true, false, T0 + WAITS + ALONE, true) == Way::kAlone);  // they may be left there both
+	Watch fight;
+	for (int s = 0; s < 2400; ++s) {
+		CHECK(fight.Look(true, true, false, T0 + std::chrono::seconds(s), true, s % 300 < 200) == Way::kNone);  // with pauses
+	}
+	CHECK(fight.Look(true, true, false, T0 + 2400s + WAITS + ALONE, true) == Way::kAlone);
+	Watch other;
+	CHECK(other.Look(true, true, false, T0, true) == Way::kNone);
+	CHECK(other.Look(true, true, false, T0 + 60s, true) == Way::kNone);
+	CHECK(other.Look(true, true, false, T0 + 61s) == Way::kNone);  // the friend is gone: from now
+	CHECK(other.Look(true, true, false, T0 + 60s + ALONE) == Way::kAlone);
+}
+
+TEST("shut in: a friend is gone to before that, also after a loading screen of theirs, and three moves that were no way out end it")
+{
+	Watch watch;
+	CHECK(watch.Look(true, true, false, T0) == Way::kNone);
+	CHECK(watch.Look(true, true, true, T0 + 5s) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + 6s) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + ALONE + 4s) == Way::kNone);  // counted from when they were last there
+	CHECK(watch.Look(true, true, true, T0 + ALONE + 4500ms) == Way::kFriend);
+	auto now = T0 + 1min;
+	for (int k = 0; k < MOST; ++k) {
+		CHECK(watch.Look(true, true, true, now) == Way::kFriend);
+		watch.Moved(Way::kFriend, now);
+		now += SETTLES;
+	}
+	CHECK(watch.Look(true, true, true, now) == Way::kNone);
+	CHECK(watch.Look(true, true, true, now + ALONE) == Way::kAlone);
+}
+
+TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fight passes, and forgotten with the world")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/ShutIn.cpp"));
+	CHECK(code.contains("Bring::Move(to->id"));
+	CHECK(code.contains("Bring::MoveToSpot(*spot)"));
+	CHECK(code.contains("shutIn && Waits(a_row), RE::PlayerCharacter::GetSingleton()->IsInCombat())"));
+	CHECK(code.contains("sky->ReleaseWeatherOverride();"));
+	CHECK(code.contains("return !key || RE::PlayerCharacter::GetSingleton()->GetInventoryCounts("));  // whoever has the key walks out
+	CHECK(code.contains("&& Bring::Reachable(one.id, SpotOf(one))"));  // one in Sovngarde or a place this game lacks is passed over
+	CHECK(!code.contains("MoveOurs("));
+	CHECK(!code.contains("MoveTo("));
+	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
+	CHECK(!session.contains("ShutIn::"));  // also with no session, and a session's end forgets nothing
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("ShutIn::Frame();"));
+	std::size_t forgets = 0, clears = 0;
+	for (auto at = main.find("PutBy::ForgetWorld();"); at != std::string::npos; at = main.find("PutBy::ForgetWorld();", at + 1)) {
+		++forgets;
+	}
+	for (auto at = main.find("ShutIn::ForgetWorld();"); at != std::string::npos; at = main.find("ShutIn::ForgetWorld();", at + 1)) {
+		++clears;
+	}
+	CHECK(forgets == 3 && clears == forgets);  // a load, a new game, a revert
+	const auto bring = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Bring.cpp"));
+	const auto spot = bring.find("Answer MoveToSpot(");
+	REQUIRE(spot != std::string::npos);
+	CHECK(bring.find("BringRules::Refuse(", spot) <= bring.find("MoveInto(player", spot));
+}

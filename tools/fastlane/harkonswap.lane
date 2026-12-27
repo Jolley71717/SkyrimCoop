@@ -1,0 +1,49 @@
+# Harkon's last fight (DLC1VQ08) as his runner leaves while he is in his other body (docs/DESIGN.md, "Fights the scripts follow").
+#
+# CLAIM    Left in the body his script's alias does not stand on here, he gets this game's script all the same, which then asks for his
+#          first body too.
+# COVERS   FightRules::OtherBody, Book::DueBodies, Fights' PutOn, NpcSync's use of LeadsHere.
+# ENGINE   Read in the game's data: the script moves its alias from the magic body (0200EC8B) to the other (0200EC1B) and back, in its own
+#          game only. Both have their death held back as the hall loads, so with no script nothing could kill him.
+# SCENE    The quest is started and set to 10 and 60 by the console. The bot runs both bodies and keeps the first: no other game's script
+#          leads, as when the runner left and the first body went to a third game.
+# HAPPENED puton=0 while the friend has him; then the one body is ours and in a fight.
+# ELSE     The first body's own fight could have begun the script: it is the friend's until ours asks for it, and puton=1 counts only this.
+# BREAK    The unit test of it, red without the rule.
+# BACK     Load a save after it: a quest of Dawnguard was begun near its end.
+title Harkon left in his other body is led on by the next game's script
+step setup
+need game
+dev console startquest DLC1VQ08
+dev console coc DLC1VampireCastleBossRoom -- scene
+wait 8
+expect engine 14 3d == 1 60
+dev console setstage DLC1VQ08 10 -- scene: he waits in his hall
+wait 5
+expect engine 0200EC8B 3d == 1 30 -- scene: the one body
+expect engine 0200EC1B 3d == 1 30 -- scene: the other
+dev console player.setav health 2000
+bot friend --live 1 --relative 1 --at 0,250,0 --radius 0 --seconds 300 --do '2:claim:200EC8B:fight;5:claim:200EC8B:fight;8:claim:200EC8B:fight;11:claim:200EC8B:fight;14:claim:200EC8B:fight;3:claim:200EC1B:fight;6:claim:200EC1B:fight;9:claim:200EC1B:fight;12:claim:200EC1B:fight;15:claim:200EC1B:fight'
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until bot:friend 'owner 0200EC8B player [0-9]+ \(ours\)' 25 -- scene: the friend's game runs him
+wait until bot:friend 'owner 0200EC1B player [0-9]+ \(ours\)' 25
+tell bot:friend keep 200EC8B 200EC8A
+tell bot:friend keep 200EC1B 200EC1C
+wait 14 -- the bot's last claims are over
+dev console setstage DLC1VQ08 60 -- scene: the fight begins
+wait 3
+step left
+need game
+dev fights
+expect reply ' puton=0 ' -- check: the friend's still
+tell bot:friend release 200EC1B
+wait 16 -- 10 s in which another game's script could ask for him, and the hand-over
+dev 'fights 0200EC1B'
+expect reply 'led=02007C25 copy=0 waits=0 heard=1 combat=1' -- check: his script goes on in this body
+dev fights
+expect reply ' puton=1 ' -- check
+wait 6
+dev npcs 0200EC8B
+expect reply ' role=run ' -- check: his first body was asked for by the game that leads him
+tell bot:friend quit
+expect exit bot:friend 0

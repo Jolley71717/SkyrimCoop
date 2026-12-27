@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "game/Altars.h"
 #include "game/BeastBlood.h"
+#include "game/Crossings.h"
 #include "game/BeastBloodRules.h"
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
@@ -56,6 +57,7 @@ namespace Keeps
 			std::uint64_t pastItems = 0;   // items of a story quest finished before us, not given
 			std::uint64_t pastAwards = 0;  // ... achievements
 			std::uint64_t again = 0;      // stages that would start a quest that is over again, not set
+			std::uint64_t notLeft = 0;    // stages that say our player has left a place they do not come from, not set
 			std::uint64_t notBegun = 0;   // stages and starts of a quest each player plays for themselves, not made for a friend
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 			std::uint64_t friendsUse = 0;  // takes from our player by the script of an object a friend used, not made
@@ -143,6 +145,21 @@ namespace Keeps
 			return out;
 		}
 
+		// The form a script's event was told first (OnLocationChange: the location left). 0: none.
+		std::uint32_t FirstForm(const Stack& a_stack)
+		{
+			const auto* frame = a_stack.top;
+			while (frame && frame->previousFrame) {
+				frame = frame->previousFrame;
+			}
+			if (!frame || !frame->owningFunction || frame->owningFunction->GetParamCount() == 0) {
+				return 0;
+			}
+			const auto& first = frame->GetStackFrameVariable(0, frame->GetPageForFrame());
+			const auto  form = first.IsObject() ? first.Unpack<RE::TESForm*>() : nullptr;
+			return form ? form->GetFormID() : 0;
+		}
+
 		// `keeps awards off`, a test's: this PC's player is given no achievement, from the asking until the game closes. The game
 		// gives every one through BSWin32AwardsSystemUtility's Award (slot 5: +159F2A0, SE +1343200), whose only callers are the script
 		// function Game.AddAchievement (+A23DD0; SE +972270, 54818) and a debug text's "award" (+381250). Blocked there and not at the
@@ -169,6 +186,9 @@ namespace Keeps
 		// Whose stage a stack runs for. Under the lock.
 		KeepRules::By WhoseIs(const Origin& a_origin)
 		{
+			if (a_origin.quest != 0 && !a_origin.line && a_origin.scene == 0 && Crossings::OurRun(a_origin.quest, a_origin.function)) {
+				return { KeepRules::Whose::kSession, true };  // a friend's crossing, run for the world
+			}
 			return marks.Of(a_origin.line, a_origin.scene, a_origin.quest, a_origin.function);
 		}
 
@@ -177,6 +197,15 @@ namespace Keeps
 			const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
 			const auto name = quest ? quest->GetFormEditorID() : nullptr;
 			return name && *name ? name : std::format("{:08X}", a_quest);
+		}
+
+		bool BalconyOver() { return QuestSync::DidStage(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER); }
+
+		bool OfDawnguard(std::uint32_t a_ref)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto file = data ? data->LookupModByName("Dawnguard.esm") : nullptr;
+			return file && a_ref >> 24 == file->GetPartialIndex();
 		}
 
 		// Whether our player holds one of a_base that the quest holds in an alias: the quest's own, wherever it was picked up.
@@ -229,6 +258,7 @@ namespace Keeps
 			kUnlockWord,  // Game.UnlockWord
 			kEnable,      // ObjectReference.Enable, EnableNoWait
 			kDisable,     // ObjectReference.Disable, DisableNoWait
+			kTravel,      // Game.EnableFastTravel
 			kSetGlobal,   // GlobalVariable.SetValue, which SetValueInt, Mod and the Value property come to
 		};
 
@@ -271,6 +301,7 @@ namespace Keeps
 				add("Game", "AddAchievement", Act::kAchievement);
 				add("Game", "TeachWord", Act::kTeachWord);
 				add("Game", "UnlockWord", Act::kUnlockWord);
+				add("Game", "EnableFastTravel", Act::kTravel);  // a native, put there by +A25A70
 				add("Scene", "Start", Act::kStartScene);
 				add("Scene", "ForceStart", Act::kStartScene);
 				add("ObjectReference", "Enable", Act::kEnable);
@@ -538,6 +569,20 @@ namespace Keeps
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (origin.quest != 0 && !origin.line && origin.scene == 0 && (a_asked.act == Act::kSetStage || a_asked.act == Act::kHold) && Crossings::OurRun(origin.quest, origin.function)) {
+				const auto who = frame->self.IsObject() ? frame->self.Unpack<RE::TESForm*>() : nullptr;
+				if (a_asked.act == Act::kSetStage && who && who->GetFormID() == origin.quest) {
+					return false;  // the friend's stage, made here already
+				}
+				if (a_asked.act == Act::kHold && a_asked.function == "MoveTo") {
+					return Crossings::MayMove(who ? who->As<RE::TESObjectREFR>() : nullptr, arg(0).IsObject() ? arg(0).Unpack<RE::TESObjectREFR*>() : nullptr);
+				}
+			}
+			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+				if (const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr) {
+					Crossings::SetStage(a_stack.stackID, quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()));
+				}
+			}
 			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {  // whoever's script it is: a trigger box's too
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
@@ -546,6 +591,17 @@ namespace Keeps
 					++counts.again;
 					last = std::format("{}: stage {} not set, the quest is over", QuestName(quest->GetFormID()), stage);
 					logs::info("Keeps: {} is over here and its stage {} was left out: a script that sets it now would start the quest again, so it is not set", QuestName(quest->GetFormID()), stage);
+					return false;
+				}
+			}
+			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
+				if (QuestSync::LeftNothing(quest, stage, origin.function, FirstForm(a_stack))) {
+					std::lock_guard guard{ lock };
+					++counts.notLeft;
+					last = std::format("{}: stage {} not set, our player was not there", QuestName(quest->GetFormID()), stage);
+					logs::info("Keeps: {} stage {} says our player has left a place they do not come from: not set, whoever is there sets it", QuestName(quest->GetFormID()), stage);
 					return false;
 				}
 			}
@@ -607,6 +663,17 @@ namespace Keeps
 				// what was laid there and is taken back is no gift, and no second one
 				return laidBefore || !to || to->GetFormID() != PLAYER_REF || ObjectGives(origin, a_stack.stackID, to, arg(0).Unpack<RE::TESForm*>(), arg(1).GetSInt());
 			}
+			if (a_asked.act == Act::kTravel) {
+				const bool on = !arg(0).IsBool() || arg(0).GetBool();
+				if (on || !KeepRules::OfBalcony(origin.quest != 0 ? QuestName(origin.quest) : std::string{}, OfDawnguard(origin.giver) ? origin.giver : 0)) {
+					return true;
+				}
+				const bool may = KeepRules::MaySetTravel(on, true, BalconyOver());
+				if (!may) {
+					logs::info("Keeps: fast travel stays on: {} {} is done, and nothing would turn it on again", KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
+				}
+				return may;
+			}
 			if (a_asked.act == Act::kStartScene) {  // a trigger box's too: a scene the session started once is our player's then
 				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
 					std::lock_guard guard{ lock };
@@ -617,6 +684,10 @@ namespace Keeps
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				if (quest && !quest->IsEnabled()) {  // a stage set on a quest that does not run starts it
+					if (const auto name = QuestName(quest->GetFormID()); name == KeepRules::BALCONY && !KeepRules::MayBeginFight(name, BalconyOver())) {
+						logs::info("Keeps: {} does not begin: {} {} is done", name, KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
+						return false;
+					}
 					std::lock_guard guard{ lock };
 					if (WhoseRun(origin, a_stack.stackID) == KeepRules::Whose::kOurs) {
 						marks.OurStart(quest->GetFormID());
@@ -638,7 +709,13 @@ namespace Keeps
 			}
 
 			if (a_asked.act == Act::kHold) {
-				return JudgeHold(*a_asked.hold, *frame, origin, a_stack.stackID, arg);
+				const bool made = JudgeHold(*a_asked.hold, *frame, origin, a_stack.stackID, arg);
+				if (made && a_asked.function == "MoveTo") {
+					if (const auto who = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr; who && who->GetFormID() == PLAYER_REF) {
+						Crossings::MovedOurs(a_stack.stackID);
+					}
+				}
+				return made;
 			}
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
@@ -1013,6 +1090,78 @@ namespace Keeps
 		}
 	}
 
+	void BalconyFrame()
+	{
+		static std::chrono::steady_clock::time_point next{};
+		static std::chrono::steady_clock::time_point asked{};
+		static int                                   refused = 0;
+		const auto                                   now = std::chrono::steady_clock::now();
+		const auto                                   player = RE::PlayerCharacter::GetSingleton();
+		if (now < next || !player || !player->Is3DLoaded()) {
+			return;
+		}
+		next = now + std::chrono::seconds{ 2 };
+		if (!BalconyOver()) {
+			return;
+		}
+		const auto fight = QuestSync::StagesHere(KeepRules::BALCONY, KeepRules::BALCONY_LAST, 0);
+		const auto data = RE::TESDataHandler::GetSingleton();
+		const auto vm = VM::GetSingleton();
+		if (!fight || !data || !vm) {
+			return;
+		}
+		constexpr auto PLUGIN = "Dawnguard.esm";
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		if (KeepRules::EndsFight(true, fight->running, fight->first)) {
+			const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(KeepRules::BALCONY);
+			const auto music = RE::TESForm::LookupByID<RE::BGSMusicType>(0x0008CDA3);  // the music its stage 220 adds
+			auto       object = ObjectOf(quest, "Quest");
+			auto       song = ObjectOf(music, "MusicType");
+			const bool ends = object && vm->DispatchMethodCall1(object, "Stop", RE::MakeFunctionArguments(), none);
+			const bool quiet = song && vm->DispatchMethodCall1(song, "Remove", RE::MakeFunctionArguments(), none);
+			const bool sky = vm->DispatchStaticCall("Weather", "ReleaseOverride", RE::MakeFunctionArguments(), none);
+			const bool travel = vm->DispatchStaticCall("Game", "EnableFastTravel", RE::MakeFunctionArguments(true), none);
+			logs::info("Keeps: {} runs though its story is over: ended here (stop={} music={} sky={} travel={})", KeepRules::BALCONY, ends ? 1 : 0, quiet ? 1 : 0, sky ? 1 : 0, travel ? 1 : 0);
+			for (const auto id : KeepRules::BALCONY_ZERO) {
+				if (auto global = ObjectOf(data->LookupForm(id, PLUGIN), "GlobalVariable")) {
+					vm->DispatchMethodCall1(global, "SetValue", RE::MakeFunctionArguments(0.0f), none);
+				}
+			}
+		}
+		const auto roof = data->LookupForm<RE::TESObjectREFR>(KeepRules::BALCONY_ROOF, PLUGIN);
+		const auto remains = data->LookupForm<RE::TESObjectREFR>(KeepRules::BALCONY_REMAINS, PLUGIN);
+		if (!roof || !remains || now - asked < std::chrono::seconds{ 10 } ||
+			!KeepRules::OpensHall(true, fight->first, !roof->IsDisabled(), roof->Is3DLoaded() && remains->Is3DLoaded())) {
+			return;
+		}
+		asked = now;
+		if (!remains->NotifyAnimationGraph(RE::BSFixedString{ "Stage2" })) {  // engine-direct: all that a script's PlayAnimation does with a thing that is no actor, +A47370, and it says whether the graph took it
+			// Asked again: without it the way stays shut, and the roof is the sign of that. Drawn and refused three times it is most
+			// likely in that position already, and the roof would stay for good.
+			if (++refused == 1) {
+				logs::info("Keeps: the hall before the balcony: what remains of its roof did not take its animation, asked again");
+			}
+			if (refused < 3) {
+				return;
+			}
+			logs::warn("Keeps: the hall before the balcony is opened without that animation, refused {} times", refused);
+		}
+		refused = 0;
+		for (const auto id : KeepRules::BALCONY_OFF) {
+			if (const auto ref = data->LookupForm<RE::TESObjectREFR>(id, PLUGIN); ref && !ref->IsDisabled()) {
+				Disable(ref);
+			}
+		}
+		Disable(roof);
+		if (const auto valley = data->LookupForm(0x000BB5, PLUGIN)) {  // where a trigger on the way spares a vampire the sun, as the fight's end does
+			if (auto spared = ObjectOf(data->LookupForm(0x000969, "Update.esm"), "FormList")) {
+				vm->DispatchMethodCall1(spared, "RemoveAddedForm", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(valley)), none);
+			}
+		}
+		vm->DispatchStaticCall("Weather", "ReleaseOverride", RE::MakeFunctionArguments(), none);  // the trigger's, whose word nothing else takes back here
+		logs::info("Keeps: the hall before the balcony is opened: {} {} is done, and its fight was not won here", KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
+	}
+
 	void BeforeUse()
 	{
 		AfterLoad();
@@ -1135,6 +1284,18 @@ namespace Keeps
 		ActionLog::Did("give back all of", a_from);
 		return vm->DispatchMethodCall1(from, "RemoveAllItems", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to), false, false), none) &&  // as the story's script does
 		       vm->DispatchMethodCall1(to, "SetOutfit", RE::MakeFunctionArguments(static_cast<RE::BGSOutfit*>(a_outfit), false), none);
+	}
+
+	bool MoveAll(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       from = ObjectOf(a_from, a_from && a_from->Is(RE::FormType::ActorCharacter) ? "Actor" : "ObjectReference");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		if (!vm || !from || !a_to) {
+			return false;
+		}
+		ActionLog::Did("move all of", a_from);
+		return vm->DispatchMethodCall1(from, "RemoveAllItems", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to), true, false), none);  // the owners kept, the quest items left: as MQ201's stage 90
 	}
 
 	bool SetGlobal(RE::TESGlobal* a_global, float a_value)
@@ -1265,8 +1426,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} notBegun={} friendsUse={} friendsBoxes={} friendsChanges={} leftOpen={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} notLeft={} notBegun={} friendsUse={} friendsBoxes={} friendsChanges={} leftOpen={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.notBegun, counts.friendsUse, counts.friendsBoxes, counts.friendsChanges, counts.leftOpen, counts.moves, lastMove, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.notLeft, counts.notBegun, counts.friendsUse, counts.friendsBoxes, counts.friendsChanges, counts.leftOpen, counts.moves, lastMove, ledger.Size(), last);
 	}
 }

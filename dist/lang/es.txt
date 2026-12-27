@@ -359,6 +359,17 @@ go.why.opening = todavía en el comienzo
 go.why.air = en el aire o en una montura desconocida
 go.why.closed = allí no hay salida
 
+crossing.ask.body = Una misión ha llevado a {player} a {place}. Ningún camino llega hasta allí. ¿Quieres ir también?
+crossing.go = Ir a {place}
+crossing.go.what = Te lleva con tus seguidores hasta el amigo que está allí por una misión. Puedes volver desde este menú.
+crossing.leave = Salir de {place}
+crossing.leave.what = Te lleva a casa con tus seguidores. También funciona a solas y después de la misión.
+crossing.not_now = Ahora no
+crossing.open = {player} está en {place}. Puedes ir desde el menú de SkyrimCoop.
+crossing.home = Puedes salir de {place} desde el menú de SkyrimCoop.
+crossing.cant = Ahora no puedes viajar ({why}).
+crossing.somewhere = un lugar remoto
+
 rest.menu = Dormir o esperar juntos
 rest.menu.what = El tiempo es el mismo para todos, así que primero se pregunta a tus amigos. Elige cuánto debe pasar como máximo.
 rest.hours = Horas: {hours}
@@ -447,3 +458,13 @@ drops.bare = {item} vuelve a ser tuyo, pero esta partida ya no guarda su encanta
 drops.pack = Ya no hay sitio donde estaba: {item} vuelve a tu inventario.
 
 loot.own_back = Tus propios objetos vuelven a tu inventario. Este cuerpo no durará.
+putby.chest = Lo que le diste a Malborn está en el cofre de la cocina de la embajada.
+putby.home = Lo que le diste a Malborn está en tu cofre, en casa de Delphine.
+putby.bag = Lo que apartaste para la embajada ha vuelto a tu inventario.
+shutin.brought = Las puertas quedaron cerradas tras {player}. Ahora estás a su lado.
+shutin.outside = La embajada ha quedado cerrada. Ahora estás fuera, ante la puerta principal.
+shutin.kitchen = Las puertas de la fiesta han quedado cerradas. Ahora estás al otro lado, en la cocina.
+shutin.valor = Las puertas del salón han quedado cerradas. Ahora estás fuera.
+shutin.home = Tu viaje allí ha terminado. Has vuelto a la montaña.
+shutin.tower = Las puertas de la torre están cerradas. Ahora estás fuera.
+shutin.house = La casa ha quedado cerrada. Ahora estás fuera, ante la puerta.

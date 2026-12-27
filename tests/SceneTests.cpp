@@ -138,6 +138,43 @@ TEST("scenes: the lead passes to a game further on whose walks wait for a leader
 	CHECK(say(ANN, { 3, 2 }, 63s, TOGETHER) == Answer::kFollows);
 }
 
+TEST("scenes: one further on who left, fell silent or is done with the scene keeps the lead from nobody else who is further on")
+{
+	constexpr std::uint32_t CEDRIC = 3;
+	enum class Goes
+	{
+		kLeaves,
+		kFallsSilent,
+		kIsDone,
+	};
+	for (const auto goes : { Goes::kLeaves, Goes::kFallsSilent, Goes::kIsDone }) {
+		SceneBook::Book book;
+		const auto say = [&](std::uint32_t a_player, Place a_at, SceneBook::Clock::duration a_when) {
+			return book.Say(a_player, AUDIENCE, a_at, { GUEST }, ANYONE, TOGETHER, T0 + a_when).answer;
+		};
+		for (auto when = 0s; when < 10s; when += 2s) {
+			CHECK(say(ANN, { 1, 2 }, when) == Answer::kLeads);
+			CHECK(say(BOB, { 1, 3 }, when) == Answer::kFollows);  // the first one further on
+			CHECK(say(CEDRIC, { 1, 3 }, when) == Answer::kFollows);
+		}
+		if (goes == Goes::kLeaves) {
+			CHECK(book.Leave(BOB).empty());
+		} else if (goes == Goes::kIsDone) {
+			CHECK(!book.End(BOB, AUDIENCE));
+		}
+		// His own half minute, from when he is the first: at once, or once the one before was not heard for LAPSE.
+		const auto from = goes == Goes::kFallsSilent ? 14s : 10s;
+		auto       led = Answer::kFollows;
+		for (auto when = 10s; when < 60s && led == Answer::kFollows; when += 2s) {
+			CHECK(say(ANN, { 1, 2 }, when) == Answer::kLeads);
+			led = say(CEDRIC, { 1, 3 }, when);
+			CHECK((led == Answer::kLeads) == (when >= from + SceneBook::AHEAD_WAITS));
+		}
+		CHECK(led == Answer::kLeads);
+		CHECK(book.Leader(AUDIENCE) == CEDRIC);
+	}
+}
+
 TEST("scenes: a leader who gets on keeps the lead, and one on another way is passed by nobody")
 {
 	SceneBook::Book book;
@@ -202,6 +239,50 @@ TEST("scenes: one game's rows and casts have an end")
 		many.push_back({ 0x1000 + i, 0 });
 	}
 	CHECK(book.Say(BOB, 99, { 1, 0 }, many, ANYONE, TOGETHER, T0).given.size() == SceneBook::MAX_CAST);
+}
+
+TEST("scenes: one is of one quest, and its leader is given so many actors in all, however its cast changes")
+{
+	constexpr std::uint32_t QUEST_A = 0x00096000, QUEST_B = 0x00096001;
+	SceneBook::Book         book;
+	CHECK(book.Say(ANN, AUDIENCE, { 1, 0 }, { GUEST }, ANYONE, TOGETHER, T0, QUEST_A).answer == Answer::kLeads);
+	const auto other = book.Say(BOB, AUDIENCE, { 1, 5 }, { JARL }, ANYONE, TOGETHER, T0 + 1s, QUEST_B);
+	CHECK(other.answer == Answer::kWaits);
+	CHECK(other.leader == ANN);
+	CHECK(book.Say(ANN, AUDIENCE, { 1, 1 }, { JARL }, ANYONE, TOGETHER, T0 + 1s, QUEST_B).answer == Answer::kRefused);
+	CHECK(book.HeldBy(JARL, T0 + 1s) == 0);
+	CHECK(book.HeldBy(GUEST, T0 + 1s) == ANN);  // the row is as it was
+	CHECK(book.Say(BOB, AUDIENCE, { 1, 0 }, { GUEST }, ANYONE, TOGETHER, T0 + SceneBook::LAPSE, QUEST_B).answer == Answer::kLeads);  // a silent leader's row binds nobody
+
+	SceneBook::Book one;
+	std::size_t     given = 0;
+	for (std::uint32_t i = 0; i < 2 * SceneBook::MAX_CAST; ++i) {
+		given += one.Say(ANN, OTHER, { 1, 0 }, { { 0x1000 + i, 0 } }, ANYONE, TOGETHER, T0).given.size();
+	}
+	CHECK(given == SceneBook::MAX_CAST);
+	CHECK(one.Say(ANN, OTHER, { 1, 0 }, { { 0x1000, 0 } }, ANYONE, TOGETHER, T0).given.size() == 1);  // one of them comes back
+}
+
+TEST("scenes: one that ran to its end is over, and one cut off before it is lost, so a friend's goes on to its own")
+{
+	using SceneRules::End;
+	using What = Protocol::SceneWhat;
+	// What the mark was each time the engine's call came for the scene, till it plays no more.
+	const auto word = [](std::initializer_list<int> a_closing, bool a_hooked = true) {
+		auto end = End::kNotSeen;
+		for (const auto mark : a_closing) {
+			end = SceneRules::Ending(end, static_cast<std::uint8_t>(mark));
+		}
+		return SceneRules::WordAtEnd(a_hooked, end);
+	};
+	CHECK(word({ 0 }) == What::kOver);
+	CHECK(word({ 0, 1, 1 }) == What::kOver);  // its quest runs: the call comes again to finish it
+	CHECK(word({ 1 }) == What::kLost);        // stopped, and finished by the same call
+	CHECK(word({ 1, 1 }) == What::kLost);
+	CHECK(word({}) == What::kLost);           // its quest was stopped: the call never comes
+	CHECK(word({ 7 }) == What::kOver);        // no mark at all in this version: nobody can tell
+	CHECK(word({ 7, 1 }) == What::kOver);
+	CHECK(word({}, false) == What::kOver);    // not hooked: nor here
 }
 
 TEST("scenes: one matters by what its quest and its fragments are, not by its name")
@@ -560,6 +641,26 @@ TEST("scene server: a second game follows, hears each phase, and leads once the 
 	REQUIRE(s.scenes[2].size() == 1);
 	CHECK(s.scenes[2][0].what == What::kLeads);
 	CHECK(s.Owns(2, GUEST, 2));
+}
+
+TEST("scene server: a leader's scene that was cut off is lost to the others, and one of them leads its own on")
+{
+	Session s;
+	s.Join(1);
+	s.Join(2);
+	s.Say(1, Plays(2, { GUEST }));
+	s.Say(2, Plays(1, { GUEST }));
+	s.Hear({ 1, 2 });
+	s.Say(2, Scene{ .scene = AUDIENCE, .what = What::kLost });  // not the one who leads
+	s.Hear({ 1, 2 });
+	CHECK(s.scenes[1].empty());
+	s.Say(1, Scene{ .scene = AUDIENCE, .what = What::kLost });
+	s.Say(2, Plays(1, { GUEST }));
+	s.Hear({ 1, 2 });
+	REQUIRE(s.scenes[2].size() == 2);
+	CHECK(s.scenes[2][0].what == What::kLost);
+	CHECK(s.scenes[2][1].what == What::kLeads);
+	CHECK(s.Owns(1, GUEST, 2));
 }
 
 TEST("scene server: a leader that says no more, as in a load, loses it by itself")

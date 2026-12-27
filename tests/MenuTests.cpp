@@ -1470,11 +1470,66 @@ TEST("menu: our own horse is called back only while a friend rides it")
 	CHECK((command && *command == Command{ .kind = Command::Kind::kHorseBack }));
 }
 
+TEST("menu: the way to where a quest took a friend, and home from there, is on the first page, in a session or alone")
+{
+	Model model;
+	auto  world = Playing();
+	world.now += std::chrono::hours{ 1 };
+	model.Open();
+	CHECK(!RowOf(model.Show(world), "cross"));
+	world.crossing = { .leave = true, .place = "Japhet's Folly" };  // alone, no session at all
+	REQUIRE(RowOf(model.Show(world), "cross"));
+	CHECK(RowOf(model.Show(world), "cross")->label == "Leave Japhet's Folly");
+	CHECK(RowOf(model.Show(world), "cross")->enabled);
+	const Command cross{ .kind = Command::Kind::kCross };
+	const auto    home = Select(model, world, "cross");
+	CHECK((home && *home == cross));
+
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 1, "Host" }, { 3, "Lydia" } };
+	world.crossing = { .go = true, .place = "Japhet's Folly", .who = "Lydia" };
+	model.Open();
+	CHECK(RowOf(model.Show(world), "cross")->label == "Go to Japhet's Folly");
+	(void)Select(model, world, "players");
+	(void)Select(model, world, "player:3");
+	CHECK(RowOf(model.Show(world), "cross"));  // beside "Go to Lydia", which can't reach them there
+}
+
+TEST("menu: the question whether to go after a friend begins on no, and a key pressed as it comes up does nothing")
+{
+	Model model;
+	auto  world = Playing();
+	world.now += std::chrono::hours{ 1 };
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 3, "Lydia" } };
+	world.crossing = { .go = true, .place = "Japhet's Folly", .who = "Lydia" };
+	model.OpenCrossing();
+	const auto view = model.Show(world);
+	REQUIRE(view.rows.size() == 2);
+	CHECK(view.rows[0].id == "cross");
+	CHECK(view.rows[view.focus].id == "stay");
+	CHECK(view.body.contains("Lydia"));
+	CHECK(Model::Waits("cross"));
+	const Command close{ .kind = Command::Kind::kClose };
+	const auto    no = Select(model, world, "stay");
+	CHECK((no && *no == close));
+
+	world.crossing = { .leave = true, .place = "Japhet's Folly" };  // the way home, for who has no key for the menu
+	model.OpenCrossing();
+	const auto home = model.Show(world);
+	REQUIRE(home.rows.size() == 2);
+	CHECK(home.rows[0].label == "Leave Japhet's Folly");
+	CHECK(home.rows[home.focus].id == "stay");
+	CHECK(!home.body.empty());
+}
+
 TEST("menu: every row of every page is known to end something or not to")
 {
 	// The rows a double click may land on. One that ends something, or sends somebody away, goes in Model::Ends instead.
 	const std::set<std::string> others{ "host", "together", "friends", "address", "room", "bring", "invite", "duelasked", "players", "requests", "chat", "mods",
-		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "housefriend", "goto", "horse", "duel:yes",
+		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "housefriend", "goto", "horse", "cross", "stay", "duel:yes",
 		"duel:ask", "request:", "letin", "mods:", "mod:", "mod:more", "member:", "start", "ready", "begin", "option:", "type", "set:" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);

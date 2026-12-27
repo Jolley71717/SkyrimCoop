@@ -1,0 +1,100 @@
+# Odahviing's trap (MQ301) for whoever does not call him (docs/DESIGN.md, "Fights the scripts follow").
+#
+# CLAIM    A friend sees the dragon another player called, though their own is switched off; and begun on a friend, his fight is one with the
+#          player for the quest's script in the game that runs him.
+# COVERS   FightRules::TargetOf, the hook of the script machine's word of a fight (Fights), NpcRules::WhoShows for one of a quest's.
+# ENGINE   Read in its code: that word comes once, as the fight begins, with its first target (+5610F0); no change of target is told.
+#          Read in the game's data: his alias asks for the player as the target before it moves the trap on; stage 120 switches him
+#          off in every game, and only the caller's switches him on again.
+# SCENE    With Aggression 3 the engine calls anybody an enemy, whatever the factions say (+68C170, asked by +68C9D0 ID 37537), which is
+#          what PeaceRules::Foe asks. The quest is started and set to 120 by the console. NPCs don't detect our player (tdetect), so that he waits for the friend's blow.
+# HAPPENED The friend's blow is taken here and turns him on their stand-in.
+# ELSE     Our player could have been his first target: lastTurnedOn and the hook's own count name the stand-in.
+# BREAK    The unit test, red without the rule. asPlayer is 0 before the blow.
+# BACK     Load a save after it: a quest of the main story was begun.
+title Odahviing called by a friend is seen here, and his fight with a friend is one with the player for the quest
+step setup
+need game
+dev console coc WhiterunDragonsreach -- scene
+wait 5
+dev console player.moveto 00046EFA -- scene: the porch, by a soldier's place
+wait 8
+expect engine 14 3d == 1 60
+dev console startquest MQ301
+dev console setstage MQ301 120 -- scene: as the shared stage does in every game
+wait 3
+dev 'quest MQ301'
+expect reply 'done=[0-9,]*\b120\b'
+step heard
+need game
+# Another claim, played here to save a turn: a copy killed on its runner's word tells its scripts of the death (+6A9E50, then +6A1170 as the
+# dying ends). Narfi's own script sets stage 20 of his contract as he dies, only while it stands at 10; the bot says no stage. A boss's
+# count of his dead (Miraak's dragons) rests on it.
+dev console startquest DBSideContract01
+dev console setstage DBSideContract01 10 -- scene
+bot runner --live 1 --relative 1 --at 0,300,0 --radius 0 --seconds 120 --do '2:claim:19E24:fight;5:claim:19E24:fight;8:claim:19E24:fight;11:claim:19E24:fight;14:claim:19E24:fight;17:claim:19E24:fight;20:claim:19E24:fight;23:claim:19E24:fight;26:claim:19E24:fight;29:claim:19E24:fight;32:claim:19E24:fight;35:claim:19E24:fight;38:claim:19E24:fight;41:claim:19E24:fight'
+wait until bot:runner 'welcomed as player ([0-9]+)' 15
+wait until bot:runner 'owner 00019E24 player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs him
+dev console 00019E24.moveto player
+expect engine 00019E24 3d == 1 30
+tell bot:runner keep 19E24 136C0
+wait 3
+dev npcs 00019E24
+expect reply ' role=copy ' -- scene: a copy here
+expect engine 00019E24 life == 0
+dev 'quest DBSideContract01'
+expect reply 'done=[0-9,]*\b10\b(?![0-9,]*\b20\b)' -- before: 10, and not 20
+dev npcs deaths 00019E24 -- counted from here
+tell bot:runner died 19E24
+expect engine 00019E24 life == 2 15 -- happened: dead, no longer dying
+wait 2
+dev npcs deaths 00019E24
+expect reply '^deaths=1$' -- check: the engine told of it once
+dev 'quest DBSideContract01'
+expect reply 'done=[0-9,]*\b20\b' -- check: his script heard
+tell bot:runner quit
+expect exit bot:runner 0
+step friends
+need game
+bot caller --live 1 --relative 1 --at 0,600,0 --radius 0 --seconds 240 --do '2:claim:45921:fight;5:claim:45921:fight;8:claim:45921:fight;11:claim:45921:fight;14:claim:45921:fight;17:claim:45921:fight;20:claim:45921:fight;23:claim:45921:fight;26:claim:45921:fight;29:claim:45921:fight;32:claim:45921:fight;35:claim:45921:fight;38:claim:45921:fight;41:claim:45921:fight;44:claim:45921:fight;47:claim:45921:fight;50:claim:45921:fight;53:claim:45921:fight;56:claim:45921:fight;59:claim:45921:fight'
+wait until bot:caller 'welcomed as player ([0-9]+)' 15
+wait until bot:caller 'owner 00045921 player [0-9]+ \(ours\)' 20 -- scene: the caller's game runs him
+tell bot:caller keep 45921 45920
+wait 6
+dev 'npcs list'
+expect reply '00045921 local=(?!00000000)[0-9A-F]{8} owner=[0-9]+ role=copy kind=[^ ]+ at=[^ ]+ dead=0' -- check: he is seen here
+set SEEN 'npcs list' '00045921 local=([0-9A-F]{8}) '
+expect engine $SEEN 3d == 1 10 -- check
+tell bot:caller quit
+expect exit bot:caller 0
+step ours
+need game
+dev console tdetect -- scene: nobody notices our player
+dev console 00045921.enable
+dev console 00045921.moveto player
+expect engine 00045921 3d == 1 30
+bot friend --live 1 --relative 1 --at 0,900,0 --radius 0 --seconds 120
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+dev npcs 00045921
+expect reply ' role=run ' -- scene: ours
+dev 'fights 00045921'
+expect reply ' combat=0' -- scene: he fights nobody
+dev fights
+expect reply ' asPlayer=0 '
+dev console 00045921.setav aggression 3 -- set-up: an enemy of the players, which he is not by his factions: only such a one turns on a friend who strikes
+wait 1
+dev peace hostile 00045921 14
+expect reply '^hostile=1 ' -- scene
+tell bot:friend hit 45921 20
+wait 4
+dev peace
+expect reply 'lastTurnedOn=00045921' -- happened: he turned on the friend
+dev 'fights 00045921'
+expect reply ' combat=1'
+dev fights
+expect reply ' asPlayer=[1-9][0-9]* ' -- check: told as a fight with the player
+expect reply ' lastAsPlayer=00045921 ' -- check: his
+dev console tdetect
+tell bot:friend quit
+expect exit bot:friend 0

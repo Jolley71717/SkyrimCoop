@@ -391,6 +391,19 @@ namespace Text
 		{ "go.why.air", "in the air or on an unknown mount" },
 		{ "go.why.closed", "no way out of there" },
 
+		// --- A quest that takes its player where no road leads (src/game/Crossings.cpp): the question, the menu's rows, the
+		// lines. {place} is the game's own name of it ---
+		{ "crossing.ask.body", "A quest has taken {player} to {place}. No road leads there. Go there too?" },
+		{ "crossing.go", "Go to {place}" },
+		{ "crossing.go.what", "Takes you and your followers to the friend who is there for a quest. You can go home from this menu." },
+		{ "crossing.leave", "Leave {place}" },
+		{ "crossing.leave.what", "Takes you and your followers home. This works alone too, and after the quest." },
+		{ "crossing.not_now", "Not now" },
+		{ "crossing.open", "{player} is at {place}. You can go there from the SkyrimCoop menu." },
+		{ "crossing.home", "You can leave {place} from the SkyrimCoop menu." },
+		{ "crossing.cant", "You can't travel right now ({why})." },
+		{ "crossing.somewhere", "a remote place" },
+
 		// --- Sleep and wait together (src/game/Rest.cpp): the ask and its answers in the menu, the notices, whom it waits
 		// for and why ---
 		{ "rest.menu", "Sleep or wait together" },
@@ -491,6 +504,16 @@ namespace Text
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---
 		{ "loot.own_back", "Your own things are back in your bag. This body won't last." },
+		{ "putby.chest", "What you gave Malborn is in the chest in the embassy's kitchen." },
+		{ "putby.home", "What you gave Malborn is in your chest at Delphine's." },
+		{ "putby.bag", "What you put away for the embassy is back in your bag." },
+		{ "shutin.brought", "The doors behind {player} are locked for good. You are with them now." },
+		{ "shutin.outside", "The embassy is locked up for good. You are outside its front door now." },
+		{ "shutin.kitchen", "The doors to the party are locked for good. You are in the kitchen behind them now." },
+		{ "shutin.valor", "The doors of the hall are locked for good. You are outside them now." },
+		{ "shutin.home", "Your journey there is over. You are back on the mountain now." },
+		{ "shutin.tower", "The doors of the tower are locked. You are outside it now." },
+		{ "shutin.house", "The house is locked up for good. You are outside its door now." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a

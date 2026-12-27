@@ -13,6 +13,7 @@ namespace BeastBloodRules
 	using namespace std::chrono_literals;
 
 	inline constexpr std::uint32_t COMPANIONS = 0x0004B2D9;       // C00
+	inline constexpr std::uint32_t BLOODS_HONOR = 0x0001CEF4;     // C03
 	inline constexpr std::uint32_t BEAST_POWER = 0x00092C48;      // WerewolfChange; not the ring of Hircine's own (000F8306)
 	inline constexpr std::uint32_t BEAST_RACE = 0x000CDD84;       // WerewolfBeastRace
 	inline constexpr std::uint32_t IS_WEREWOLF = 0x000ED06C;      // the global C00 keeps beside its own variable
@@ -39,6 +40,7 @@ namespace BeastBloodRules
 		bool          night = false;       // C03Rampage runs here: our player's own, which does all this itself
 		bool          drank = false;       // ... or ever ran: what the story says of them is true, or was their own doing
 		bool          left = false;        // it was left out here for a friend's use
+		bool          drunk = false;       // C03's script says somebody drank and Aela is to be met: the font's own use says so in the save
 		bool          past = false;        // C03 25 or 30 is done here: nobody can drink any more
 		bool          blood = false;       // HasBlood
 		bool          saysBlood = false;   // C00's PlayerHasBeastBlood
@@ -66,7 +68,7 @@ namespace BeastBloodRules
 		if (a_facts.night) {
 			return {};
 		}
-		const bool over = a_facts.left || a_facts.past;
+		const bool over = a_facts.left || a_facts.past || (a_facts.drunk && !a_facts.drank);
 		const bool never = !a_facts.blood && !a_facts.drank;  // the power alone may be another in a modded game
 		return {
 			.noBlood = never && a_facts.saysBlood,

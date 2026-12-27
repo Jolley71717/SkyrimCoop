@@ -69,6 +69,16 @@ TEST("beast blood: Aela is herself again where the night was left out, her race 
 	CHECK(!ToMend(facts).Any());
 }
 
+TEST("beast blood: after a load the story itself still says that a friend drank")
+{
+	Facts facts{ .drunk = true, .aela = BEAST_RACE, .gearPut = true };  // nothing of ours is in the save, and C03 25 is not done
+	CHECK((ToMend(facts) == Mend{ .aelasRace = true }));
+	facts.drank = true;  // our player did: their own story brings her back
+	CHECK(!ToMend(facts).Any());
+	facts = { .aela = BEAST_RACE, .gearPut = true };  // nobody drank yet: she waits at the font as she is
+	CHECK(!ToMend(facts).Any());
+}
+
 TEST("beast blood: a wrong state is put right once it has lasted, and not for ever")
 {
 	Patience   patience;

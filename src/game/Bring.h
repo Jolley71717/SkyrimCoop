@@ -39,6 +39,12 @@ namespace Bring
 	// Our player to a friend: next to their stand-in when it is loaded here, else to the spot. Or why not, by Bring's rule
 	// (BringRules::Refuse): kCame when moved, and a_how says how. Nothing is shown or sent (also GoTo.cpp's move).
 	[[nodiscard]] BringRules::Answer Move(std::uint32_t a_friend, const Spot& a_spot, std::string& a_how);
+	// Whether that friend is in a place our player can be brought to at all: one this game has, and not Sovngarde before its time.
+	[[nodiscard]] bool Reachable(std::uint32_t a_friend, const Spot& a_spot);
+	// Our player to a spot by the same rule, with no friend there, in a session or not.
+	[[nodiscard]] BringRules::Answer MoveToSpot(const Spot& a_spot);
+	// What would keep our player from going to a spot, as Move looks at them (also Crossings.cpp).
+	[[nodiscard]] BringRules::State Ours(const Spot& a_spot);
 	// Leaving the session.
 	void Clear();
 	// Dev channel `bring [status]`: `bring` asks as the key does; `bring status` says the counters:

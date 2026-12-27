@@ -11,7 +11,7 @@
 #include <vector>
 
 // Whom a script lets be hurt (docs/DESIGN.md): the server's book, the words on the wire and what each game makes of them. That a
-// script's call is seen and the word made in the engine is a game's to show: tools/fastlane/oath.lane.
+// script's call is seen and the word made in the engine is a game's to show: tools/fastlane/safe.lane.
 
 namespace
 {
@@ -154,6 +154,109 @@ TEST("guards: the host's load of a save from before a script took it off makes n
 	CHECK(!words.Make(heard, safe));  // still safe there, and saved so
 	CHECK(!words.Make(ours, safe));
 	CHECK(words.Ours(heard, false));  // the script runs again in that world: news once more
+}
+
+TEST("guards: the host says how each it knew of stands in the world it loaded, and a friend's load says nothing")
+{
+	using GuardRules::Here;
+	const GuardRules::Of safe{ ELF, Guard::kInvulnerable };
+	const GuardRules::Of mortal{ ELF, Guard::kEssential };
+	const GuardRules::Of body{ OTHER, Guard::kGhost };
+	GuardRules::Words    words;
+	words.Heard(safe, false);
+	CHECK(words.Ours(mortal, false));
+	words.Heard(body, false);
+	words.NewWorld(false);
+	CHECK(words.Owed().empty());  // a friend's: the session's words stand
+	words.NewWorld(true);
+	words.Reset();  // the reset is back
+	CHECK(words.Owed().size() == 3);
+	CHECK(words.Stands(safe, Here{ .on = true }) == std::optional{ true });  // wherever it is
+	CHECK(!words.Stands(safe, Here{ .on = true }));                          // once
+	CHECK(!words.Ours(safe, true));                                          // the session has that
+	CHECK(words.Ours(safe, false));
+	CHECK(!words.Stands(mortal, Here{ .shown = true }));  // no shared quest has it yet
+	CHECK(words.Stands(mortal, Here{ .ofQuest = true }) == std::optional{ false });  // wherever it is
+	CHECK(words.Ours(mortal, true));                                                 // its own script made it safe as it loaded: said after it
+	CHECK(!words.Stands(body, Here{ .shown = true, .ofQuest = true, .dead = true, .on = true }));
+	CHECK(words.Owed().empty());
+
+	words.NewWorld(true);
+	CHECK(words.Owed().size() == 2);
+	words.Heard(safe, false);  // a friend's script in the new world: that is the word now
+	CHECK(words.Ours(mortal, false));
+	CHECK(words.Owed().empty());
+}
+
+TEST("guards: what a script took off stays off for a friend far away, though the host loads a save made after it and nothing runs again")
+{
+	using GuardRules::Here;
+	const GuardRules::Of of{ ELF, Guard::kInvulnerable };
+	GuardBook::Book      book;
+	GuardRules::Words    host, friends;
+	REQUIRE(host.Ours(of, false));
+	REQUIRE(book.Say(ANN, Word(false), false) == Took::kNews);
+	friends.Heard(of, false);
+	CHECK(!friends.Make(of, Here{ .ofQuest = true, .on = true }));  // the friend is far from it: the word waits
+
+	host.NewWorld(false);  // the host's game dies and is loaded: SKSE's word that it begins, then the reset it sends
+	host.NewWorld(true);
+	book.Clear();
+	friends.Reset();
+	CHECK(friends.Waiting().empty());
+
+	// The autosave has it off, and the host's player is elsewhere.
+	const auto on = host.Stands(of, Here{ .ofQuest = true });
+	REQUIRE(on == std::optional{ false });
+	CHECK(book.Say(ANN, Word(*on), true) == Took::kNews);
+	friends.Heard(of, *on);
+	CHECK(friends.Make(of, Here{ .shown = true, .ofQuest = true, .on = true }) == std::optional{ false });
+}
+
+TEST("guards: an NPC's next life has none of the last one's words, and a script that does it again is said")
+{
+	GuardRules::Words    words;
+	const GuardRules::Of of{ ELF, Guard::kGhost };
+	CHECK(words.Ours(of, false));
+	words.Heard({ OTHER, Guard::kGhost }, false);
+	words.Gone(ELF);
+	CHECK(words.Size() == 1);
+	CHECK(words.Ours(of, false));
+	words.NewWorld(true);
+	words.Gone(ELF);
+	CHECK((words.Owed() == std::vector{ GuardRules::Of{ OTHER, Guard::kGhost } }));
+}
+
+TEST("guards server: how one stands in the host's world is the session's word, whoever runs it, unless a script did something since")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };  // whose first player is the host: nobody else says how the session's world stands
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+	Join(f, 2);
+	Join(f, 3);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcClaims{ .claims = { { ELF, Protocol::ClaimWhy::kHave } } }));
+	REQUIRE(f.fake->Settle());
+	(void)Words(f, 2);
+	auto stands = Word(true);
+	stands.player = 3;
+	f.fake->Deliver(3, Protocol::Encode(stands));  // not the host: a script's word, of an NPC it does not run
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 2).empty());
+	stands.player = 1;
+	f.fake->Deliver(1, Protocol::Encode(stands));
+	REQUIRE(f.fake->Settle());
+	CHECK((Words(f, 2) == std::vector{ stands }));
+	CHECK(Words(f, 3).size() == 1);
+
+	f.fake->Deliver(2, Protocol::Encode(Word(false)));
+	REQUIRE(f.fake->Settle());
+	(void)Words(f, 1);
+	f.fake->Deliver(1, Protocol::Encode(stands));
+	REQUIRE(f.fake->Settle());
+	CHECK((Words(f, 1) == std::vector{ Word(false) }));  // taken off since: the host hears that
+	CHECK(Words(f, 2).empty());
 }
 
 TEST("guards: what a script did is told wherever the NPC is, as long as it lives and a shared quest holds it")

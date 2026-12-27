@@ -4,6 +4,7 @@
 #include "BugReport.h"
 #include "Config.h"
 #include "CrashWatch.h"
+#include "game/Apocrypha.h"
 #include "game/HostRules.h"
 #include "game/Menu.h"
 #include "game/TextShow.h"
@@ -41,6 +42,7 @@
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/Conversations.h"
+#include "game/Crossings.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
 #include "game/MemoryGuard.h"
@@ -57,6 +59,7 @@
 #include "game/QuestSync.h"
 #include "game/Traps.h"
 #include "game/HeadShape.h"
+#include "game/PutBy.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Rest.h"
@@ -77,6 +80,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Dragons.h"
+#include "game/Fights.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/Pings.h"
@@ -85,6 +89,7 @@
 #include "game/SaveCheck.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
+#include "game/ShutIn.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
 #include "game/PathTo.h"
@@ -699,7 +704,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | wayback: " + WayBack::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run
@@ -728,6 +733,12 @@ namespace DevCommands
 		std::string EffectsCommand(std::string_view a_args)
 		{
 			return Effects::Command(a_args);
+		}
+
+		// fights [<form id>]: what scripts heard of NPCs' fights, and who waits for its runner (Fights::Command).
+		std::string FightsCommand(std::string_view a_args)
+		{
+			return Fights::Command(a_args);
 		}
 
 		// minds [<form id>]: what calms, frightens, enrages or paralyses NPCs, held in every game (Minds::Command).
@@ -791,6 +802,12 @@ namespace DevCommands
 		std::string GuardsCommand(std::string_view a_args)
 		{
 			return Guards::Command(a_args);
+		}
+
+		// apocrypha: where a Black Book's way home leads our player, and how Miraak's fight stands here (Apocrypha::Command).
+		std::string ApocryphaCommand(std::string_view a_args)
+		{
+			return Apocrypha::Command(a_args);
 		}
 
 		// playerhits [last | find | skill <spell hex>]: what NPCs did to players by the one pipe (PlayerHits::Command).
@@ -1117,6 +1134,12 @@ namespace DevCommands
 		std::string AltarsCommand(std::string_view a_args)
 		{
 			return Altars::Command(a_args);
+		}
+
+		// crossings [status | cross]: the quests that take their player where no road leads, and the menu's row (Crossings)
+		std::string CrossingsCommand(std::string_view a_args)
+		{
+			return Crossings::Command(a_args);
 		}
 
 		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
@@ -2289,6 +2312,7 @@ namespace DevCommands
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
 			{ "minds", MindsCommand },
+			{ "fights", FightsCommand },
 			{ "dragons", DragonsCommand },
 			{ "changes", ChangesCommand },
 			{ "damage", DamageCommand },
@@ -2298,6 +2322,7 @@ namespace DevCommands
 			{ "beasts", BeastsCommand },
 			{ "scenes", ScenesCommand },
 			{ "guards", GuardsCommand },
+			{ "apocrypha", ApocryphaCommand },
 			{ "followers", FollowersCommand },
 			{ "horses", HorsesCommand },
 			{ "playerhits", PlayerHitsCommand },
@@ -2339,6 +2364,7 @@ namespace DevCommands
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
 			{ "altars", AltarsCommand },
+			{ "crossings", CrossingsCommand },
 			{ "record", RecordCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },

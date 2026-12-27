@@ -359,6 +359,17 @@ go.why.opening = still in the opening
 go.why.air = in the air or on an unknown mount
 go.why.closed = no way out of there
 
+crossing.ask.body = A quest has taken {player} to {place}. No road leads there. Go there too?
+crossing.go = Go to {place}
+crossing.go.what = Takes you and your followers to the friend who is there for a quest. You can go home from this menu.
+crossing.leave = Leave {place}
+crossing.leave.what = Takes you and your followers home. This works alone too, and after the quest.
+crossing.not_now = Not now
+crossing.open = {player} is at {place}. You can go there from the SkyrimCoop menu.
+crossing.home = You can leave {place} from the SkyrimCoop menu.
+crossing.cant = You can't travel right now ({why}).
+crossing.somewhere = a remote place
+
 rest.menu = Sleep or wait together
 rest.menu.what = Time is the same for everyone, so your friends are asked first. Choose how much of it should pass at most.
 rest.hours = Hours: {hours}
@@ -447,3 +458,13 @@ drops.bare = {item} is yours again, but this save no longer has its enchantment.
 drops.pack = No place left where it lay: {item} is back in your pack.
 
 loot.own_back = Your own things are back in your bag. This body won't last.
+putby.chest = What you gave Malborn is in the chest in the embassy's kitchen.
+putby.home = What you gave Malborn is in your chest at Delphine's.
+putby.bag = What you put away for the embassy is back in your bag.
+shutin.brought = The doors behind {player} are locked for good. You are with them now.
+shutin.outside = The embassy is locked up for good. You are outside its front door now.
+shutin.kitchen = The doors to the party are locked for good. You are in the kitchen behind them now.
+shutin.valor = The doors of the hall are locked for good. You are outside them now.
+shutin.home = Your journey there is over. You are back on the mountain now.
+shutin.tower = The doors of the tower are locked. You are outside it now.
+shutin.house = The house is locked up for good. You are outside its door now.

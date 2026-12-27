@@ -1,0 +1,180 @@
+# What a player puts by for the embassy comes back to them, and nobody is shut in there (docs/DESIGN.md, "What was put by for the
+# embassy", "Who has left a place says so", "Shut in behind a friend"). "Diplomatic Immunity" (MQ201), with a friend who is ahead.
+#   tools\fastlane\fastlane.ps1 embassy
+#
+# CLAIM    What our player puts into Malborn's holder is never lost: the friend's next stage waits while it is open, and what comes
+#          too late is moved on, to the kitchen's chest, to Delphine's, or, once, into the bag when her door is locked. A far player's
+#          step to another town does not end the embassy for the friend in it. One left in the hall is brought to the friend;
+#          with nobody past the doors they are set in the kitchen, and once the group has left outside.
+# COVERS   src/game/PutByRules.h, PutBy, BusyRules::Watch (the container), QuestRules::LeftNothing, ShutInRules.h, ShutIn.
+# SCENE    The inn at Riverwood, Whiterun, then the embassy's hall. The friend is a bot: it says the stages and stands in the kitchen.
+#          The holder is filled by the console, and its container is the quest's own, opened by its stage 70.
+# HAPPENED The log says that a stage waits, is left out, or that something was moved.
+# ELSE     The quest's own stage 90 empties the holder too: so the later lots are put in after it is done.
+# BREAK    0.7.0: every step after the first fails on it.
+# BACK     Load the save again afterwards, and do not save. The people of the embassy do not fight (tcai).
+# Not in the lane: a second real game, Malborn's own talk and scenes, a save that was stuck in an older version, the shut front gate.
+title gear put by for the embassy comes back, and nobody is shut in there
+
+step setup
+need game
+dev console tgm
+dev console tcai -- nobody fights
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60 -- our player is there, drawn
+wait 3
+dev session leave
+wait 3
+dev quest MQ201
+need reply 'quest=MQ201 .*enabled=0 .*current=0 ' -- a save in which it is not begun
+dev console startquest MQ201
+wait 3
+dev console 00039F1E.removeallitems -- known contents
+dev console 00039CF1.removeallitems
+dev console 000539EF.removeallitems
+wait 2
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+bot ben --radius 0 --live 1 --seconds 600
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'player [0-9]+ is here' 30
+
+step waits
+need game
+tell bot:ben queststage 35D5F 70
+wait until game 'Quests: made MQ201 stage 70 here' 60
+wait 3
+dev where
+need reply 'menus=[^ ]*ContainerMenu' -- scene: the quest's own container
+tell bot:ben queststage 35D5F 90
+wait until game 'Quests: our player is in a container a quest opened for them: what the session said .[1-9][0-9]* waiting. is made after it' 10 -- check: the friend's stage waits
+dev console 00039F1E.additem 1397E 3 -- three daggers, put by while it waits
+wait 12 -- longer than a container that never comes is waited for
+expect game none 'Quests: made (MQ201 stage 90) here' -- check: still
+dev pad button b -- shuts it
+wait until game 'Quests: made MQ201 stage 90 here' 10 -- check: now
+wait 3
+dev loot inv 00039CF1
+expect reply '0001397E:3:' -- check: the quest's own stage took them all along (engine inventory)
+expect game none 'our player put by for (MQ201) lie in' -- and nothing was left for us to move
+
+step too-late
+need game
+dev console 00039F1E.additem F 120 -- after the stage that empties it
+wait until game 'Quests: 120 thing.s. our player put by for MQ201 lie in 00039F1E, .* to chest' 15 -- happened
+wait until game 'Quests: what our player put by for MQ201 is moved .chest.' 10 -- check: the holder is empty
+dev loot inv 00039CF1
+expect reply '0000000F:120:' -- check: they are in the kitchen's chest
+expect reply '0001397E:3:'
+wait 15
+expect game count 'our player put by for MQ201 lie in 00039F1E' == 1 -- check: once
+
+step not-left
+need game
+tell bot:ben queststage 35D5F 165
+tell bot:ben queststage 35D5F 210
+wait until game 'Quests: made MQ201 stage 210 here' 30
+dev console coc WhiterunDragonsreach -- from one town to another
+wait until game 'Keeps: MQ201 stage 230 says our player has left a place they do not come from' 60 -- check
+expect engine 14 3d == 1 60
+dev quest MQ201
+expect reply 'quest=MQ201 .*completed=0 .*current=220 .* done=70,90,165,210,220 ' -- check: the embassy goes on: 230 is not done, 220 is the quest's own next (engine state)
+
+step shut-in
+need game
+tell bot:ben place 7C98B 0 -911 -200 0 -- the friend is in the kitchen
+dev console coc ThalmorEmbassy01
+wait 6
+expect engine 14 3d == 1 60
+dev console player.setpos x -300 -- the hall
+dev console player.setpos y 100
+dev console player.setpos z 20
+wait 3
+dev downed
+need reply 'shutin: .* MQ201:165 shut=1 over=0 inside=1 locked=1 proven=1' -- scene: both ways are locked (engine state)
+wait until game 'ShutIn: our player was shut in at the embassy .MQ201 165.: went to player' 40 -- check
+wait 5
+expect engine 14 3d == 1 30
+dev downed
+expect reply 'shutin: moved=1 .*MQ201:165 shut=0 over=0 inside=0 ' -- check: past the doors, once
+wait 15
+expect game count 'ShutIn: our player was shut in at the embassy .MQ201 165.: went' == 1
+
+step kitchen
+need game
+tell bot:ben place 7C98B 0 -300 0 20 -- the friend is in the hall too: nobody is past the doors
+wait 3
+dev console player.setpos x -300 -- the hall
+dev console player.setpos y 100
+dev console player.setpos z 20
+wait 3
+dev downed
+need reply 'shutin: .* MQ201:165 shut=1 over=0 inside=1 locked=1 proven=1' -- scene (engine state)
+wait until game 'ShutIn: our player was shut in at the embassy .MQ201 165.: put past its doors' 50 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x < -745 -- check: the kitchen (engine state)
+expect engine 14 x > -1300
+expect engine 14 y < -100
+
+step locked-out
+need game
+dev console player.removeitem 990DF 5 -- no key to Delphine's room
+dev console 00093BCD.lock 255
+set BEFORE 'drops count 1397E' 'count=([0-9]+)'
+dev console 000539EF.additem 1397E 4 -- the rest of their things
+dev console 00039F1E.additem 1397E 2
+dev console coc RiverwoodSleepingGiantInn -- out of the embassy
+wait 8
+expect engine 14 3d == 1 60
+dev quest MQ201
+expect reply 'quest=MQ201 .*current=(230|240|250) ' -- check: who comes from there says it (engine state)
+dev downed
+need reply 'putby: .*barred=1 cutOff=1' -- scene: no way to either chest (engine state)
+wait until game 'Quests: what our player put by for MQ201 is moved .bag.' 20 -- check
+dev drops count 1397E
+expect reply 'count=${BEFORE+9}' -- check: four from Delphine's, two put by, three from the kitchen
+dev loot inv 000539EF
+expect reply '^ref=000539EF items=0'
+dev loot inv 00039CF1
+expect reply '^ref=00039CF1 items=0'
+
+step their-own
+need game
+dev console 000539EF.additem 1397E 4 -- what they keep there later is theirs
+dev console 00039F1E.additem 1397E 1 -- a late lot
+wait 15
+expect game count 'Quests: what our player put by for MQ201 is moved .bag.' == 1 -- check: moved too (a step counts its own lines)
+dev drops count 1397E
+expect reply 'count=${BEFORE+10}' -- check: the late lot alone
+dev loot inv 000539EF
+expect reply '0001397E:4:' -- check: the rest stays (engine inventory)
+dev console 00093BCD.unlock -- Delphine's room is open
+dev console 00039F1E.additem 1397E 2
+wait until game 'Quests: what our player put by for MQ201 is moved .home.' 20 -- check
+dev loot inv 000539EF
+expect reply '0001397E:6:'
+tell bot:ben quit
+
+step alone
+need game
+dev session leave -- as a save loaded alone
+wait 3
+dev console coc ThalmorEmbassy01
+wait 6
+expect engine 14 3d == 1 60
+dev console player.setpos x -300 -- the hall
+dev console player.setpos y 100
+dev console player.setpos z 20
+wait 3
+dev downed
+need reply 'shutin: .* MQ201:230 shut=1 over=0 inside=1 locked=1 proven=1' -- scene: every way out is locked (engine state)
+wait until game 'ShutIn: our player was shut in at the embassy .MQ201 230.: put past its doors' 50 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x < -79600 -- check: where the hall's front door leads (engine state)
+expect engine 14 x > -80400
+expect engine 14 y > 114000
+expect engine 14 y < 114800
+wait 25
+expect game count 'our player was shut in at the embassy .MQ201 230.: put' == 1 -- check: once

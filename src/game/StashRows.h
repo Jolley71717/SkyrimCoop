@@ -15,4 +15,17 @@ namespace LootRules
 		0x000539EF,  // QF_MQ201_00035D5F.Fragment_106: all the player carries
 		0x000D0754,  // QF_MGRitual04_000CD987.Fragment_8: all the player carries
 	} };
+
+	// A holder a stage opens for the player to put things by in, the stage that moves them on into a chest they come to, and, for
+	// what is put in after that: the container the same quest puts all the player carries into, and the stage that sends them there
+	// (src/game/PutByRules.h).
+	struct Lent
+	{
+		const char*   quest;
+		std::uint16_t opens, emptied, done;
+		std::uint32_t holder, chest, home;
+	};
+	inline constexpr std::array<Lent, 1> LENT{ {
+		{ "MQ201", 70, 90, 230, 0x00039F1E, 0x00039CF1, 0x000539EF },
+	} };
 }
