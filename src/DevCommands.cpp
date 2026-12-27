@@ -84,6 +84,8 @@
 #include "game/Knocks.h"
 #include "game/Dragons.h"
 #include "game/Fights.h"
+#include "game/Bosses.h"
+#include "game/HitWord.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/Pings.h"
@@ -2328,6 +2330,8 @@ namespace DevCommands
 			{ "effects", EffectsCommand },
 			{ "minds", MindsCommand },
 			{ "fights", FightsCommand },
+			{ "hitwords", [](std::string_view) { return HitWord::Command(); } },
+			{ "bosses", [](std::string_view a_args) { return Bosses::Command(a_args); } },
 			{ "dragons", DragonsCommand },
 			{ "changes", ChangesCommand },
 			{ "damage", DamageCommand },

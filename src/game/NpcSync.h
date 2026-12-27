@@ -157,6 +157,8 @@ namespace NpcSync
 	// a_caster is a copy of an NPC another game runs and the effect makes or moves something here (SpellRules::
 	// JudgeCopyMagic); counted by kind when it is.
 	[[nodiscard]] bool                                                             RefusesCopyMagic(const RE::Actor* a_caster, std::int32_t a_archetype);
+	// Whether this game really runs a_actor: alone, any; in a session, one it has been given, not one nobody runs. Main thread.
+	[[nodiscard]] bool RunsHere(RE::Actor* a_actor);
 	// For the effect hook (any thread, no lock): whether a_actor is a copy of an NPC another game runs (src/game/Effects.h:
 	// our player's magic on it is dealt in its runner's game).
 	[[nodiscard]] bool                                                             OthersCopy(const RE::Actor* a_actor);

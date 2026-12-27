@@ -118,6 +118,9 @@ namespace WorldObjects
 	// friends' uses are taken back.
 	void BeforeSave();
 
+	// A compiled script by its type, read now if nobody has yet, and kept (none: it could not be read). Any thread.
+	[[nodiscard]] const PexRead::Script* ScriptFile(std::string_view a_type);
+
 	// Reads compiled scripts from their files on the thread that reads ahead, one behind another and behind what the areas around
 	// our player need: a_each is called there with each one (none: it could not be read), which is not kept,
 	// and the milliseconds it took.

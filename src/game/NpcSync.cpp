@@ -8,6 +8,7 @@
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
 #include "game/CellLists.h"
+#include "game/Bosses.h"
 #include "game/Changes.h"
 #include "game/Conversations.h"
 #include "game/Crime.h"
@@ -21,6 +22,7 @@
 #include "game/Fights.h"
 #include "game/Followers.h"
 #include "game/HorseRules.h"
+#include "game/HitWord.h"
 #include "game/Horses.h"
 #include "game/Furniture.h"
 #include "game/Guards.h"
@@ -2879,10 +2881,11 @@ namespace NpcSync
 					NoteFight(npc.id, a_now);
 				}
 				// (or a script leads its boss here, and moves it too: one game runs both)
-				const bool ledHere = Fights::LeadsHere(actor.get());
+				const bool shaped = (actor->IsInCombat() || Bosses::AtRefuge(actor.get())) && Bosses::Shaped(actor.get());  // how far his script has come is known where he is run
+				const bool ledHere = Fights::LeadsHere(actor.get()) || (shaped && facts.owner == NpcRules::Owner::kUs);
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped) || ledHere;
 				facts.ledThere = facts.fighting && !ledHere && facts.owner == NpcRules::Owner::kOther &&
-								 FightRules::StaysInFight(Fights::Led(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
+								 FightRules::StaysInFight(Fights::Led(actor.get()) || Bosses::Shaped(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
 				facts.sought = Crime::Concerned(npc.id);
 				facts.sent = sentHere.contains(key);
 				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
@@ -3405,7 +3408,8 @@ namespace NpcSync
 								.twin = copy.twin,
 								.known = !Horses::Friends(key) && their != theirMade.end() && !their->second.source.Gone() && !copy.OldBody(),
 								.there = there,
-								.body = copy.bodyBack || (held && held->IsDead()) });
+								.body = copy.bodyBack || (held && held->IsDead()),
+								.doubled = there && Bosses::IsDouble(copy.placedBase) });
 							if (letGo != MadeRules::LetGo::kTakeAway) {
 								if (held) {
 									copyByActor.erase(held.get());
@@ -5634,6 +5638,7 @@ namespace NpcSync
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
 			Changes::Struck(actor.get());
+			HitWord::Landed(actor.get(), by, hit.flags);  // after what it took, as its scripts would find it
 			if (theirs && !actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}
@@ -7022,6 +7027,16 @@ namespace NpcSync
 		std::scoped_lock l{ fightLock };
 		const auto       it = struck.find(a_id);
 		return it != struck.end() && Clock::now() - it->second < NpcRules::FIGHT_HOLD;
+	}
+
+	bool RunsHere(RE::Actor* a_actor)
+	{
+		if (!active) {
+			return true;
+		}
+		const auto key = KeyOf(a_actor);
+		const auto owner = key ? owners.find(*key) : owners.end();
+		return owner != owners.end() && owner->second == ourId;
 	}
 
 	bool OthersCopy(const RE::Actor* a_actor)

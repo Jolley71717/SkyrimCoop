@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "game/Altars.h"
 #include "game/BeastBlood.h"
+#include "game/Bosses.h"
 #include "game/Crossings.h"
 #include "game/BeastBloodRules.h"
 #include "game/Held.h"
@@ -262,6 +263,9 @@ namespace Keeps
 			kTravel,      // Game.EnableFastTravel
 			kSetGlobal,   // GlobalVariable.SetValue, which SetValueInt, Mod and the Value property come to
 			kRumble,      // Game.ShakeController, which ObjectReference.RampRumble, a script, calls too
+			kGhost,       // Actor.SetGhost
+			kPlace,       // ObjectReference.PlaceActorAtMe
+			kWait,        // Utility.Wait
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -314,6 +318,10 @@ namespace Keeps
 				// the native: +A39EC0, ID 55923 (SE +988450, ID 55352), put there by +A39F10 (SE +9884A0)
 				add("GlobalVariable", "SetValue", Act::kSetGlobal);
 				add("Game", "ShakeController", Act::kRumble);
+				// natives of a boss's jump and doubles (Bosses): SetGhost made by +A0B9E0 (SE +955590), PlaceActorAtMe put there by +A4A610 (SE +998840)
+				add("Actor", "SetGhost", Act::kGhost);
+				add("ObjectReference", "PlaceActorAtMe", Act::kPlace);
+				add("Utility", "Wait", Act::kWait);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -522,10 +530,40 @@ namespace Keeps
 		}
 
 		// The game's own call, or none: the function answers nothing, as one that does nothing, or a_answer.
+		// What a call is of a boss's jump or doubles (BossRules.h): what brings him back is none.
+		std::optional<BossRules::Call> BossCall(const Asked& a_asked, const StackFrame& a_frame)
+		{
+			switch (a_asked.act) {
+			case Act::kDisable:
+				return BossRules::Call::kOut;
+			case Act::kPlace:
+				return BossRules::Call::kPlace;
+			case Act::kGhost:
+				{
+					const auto& on = a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame());
+					return on.IsBool() && on.GetBool() ? std::optional{ BossRules::Call::kGhost } : std::nullopt;
+				}
+			case Act::kHold:
+				return a_asked.function == "MoveTo" ? std::optional{ BossRules::Call::kMove } : std::nullopt;
+			default:
+				return std::nullopt;
+			}
+		}
+
 		bool Judge(const Asked& a_asked, Stack& a_stack, std::optional<std::int32_t>& a_answer)
 		{
 			const auto* frame = a_stack.top;
 			if (!frame) {
+				return true;
+			}
+			if (a_asked.act == Act::kWait) {
+				Bosses::Waits(a_stack);
+				return true;
+			}
+			if (const auto call = BossCall(a_asked, *frame); call && Bosses::LeavesOut(a_stack, *call)) {
+				return false;
+			}
+			if (a_asked.act == Act::kGhost || a_asked.act == Act::kPlace) {
 				return true;
 			}
 			if (a_asked.hold && a_asked.hold->ofPlayer) {  // the game moves many things; ours is told at once
@@ -982,6 +1020,9 @@ namespace Keeps
 				}
 				if (!function && asked->act == Act::kShow) {
 					continue;  // the type is there once a script uses it: asked again before each use; no part of the guard over stages
+				}
+				if (!function && (asked->act == Act::kGhost || asked->act == Act::kPlace || asked->act == Act::kWait)) {
+					continue;  // a boss's own (Bosses): nothing of our player is kept by it
 				}
 				if (!function && unlinked) {
 					now.unlinked.push_back(std::format("{}.{}", asked->type, asked->function));

@@ -79,6 +79,8 @@
 #include "game/Dragons.h"
 #include "game/Effects.h"
 #include "game/Fights.h"
+#include "game/Bosses.h"
+#include "game/HitWord.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/PingWheelHud.h"
@@ -236,6 +238,8 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
+		HitWord::ForgetWorld();
+		Bosses::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -316,6 +320,8 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
+		HitWord::ForgetWorld();
+		Bosses::ForgetWorld();
 		Dragons::ForgetWorld(true);
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -456,6 +462,8 @@ namespace
 		ShutIn::Frame();  // so too
 		GameThread::Stage("Keeps::BalconyFrame");
 		Keeps::BalconyFrame();
+		GameThread::Stage("Bosses::Tend");
+		Bosses::Tend();  // in a session or not
 		GameThread::Stage("NpcSync::TendHomes");
 		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");
@@ -569,6 +577,7 @@ namespace
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		Effects::Install();  // the scripts' word of an effect told already (says why if not)
 		Fights::Install();  // what scripts hear of a fight, and whose script leads a boss (says why if not)
+		HitWord::Install();  // the blows the engine reports itself
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
@@ -686,6 +695,7 @@ namespace
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
 			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
+			Bosses::BeforeSave();   // nor what a script of a boss waited for here
 			OutOfSight::BeforeSave();  // nor on our own followers kept out of sight
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			Horses::BeforeSave();  // the last ridden horse in it is our player's own, not a friend's they borrowed
@@ -810,6 +820,8 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
+		HitWord::ForgetWorld();
+		Bosses::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
