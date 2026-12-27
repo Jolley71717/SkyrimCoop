@@ -50,16 +50,28 @@ namespace TameRules
 		bool          here = false;     // it is loaded here, a copy or not
 		bool          real = false;     // ... run by us, no copy, and its AI ran since the last look
 		bool          ours = false;     // the session says our game runs it
+		bool          spawn = false;    // our game made it as it ran: no other has the dragon itself, only copies of ours
+		bool          settled = false;  // nobody else runs it, or the copy here is where its runner has it, with its health (AsRunners)
 		bool          ridden = false;   // our player is on it
 		bool          stopped = false;  // the game stands still in a menu, scripts and all
 		std::uint32_t tamedBy = 0;      // whose the session says it is, whoever runs it; 0: nobody's
 	};
 
+	// Whether a copy here shows its runner's dragon by now. Taken back before that, it would go on from its old place with its old
+	// health, out of a friend's fight. a_apart: how far it is from its runner's place; a_share, a_theirs: its health here, and as its
+	// runner has it less our hits on their way (none: not said yet), as shares of its most.
+	inline constexpr float APART = 300.0f;
+	inline constexpr float SHARE_APART = 0.02f;
+	[[nodiscard]] constexpr bool AsRunners(std::optional<float> a_apart, float a_share, std::optional<float> a_theirs)
+	{
+		return a_apart && *a_apart <= APART && a_theirs && a_share - *a_theirs <= SHARE_APART && *a_theirs - a_share <= SHARE_APART;
+	}
+
 	enum class Do : std::uint8_t
 	{
 		kNothing,
 		kAsk,     // say that we tame it, or that it is ours still and here
-		kStill,   // say that it is ours still, and not here
+		kStill,   // say that it is ours still, and not here, or not as its runner has it yet
 		kBegin,   // the effect is put on it now
 		kTaken,   // refused: Facts::tamedBy has it
 		kNotNow,  // refused: nobody's, but it can't be now
@@ -121,7 +133,7 @@ namespace TameRules
 			const bool taken = a_facts.tamedBy != 0 && a_facts.tamedBy != a_us;
 			const auto passed = last ? a_now - *last : Clock::duration::zero();
 			last = a_now;
-			keeps = at == At::kGranted || at == At::kBegun || (marked && (a_facts.here || a_facts.ridden));
+			keeps = at == At::kGranted || at == At::kBegun || (marked && (a_facts.here || a_facts.ridden || a_facts.spawn));
 			if (at == At::kNone && a_facts.named && !a_facts.dead) {
 				// Not of a shout: our quest has one the session doesn't know as ours (a save loaded, or one it took late).
 				at = At::kOurs;
@@ -171,7 +183,7 @@ namespace TameRules
 				if (marked) {
 					was = true;
 					ended = gaveUp = false;
-					if (!a_facts.here) {
+					if (!a_facts.here || (!a_facts.ours && !a_facts.settled)) {
 						return Due(TAME_EVERY, a_now) ? Do::kStill : Do::kNothing;
 					}
 					return Due(a_facts.ours ? Clock::duration{ TAME_EVERY } : Clock::duration{ TAKE_BACK }, a_now) ? Do::kAsk : Do::kNothing;
@@ -181,7 +193,7 @@ namespace TameRules
 					said.reset();  // once more, at once
 				}
 				gaveUp = gaveUp && !a_facts.ridden;
-				return a_facts.here && !taken && !gaveUp && Due(ASK_AGAIN, a_now) ? Do::kAsk : Do::kNothing;
+				return a_facts.here && (a_facts.ours || a_facts.settled) && !taken && !gaveUp && Due(ASK_AGAIN, a_now) ? Do::kAsk : Do::kNothing;
 			case At::kNone:
 				break;
 			}
@@ -193,6 +205,7 @@ namespace TameRules
 		[[nodiscard]] At State() const { return at; }
 		// Whether the dragon must stay with our game, as the last look found it: it is not let go of for being far, nor for a menu here.
 		// Out of our loaded world with nobody on it, a friend's game may run it: a copy there would stand still.
+		// But not one our own game made: a friend's would keep its copy as a dragon of its own, and there would be two.
 		[[nodiscard]] bool Keeps() const { return keeps && at != At::kNone && at != At::kAsked; }
 
 	private:

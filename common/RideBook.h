@@ -98,11 +98,12 @@ namespace RideBook
 			return out;
 		}
 
-		// Whether anybody rides a_mount.
-		[[nodiscard]] bool Mounted(const Protocol::NpcKey& a_mount) const
+		// Whether anybody rides a_mount, which a_runner's game runs: a player rides what their own game runs (their game takes it as
+		// they mount), so another player's word on it doesn't count.
+		[[nodiscard]] bool Mounted(const Protocol::NpcKey& a_mount, std::uint32_t a_runner) const
 			requires std::same_as<Item, Protocol::Ride>
 		{
-			return std::ranges::any_of(rides, [&](const auto& a_e) { return a_e.second.ride.mount == a_mount; });
+			return std::ranges::any_of(rides, [&](const auto& a_e) { return a_e.second.ride.mount == a_mount && (a_e.first.player == 0 || a_e.first.player == a_runner); });
 		}
 
 		// ... and whether that player does.
@@ -111,13 +112,6 @@ namespace RideBook
 		{
 			const auto it = rides.find(Rider{ a_player, {} });
 			return a_player != 0 && it != rides.end() && it->second.ride.mount == a_mount;
-		}
-
-		// ... and whether a player other than that one does.
-		[[nodiscard]] bool MountedByFriend(std::uint32_t a_player, const Protocol::NpcKey& a_mount) const
-			requires std::same_as<Item, Protocol::Ride>
-		{
-			return std::ranges::any_of(rides, [&](const auto& a_e) { return a_e.first.player != 0 && a_e.first.player != a_player && a_e.second.ride.mount == a_mount; });
 		}
 
 		// Every ride the session has now, for a joiner.

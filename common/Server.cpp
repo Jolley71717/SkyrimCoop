@@ -3387,7 +3387,7 @@ void Server::Run()
 					}
 					// One somebody rides is not tamed under them.
 					if (tame && (std::exchange(tameSaid, true) || !a_peer.changeBudget.Take(now) || !tames.May(a_peer.playerId, claim.key, now) ||
-									(was != a_peer.playerId && rides.Mounted(claim.key) && !rides.On(a_peer.playerId, claim.key)))) {
+									fates.IsDead(claim.key) || (was != a_peer.playerId && rides.Mounted(claim.key, was)))) {
 						notTamed.owners.push_back({ claim.key, was });
 						continue;
 					}
@@ -3398,7 +3398,7 @@ void Server::Run()
 						continue;
 					}
 					// Nor is the mount of a friend taken from under them for a fight with it.
-					if (claim.why == Protocol::ClaimWhy::kFight && was != 0 && was != a_peer.playerId && rides.MountedByFriend(a_peer.playerId, claim.key)) {
+					if (claim.why == Protocol::ClaimWhy::kFight && was != a_peer.playerId && rides.On(was, claim.key)) {
 						refused.owners.push_back({ claim.key, was });
 						continue;
 					}
@@ -3766,6 +3766,7 @@ void Server::Run()
 				const auto                  day = sessionDays.Now();
 				const bool                  host = hostId != 0 && a_peer.playerId == hostId;
 				std::vector<Protocol::Roll> over;  // levelled ones: their rolls marked dead, so their next is another life
+				Protocol::NpcOwners         free;  // tamed dragons: a dead one is nobody's
 				for (auto& death : msg->deaths) {
 					const bool follower = !death.key.IsSpawn() && followers.Owner(death.key.id) != 0;
 					death.flags = static_cast<std::uint8_t>((death.flags & ~Protocol::kDeathFollower) | (follower ? Protocol::kDeathFollower : 0));
@@ -3798,6 +3799,10 @@ void Server::Run()
 					if (taken != NpcFates::Death::kRefused) {
 						minds.Gone(a_death.key);
 						dragons.Gone(a_death.key);
+						if (tames.Who(a_death.key, now) != 0) {
+							free.owners.push_back({ a_death.key, npcs.Owner(a_death.key) });
+						}
+						tames.Erase(a_death.key);
 					}
 					return taken != NpcFates::Death::kNew;
 				});
@@ -3808,6 +3813,9 @@ void Server::Run()
 				if (!late.deaths.empty()) {
 					log(std::format("server: player {} says {} NPC(s) it ran a moment ago died there: everyone is told", a_peer.playerId, late.deaths.size()));
 					broadcast(Protocol::Encode(late), true, nullptr);
+				}
+				if (!free.owners.empty()) {
+					broadcast(Protocol::Encode(free), true, nullptr);
 				}
 				for (const auto& packet : Protocol::RollBatches(over, MT::kSessionRolls)) {
 					broadcast(packet, true, nullptr);
@@ -4838,7 +4846,7 @@ void Server::Run()
 		if (followers.Lapse(Clock::now())) {
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
 		}
-		if (const auto ended = tames.Tick(Clock::now(), [&](std::uint32_t a_player, const Protocol::NpcKey& a_key) { return rides.On(a_player, a_key); }); !ended.empty()) {
+		if (const auto ended = tames.Tick(Clock::now(), [&](std::uint32_t a_player, const Protocol::NpcKey& a_key) { return npcs.Runs(a_player, a_key) && rides.On(a_player, a_key); }); !ended.empty()) {
 			Protocol::NpcOwners told;
 			for (const auto& key : ended) {
 				told.owners.push_back({ key, npcs.Owner(key) });

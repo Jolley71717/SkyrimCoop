@@ -46,6 +46,7 @@
 #include "game/SpellRules.h"
 #include "game/StandInPeace.h"
 #include "game/StandInRules.h"
+#include "game/TameRules.h"
 #include "game/StateBuffer.h"
 #include "game/StoryLives.h"
 #include "game/VtableHook.h"
@@ -6359,6 +6360,30 @@ namespace NpcSync
 	{
 		const auto it = owners.find(a_key);
 		return it != owners.end() ? it->second : 0;
+	}
+
+	bool AsRunners(const Protocol::NpcKey& a_key)
+	{
+		if (const auto runner = RunnerOf(a_key); runner == 0 || runner == ourId) {
+			return true;
+		}
+		RE::NiPointer<RE::Actor> actor;
+		std::optional<float>     apart;
+		{
+			std::scoped_lock l{ copyLock };
+			const auto       it = copies.find(a_key);
+			if (it == copies.end() || !it->second.mirror) {
+				return false;
+			}
+			actor = it->second.handle.get();
+			if (const auto sample = it->second.buffer.Sample(Clock::now()); actor && sample) {
+				const auto p = actor->GetPosition();
+				apart = std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z);
+			}
+		}
+		const auto word = health.find(a_key);
+		return actor && word != health.end() &&
+		       TameRules::AsRunners(apart, CopyHealth::ShareOf(HealthOf(actor.get()), actor->GetActorValueMax(RE::ActorValue::kHealth)), word->second.Expected());
 	}
 
 	bool Mirrored(const RE::Actor* a_actor)

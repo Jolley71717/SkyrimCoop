@@ -14,8 +14,9 @@
 // - The first to tame it has it, and a player has one at a time.
 // - A mark holds LASTS from when it was given and from when its tamer was last on that dragon. Its tamer's game says it
 //   again and again; that keeps it alive meanwhile and makes it no longer.
-// - One that ran out is not given again to the same player for BAR, unless they ride it. One they let go of is.
-// - A player who leaves has it no more. Back and asking again, they have what is left of the same time.
+// - One that ran out while it was theirs is not given again to the same player for BAR, unless they ride it. One they let go of is.
+// - A player who leaves has it no more. Back and asking again, they have what is left of the same time, but BACK at least: a crash
+//   and an older save may have undone the taming in their world. If that time ended while they were away, it begins anew.
 // No game and no network here: tests/TameTests.cpp.
 namespace TameBook
 {
@@ -24,6 +25,7 @@ namespace TameBook
 
 	inline constexpr auto        LASTS = 10min;
 	inline constexpr auto        BAR = 10min;
+	inline constexpr auto        BACK = 3min;
 	inline constexpr auto        LAPSE = 90s;  // not said again for so long (every 15 s, but not on a loading screen), it ends
 	inline constexpr std::size_t MAX_RECORDS = 1024;
 
@@ -53,7 +55,7 @@ namespace TameBook
 				return false;
 			}
 			const auto it = records.find({ a_key, a_player });
-			return it == records.end() ? records.size() < MAX_RECORDS : a_now < it->second.until || a_now >= it->second.until + BAR;
+			return it == records.end() ? records.size() < MAX_RECORDS : a_now < it->second.until || !RanOut(it->second) || a_now >= it->second.until + BAR;
 		}
 
 		// It is a_player's from now (May was asked), or theirs still.
@@ -62,9 +64,12 @@ namespace TameBook
 			auto& record = records.try_emplace({ a_key, a_player }, Record{ .until = a_now + lasts }).first->second;
 			if (a_now >= record.until) {
 				record.until = a_now + lasts;
+			} else if (record.left) {
+				record.until = (std::max)(record.until, a_now + (std::min)(lasts, Clock::duration{ BACK }));
 			}
 			record.said = a_now;
 			record.held = true;
+			record.left = record.ranOut = false;
 		}
 
 		// Its tamer's game says that it is theirs still.
@@ -92,6 +97,7 @@ namespace TameBook
 			std::vector<Protocol::NpcKey> out;
 			for (auto& [who, record] : records) {
 				if (who.second == a_player && std::exchange(record.held, false)) {
+					record.left = true;
 					out.push_back(who.first);
 				}
 			}
@@ -104,7 +110,7 @@ namespace TameBook
 			std::erase_if(records, [&](const auto& a_e) { return a_e.first.first == a_key; });
 		}
 
-		// Often: the marks that ended by themselves since. a_rides(player, key): that player is on it now.
+		// Often: the marks that ended by themselves since. a_rides(player, key): that player is on it now, in the game that runs it.
 		template <class Rides>
 		std::vector<Protocol::NpcKey> Tick(Clock::time_point a_now, Rides&& a_rides)
 		{
@@ -116,10 +122,11 @@ namespace TameBook
 					record.until = a_now + lasts;
 				}
 				if (record.held && !Live(record, a_now)) {
+					record.ranOut = RanOut(record);
 					record.held = false;
 					out.push_back(it->first.first);
 				}
-				if (!record.held && a_now >= record.until && (on || a_now >= record.until + BAR)) {
+				if (!record.held && a_now >= record.until && (on || !record.ranOut || a_now >= record.until + BAR)) {
 					it = records.erase(it);
 				} else {
 					++it;
@@ -147,8 +154,12 @@ namespace TameBook
 		{
 			Clock::time_point until{};  // the mark's own end
 			Clock::time_point said{};
-			bool              held = false;  // it is theirs, but for the two times above
+			bool              held = false;    // it is theirs, but for the two times above
+			bool              left = false;    // its player left while it was, and hasn't had it since
+			bool              ranOut = false;  // it was theirs to its end
 		};
+		// Of one past its end: whether it was theirs till then, looked at since or not.
+		[[nodiscard]] static bool RanOut(const Record& a_record) { return a_record.ranOut || (a_record.held && a_record.until - a_record.said < LAPSE); }
 		[[nodiscard]] static bool Live(const Record& a_record, Clock::time_point a_now) { return a_record.held && a_now < a_record.until && a_now - a_record.said < LAPSE; }
 
 		Clock::duration                                              lasts;

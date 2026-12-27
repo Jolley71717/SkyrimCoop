@@ -120,6 +120,8 @@ namespace NpcSync
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
 	// What the session calls an NPC of this game's own, loaded or not.
 	[[nodiscard]] Protocol::NpcKey OwnKeyOf(const RE::Actor* a_actor);
+	// Nobody else runs it, or the copy of it here is where its runner has it, with its runner's health (TameRules::AsRunners).
+	[[nodiscard]] bool AsRunners(const Protocol::NpcKey& a_key);
 	// One we run is not let go of, out of our world (Changes.h) or in it (Tames.h). Main thread.
 	void Hold(const Protocol::NpcKey& a_key, bool a_on);
 	// One another game runs stands where it is, its AI still, until told otherwise: it is something else in that game, which

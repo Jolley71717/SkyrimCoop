@@ -229,6 +229,8 @@ namespace Tames
 				.here = here,
 				.real = real && dragon.ran,
 				.ours = ours,
+				.spawn = key.IsSpawn(),
+				.settled = here && NpcSync::AsRunners(key),
 				.ridden = actor && mount == actor,
 				.stopped = stopped,
 				.tamedBy = TamedBy(key) };

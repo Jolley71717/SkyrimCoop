@@ -194,7 +194,41 @@ TEST("tame book: whose player leaves is anyone's, and what is left of its time i
 	TameBook::Book away;
 	away.Give(2, DRAGON, T);
 	(void)away.Leave(2);
-	CHECK(!away.May(2, DRAGON, T + 700s));  // it ran out while they were gone
+	CHECK(away.May(2, DRAGON, T + 600s));  // it ran out while they were gone: a crash and an older save, and no fault of theirs
+	away.Give(2, DRAGON, T + 700s);
+	CHECK(SaidUntilItEnds(away, 700s, 3000s) == 1300s);
+	CHECK(!away.May(2, DRAGON, T + 1301s));
+}
+
+TEST("tame book: back after leaving a player has it three minutes at least, and no longer for being given it again")
+{
+	TameBook::Book book;
+	book.Give(2, DRAGON, T);
+	(void)book.Leave(2);
+	book.Give(2, DRAGON, T + 590s);
+	book.Give(2, DRAGON, T + 650s);  // said again: nothing more
+	CHECK(SaidUntilItEnds(book, 650s, 3000s) == 770s);
+	CHECK(!book.May(2, DRAGON, T + 770s));  // theirs to its end
+	CHECK(!book.May(2, DRAGON, T + 1369s));
+	CHECK(book.May(2, DRAGON, T + 1370s));
+	// Longer than they had left is not taken from them.
+	TameBook::Book soon;
+	soon.Give(2, DRAGON, T);
+	(void)soon.Leave(2);
+	soon.Give(2, DRAGON, T + 60s);
+	CHECK(SaidUntilItEnds(soon, 60s, 3000s) == 600s);
+	// Asked for before the server looked at its end: it ran out all the same.
+	TameBook::Book unseen;
+	unseen.Give(2, DRAGON, T);
+	unseen.Said(2, DRAGON, T + 80s);
+	unseen.Said(2, DRAGON, T + 160s);
+	CHECK(unseen.May(2, DRAGON, T + 601s));  // silent since: not theirs to its end
+	TameBook::Book said;
+	said.Give(2, DRAGON, T);
+	for (auto at = 0s; at < 600s; at += 15s) {
+		said.Said(2, DRAGON, T + at);
+	}
+	CHECK(!said.May(2, DRAGON, T + 601s));
 }
 
 TEST("npc book: a dragon is not tamed in a paired animation, nor in a scene of its runner's, nor another game's spawn")
@@ -319,6 +353,59 @@ TEST("tame server: one somebody rides is neither tamed nor fought from under the
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { { .player = 1, .mount = DRAGON, .on = false } } }));
 	Claim(f, 2, Why::kFight);
 	CHECK((Last(f, 2) == Heard{ 2, 0 }));
+}
+
+TEST("tame server: a ride counts only in the game that runs the mount")
+{
+	Server::Options options;
+	options.tameLasts = 600ms;
+	Fixture f{ options };
+	Join(f, 1);
+	Join(f, 2);
+	Join(f, 3);
+	const auto ride = [&](PeerId a_peer, Protocol::NpcKey a_mount = DRAGON) { f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Rides{ .rides = { { .player = a_peer, .mount = a_mount, .on = true } } })); };
+	Claim(f, 1, Why::kHave);
+	Claim(f, 3, Why::kHave, OTHER);
+	ride(1);
+	ride(2);
+	(void)Last(f, 2);
+	Claim(f, 2, Why::kTame);  // player 1 is on it
+	CHECK((Last(f, 2) == Heard{ 1, 0, true }));
+	ride(1, OTHER);  // on none that they run
+	Claim(f, 2, Why::kTame, OTHER);
+	CHECK((Last(f, 2, OTHER) == Heard{ 2, 2 }));
+	// Let go of while its player is said to be on it: it lasts as one nobody is on.
+	Claim(f, 2, Why::kLetGo, OTHER);
+	ride(2);
+	Claim(f, 2, Why::kTame);
+	REQUIRE((Last(f, 1) == Heard{ 2, 2 }));
+	Claim(f, 2, Why::kRelease);
+	std::this_thread::sleep_for(900ms);
+	CHECK((Last(f, 1) == Heard{ 0, 0 }));
+}
+
+TEST("tame server: a dead dragon is nobody's, and is not tamed")
+{
+	Fixture f;
+	for (PeerId peer = 1; peer <= 3; ++peer) {
+		Join(f, peer);
+	}
+	Claim(f, 2, Why::kTame);
+	Claim(f, 2, Why::kRelease);
+	Claim(f, 1, Why::kHave);
+	REQUIRE((Last(f, 3) == Heard{ 1, 2 }));
+	(void)Last(f, 1);
+	(void)Last(f, 2);
+	f.fake->Deliver(3, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { DRAGON, 3, 0 } } }));  // not theirs to say
+	CHECK(!Last(f, 2));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { DRAGON, 1, 0 } } }));
+	for (PeerId peer = 1; peer <= 3; ++peer) {
+		CHECK((Last(f, peer) == Heard{ 1, 0 }));
+	}
+	Claim(f, 2, Why::kTame);
+	CHECK((Last(f, 2) == Heard{ 1, 0, true }));
+	Claim(f, 2, Why::kTame, OTHER);  // it is not the one they have any more
+	CHECK((Last(f, 2, OTHER) == Heard{ 2, 2 }));
 }
 
 TEST("tame server: one of each word a message, and those past the budget do nothing")
@@ -489,13 +576,14 @@ TEST("tame rules: a dragon our save brings tamed is asked for with no shout, onc
 	TameRules::Taming one;
 	CHECK(one.Look({ .named = true }, US, T0) == Do::kNothing);
 	CHECK(one.State() == At::kOurs);
-	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 1s) == Do::kAsk);
+	CHECK(one.Look({ .named = true, .here = true }, US, T0) == Do::kNothing);  // a friend's game runs it, and it isn't shown as there yet
+	CHECK(one.Look({ .named = true, .here = true, .settled = true }, US, T0 + 1s) == Do::kAsk);
 	CHECK(!one.Refused());  // it can be asked for again
 	CHECK(!one.Keeps());    // the session's yet
-	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 30s) == Do::kNothing);
-	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 31s) == Do::kAsk);
-	CHECK(one.Look({ .named = true, .here = true, .tamedBy = THEM }, US, T0 + 90s) == Do::kNothing);
-	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 91s) == Do::kAsk);
+	CHECK(one.Look({ .named = true, .here = true, .settled = true }, US, T0 + 30s) == Do::kNothing);
+	CHECK(one.Look({ .named = true, .here = true, .settled = true }, US, T0 + 31s) == Do::kAsk);
+	CHECK(one.Look({ .named = true, .here = true, .settled = true, .tamedBy = THEM }, US, T0 + 90s) == Do::kNothing);
+	CHECK(one.Look({ .named = true, .here = true, .settled = true }, US, T0 + 91s) == Do::kAsk);
 	CHECK(one.Look({ .named = true, .dead = true, .here = true, .ours = true, .tamedBy = US }, US, T0 + 92s) == Do::kLetGo);
 	CHECK(one.Look({ .named = true, .dead = true }, US, T0 + 100s) == Do::kNothing);  // a body in the quest
 	CHECK(TameRules::DoName(Do::kLetGo) == "letgo");
@@ -520,12 +608,46 @@ TEST("tame rules: out of our loaded world it is ours still and may be run elsewh
 	(void)one.Look(ridden, US, T0 + 21s);
 	CHECK(one.Keeps());
 	auto back = here;
-	back.real = back.ours = false;  // a friend's, shown as a copy
-	CHECK(one.Look(back, US, T0 + 22s) == Do::kAsk);
-	CHECK(one.Look(back, US, T0 + 23s) == Do::kNothing);
-	CHECK(one.Look(back, US, T0 + 27s) == Do::kAsk);
-	CHECK(one.Look(here, US, T0 + 33s) == Do::kNothing);
-	CHECK(one.Look(here, US, T0 + 42s) == Do::kAsk);
+	back.real = back.ours = false;  // a friend's, shown as a copy, at first where we left it
+	CHECK(one.Look(back, US, T0 + 22s) == Do::kNothing);
+	CHECK(one.Look(back, US, T0 + 31s) == Do::kStill);
+	CHECK(one.Look(back, US, T0 + 40s) == Do::kNothing);
+	back.settled = true;
+	CHECK(one.Look(back, US, T0 + 41s) == Do::kAsk);
+	CHECK(one.Look(back, US, T0 + 42s) == Do::kNothing);
+	CHECK(one.Look(back, US, T0 + 46s) == Do::kAsk);
+	CHECK(one.Look(here, US, T0 + 52s) == Do::kNothing);
+	CHECK(one.Look(here, US, T0 + 61s) == Do::kAsk);
+}
+
+TEST("tame rules: one our own game made stays with it while it is ours, loaded or not, or a friend's copy would be a second one")
+{
+	const TameRules::Facts here{ .named = true, .here = true, .real = true, .ours = true, .spawn = true, .tamedBy = US };
+	TameRules::Taming      one;
+	(void)one.Look(here, US, T0);
+	CHECK(one.Keeps());
+	auto gone = here;
+	gone.here = gone.real = false;
+	(void)one.Look(gone, US, T0 + 1s);
+	CHECK(one.Keeps());
+	CHECK(one.Look(gone, US, T0 + 15s) == Do::kStill);
+	CHECK(one.Keeps());
+	auto over = gone;
+	over.tamedBy = 0;  // the session ended it: a spawn as any other
+	(void)one.Look(over, US, T0 + 16s);
+	CHECK(!one.Keeps());
+}
+
+TEST("tame rules: a copy shows its runner's dragon once it is where they have it, with the health they have")
+{
+	CHECK(TameRules::AsRunners(0.0f, 0.4f, 0.4f));
+	CHECK(TameRules::AsRunners(299.0f, 0.41f, 0.4f));
+	CHECK(TameRules::AsRunners(299.0f, 0.39f, 0.4f));
+	CHECK(!TameRules::AsRunners(301.0f, 0.4f, 0.4f));
+	CHECK(!TameRules::AsRunners(0.0f, 1.0f, 0.4f));
+	CHECK(!TameRules::AsRunners(0.0f, 0.3f, 0.4f));
+	CHECK(!TameRules::AsRunners(0.0f, 1.0f, std::nullopt));
+	CHECK(!TameRules::AsRunners(std::nullopt, 0.4f, 0.4f));
 }
 
 TEST("tame rules: one the session ended is asked for once more, and after a no only once our player rides it")
