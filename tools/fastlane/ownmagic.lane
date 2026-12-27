@@ -20,10 +20,12 @@ set MADE 'drops enchant 1397E 45D58 3' 'made=([0-9A-F/.+]+) form=FF[0-9A-F]{6}' 
 dev drops count 1397E
 expect reply 'count=1$'
 set REF 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+dev drops ref $REF
+expect reply 'inworld=1' -- our own item, as it falls
 wait 9
 dev drops ref $REF
 expect reply 'inworld=0' -- the session's copy stands for it
-expect bot:friend 'drop [0-9]+ of 0001397E by player [0-9]+ has its own enchantment: [0-9A-F]' -- said by what it does
+expect bot:friend has 'drop [0-9]+ of 0001397E by player [0-9]+ has its own enchantment: [0-9A-F]' -- said by what it does
 dev drops list
 expect reply 'base=0001397E count=1 [^|]*ench=00000000 charge=[^|]* made=[0-9A-F]{8}/[^|]* copy=[0-9A-F]{8} blocked=1' -- our own copy of it is made anew
 set ID 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E'
@@ -50,7 +52,7 @@ wait 5
 set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E' -- there after the load
 dev use $BLADE
 wait 2
-dev session join 127.0.0.1:$LINE
+dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
 set LAST 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
