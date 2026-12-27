@@ -1274,7 +1274,7 @@ No stage is set, nothing is given, and no friend's game is told. Of the interior
 
 ## Scenes that move a quest
 
-`src/game/Scenes`, `src/game/SceneRules.h`, `common/SceneBook.h`; protocol 52, message 226 (`kScene`); unit tests in `tests/SceneTests.cpp`. Not tested in a game yet: the fast lane `oath` is written for it, and `scenecast` measures what a copy's walk does to a scene without it.
+`src/game/Scenes`, `src/game/SceneRules.h`, `common/SceneBook.h`; protocol 52, message 226 (`kScene`); unit tests in `tests/SceneTests.cpp`. Seen in one real game with a bot as the friend, in the fast lane `oath` (the Nightingales' oath): a split cast holds the last phase with our player's controls gone; the leader's end lets it go on, and so do 90 s without one; our game, leading, is given the whole cast. No other scene and no two real games were played. `scenecast` measures what a copy's walk does to a scene without it.
 
 **What can go wrong.** A scene of the game's own plays in each game near it, by itself, but each of its actors is run by one game. A step of a scene that is a package (a walk, a seat) is done when that actor's package is, and a copy's body goes where its runner's does. If the runner's game does not play the scene, or keeps the actor elsewhere, the step may never be done here: the phase waits, and the stage at the scene's end is never set. A copy its runner has at the walk's goal is done here as any other (seen in the lane `oath`). Lines, timers and phases with a condition of their own do not wait for a copy.
 
@@ -1305,7 +1305,7 @@ The developer channel's `scenes` names those that play here, who leads each and 
 
 ## Whom a script lets be hurt
 
-`src/game/Guards`, `src/game/GuardRules.h`, `common/GuardBook.h`; protocol 52, message 227 (`kNpcGuard`); unit tests in `tests/GuardTests.cpp`. Not tested in a game yet: the lane `oath` has a step for it.
+`src/game/Guards`, `src/game/GuardRules.h`, `common/GuardBook.h`; protocol 52, message 227 (`kNpcGuard`); unit tests in `tests/GuardTests.cpp`. Seen in one real game with a bot as the friend, in a step of the lane `oath`: Ancano made a ghost by his own script is told to the session, and a friend's word takes his three protections off here. The last fight itself was not played.
 
 A quest keeps an NPC safe until a script takes that off: a ghost (`SetGhost`), an invulnerable one (`SetInvulnerable`) or an essential one (`SetEssential`). The script often runs in one game alone, at the end of a scene one player was at or by what one player's staff does, while another game runs the NPC. There nothing could hurt it, and the quest waited for its death.
 
