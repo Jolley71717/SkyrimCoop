@@ -12,16 +12,19 @@
 #include <utility>
 #include <vector>
 
-// Things that hold an item every world has its own of (docs/DESIGN.md, "Things that hold an item"), the rules, free of the game:
-// tests/HeldTests.cpp. Which things those are is src/game/HeldScripts.h.
+// Things that hold an item (docs/DESIGN.md, "Things that hold an item"), the rules, free of the game: tests/HeldTests.cpp. Which
+// things those are is src/game/HeldScripts.h.
 //
-// A quest that gives one certain thing (a Dwemer cube, a reference of the plugin) gives it in every world. So nothing is handed
-// from one world to another: the session says only whether the pedestal is full, and each game's own script fills or empties its
-// own, with that world's cube out of or into that world's player's bag. So a world always has as many as the quest gave it, and
-// whoever stands at a pedestal can empty it. (A thing the session has one of, a gem, is an altar's affair: AltarRules.h.)
+// Nothing goes from one world to another. The session says only whether the thing is full; each game's own script fills or
+// empties its own, with that world's item out of or into that world's player's bag. Where our player has none to lay, the script
+// is told of one, and the thing is full all the same. What comes back out:
+// - one certain thing (a reference of the plugin: a quest's Dwemer cube, which every world has its own of) comes to our player,
+//   whoever laid it, so nobody is ever short of one the quest needs;
+// - one of a kind (a gem) comes to our player if it was theirs, and to nobody here if a friend's was laid: that friend has it
+//   back in their own game. So a bag and what of it lies in things are the same in number, whatever anybody does.
 //
-// How a pedestal stands here is known from what its script took and gave. One nobody has touched is not known: told of
-// nothing, a full one gives and an empty one does nothing, and either way it is empty after.
+// How a thing stands here is known from what its script took and gave. One nobody has touched is not known: told of nothing, a
+// full one gives and an empty one does nothing, and either way it is empty after.
 namespace HeldRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -52,8 +55,8 @@ namespace HeldRules
 	class Each
 	{
 	public:
-		// The thing's script took one of a_base (it is full now), or gave it (it is empty).
-		void Moved(std::uint32_t a_ref, std::uint32_t a_base, std::uint32_t a_cell, bool a_took, Who a_who, Clock::time_point a_now)
+		// The thing's script took one of a_base (it is full now), or gave it (it is empty). a_own: it came out of our player's bag.
+		void Moved(std::uint32_t a_ref, std::uint32_t a_base, std::uint32_t a_cell, bool a_took, bool a_own, Who a_who, Clock::time_point a_now)
 		{
 			const auto one = a_base != 0 ? At(a_ref) : nullptr;
 			if (!one) {
@@ -68,6 +71,14 @@ namespace HeldRules
 				one->use->last = a_now;
 			}
 			one->full = a_took;
+			one->own = a_took && a_own;
+		}
+
+		// Whether what the thing gives here is our player's to have. a_certain: it holds certain things, not some of a kind.
+		[[nodiscard]] bool GivesUs(std::uint32_t a_ref, bool a_certain) const
+		{
+			const auto it = things.find(a_ref);
+			return a_certain || it == things.end() || it->second.full != true || it->second.own;
 		}
 
 		// Our player's uses that are over and changed something, as the session is to hear them.
@@ -110,16 +121,17 @@ namespace HeldRules
 				return;
 			}
 			const bool full = !a_word.things.empty();
+			const bool known = one->word == full;
 			one->word = full;
 			one->turn = a_word.turn;
 			one->tries = 0;
 			if (full) {
 				one->base = a_word.things.front().base;
 			}
-			// A friend filled theirs, so it was empty in their world, and ours is full: something else moved one of the two (a quest's
-			// scene). What we know is not to be gone by.
+			// It was filled for all, and a friend filled theirs again: something else had emptied it there (a quest's scene), and here
+			// too, maybe. What we know is not to be gone by.
 			const bool atOnce = one->said && a_now - *one->said < SAME_TIME;
-			if (!a_ours && !a_all && !one->use && !atOnce && one->full == full) {
+			if (known && !a_ours && !a_all && !one->use && !atOnce && one->full == full) {
 				one->full.reset();
 			}
 		}
@@ -143,10 +155,10 @@ namespace HeldRules
 				++it->second.tries;
 			}
 		}
-		// A run is over. One told of nothing that gave nothing found it empty.
-		void Ran(std::uint32_t a_ref, const Run& a_run)
+		// A run is over. One told of nothing that moved nothing found it empty.
+		void Ran(std::uint32_t a_ref, const Run& a_run, bool a_moved)
 		{
-			if (const auto it = things.find(a_ref); it != things.end() && a_run.count == 0 && !it->second.use) {
+			if (const auto it = things.find(a_ref); it != things.end() && a_run.count == 0 && !a_moved && !it->second.use) {
 				it->second.full = false;
 			}
 		}
@@ -162,6 +174,7 @@ namespace HeldRules
 			return out;
 		}
 
+		[[nodiscard]] bool                Knows(std::uint32_t a_ref) const { return things.contains(a_ref); }
 		[[nodiscard]] std::optional<bool> Full(std::uint32_t a_ref) const
 		{
 			const auto it = things.find(a_ref);
@@ -188,7 +201,7 @@ namespace HeldRules
 
 		[[nodiscard]] std::size_t Size() const { return things.size(); }
 
-		// For the save: a count, then each thing whose standing is known: ref, base, cell, full.
+		// For the save: a count, then each thing whose standing is known: ref, base, cell, 0 empty, 1 full, 2 full of our player's.
 		static constexpr std::size_t MAX_BYTES = 4 + MAX_THINGS * 16;
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
@@ -211,7 +224,7 @@ namespace HeldRules
 				put(ref);
 				put(one.base);
 				put(one.cell);
-				put(*one.full ? 1 : 0);
+				put(!*one.full ? 0 : one.own ? 2 : 1);
 			}
 			return out;
 		}
@@ -243,7 +256,7 @@ namespace HeldRules
 				const auto id = ref != 0 ? a_now(ref) : 0;
 				const auto thing = base != 0 ? a_now(base) : 0;
 				if (id != 0 && thing != 0) {
-					read[id] = One{ .full = full != 0, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
+					read[id] = One{ .full = full != 0, .own = full == 2, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
 				}
 			}
 			things = std::move(read);
@@ -259,6 +272,7 @@ namespace HeldRules
 		struct One
 		{
 			std::optional<bool>              full;  // here; none: not known
+			bool                             own = false;  // ... with what our player had
 			std::uint32_t                    base = 0;
 			std::uint32_t                    cell = 0;
 			std::optional<Use>               use;   // our player's, not said yet
@@ -288,18 +302,19 @@ namespace HeldRules
 		bool                                   in = false;
 	};
 
-	// What a run of ours, told of one or of nothing, answers a script that asks our player (docs/DESIGN.md, "Things that hold an
-	// item"). The script's own call moves this world's cube where our player has it; only where they have none is it told of one.
+	// What a run that is not our player's use answers a script that asks our player: our own run, told of one or of nothing, and a
+	// friend's (told of nothing: the session's word brings the rest). The script's own call moves what our player has; only where
+	// they have none is it told of one.
 	class Answers
 	{
 	public:
-		Answers(Run a_run, std::uint32_t a_has) :
-			run(a_run), real(a_has) {}
+		explicit Answers(Run a_run) :
+			run(a_run) {}
 
 		enum class Do : std::uint8_t
 		{
 			kGame,  // the game's own call
-			kSay,   // count: this many; take: left out, and passes for done
+			kSay,   // count: this many; take, give: left out, and passes for done
 		};
 		struct Answer
 		{
@@ -309,38 +324,41 @@ namespace HeldRules
 			bool operator==(const Answer&) const = default;
 		};
 
-		// GetItemCount. a_same: of the held thing's base (or a list with it). a_one: of one certain reference, not of a kind.
-		[[nodiscard]] Answer Count(bool a_same, bool a_one)
+		// GetItemCount. a_same: of what the thing holds (or a list with it). a_one: of one certain reference, not of a kind. a_has:
+		// how many of the kind our player has.
+		[[nodiscard]] Answer Count(bool a_same, bool a_one, std::uint32_t a_has) const
 		{
 			if (moved) {
 				return {};  // it counts what is left, for the quest's line
 			}
 			if (a_one) {
 				// which of the cubes: the truth, but where our player has none of any, the first asked for stands in
-				return run.count != 0 && real == 0 && a_same ? Answer{ Do::kSay, 1 } : Answer{};
+				return run.count != 0 && a_has == 0 && a_same ? Answer{ Do::kSay, 1 } : Answer{};
 			}
 			return { Do::kSay, a_same ? run.count : 0 };
 		}
-		// RemoveItem.
-		[[nodiscard]] Answer Take(bool a_same)
+		// RemoveItem. One told of nothing may find its thing by asking for the very reference: that is laid then, truly, and comes back.
+		[[nodiscard]] Answer Take(bool a_same, std::uint32_t a_has)
 		{
-			if (moved || run.count == 0 || !a_same) {
+			if (moved || !a_same || (run.count == 0 && a_has == 0)) {
 				return { Do::kSay, 0 };  // nothing else of our player's
 			}
 			moved = true;
-			return real != 0 ? Answer{ Do::kGame, 1 } : Answer{ Do::kSay, 1 };
+			return a_has != 0 ? Answer{ Do::kGame, 1 } : Answer{ Do::kSay, 1 };
 		}
-		// AddItem: this world's own comes back to its player.
-		[[nodiscard]] Answer Give()
+		// AddItem. a_ours: Each::GivesUs.
+		[[nodiscard]] Answer Give(bool a_same, bool a_ours)
 		{
+			if (!a_same) {
+				return { Do::kSay, 0 };
+			}
 			moved = true;
-			return { Do::kGame, 1 };
+			return a_ours ? Answer{ Do::kGame, 1 } : Answer{ Do::kSay, 1 };
 		}
 		[[nodiscard]] bool Moved() const { return moved; }
 
 	private:
-		Run           run;
-		std::uint32_t real = 0;  // how many of it our player has as the run begins
-		bool          moved = false;
+		Run  run;
+		bool moved = false;
 	};
 }

@@ -161,54 +161,57 @@ namespace
 	// one takes the first the player has; a full one gives the first they have not.
 	constexpr std::size_t PEDESTALS = 3;
 	constexpr int         CUBES_THERE = 5;
+	// ... or, of a kind (a_certain false), a socket for one of the gems the player has any number of.
 	struct Hall
 	{
 		std::array<bool, CUBES_THERE> bag{};
 		std::array<bool, PEDESTALS>   full{};
+		std::array<bool, PEDESTALS>   own{};  // filled out of this bag
+		bool                          certain = true;
 
 		[[nodiscard]] int Bag() const { return static_cast<int>(std::ranges::count(bag, true)); }
 		[[nodiscard]] int All() const { return Bag() + static_cast<int>(std::ranges::count(full, true)); }
+		[[nodiscard]] int Own() const { return Bag() + static_cast<int>(std::ranges::count(own, true)); }
 
 		// a_run: ours, for the session's word; none: the player's own use.
 		void Use(Each& a_book, std::size_t a_at, std::optional<Run> a_run, Clock::time_point a_now)
 		{
 			std::optional<Answers> told;
 			if (a_run) {
-				told.emplace(*a_run, static_cast<std::uint32_t>(Bag()));
+				told.emplace(*a_run);
 			}
 			const auto asks = [&](bool a_one, int a_truth) {
-				const auto say = told ? told->Count(true, a_one) : Answers::Answer{};
+				const auto say = told ? told->Count(true, a_one, static_cast<std::uint32_t>(Bag())) : Answers::Answer{};
 				return say.does == Answers::Do::kSay ? static_cast<int>(say.count) : a_truth;
 			};
 			const auto ref = static_cast<std::uint32_t>(0x100 + a_at);
 			const auto who = a_run ? Who::kNobody : Who::kOurs;
+			bool       real = true;
 			if (!full[a_at]) {
 				if (asks(false, Bag()) <= 0) {
 					return;
 				}
-				for (auto& one : bag) {
-					if (asks(true, one ? 1 : 0) > 0) {
-						if (!told || told->Take(true).does == Answers::Do::kGame) {
-							one = false;
-						}
-						a_book.Moved(ref, CUBE, PLACE, true, who, a_now);
-						full[a_at] = true;
-						return;
-					}
+				if (told) {
+					real = told->Take(true, static_cast<std::uint32_t>(Bag())).does == Answers::Do::kGame;
 				}
+				if (real) {
+					*std::ranges::find(bag, true) = false;
+				}
+				a_book.Moved(ref, CUBE, PLACE, true, real, who, a_now);
+				full[a_at] = true;
+				own[a_at] = real;
 				return;
 			}
-			for (auto& one : bag) {
-				if (asks(true, one ? 1 : 0) == 0) {
-					if (told) {
-						CHECK(told->Give().does == Answers::Do::kGame);
-					}
-					one = true;
-					break;
+			const bool ours = a_book.GivesUs(ref, certain);
+			real = told ? told->Give(true, ours).does == Answers::Do::kGame : ours;
+			if (real) {
+				if (const auto one = std::ranges::find(bag, false); one != bag.end()) {  // the first they have not
+					*one = true;
 				}
 			}
-			a_book.Moved(ref, CUBE, PLACE, false, who, a_now);
+			a_book.Moved(ref, CUBE, PLACE, false, false, who, a_now);
 			full[a_at] = false;
+			own[a_at] = false;
 		}
 	};
 
@@ -233,17 +236,16 @@ namespace
 		std::vector<Game> games;
 		Clock::time_point now = T0;
 
-		std::size_t Adds(int a_cubes, bool a_joins = true)
+		std::size_t Adds(int a_cubes, bool a_certain = true)
 		{
 			auto& game = games.emplace_back();
 			for (int i = 0; i < a_cubes; ++i) {
 				game.world.hall.bag[static_cast<std::size_t>(i)] = true;
 			}
+			game.world.hall.certain = a_certain;
 			game.world.given = a_cubes;
 			Saves(games.size() - 1);
-			if (a_joins) {
-				Joins(games.size() - 1);
-			}
+			Joins(games.size() - 1);
 			return games.size() - 1;
 		}
 		void Joins(std::size_t a_who)
@@ -313,8 +315,9 @@ namespace
 			for (const auto ref : game.each.Open()) {
 				const auto run = *game.each.Owes(ref);
 				game.each.Tried(ref);
+				const auto before = game.world.hall.full[ref - 0x100];
 				game.world.hall.Use(game.each, ref - 0x100, run, now);
-				game.each.Ran(ref, run);
+				game.each.Ran(ref, run, before != game.world.hall.full[ref - 0x100]);
 			}
 		}
 		void Settles()
@@ -386,11 +389,11 @@ TEST("held: a pedestal that hands the cube straight back is no news, nor is one 
 {
 	Each each;
 	each.Session(true);
-	each.Moved(0x100, CUBE, PLACE, true, Who::kOurs, T0);
+	each.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0);
 	CHECK(each.Say(T0 + 1s).empty());  // it may be on its way back
-	each.Moved(0x100, CUBE, PLACE, false, Who::kOurs, T0 + 2s);
+	each.Moved(0x100, CUBE, PLACE, false, true, Who::kOurs, T0 + 2s);
 	CHECK(each.Say(T0 + 20s).empty());
-	each.Moved(0x101, CUBE, PLACE, true, Who::kOurs, T0);
+	each.Moved(0x101, CUBE, PLACE, true, true, Who::kOurs, T0);
 	const auto said = each.Say(T0 + 20s);
 	REQUIRE(said.size() == 1);
 	CHECK(said[0].ref == 0x101);
@@ -406,7 +409,7 @@ TEST("held: while our player is at a thing no run of ours comes between, and one
 	each.Heard(Word(0x100, true, 1), false, false, T0);
 	REQUIRE(each.Owes(0x100));
 	CHECK((*each.Owes(0x100) == Run{ CUBE, 1 }));
-	each.Moved(0x100, CUBE, PLACE, false, Who::kOurs, T0);
+	each.Moved(0x100, CUBE, PLACE, false, true, Who::kOurs, T0);
 	CHECK(!each.Owes(0x100));
 	(void)each.Say(T0 + 10s);
 	for (int i = 0; i < HeldRules::MOST_TRIES; ++i) {
@@ -428,6 +431,7 @@ TEST("held: a friend's filling of one that is full here means that something els
 	each.Session(true);
 	hall.Use(each, 0, std::nullopt, T0);
 	(void)each.Say(T0 + 10s);
+	each.Heard(Word(0x100, true, 1), true, false, T0 + 10s);
 	hall.full[0] = false;  // a scene's doing, in every world, unseen
 	each.Heard(Word(0x100, true, 2), false, false, T0 + 10min);
 	const auto run = each.Owes(0x100);
@@ -437,7 +441,7 @@ TEST("held: a friend's filling of one that is full here means that something els
 	CHECK(!each.Owes(0x100));
 	// ... but not when both filled theirs in the same moment
 	each.Heard(Word(0x100, false, 3), false, false, T0 + 11min);
-	each.Moved(0x100, CUBE, PLACE, true, Who::kOurs, T0 + 11min);
+	each.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0 + 11min);
 	(void)each.Say(T0 + 11min + 5s);
 	each.Heard(Word(0x100, true, 4), false, false, T0 + 11min + 6s);
 	CHECK(!each.Owes(0x100));
@@ -446,31 +450,68 @@ TEST("held: a friend's filling of one that is full here means that something els
 TEST("held: a run of ours answers with the word alone, and moves nothing of our player's but the thing itself")
 {
 	using Do = Answers::Do;
-	Answers lay{ { CUBE, 1 }, 3 };
-	CHECK((lay.Count(true, false) == Answers::Answer{ Do::kSay, 1 }));   // three in the bag, and no box asks which
-	CHECK((lay.Count(false, false) == Answers::Answer{ Do::kSay, 0 }));  // another gem is no choice
-	CHECK(lay.Count(true, true).does == Do::kGame);                      // which of them: the truth
-	CHECK((lay.Take(false) == Answers::Answer{ Do::kSay, 0 }));
-	CHECK(lay.Take(true).does == Do::kGame);
-	CHECK(lay.Count(true, false).does == Do::kGame);  // what is left, for the quest's line
-	CHECK((lay.Take(true) == Answers::Answer{ Do::kSay, 0 }));  // one, not two
-	Answers none{ { CUBE, 1 }, 0 };
-	CHECK((none.Count(true, true) == Answers::Answer{ Do::kSay, 1 }));
-	CHECK((none.Take(true) == Answers::Answer{ Do::kSay, 1 }));
-	Answers empty{ {}, 3 };
-	CHECK((empty.Count(true, false) == Answers::Answer{ Do::kSay, 0 }));
-	CHECK((empty.Take(true) == Answers::Answer{ Do::kSay, 0 }));
-	CHECK(empty.Give().does == Do::kGame);
+	const auto says = [](std::uint32_t a_count) { return Answers::Answer{ Do::kSay, a_count }; };
+	Answers    lay{ { CUBE, 1 } };
+	CHECK((lay.Count(true, false, 3) == says(1)));   // three in the bag, and no box asks which
+	CHECK((lay.Count(false, false, 3) == says(0)));  // another gem is no choice
+	CHECK(lay.Count(true, true, 3).does == Do::kGame);  // which of them: the truth
+	CHECK((lay.Take(false, 3) == says(0)));
+	CHECK(lay.Take(true, 3).does == Do::kGame);
+	CHECK(lay.Count(true, false, 2).does == Do::kGame);  // what is left, for the quest's line
+	CHECK((lay.Take(true, 2) == says(0)));               // one, not two
+	Answers none{ { CUBE, 1 } };
+	CHECK((none.Count(true, true, 0) == says(1)));
+	CHECK((none.Take(true, 0) == says(1)));
+	Answers empty{ Run{} };
+	CHECK((empty.Count(true, false, 3) == says(0)));
+	CHECK((empty.Take(true, 0) == says(0)));
+	CHECK((empty.Give(false, true) == says(0)));
+	CHECK(empty.Give(true, true).does == Do::kGame);
+	// one that asks for the very key, and not how many: it lays it truly, for the next run to give it back
+	Answers asks{ Run{} };
+	CHECK(asks.Count(true, true, 1).does == Do::kGame);
+	CHECK(asks.Take(true, 1).does == Do::kGame);
+	CHECK(asks.Moved());
+	Answers friends{ Run{} };
+	CHECK((friends.Give(true, false) == says(1)));  // a friend's gem: it is in their own game
 }
 
-TEST("held: whatever two or three players lay, take, leave, load and join late, no world has fewer cubes than the quest gave it, and all stand alike")
+TEST("held: a friend's gem taken out is the friend's again, and whoever takes it has none too many")
+{
+	Halls group;
+	group.Adds(1, false);
+	group.Adds(0, false);
+	group.Uses(0, 0);
+	group.Settles();
+	CHECK(group.games[0].world.hall.Bag() == 0);
+	CHECK(group.games[1].world.hall.full[0]);
+	group.Uses(1, 0);
+	group.Settles();
+	CHECK(group.games[0].world.hall.Bag() == 1);
+	CHECK(group.games[1].world.hall.Bag() == 0);
+	CHECK(!group.games[0].world.hall.full[0]);
+	// ... and who laid it was gone meanwhile
+	group.Uses(0, 0);
+	group.Settles();
+	group.Leaves(0);
+	group.Uses(1, 0);
+	group.Settles();
+	CHECK(group.games[0].world.hall.All() == 1);
+	group.Joins(0);
+	group.Settles();
+	CHECK(group.games[0].world.hall.Bag() == 1);
+}
+
+TEST("held: whatever two or three players lay, take, leave, load and join late, no world has fewer cubes than the quest gave it, nor a gem more or less than it had, and all stand alike")
 {
 	std::mt19937 dice{ 53 };
 	const auto   roll = [&](std::size_t a_n) { return static_cast<std::size_t>(dice() % a_n); };
-	for (int round = 0; round < 400; ++round) {
-		Halls group;
-		group.Adds(static_cast<int>(roll(4)));
-		group.Adds(static_cast<int>(roll(4)));
+	for (int round = 0; round < 800; ++round) {
+		const bool certain = round % 2 == 0;
+		const auto whole = [&](const Halls::World& a_world) { return certain ? a_world.hall.All() >= a_world.given : a_world.hall.Own() == a_world.given; };
+		Halls      group;
+		group.Adds(static_cast<int>(roll(4)), certain);
+		group.Adds(static_cast<int>(roll(4)), certain);
 		for (int step = 0; step < 60; ++step) {
 			const auto who = roll(group.games.size());
 			switch (roll(12)) {
@@ -485,7 +526,7 @@ TEST("held: whatever two or three players lay, take, leave, load and join late, 
 				break;
 			case 3:
 				if (group.games.size() < 3 && step > 20) {
-					group.Adds(static_cast<int>(roll(4)));
+					group.Adds(static_cast<int>(roll(4)), certain);
 				}
 				break;
 			case 4:
@@ -506,7 +547,7 @@ TEST("held: whatever two or three players lay, take, leave, load and join late, 
 			}
 			group.now += std::chrono::seconds(roll(6));
 			for (const auto& game : group.games) {
-				REQUIRE(game.world.hall.All() >= game.world.given);
+				REQUIRE(whole(game.world));
 			}
 		}
 		for (std::size_t who = 0; who < group.games.size(); ++who) {
@@ -516,7 +557,7 @@ TEST("held: whatever two or three players lay, take, leave, load and join late, 
 		}
 		group.Settles();
 		for (const auto& game : group.games) {
-			REQUIRE(game.world.hall.All() >= game.world.given);
+			REQUIRE(whole(game.world));
 			for (std::size_t at = 0; at < PEDESTALS; ++at) {
 				const auto word = group.server.Find(static_cast<std::uint32_t>(0x100 + at));
 				REQUIRE(!word || game.world.hall.full[at] == !word->things.empty());
@@ -528,8 +569,8 @@ TEST("held: whatever two or three players lay, take, leave, load and join late, 
 TEST("held: a save keeps how each stands, and a form this load order lacks is let go of")
 {
 	Each each;
-	each.Moved(0x100, CUBE, PLACE, true, Who::kNobody, T0);
-	each.Moved(0x101, CUBE, PLACE, false, Who::kNobody, T0);
+	each.Moved(0x100, CUBE, PLACE, true, true, Who::kNobody, T0);
+	each.Moved(0x101, CUBE, PLACE, false, true, Who::kNobody, T0);
 	const auto bytes = each.Save();
 	Each       other;
 	REQUIRE(other.Load(bytes, [](std::uint32_t a_id) { return a_id == 0x101 ? 0u : a_id + 0x1000; }));
