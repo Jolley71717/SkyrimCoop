@@ -36,6 +36,23 @@ namespace DropRules
 
 	// ---- what may be given ------------------------------------------------------------------------------------------
 
+	// Whether an enchantment its player made can be given.
+	enum class Made : std::uint8_t
+	{
+		kUntold,   // not said by its effects: it has none, or one no other game has, or that no enchantment of this kind has
+		kTold,     // it is
+		kTooMuch,  // past what is given (Protocol::MadeHolds): the item stays its owner's, who is told so
+	};
+	// a_known: whether an effect is one that some enchantment of the loaded plugins has on that kind of item (a weapon or armor).
+	template <class Known>
+	[[nodiscard]] Made JudgeMade(std::span<const Protocol::MadePart> a_made, bool a_weaponOrArmor, float a_charge, Known&& a_known)
+	{
+		if (!a_weaponOrArmor || a_made.empty() || !std::ranges::all_of(a_made, [&](const Protocol::MadePart& a_part) { return a_part.effect != 0 && a_known(a_part.effect); })) {
+			return Made::kUntold;
+		}
+		return Protocol::MadeHolds(a_made) && !(a_charge > Protocol::MAX_MADE_CHARGE) ? Made::kTold : Made::kTooMuch;
+	}
+
 	struct ItemFacts
 	{
 		ItemKind      kind = ItemKind::kOther;
@@ -44,6 +61,7 @@ namespace DropRules
 		bool          created = false;             // ... made at run time (FF): a drop, not a plugin's reference
 		bool          runtimeBase = false;         // its base form was made at run time (a potion a player brewed)
 		bool          runtimeEnchantment = false;  // an enchantment a player made (a runtime form no other game has)
+		Made          made = Made::kUntold;        // ... and whether it can be said by what it does (JudgeMade)
 		bool          runtimePoison = false;       // a poison a player brewed
 		bool          stolen = false;              // it is marked as stolen from someone
 		bool          ownerUntold = false;         // ... whom the others can't be told: a run-time form, or no NPC or faction
@@ -68,8 +86,9 @@ namespace DropRules
 		kOwner,        // stolen, and whom from can't be said to the others (someone made at run time, or a poison is on it
 		               // too): given, it would be clean
 		kCount,        // no count, or more than one reference holds
+		kTooMuch,      // its player's own enchantment is past what is given (Protocol::MadeHolds)
 	};
-	inline constexpr std::size_t GIVABLE_COUNT = static_cast<std::size_t>(Givable::kCount) + 1;
+	inline constexpr std::size_t GIVABLE_COUNT = static_cast<std::size_t>(Givable::kTooMuch) + 1;
 
 	[[nodiscard]] constexpr Givable Judge(const ItemFacts& a_item)
 	{
@@ -91,7 +110,7 @@ namespace DropRules
 		if (a_item.quest) {
 			return Givable::kQuest;
 		}
-		if (a_item.runtimeBase || a_item.runtimeEnchantment || a_item.runtimePoison) {
+		if (a_item.runtimeBase || (a_item.runtimeEnchantment && a_item.made == Made::kUntold) || a_item.runtimePoison) {
 			return Givable::kRuntime;
 		}
 		if (a_item.stolen && (a_item.ownerUntold || a_item.poisoned)) {
@@ -99,6 +118,9 @@ namespace DropRules
 		}
 		if (a_item.count == 0 || a_item.count > Protocol::MAX_DROP_COUNT) {
 			return Givable::kCount;
+		}
+		if (a_item.runtimeEnchantment && a_item.made == Made::kTooMuch) {
+			return Givable::kTooMuch;
 		}
 		return Givable::kYes;
 	}
@@ -126,6 +148,8 @@ namespace DropRules
 			return "owner";
 		case Givable::kCount:
 			return "count";
+		case Givable::kTooMuch:
+			return "toomuch";
 		}
 		return "?";
 	}
@@ -340,7 +364,8 @@ namespace DropRules
 	{
 		return a_one.base == a_other.base && a_one.count == a_other.count && a_one.health == a_other.health &&
 		       a_one.enchantment == a_other.enchantment && a_one.enchantmentMax == a_other.enchantmentMax && a_one.charge == a_other.charge &&
-		       a_one.poison == a_other.poison && a_one.poisonCount == a_other.poisonCount && a_one.soul == a_other.soul && a_one.name == a_other.name;
+		       a_one.poison == a_other.poison && a_one.poisonCount == a_other.poisonCount && a_one.soul == a_other.soul && a_one.name == a_other.name &&
+		       a_one.made == a_other.made;
 	}
 
 	// Our drops at rest, reported and waiting for the server's offer, by our nonce. The offer takes the reported item out of
@@ -1033,7 +1058,12 @@ namespace DropRules
 		Protocol::DroppedItem   item;
 		std::array<FormName, 3> names;
 		bool                    waits = false;
+		std::vector<FormName>   madeNames;  // of each effect of an enchantment its player made (item.made), in that order
 	};
+
+	// In the place of the enchantment's name when its player made it: no plugin has it, so an older version, which knows nothing of the
+	// record of what it does (MadeToBytes), lets the item wait whole instead of giving it back without its enchantment.
+	inline const FormName MADE_ENCHANTMENT{ {}, 0xFFFFFFFF };
 
 	// At a load: each named form's ID as it is now (a_find: 0 for one this game lacks), and whether the item can come back. One that
 	// lacks a mod would come back as less than it was, a stolen one as our player's own, so it goes on waiting for that mod.
@@ -1044,7 +1074,14 @@ namespace DropRules
 		bool whole = true;
 		const std::array ids{ &a_kept.item.base, &a_kept.item.enchantment, &a_kept.item.poison };
 		for (std::size_t i = 0; i < ids.size(); ++i) {
-			if (const auto& name = a_kept.names[i]; !name.plugin.empty()) {
+			if (const auto& name = a_kept.names[i]; i == 1 && name == MADE_ENCHANTMENT) {
+				*ids[i] = 0;
+				whole = whole && !a_kept.item.made.empty() && a_kept.item.made.size() == a_kept.madeNames.size();
+				for (std::size_t k = 0; k < (std::min)(a_kept.item.made.size(), a_kept.madeNames.size()); ++k) {
+					a_kept.item.made[k].effect = a_kept.madeNames[k].plugin.empty() ? 0 : a_find(a_kept.madeNames[k]);
+					whole = whole && a_kept.item.made[k].effect != 0;
+				}
+			} else if (!name.plugin.empty()) {
 				*ids[i] = a_find(name);
 				whole = whole && *ids[i] != 0;
 			} else if (name.local != 0) {
@@ -1111,6 +1148,69 @@ namespace DropRules
 			}
 		}
 		return out;
+	}
+
+	// What the enchantments their player made do, in one more record beside the items' (in the same order; no effects for an item
+	// with none), each effect by its plugin's name.
+	[[nodiscard]] inline std::vector<std::uint8_t> MadeToBytes(const std::vector<Kept>& a_kept)
+	{
+		constexpr std::size_t MOST_NAME = 0xFFFF;
+		Protocol::Writer      w{ Protocol::MessageType::kReportDrop };  // (its first byte says nothing here)
+		w.U32(static_cast<std::uint32_t>(a_kept.size()));
+		for (const auto& kept : a_kept) {
+			const auto count = kept.names[1] == MADE_ENCHANTMENT ? (std::min)({ kept.item.made.size(), kept.madeNames.size(), Protocol::MAX_MADE_PARTS }) : 0;
+			w.U8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& name = kept.madeNames[i];
+				w.U16(static_cast<std::uint16_t>((std::min)(name.plugin.size(), MOST_NAME)));
+				for (std::size_t k = 0; k < (std::min)(name.plugin.size(), MOST_NAME); ++k) {
+					w.U8(static_cast<std::uint8_t>(name.plugin[k]));
+				}
+				w.U32(name.local);
+				w.F32(kept.item.made[i].magnitude);
+				w.U32(kept.item.made[i].area);
+				w.U32(kept.item.made[i].duration);
+			}
+		}
+		return w.Data();
+	}
+
+	// Into the items the names were read for. One whose effects can't be read has none, and waits (ComesBack).
+	inline void MadeFromBytes(std::span<const std::uint8_t> a_bytes, std::vector<Kept>& a_kept)
+	{
+		Protocol::Reader r{ a_bytes };
+		r.U8();
+		const auto n = r.U32();
+		if (!r.Ok() || n != a_kept.size()) {
+			return;
+		}
+		for (auto& kept : a_kept) {
+			const auto                      count = r.U8();
+			std::vector<Protocol::MadePart> made;
+			std::vector<FormName>           names;
+			if (!r.Ok() || count > Protocol::MAX_MADE_PARTS) {
+				return;
+			}
+			for (std::uint8_t i = 0; i < count; ++i) {
+				FormName   name;
+				const auto size = r.U16();
+				for (std::uint16_t k = 0; r.Ok() && k < size; ++k) {
+					name.plugin.push_back(static_cast<char>(r.U8()));
+				}
+				name.local = r.U32();
+				Protocol::MadePart part{ .effect = 1 };  // named, not known yet: ComesBack finds it
+				part.magnitude = r.F32();
+				part.area = r.U32();
+				part.duration = r.U32();
+				if (!r.Ok() || !Protocol::MadePartHolds(part)) {
+					return;
+				}
+				made.push_back(part);
+				names.push_back(std::move(name));
+			}
+			kept.item.made = std::move(made);
+			kept.madeNames = std::move(names);
+		}
 	}
 
 	// What the co-save names, as pairs of a reference and its base: first the session's copies, then OURS_FROM_HERE if there are

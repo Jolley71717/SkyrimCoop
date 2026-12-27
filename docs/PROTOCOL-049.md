@@ -72,6 +72,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |
 | `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
 | `NpcDeath` | `life` and `ago` (4 bytes each at its end, from protocol 50): which life of a levelled NPC ended, as `Roll::life`, and how many game hours ago (from the host's game and the server; else 0) | Shared enemy rolls |
+| `DroppedItem` | `made` (a count and 16 bytes each at the end of each drop, from protocol 52): what an enchantment its player made does; none on any other item | Dropped items |
 | `LootEntry` | `life` (4 bytes before its kind, from protocol 50): which life of a levelled NPC the holder was in; 0 for any other holder, 0xFFFFFFFF not known (read from a save) | Shared enemy rolls |
 | `Roll` | `wait` (4 bytes at its end, from protocol 50): for a life that follows a death, the game hours the engine waits before it brings one back; 0xFFFFFFFF not known | Shared enemy rolls |
 | `Rolls` | `day` (4 bytes before the count, from protocol 50): from a game, its `GameDaysPassed`; at most 56 rolls a message | Shared enemy rolls |
@@ -89,6 +90,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKDR` | 1, as in 0.3.3 | `DropSync::COSAVE_DROPS` | dropped items |
 | `SKDO` | 1, as in 0.3.3 | `DropSync::COSAVE_OWED` | our own items lying in the session that had no place in the save's world: a count (4), then for each its size (4) and the item as `kDropPlaced` says it |
 | `SKDN` | 1, new | `DropSync::COSAVE_NAMES` | the names of the forms of the items in `SKDO`, in its order, so one whose mod is gone waits whole and comes back with the mod; 0.3.3 passes over it. A count (4), then for each whether it waits (1) and the name of each of its forms: the plugin's length (2) and bytes, and the id within it (4) |
+| `SKDM` | 1, since protocol 52 | `DropSync::COSAVE_MADE` | what the enchantments their player made on those items do, each effect by its plugin's name, in the order of `SKDN`; written only when one has such. An older version passes over it and lets such an item wait whole |
 | `SKST` | 2, as in 0.3.3 | `RemotePlayers::COSAVE_STANDINS` | stand-ins and copies |
 | `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
 | `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |

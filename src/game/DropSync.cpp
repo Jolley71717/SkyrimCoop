@@ -5,6 +5,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "MadeWords.h"
 #include "Numbers.h"
 #include "game/DropRules.h"
 #include "game/SaveWatch.h"
@@ -12,6 +13,7 @@
 #include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
+#include "game/MadeThings.h"
 #include "game/Retire.h"
 #include "game/SaveCall.h"
 #include "game/WorldObjects.h"
@@ -386,6 +388,18 @@ namespace DropSync
 			a_facts.count = item.count;
 			a_facts.runtimeBase = FormIds::IsRuntime(item.base);
 			a_facts.quest = extra.HasQuestObjectAlias();
+			// One our player made goes by what it does: its ID means nothing in another game.
+			if (a_facts.runtimeEnchantment) {
+				item.made = MadeThings::PartsOf(RE::TESForm::LookupByID<RE::EnchantmentItem>(item.enchantment));
+				const bool armor = base && base->Is(RE::FormType::Armor);
+				a_facts.made = DropRules::JudgeMade(item.made, armor || (base && base->Is(RE::FormType::Weapon)), item.charge,
+					[&](std::uint32_t a_effect) { return MadeThings::Known(a_effect, armor); });
+				if (a_facts.made == DropRules::Made::kTold) {
+					item.enchantment = 0;
+				} else {
+					item.made.clear();
+				}
+			}
 			return item;
 		}
 
@@ -398,8 +412,13 @@ namespace DropSync
 			if (a_item.health > 1.0f && !extra.HasType<RE::ExtraHealth>()) {
 				extra.Add(new RE::ExtraHealth(Numbers::Or(a_item.health, 1.0f, "an item's temper")));
 			}
-			if (a_item.enchantment != 0) {
-				if (const auto ench = RE::TESForm::LookupByID<RE::EnchantmentItem>(a_item.enchantment)) {
+			if (a_item.enchantment != 0 || !a_item.made.empty()) {
+				const auto ench = a_item.made.empty() ? RE::TESForm::LookupByID<RE::EnchantmentItem>(a_item.enchantment) :
+				                                        MadeThings::Make(RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base), a_item.made);
+				if (!ench && !a_item.made.empty()) {
+					throw std::runtime_error("its player's own enchantment can't be made here");  // half an item is none (PlaceItem, GiveToPack)
+				}
+				if (ench) {
 					extra.SetEnchantment(ench, a_item.enchantmentMax, false);
 					if (a_item.charge >= 0.0f && !extra.HasType<RE::ExtraCharge>()) {
 						auto charge = new RE::ExtraCharge();
@@ -625,25 +644,30 @@ namespace DropSync
 
 		// The names of the item's forms in this load order (DropRules::Kept), by their numbers alone: the plugin's place in it, so one
 		// whose form is not found has its name too. One that can't be named keeps its number, so nobody takes it for none.
-		std::array<DropRules::FormName, 3> NamesOf(const DroppedItem& a_item)
+		DropRules::FormName NameOf(RE::FormID a_id)
 		{
-			std::array<DropRules::FormName, 3> names;
-			const std::array                   ids{ a_item.base, a_item.enchantment, a_item.poison };
-			const auto                         data = RE::TESDataHandler::GetSingleton();
-			for (std::size_t i = 0; i < ids.size(); ++i) {
-				names[i].local = ids[i];
-				if (ids[i] == 0 || !data || FormIds::IsRuntime(ids[i])) {
-					continue;
-				}
-				const bool light = (ids[i] >> 24) == 0xFE;
-				const auto local = ids[i] & (light ? 0xFFFu : 0xFFFFFFu);
-				const auto file = light ? data->LookupLoadedLightModByIndex(static_cast<std::uint16_t>((ids[i] >> 12) & 0xFFF)) :
-				                          data->LookupLoadedModByIndex(static_cast<std::uint8_t>(ids[i] >> 24));
-				if (file) {
-					names[i] = { std::string{ file->GetFilename() }, local };
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (a_id == 0 || !data || FormIds::IsRuntime(a_id)) {
+				return { {}, a_id };
+			}
+			const bool light = (a_id >> 24) == 0xFE;
+			const auto local = a_id & (light ? 0xFFFu : 0xFFFFFFu);
+			const auto file = light ? data->LookupLoadedLightModByIndex(static_cast<std::uint16_t>((a_id >> 12) & 0xFFF)) :
+			                          data->LookupLoadedModByIndex(static_cast<std::uint8_t>(a_id >> 24));
+			return file ? DropRules::FormName{ std::string{ file->GetFilename() }, local } : DropRules::FormName{ {}, a_id };
+		}
+
+		// The item as the co-save keeps it, with those names, and those of what an enchantment its player made does.
+		DropRules::Kept KeptOf(const DroppedItem& a_item, bool a_waits)
+		{
+			DropRules::Kept kept{ .item = a_item, .names = { NameOf(a_item.base), NameOf(a_item.enchantment), NameOf(a_item.poison) }, .waits = a_waits };
+			if (!a_item.made.empty()) {
+				kept.names[1] = DropRules::MADE_ENCHANTMENT;
+				for (const auto& part : a_item.made) {
+					kept.madeNames.push_back(NameOf(part.effect));
 				}
 			}
-			return names;
+			return kept;
 		}
 
 		// An item of ours that came back in no way: whole into every save of this world, until a load can bring it back. a_item is
@@ -660,9 +684,10 @@ namespace DropSync
 				return Keep::kNothing;
 			}
 			try {
-				auto names = NamesOf(a_item);
+				auto kept = KeptOf(a_item, true);
 				waiting.reserve(waiting.size() + 1);
-				waiting.push_back({ .item = std::move(a_item), .names = std::move(names), .waits = true });  // room made: nothing here throws
+				waiting.push_back(std::move(kept));  // room made: nothing here throws
+				a_item = {};
 			} catch (...) {
 				return Keep::kFailed;
 			}
@@ -1097,11 +1122,16 @@ namespace DropSync
 				facts.created = FormIds::IsRuntime(event.ref);
 				const bool dev = event.ref != 0 && devDrops.erase(event.ref) != 0;
 				facts.scripted = !event.byPlayer && !dev;
+				DroppedItem item;
 				if (ref) {
-					(void)Describe(ref, facts);
+					item = Describe(ref, facts);
 				}
 				const auto why = DropRules::Judge(facts);
 				++counts.judged[static_cast<std::size_t>(why)];
+				if (why == DropRules::Givable::kTooMuch && book != 0) {
+					const auto base = ref->GetBaseObject();
+					RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.toomuch", { { "item", item.name.empty() && base ? base->GetName() : item.name.c_str() } }).c_str());
+				}
 				if (why != DropRules::Givable::kYes || pending.size() >= MAX_PENDING) {
 					continue;
 				}
@@ -1307,7 +1337,8 @@ namespace DropSync
 					continue;
 				}
 				const bool placed = copies.contains(id);
-				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && OwnerForm(drop) && (drop.cell != 0 || drop.worldspace != 0);
+				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && OwnerForm(drop) && (drop.cell != 0 || drop.worldspace != 0) &&
+				                       (drop.made.empty() || MadeThings::Can(drop));
 				float      distance = -1.0f;
 				const bool same = SameSpace(drop, distance);
 				switch (DropRules::Want(placeable, same, distance, placed)) {
@@ -2048,7 +2079,9 @@ namespace DropSync
 				continue;
 			}
 			auto kept = i < names.size() ? std::move(names[i]) : DropRules::Kept{};
+			auto made = std::exchange(kept.item.made, {});
 			kept.item = *owedNow[i];
+			kept.item.made = std::move(made);
 			if (!kept.waits && !DropRules::OwedAtLoad(book, record.Newest())) {
 				continue;  // it lies in the session
 			}
@@ -2123,12 +2156,11 @@ namespace DropSync
 		// On its way back and not there yet (it failed, or our player is in no world now): in this save's world it is nowhere.
 		for (const auto& back : returns) {
 			if (back.item.base != 0) {
-				items.push_back({ .item = back.item, .names = NamesOf(back.item), .waits = true });
+				items.push_back(KeptOf(back.item, true));
 			}
 		}
 		for (auto& item : std::exchange(owed, {})) {
-			const auto names = NamesOf(item);
-			items.push_back({ .item = std::move(item), .names = names });
+			items.push_back(KeptOf(item, false));
 		}
 		if (items.empty()) {
 			return;
@@ -2139,7 +2171,7 @@ namespace DropSync
 		}
 		Put(a_intf, static_cast<std::uint32_t>(items.size()));
 		for (const auto& kept : items) {
-			const auto bytes = Protocol::Encode(kept.item, Protocol::MessageType::kReportDrop);
+			const auto bytes = Protocol::DropToSave(kept.item);
 			Put(a_intf, static_cast<std::uint32_t>(bytes.size()));
 			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
 		}
@@ -2148,6 +2180,14 @@ namespace DropSync
 			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
 		} else {
 			logs::error("Co-save: could not open the record of the names of what is kept for our pack");
+		}
+		if (std::ranges::any_of(items, [](const DropRules::Kept& a_kept) { return a_kept.names[1] == DropRules::MADE_ENCHANTMENT; })) {
+			if (a_intf->OpenRecord(COSAVE_MADE, COSAVE_MADE_VERSION)) {
+				const auto bytes = DropRules::MadeToBytes(items);
+				a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+			} else {
+				logs::error("Co-save: could not open the record of our player's own enchantments on what is kept for our pack");
+			}
 		}
 		logs::info("Co-save: {} item(s) of ours kept whole for our pack", items.size());
 	}
@@ -2163,6 +2203,18 @@ namespace DropSync
 			return;
 		}
 		loadedNames = DropRules::NamesFromBytes(bytes);
+	}
+
+	void ReadMade(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::lock_guard           guard{ stateLock };
+		constexpr std::uint32_t   MAX_BYTES = 1u << 20;
+		std::vector<std::uint8_t> bytes(a_length <= MAX_BYTES ? a_length : 0);
+		if (a_version != COSAVE_MADE_VERSION || bytes.empty() || a_intf->ReadRecordData(bytes.data(), a_length) != a_length) {
+			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't be read (version {}, {} bytes): those items wait", a_version, a_length);
+			return;
+		}
+		DropRules::MadeFromBytes(bytes, loadedNames);  // that record stands before this one
 	}
 
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2187,7 +2239,7 @@ namespace DropSync
 			if (a_intf->ReadRecordData(bytes.data(), size) != size) {
 				break;
 			}
-			auto item = Protocol::DecodeDroppedItem(bytes);
+			auto item = Protocol::DropFromSave(bytes);
 			if (item) {
 				for (const auto id : { &item->base, &item->enchantment, &item->poison, &item->cell, &item->worldspace }) {
 					resolve(*id);
@@ -2290,8 +2342,8 @@ namespace DropSync
 				if (player) {
 					(void)SameSpace(drop, distance);
 				}
-				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} named={} copy={} blocked={} aimed={} dist={:.0f} stolenFrom={:08X}",
-					id, drop.ownerId, drop.base, drop.count, drop.health, drop.enchantment, drop.charge, drop.poison, drop.poisonCount, drop.soul,
+				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} made={} named={} copy={} blocked={} aimed={} dist={:.0f} stolenFrom={:08X}",
+					id, drop.ownerId, drop.base, drop.count, drop.health, drop.enchantment, drop.charge, drop.poison, drop.poisonCount, drop.soul, MadeWords::Text(drop.made),
 					drop.name.empty() ? 0 : 1, copy ? std::format("{:08X}", copy->GetFormID()) : "none", copy && copy->IsActivationBlocked() ? 1 : 0,
 					copy && aimedAt.get() == copy ? 1 : 0, distance, Protocol::StolenFrom(drop));
 			}
@@ -2379,6 +2431,42 @@ namespace DropSync
 			// As Take on it: the activation is blocked, and the event is our claim.
 			copy->ActivateRef(player, 0, nullptr, 0, false);
 			return "asked";
+		}
+
+		// enchant <item hex> <enchantment hex> <times>: gives our player one of the item with an enchantment of their own, as a table
+		// would: what that plugin's one does, so many times as strong. made=<its effects> form=<its ID, this game's own>.
+		std::string EnchantCommand(const std::vector<std::string_view>& a_words)
+		{
+			const auto itemId = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			const auto fromId = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[2]) : std::nullopt;
+			const auto times = a_words.size() == 4 ? DevLine::Number(a_words[3]) : std::nullopt;
+			const auto item = itemId ? RE::TESForm::LookupByID<RE::TESBoundObject>(*itemId) : nullptr;
+			const auto from = fromId ? RE::TESForm::LookupByID<RE::EnchantmentItem>(*fromId) : nullptr;
+			if (!item || !from || !times || *times == 0 || !(item->Is(RE::FormType::Armor) || item->Is(RE::FormType::Weapon))) {
+				return "error: usage: drops enchant <weapon or armor hex> <enchantment hex> <times>";
+			}
+			if (!LocalPlayer::InWorld()) {
+				return "error: not in the world";
+			}
+			std::vector<Protocol::MadePart> parts;
+			for (const auto effect : from->effects) {
+				if (effect && effect->baseEffect) {
+					parts.push_back({ .effect = effect->baseEffect->GetFormID(),
+						.magnitude = effect->effectItem.magnitude * static_cast<float>(*times),
+						.area = effect->effectItem.area,
+						.duration = effect->effectItem.duration });
+				}
+			}
+			const auto made = MadeThings::Make(item, parts);
+			const auto list = made ? NewExtras() : nullptr;
+			if (!list) {
+				return "error: it can't be made";
+			}
+			constexpr std::uint16_t CHARGE = 1000;
+			list->SetEnchantment(made, item->Is(RE::FormType::Armor) ? 0 : CHARGE, false);
+			ActionLog::Did("give an item to", Player());
+			Player()->AddObjectToContainer(item, list, 1, nullptr);
+			return std::format("made={} form={:08X}", MadeWords::Text(MadeThings::PartsOf(made)), made->GetFormID());
 		}
 
 		std::string CountCommand(const std::vector<std::string_view>& a_words)
@@ -2553,6 +2641,9 @@ namespace DropSync
 		if (words[0] == "take") {
 			return TakeCommand(words);
 		}
+		if (words[0] == "enchant") {
+			return EnchantCommand(words);
+		}
 		if (words[0] == "count") {
 			return CountCommand(words);
 		}
@@ -2566,6 +2657,6 @@ namespace DropSync
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | refuse on|off | made [<item hex>] | menu [open | close | <item hex>]]";
+		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | enchant <item hex> <enchantment hex> <times> | ref <ref hex> | refuse on|off | made [<item hex>] | menu [open | close | <item hex>]]";
 	}
 }

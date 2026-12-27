@@ -430,6 +430,7 @@ follow.back = {name} folgt dir wieder.
 horse.taken = Auf dem Pferd von {player} reitet schon jemand.
 horse.ended = Du kannst das Pferd von {player} nicht mehr reiten.
 
+drops.toomuch = {item} bleibt bei dir: zu stark verzaubert, um es Freunden zu geben.
 drops.pack = Kein Platz mehr, wo es lag: {item} ist wieder in deinem Gepäck.
 
 loot.own_back = Deine eigenen Sachen sind wieder in deinem Gepäck. Dieser Leichnam bleibt nicht.

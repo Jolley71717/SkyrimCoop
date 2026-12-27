@@ -37,7 +37,7 @@
 //   item some game lacks is that game's own), a batch left with none dropped; in a game's own moves going out (kLoot) and
 //   in the answers to them (kLootAnswer) each becomes 0 instead, so every move is still answered once (the server
 //   refuses a move of no holder);
-// - a dropped item (kReportDrop, kDropPlaced, each of a kDropList) whose base, enchantment or poison has no ID on the
+// - a dropped item (kReportDrop, kDropPlaced, each of a kDropList) whose base, enchantment, made effect or poison has no ID on the
 //   other side has its base made 0: going out, the server refuses it (the session can't name that item, so it stays its
 //   dropper's own); coming in, this game places no copy of it (it would be another item), and still knows the drop, so
 //   it hears who takes it. Its place is a place or nowhere (both 0), as a player's state's is: nowhere is placed by none;
@@ -677,17 +677,19 @@ namespace FormTranslate
 			}
 		}
 
-		// A dropped item's forms: its base, enchantment and poison all, or its base 0 (this side lacks one of them: another
+		// A dropped item's forms: its base, enchantment (each effect of a made one) and poison all, or its base 0 (this side lacks one of them: another
 		// item); its place, or nowhere.
 		inline void MapDrop(Context& a_ctx, Protocol::DroppedItem& a_drop)
 		{
 			auto base = a_drop.base;
 			auto enchantment = a_drop.enchantment;
 			auto poison = a_drop.poison;
-			if (a_ctx.Key(base) && a_ctx.Key(enchantment) && a_ctx.Key(poison)) {
+			auto made = a_drop.made;
+			if (a_ctx.Key(base) && a_ctx.Key(enchantment) && a_ctx.Key(poison) && std::ranges::all_of(made, [&](Protocol::MadePart& a_part) { return a_ctx.Key(a_part.effect); })) {
 				a_drop.base = base;
 				a_drop.enchantment = enchantment;
 				a_drop.poison = poison;
+				a_drop.made = std::move(made);
 			} else if (a_drop.base != 0) {
 				a_drop.base = 0;
 				++a_ctx.out.fields;

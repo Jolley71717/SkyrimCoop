@@ -430,6 +430,7 @@ follow.back = {name} vous suit de nouveau.
 horse.taken = Quelqu'un monte déjà le cheval de {player}.
 horse.ended = Vous ne pouvez plus monter le cheval de {player}.
 
+drops.toomuch = {item} reste à vous : son enchantement est trop fort pour être donné.
 drops.pack = Plus de place là où il était : {item} est de retour dans votre inventaire.
 
 loot.own_back = Vos propres objets sont de retour dans votre inventaire. Ce corps ne restera pas.

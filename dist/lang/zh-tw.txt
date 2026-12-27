@@ -430,6 +430,7 @@ follow.back = {name}又開始跟隨你了。
 horse.taken = 已經有人騎著{player}的馬了。
 horse.ended = 你不能再騎{player}的馬了。
 
+drops.toomuch = {item} 仍只歸你所有：它的附魔過強，無法交給好友。
 drops.pack = 原來的位置已無法放置：{item}已回到你的物品欄。
 
 loot.own_back = 你自己的物品已回到你的物品欄。這具屍體不會一直留在這裡。

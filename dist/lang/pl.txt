@@ -430,6 +430,7 @@ follow.back = {name} znowu podąża za tobą.
 horse.taken = Ktoś już jedzie na koniu gracza {player}.
 horse.ended = Nie możesz już jeździć na koniu gracza {player}.
 
+drops.toomuch = {item} zostaje tylko u ciebie: zaklęcie jest silniejsze, niż mogą otrzymać znajomi.
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.
 
 loot.own_back = Twoje własne rzeczy wracają do twojego ekwipunku. To ciało nie przetrwa.

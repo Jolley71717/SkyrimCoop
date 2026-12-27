@@ -93,8 +93,7 @@ namespace DropSync
 	inline constexpr std::uint32_t COSAVE_DROPS = 0x52444B53;  // "SKDR"
 	inline constexpr std::uint32_t COSAVE_DROPS_VERSION = 1;
 	inline constexpr std::uint32_t COSAVE_OWED = 0x4F444B53;  // "SKDO"
-	// Raise it when the wire's DroppedItem changes, which the record is written as, and read the old one too (a unit test holds
-	// the layout).
+	// Raise it when Protocol::DropToSave changes, and read the old one too (a unit test holds the layout).
 	inline constexpr std::uint32_t COSAVE_OWED_VERSION = 1;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
@@ -104,11 +103,17 @@ namespace DropSync
 	inline constexpr std::uint32_t COSAVE_NAMES = 0x4E444B53;  // "SKDN"
 	inline constexpr std::uint32_t COSAVE_NAMES_VERSION = 1;
 	void ReadNames(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// ... and what the enchantments our player made on them do (DropRules::MadeToBytes): written with that record alone, after the
+	// names and in their order, and only when one has such.
+	inline constexpr std::uint32_t COSAVE_MADE = 0x4D444B53;  // "SKDM"
+	inline constexpr std::uint32_t COSAVE_MADE_VERSION = 1;
+	void ReadMade(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// Developer channel: `drops` (one line of counts), `drops list` (what lies in the session, each with its copy here),
 	// `drops drop <item hex> <n>` (our player drops n, a stack of that many with its extras, as the inventory's Drop does), `drops take <drop
-	// id>` (our player takes the copy, as Take on it does), `drops count <item hex>` (how many our player has), `drops made
+	// id>` (our player takes the copy, as Take on it does), `drops count <item hex>` (how many our player has), `drops enchant <item hex>
+	// <enchantment hex> <times>` (one with an enchantment of our player's own, as a table makes it), `drops made
 	// [<item hex>]` (the references the running game made and still knows). No names.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

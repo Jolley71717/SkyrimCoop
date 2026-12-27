@@ -291,7 +291,9 @@ namespace Protocol
 	//    which quests make a story with two sides (kSideRows), each game says which side its own world took (kOwnSides), and
 	//    the server says which is the group's and who stands apart from it (kSides); who is about to choose is said to
 	//    everyone (kSideAsk).
-	inline constexpr std::uint16_t VERSION = 51;
+	// 52: an item its player enchanted themself (docs/DESIGN.md "Dropped items"): its enchantment is a form no other game has, so a
+	//    drop says what it does, effect by effect (DroppedItem::made, at the end of each drop).
+	inline constexpr std::uint16_t VERSION = 52;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1852,6 +1854,33 @@ namespace Protocol
 	// The highest soul a soul gem holds (Skyrim's SOUL_LEVEL: none, petty, lesser, common, greater, grand).
 	inline constexpr std::uint8_t MAX_SOUL = 5;
 
+	// One effect of an enchantment a player made at a table: the magic effect's form, how strong, how wide (feet), how long
+	// (seconds), exactly and in the order they stand in: so the game itself tells whether two are one. The limits are far past what a player reaches by the game's own means; an item past them stays its owner's.
+	struct MadePart
+	{
+		std::uint32_t effect = 0;
+		float         magnitude = 0;
+		std::uint32_t area = 0;
+		std::uint32_t duration = 0;
+
+		bool operator==(const MadePart&) const = default;
+	};
+	inline constexpr std::size_t   MAX_MADE_PARTS = 8;
+	inline constexpr float         MAX_MADE_MAGNITUDE = 10000.0f;
+	inline constexpr std::uint32_t MAX_MADE_AREA = 1000;
+	inline constexpr std::uint32_t MAX_MADE_DURATION = 10000;
+	inline constexpr float         MAX_MADE_CHARGE = 65535.0f;  // as much as an item's most (DroppedItem::enchantmentMax)
+
+	[[nodiscard]] inline bool MadePartHolds(const MadePart& a_part)
+	{
+		return a_part.effect != 0 && std::isfinite(a_part.magnitude) && a_part.magnitude >= 0.0f && a_part.magnitude <= MAX_MADE_MAGNITUDE && a_part.area <= MAX_MADE_AREA &&
+		       a_part.duration <= MAX_MADE_DURATION;
+	}
+	// Whether a made enchantment is one that may be given: none, or up to MAX_MADE_PARTS effects within the limits.
+	[[nodiscard]] inline bool MadeHolds(std::span<const MadePart> a_made)
+	{
+		return a_made.size() <= MAX_MADE_PARTS && std::ranges::all_of(a_made, MadePartHolds);
+	}
 	// One dropped item, as its dropper's game had it: its base form and count, and what makes it that item and not a
 	// fresh one of its base (tempering, an enchantment and its charge, a poison, a soul, a name the player gave it), and
 	// where it came to rest. In a report (kReportDrop) dropId and ownerId are 0; the server sets them. A kDropPlaced with
@@ -1877,6 +1906,7 @@ namespace Protocol
 		float         x = 0, y = 0, z = 0;  // where it came to rest
 		float         angle = 0;            // its heading there (radians)
 		std::uint32_t takerId = 0;          // in the server's book only (never sent): who took it
+		std::vector<MadePart> made;         // an enchantment its player made, by what it does; enchantment is 0 then. Empty: none
 
 		bool operator==(const DroppedItem&) const = default;
 	};
@@ -5780,7 +5810,8 @@ namespace Protocol
 
 	namespace detail
 	{
-		inline void WriteDrop(Writer& a_w, const DroppedItem& a_d)
+		// All of a drop but a made enchantment. A save keeps an item so too (DropToSave): it stays as it is.
+		inline void WritePlainDrop(Writer& a_w, const DroppedItem& a_d)
 		{
 			a_w.U32(a_d.dropId);
 			a_w.U32(a_d.ownerId);
@@ -5813,7 +5844,7 @@ namespace Protocol
 		// health or charge that is neither none (-1) nor an amount, a place out of the world, or a heading that is no
 		// number. A base of 0 is read (FormTranslate's "this game lacks it"): the server refuses such a report, and a game
 		// places no copy of it.
-		inline std::optional<DroppedItem> ReadDrop(Reader& a_r)
+		inline std::optional<DroppedItem> ReadPlainDrop(Reader& a_r)
 		{
 			DroppedItem d;
 			d.dropId = a_r.U32();
@@ -5841,6 +5872,62 @@ namespace Protocol
 			}
 			return d;
 		}
+
+		// A drop as the wire has it: then its made enchantment, a count (0 to MAX_MADE_PARTS) and each effect.
+		inline void WriteDrop(Writer& a_w, const DroppedItem& a_d)
+		{
+			WritePlainDrop(a_w, a_d);
+			const auto count = (std::min)(a_d.made.size(), MAX_MADE_PARTS);
+			a_w.U8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				a_w.U32(a_d.made[i].effect);
+				a_w.F32(a_d.made[i].magnitude);
+				a_w.U32(a_d.made[i].area);
+				a_w.U32(a_d.made[i].duration);
+			}
+		}
+
+		// None too for a made enchantment past the limits, or on an item that has another.
+		inline std::optional<DroppedItem> ReadDrop(Reader& a_r)
+		{
+			auto drop = ReadPlainDrop(a_r);
+			if (!drop) {
+				return std::nullopt;
+			}
+			const auto count = a_r.U8();
+			if (!a_r.Ok() || count > MAX_MADE_PARTS) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < count; ++i) {
+				MadePart part;
+				part.effect = a_r.U32();
+				part.magnitude = a_r.F32();
+				part.area = a_r.U32();
+				part.duration = a_r.U32();
+				drop->made.push_back(part);
+			}
+			if (!a_r.Ok() || !MadeHolds(drop->made) || (count != 0 && (drop->enchantment != 0 || drop->charge > MAX_MADE_CHARGE))) {
+				return std::nullopt;
+			}
+			return drop;
+		}
+	}
+
+	// An item as a save keeps it: without its made enchantment, which has a record of its own (DropRules::MadeToBytes).
+	[[nodiscard]] inline std::vector<std::uint8_t> DropToSave(const DroppedItem& a_item)
+	{
+		Writer w{ MessageType::kReportDrop };
+		detail::WritePlainDrop(w, a_item);
+		return w.Data();
+	}
+	[[nodiscard]] inline std::optional<DroppedItem> DropFromSave(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		if (r.U8() != static_cast<std::uint8_t>(MessageType::kReportDrop)) {
+			return std::nullopt;
+		}
+		auto drop = detail::ReadPlainDrop(r);
+		return drop && r.AtEnd() ? drop : std::nullopt;
 	}
 
 	// kReportDrop, kDropPlaced, kDropYours: one drop.

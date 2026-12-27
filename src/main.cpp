@@ -699,6 +699,8 @@ namespace
 				DropSync::ReadOwed(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_NAMES) {
 				DropSync::ReadNames(a_intf, version, length);
+			} else if (type == DropSync::COSAVE_MADE) {
+				DropSync::ReadMade(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
 			} else if (type == SharedRolls::COSAVE_HARDER) {

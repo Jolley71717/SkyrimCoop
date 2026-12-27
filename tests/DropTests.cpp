@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "DropStore.h"
+#include "MadeWords.h"
 #include "FormTranslate.h"
 #include "ServerFixture.h"
 #include "SourceTree.h"
@@ -328,6 +329,24 @@ TEST("drops: the item, its enchantment, its poison and its place are named by th
 		REQUIRE(told);
 		CHECK(told->base == 0);
 	}
+
+	// An enchantment its player made: each effect by its plugin; one the host lacks, and the item is none of its.
+	auto own = Item(17, 0x01000800);
+	own.made = { { 0x03000802, 7.5f, 1, 2 }, { 0x0004605A, 5.0f, 0, 0 }, { 0x01000803, 1.0f, 0, 30 } };
+	const auto ownOut = through(guestEdge, Way::kToSession, Protocol::Encode(own, MT::kReportDrop));
+	REQUIRE(ownOut);
+	const auto ownAtHost = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*ownOut, 9, 2), MT::kDropPlaced));
+	REQUIRE(ownAtHost);
+	CHECK(ownAtHost->base == 0x03000800);
+	CHECK((ownAtHost->made == std::vector<Protocol::MadePart>{ { 0x02000802, 7.5f, 1, 2 }, { 0x0004605A, 5.0f, 0, 0 }, { 0x03000803, 1.0f, 0, 30 } }));
+	own.made[1].effect = 0x04000802;
+	const auto ownLacked = through(guestEdge, Way::kToSession, Protocol::Encode(own, MT::kReportDrop));
+	REQUIRE(ownLacked);
+	CHECK(ownLacked->base == 0x03000800);
+	heard = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*ownLacked, 10, 2), MT::kDropPlaced));
+	REQUIRE(heard);
+	CHECK(heard->base == 0);
+	CHECK(heard->dropId == 10);
 
 	// A cell the host lacks: nowhere (placed by none).
 	auto lost = *out;
@@ -728,7 +747,7 @@ TEST("drop owner: a copy is its own game's player's, or whoever's it was stolen 
 
 TEST("drop owner: the bytes of a stolen item are pinned: 0.3.0 and 0.3.1 read them as a poison with no hits, whose form is no potion there")
 {
-	// kReportDrop, a stolen iron dagger, as v0.3.0's own code reads it: base 0001397E, count 1, poison 0001414D (an NPC), 0 hits.
+	// As their saves have it (since protocol 52 the wire's has a made enchantment after it): a stolen iron dagger, as v0.3.0's own code reads it: base 0001397E, count 1, poison 0001414D (an NPC), 0 hits.
 	const std::vector<std::uint8_t> bytes{ 0x31, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x7E, 0x39, 0x01, 0x00, 0x01, 0x00,
 		0x00, 0x00, 0x80, 0xBF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xBF, 0x4D, 0x41, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E,
 		0x3A, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x40, 0x00, 0x00, 0x00, 0x00 };
@@ -740,8 +759,8 @@ TEST("drop owner: the bytes of a stolen item are pinned: 0.3.0 and 0.3.1 read th
 	item.x = 1;
 	item.y = 2;
 	item.z = 3;
-	CHECK(Protocol::Encode(item, MT::kReportDrop) == bytes);
-	const auto read = Protocol::DecodeDroppedItem(bytes);
+	CHECK(Protocol::DropToSave(item) == bytes);
+	const auto read = Protocol::DropFromSave(bytes);
 	REQUIRE(read.has_value());
 	CHECK(*read == item);
 	CHECK(read->poisonCount == 0);  // never 1 or more: an old game would look for a potion with hits
@@ -1617,7 +1636,7 @@ TEST("drop placing: the layout an item is kept in by a save has not changed")
 	item.y = 2.0f;
 	item.z = -8.0f;
 	item.angle = 3.0f;
-	const auto bytes = Protocol::Encode(item, Protocol::MessageType::kReportDrop);
+	const auto bytes = Protocol::DropToSave(item);
 	REQUIRE(bytes.size() == 73);  // the message's number, 67 bytes of numbers, the name's length and the name
 	CHECK(bytes[9] == 0x08);    // the nonce
 	CHECK(bytes[17] == 0x7E);   // the base
@@ -1639,9 +1658,201 @@ TEST("drop placing: the layout an item is kept in by a save has not changed")
 	CHECK(number(61) == 2.0f);    // y
 	CHECK(number(65) == -8.0f);   // z
 	CHECK(number(69) == 3.0f);    // the heading
-	const auto back = Protocol::DecodeDroppedItem(bytes);
+	const auto back = Protocol::DropFromSave(bytes);
 	REQUIRE(back);
 	CHECK(*back == item);
+	item.made = { { .effect = 0x3EB42, .magnitude = 5.0f } };  // it has a record of its own (DropRules::MadeToBytes)
+	CHECK(Protocol::DropToSave(item) == bytes);
+	auto longer = bytes;
+	longer.push_back(0);
+	CHECK(!Protocol::DropFromSave(longer));
+	longer = bytes;
+	longer[0] = static_cast<std::uint8_t>(Protocol::MessageType::kDropPlaced);
+	CHECK(!Protocol::DropFromSave(longer));
+}
+
+// ---- an enchantment its player made ----------------------------------------------------------------------------------
+
+namespace
+{
+	using Protocol::MadePart;
+
+	// Frost and slow on a sword, as a player makes them.
+	const std::vector<MadePart> FROST{ { 0x3EAEB, 20.0f, 0, 3 }, { 0x3EAEA, 15.5f, 5, 1 } };
+
+	DroppedItem MadeItem(std::vector<MadePart> a_made = FROST)
+	{
+		auto item = Fancy(7);
+		item.enchantment = 0;
+		item.made = std::move(a_made);
+		return item;
+	}
+	std::optional<DroppedItem> Through(const DroppedItem& a_item) { return Protocol::DecodeDroppedItem(Protocol::Encode(a_item, MT::kReportDrop)); }
+}
+
+TEST("drop made: what it does goes over whole, alone and in a list, and one past the limits is no drop")
+{
+	const auto item = MadeItem();
+	CHECK(Through(item) == item);
+	const auto list = Protocol::DecodeDropList(Protocol::Encode(Protocol::DropList{ .last = true, .drops = { Numbered(item, 1, 2), Numbered(Fancy(8), 2, 2), Numbered(item, 3, 2) } }));
+	REQUIRE(list);
+	REQUIRE(list->drops.size() == 3);
+	CHECK(list->drops[0].made == FROST);
+	CHECK(list->drops[1].made.empty());
+	CHECK(list->drops[2].made == FROST);
+
+	const auto with = [](auto a_change) {
+		auto one = MadeItem();
+		a_change(one);
+		return Through(one).has_value();
+	};
+	using Protocol::MAX_MADE_AREA, Protocol::MAX_MADE_DURATION, Protocol::MAX_MADE_MAGNITUDE;
+	CHECK(with([](DroppedItem& a_i) { a_i.made[1] = { 1, MAX_MADE_MAGNITUDE, MAX_MADE_AREA, MAX_MADE_DURATION }; }));
+	CHECK(!with([](DroppedItem& a_i) { a_i.made[1].magnitude = MAX_MADE_MAGNITUDE + 1.0f; }));
+	CHECK(!with([](DroppedItem& a_i) { a_i.made[1].magnitude = -0.5f; }));
+	CHECK(!with([](DroppedItem& a_i) { a_i.made[1].area = MAX_MADE_AREA + 1; }));
+	CHECK(!with([](DroppedItem& a_i) { a_i.made[1].duration = MAX_MADE_DURATION + 1; }));
+	CHECK(!with([](DroppedItem& a_i) { a_i.made[1].effect = 0; }));
+	CHECK(with([](DroppedItem& a_i) { a_i.made[1] = a_i.made[0]; }));  // two alike, told apart by conditions a made one has no more
+	CHECK(!with([](DroppedItem& a_i) { a_i.enchantment = 0x4605A; }));    // an item has one enchantment
+	CHECK(!with([](DroppedItem& a_i) { a_i.charge = Protocol::MAX_MADE_CHARGE + 1.0f; }));
+	CHECK(with([](DroppedItem& a_i) { a_i.charge = Protocol::MAX_MADE_CHARGE + 1.0f; a_i.made.clear(); }));  // a plugin's may be its own
+
+	auto many = MadeItem({});
+	for (std::uint32_t i = 1; i <= Protocol::MAX_MADE_PARTS; ++i) {
+		many.made.push_back({ i, 1.0f, 0, 0 });
+	}
+	CHECK(Through(many) == many);
+	auto bytes = Protocol::Encode(many, MT::kReportDrop);
+	bytes[bytes.size() - Protocol::MAX_MADE_PARTS * 16 - 1] = Protocol::MAX_MADE_PARTS + 1;
+	bytes.insert(bytes.end(), bytes.end() - 16, bytes.end());
+	bytes[bytes.size() - 16] = 0x77;
+	CHECK(!Protocol::DecodeDroppedItem(bytes));
+	const auto whole = Protocol::Encode(MadeItem(), MT::kReportDrop);
+	for (std::size_t n = 0; n < whole.size(); ++n) {
+		CHECK(!Protocol::DecodeDroppedItem(std::span{ whole }.first(n)));
+	}
+}
+
+TEST("drop made: two are the same by what they do, exactly and in that order, as the game itself takes them for one")
+{
+	CHECK(DropRules::SameItem(MadeItem(), MadeItem()));
+	CHECK(!DropRules::SameItem(MadeItem(), MadeItem({ FROST[1], FROST[0] })));
+	const auto with = [](auto a_change) {
+		auto other = FROST;
+		a_change(other[1]);
+		return DropRules::SameItem(MadeItem(), MadeItem(other));
+	};
+	CHECK(with([](MadePart&) {}));
+	CHECK(!with([](MadePart& a_p) { a_p.magnitude = std::nextafter(a_p.magnitude, 100.0f); }));
+	CHECK(!with([](MadePart& a_p) { a_p.duration = 2; }));
+	CHECK(!with([](MadePart& a_p) { a_p.area = 6; }));
+	CHECK(!with([](MadePart& a_p) { a_p.effect = 9; }));
+	CHECK(!DropRules::SameItem(MadeItem(), MadeItem({ FROST[0] })));
+	CHECK(!DropRules::SameItem(MadeItem(), MadeItem({})));
+}
+
+TEST("drop made: given when every effect is one the plugins put on that kind of item; past the limits it stays its owner's")
+{
+	using DropRules::Judge, DropRules::JudgeMade, DropRules::Givable;
+	const auto known = [](std::uint32_t a_effect) { return a_effect == FROST[0].effect || a_effect == FROST[1].effect; };
+	CHECK(JudgeMade(FROST, true, 400.0f, known) == DropRules::Made::kTold);
+	CHECK(JudgeMade(FROST, true, -1.0f, known) == DropRules::Made::kTold);
+	CHECK(JudgeMade(FROST, false, 400.0f, known) == DropRules::Made::kUntold);  // no weapon and no armor
+	CHECK(JudgeMade({}, true, 400.0f, known) == DropRules::Made::kUntold);
+	auto strange = FROST;
+	strange[1].effect = 0x999;
+	CHECK(JudgeMade(strange, true, 400.0f, known) == DropRules::Made::kUntold);
+	auto strong = FROST;
+	strong[0].magnitude = Protocol::MAX_MADE_MAGNITUDE * 2;
+	CHECK(JudgeMade(strong, true, 400.0f, known) == DropRules::Made::kTooMuch);
+	CHECK(JudgeMade(FROST, true, Protocol::MAX_MADE_CHARGE * 2, known) == DropRules::Made::kTooMuch);
+
+	DropRules::ItemFacts sword{ .kind = DropRules::ItemKind::kWeapon, .count = 1, .named = true, .created = true, .runtimeEnchantment = true };
+	CHECK(Judge(sword) == Givable::kRuntime);
+	sword.made = DropRules::Made::kTold;
+	CHECK(Judge(sword) == Givable::kYes);
+	sword.made = DropRules::Made::kTooMuch;
+	CHECK(Judge(sword) == Givable::kTooMuch);
+	sword.made = DropRules::Made::kTold;
+	sword.runtimePoison = true;
+	CHECK(Judge(sword) == Givable::kRuntime);  // the poison is still no other game's
+	sword.runtimePoison = false;
+	sword.quest = true;
+	CHECK(Judge(sword) == Givable::kQuest);
+}
+
+TEST("drop made: as words for the developer channel and the bot, and back")
+{
+	CHECK(MadeWords::Text(FROST) == "0003EAEB/20/0/3+0003EAEA/15.5/5/1");
+	CHECK(MadeWords::Text({}) == "none");
+	CHECK(MadeWords::Read(MadeWords::Text(FROST)) == FROST);
+	for (const auto bad : { "", "none", "45D58", "1/2/3", "1/2/3/4+", "1/2/3/4/5", "0/2/3/4", "1/x/3/4", "1/2/3/4 1/2/3/4" }) {
+		CHECK(!MadeWords::Read(bad));
+	}
+}
+
+TEST("drop made: a save keeps what it does by its plugins' names, and an older version lets the item wait whole")
+{
+	bool       there = true;
+	const auto find = [&](const DropRules::FormName& a_name) {
+        return a_name.plugin == "Skyrim.esm" ? a_name.local : there && a_name.plugin == "Runes.esp" ? 0x06000000 | a_name.local : 0u;
+	};
+	DropRules::Kept own;
+	own.item = MadeItem();
+	own.waits = true;
+	own.names = { DropRules::FormName{ "Skyrim.esm", own.item.base }, DropRules::MADE_ENCHANTMENT, { "Skyrim.esm", own.item.poison } };
+	own.madeNames = { { "Skyrim.esm", FROST[0].effect }, { "Runes.esp", 0x801 } };
+	DropRules::Kept plain;
+	plain.item = Fancy(8);
+	plain.names[0] = { "Skyrim.esm", plain.item.base };
+	const std::vector both{ plain, own };
+	const auto        names = DropRules::NamesToBytes(both);
+	const auto        made = DropRules::MadeToBytes(both);
+
+	const auto read = [&](std::span<const std::uint8_t> a_made) {
+		auto back = DropRules::NamesFromBytes(names);
+		DropRules::MadeFromBytes(a_made, back);
+		for (std::size_t i = 0; i < back.size(); ++i) {  // as a load puts them together
+			auto of = std::exchange(back[i].item.made, {});
+			back[i].item = *Protocol::DropFromSave(Protocol::DropToSave(both[i].item));
+			back[i].item.made = std::move(of);
+		}
+		return back;
+	};
+	auto back = read(made);
+	REQUIRE(back.size() == 2);
+	CHECK(back[0].item.made.empty());
+	CHECK(DropRules::ComesBack(back[0], find));
+	CHECK(DropRules::ComesBack(back[1], find));
+	CHECK(back[1].item.enchantment == 0);
+	REQUIRE(back[1].item.made.size() == 2);
+	CHECK(back[1].item.made[0] == FROST[0]);
+	CHECK((back[1].item.made[1] == MadePart{ 0x06000801, FROST[1].magnitude, FROST[1].area, FROST[1].duration }));
+	there = false;  // the mod one of its effects is of is gone: it waits, and is written again as it was
+	CHECK(!DropRules::ComesBack(back[1], find));
+	CHECK(DropRules::MadeToBytes(back) == made);
+	there = true;
+	CHECK(DropRules::ComesBack(back[1], find));
+
+	auto old = DropRules::NamesFromBytes(names);  // a version, or a save, that has no such record
+	CHECK(!DropRules::ComesBack(old[1], find));
+	for (std::size_t n = 0; n < made.size(); ++n) {  // cut short
+		auto cut = read(std::span{ made }.first(n));
+		CHECK(DropRules::ComesBack(cut[0], find));
+		CHECK(!DropRules::ComesBack(cut[1], find));
+	}
+	auto fewer = DropRules::NamesFromBytes(DropRules::NamesToBytes({ own }));  // not in one order with the names
+	DropRules::MadeFromBytes(DropRules::MadeToBytes({ own, plain }), fewer);
+	CHECK(fewer[0].item.made.empty());
+
+	// A save outlives a version: whoever changes this raises DropSync::COSAVE_MADE_VERSION.
+	DropRules::Kept one;
+	one.item.made = { { 5, 1.5f, 2, 3 } };
+	one.names[1] = DropRules::MADE_ENCHANTMENT;
+	one.madeNames = { { "A", 0x0102 } };
+	const std::vector<std::uint8_t> pinned{ static_cast<std::uint8_t>(MT::kReportDrop), 1, 0, 0, 0, 1, 1, 0, 'A', 2, 1, 0, 0, 0, 0, 0xC0, 0x3F, 2, 0, 0, 0, 3, 0, 0, 0 };
+	CHECK(DropRules::MadeToBytes({ one }) == pinned);
 }
 
 // That code runs only in the game (the lane dropslope sees it there), so here it is held where it is written.
@@ -1702,6 +1913,8 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	CHECK(write.contains(": returns)"));                  // ... and what is on its way back and not there yet
 	CHECK(write.contains("COSAVE_OWED, COSAVE_OWED_VERSION"));
 	CHECK(write.contains("COSAVE_NAMES, COSAVE_NAMES_VERSION"));
+	CHECK(write.find("COSAVE_MADE, COSAVE_MADE_VERSION") > write.find("COSAVE_NAMES, COSAVE_NAMES_VERSION"));  // read into the names
+	CHECK(write.contains("COSAVE_MADE, COSAVE_MADE_VERSION"));
 	const auto load = code.substr(code.find("void AfterLoad("), code.find("void NewGame()") - code.find("void AfterLoad("));
 	CHECK(load.contains("waiting.clear()"));  // another save's
 	CHECK(load.contains("DropRules::ComesBack("));
@@ -2222,6 +2435,37 @@ TEST("server: an item handed back ends the loan in its owner's game, at once")
 	const auto told = OfType(f.fake->Take(1), MT::kDropsSaved);
 	REQUIRE(told.size() == 1);
 	CHECK((*Protocol::DecodeDropsSaved(told[0]) == Protocol::DropsSaved{ { first } }));
+}
+
+TEST("drop made: the server passes it on as it came, and one handed back ends its owner's loan only if it does the same")
+{
+	for (const bool same : { true, false }) {
+		Fixture f;
+		REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+		REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+		f.fake->Deliver(1, Protocol::Encode(MadeItem(), MT::kReportDrop));
+		const auto id = PlacedIn(f.fake->TakeThrough(1, Type(MT::kDropPlaced))).at(0).dropId;
+		f.fake->Deliver(1, Claim(id, DropClaim::kPlaced));
+		CHECK(PlacedIn(f.fake->TakeThrough(2, Type(MT::kDropPlaced))).at(0).made == FROST);
+		f.fake->Deliver(2, Claim(id, DropClaim::kTake));
+		(void)f.fake->TakeThrough(2, Type(MT::kDropGone));
+
+		auto back = MadeItem();
+		back.nonce = 8;
+		back.charge = 1.0f;  // used meanwhile
+		if (!same) {
+			back.made[0].magnitude = 21.0f;
+		}
+		f.fake->Deliver(2, Protocol::Encode(back, MT::kReportDrop));
+		const auto handed = PlacedIn(f.fake->TakeThrough(2, Type(MT::kDropPlaced))).at(0).dropId;
+		f.fake->Deliver(2, Claim(handed, DropClaim::kPlaced));
+		REQUIRE(f.fake->Settle());
+		(void)f.fake->Take(1);
+		f.fake->Deliver(1, Claim(handed, DropClaim::kTake));
+		REQUIRE(f.fake->Settle());
+		const auto ended = OfType(f.fake->Take(1), MT::kDropsSaved);
+		CHECK(ended.size() == (same ? 1u : 0u));
+	}
 }
 
 TEST("server: word of a save waits for the record sent before it, held back by its budget")

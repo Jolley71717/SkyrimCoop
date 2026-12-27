@@ -1185,6 +1185,7 @@ int main(int argc, char* argv[])
 				if (!a_action.said.empty()) {
 					drop.health = a_action.value;
 					drop.enchantment = a_action.item;
+					drop.made = a_action.made;
 					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
 					drop.charge = static_cast<float>(a_action.ammo) * 0.75f;  // part of it used, so a full one is told from it
 					drop.name = a_action.said;
@@ -1950,6 +1951,9 @@ int main(int argc, char* argv[])
 							if (msg->ownerId != playerId) {
 								if (msg->dropId != 0) {
 									othersDrops.insert(msg->dropId);
+									if (!msg->made.empty()) {
+										std::cout << std::format("drop {} of {:08X} by player {} has its own enchantment: {}", msg->dropId, msg->base, msg->ownerId, MadeWords::Text(msg->made)) << std::endl;
+									}
 								}
 								if (takesDrops && msg->dropId != 0) {
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);

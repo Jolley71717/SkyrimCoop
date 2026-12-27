@@ -430,6 +430,7 @@ follow.back = {name}が再びあなたについてきます。
 horse.taken = {player}の馬にはすでに誰かが乗っています。
 horse.ended = {player}の馬にはもう乗れません。
 
+drops.toomuch = {item}は自分だけのものとして残ります。付呪が強すぎてフレンドには渡せません。
 drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。
 
 loot.own_back = 自分だけの品は持ち物に戻りました。この死体はやがて消えます。
