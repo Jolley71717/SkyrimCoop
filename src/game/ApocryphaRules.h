@@ -30,8 +30,9 @@ namespace ApocryphaRules
 	class Count
 	{
 	public:
-		// What the count is to be: nothing while it is right, or a death is fresh. a_atOnce: the game is about to lead him alone.
-		std::optional<std::uint32_t> Look(std::uint32_t a_counted, std::uint32_t a_dead, Clock::time_point a_now, bool a_atOnce = false)
+		// What the count is to be: nothing while it is right, or a death is fresh. Never sooner, a session's end or not: the dragon is
+		// dead before his script has counted it, and one put right in between is counted twice.
+		std::optional<std::uint32_t> Look(std::uint32_t a_counted, std::uint32_t a_dead, Clock::time_point a_now)
 		{
 			if (a_counted == a_dead) {
 				wrong.reset();
@@ -41,7 +42,7 @@ namespace ApocryphaRules
 				wrong = a_now;
 				wrongDead = a_dead;
 			}
-			if (!a_atOnce && a_now - *wrong < SETTLE) {
+			if (a_now - *wrong < SETTLE) {
 				return std::nullopt;
 			}
 			wrong.reset();
@@ -149,6 +150,27 @@ namespace ApocryphaRules
 	// a cell of markers nobody can leave. Whether a move to a friend puts it where our player stands: they are not in
 	// Apocrypha (there it is already the place they came from).
 	[[nodiscard]] constexpr bool PlacesWayHome(bool a_there) { return !a_there; }
+
+	// The Black Books' own quest sends home only whom it holds as its reader, and it takes no friend who came another way: the book
+	// would take their controls and leave them there. Whether to have it hold our player now.
+	class Reader
+	{
+	public:
+		static constexpr auto AGAIN = 5s;  // the script machine answers later
+
+		bool Look(bool a_there, bool a_held, Clock::time_point a_now)
+		{
+			if (!a_there || a_held || (asked && a_now - *asked < AGAIN)) {
+				return false;
+			}
+			asked = a_now;
+			return true;
+		}
+		void Forget() { asked.reset(); }
+
+	private:
+		std::optional<Clock::time_point> asked;
+	};
 
 	// Whether a friend's blow on an NPC we run takes nothing: a ghost, whom no blow, shot or spell touches in the engine
 	// (+6CD2F0 ID 38627, +6CCC50 ID 38626, +6D7B90 ID 38786 ask +6756B0 ID 37275 first). Their copy may be none for a moment.

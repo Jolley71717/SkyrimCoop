@@ -25,14 +25,35 @@ TEST("Miraak: a dragon counted twice does not keep him alive")
 	CHECK(count.Look(4, 3, t + SETTLE) == 3u);
 }
 
-TEST("Miraak: another death meanwhile begins the wait again; a game left alone waits for nothing")
+TEST("Miraak: another death meanwhile begins the wait again")
 {
 	Count      count;
 	const auto t = Clock::time_point{} + 1h;
 	CHECK(!count.Look(0, 1, t));
 	CHECK(!count.Look(0, 2, t + 9s));
 	CHECK(!count.Look(0, 2, t + 11s));
-	CHECK(count.Look(0, 2, t + 11s, true) == 2u);
+	CHECK(count.Look(0, 2, t + 9s + SETTLE) == 2u);
+}
+
+TEST("Miraak: a session that ends as a dragon dies does not have it counted twice")
+{
+	Count      count;
+	const auto t = Clock::time_point{} + 1h;
+	CHECK(!count.Look(2, 3, t));  // dead, his script has not counted it yet, and the friend is gone
+	CHECK(!count.Look(2, 3, t + 500ms));
+	CHECK(!count.Look(3, 3, t + 1s));  // it did
+	CHECK(!count.Look(3, 3, t + 1h));
+}
+
+TEST("Apocrypha: a player who came by no book is held as its reader, whoever read one is left alone")
+{
+	Reader     reader;
+	const auto t = Clock::time_point{} + 1h;
+	CHECK(!reader.Look(false, false, t));
+	CHECK(!reader.Look(true, true, t));
+	CHECK(reader.Look(true, false, t));
+	CHECK(!reader.Look(true, false, t + 1s));  // asked, the script machine has not come to it
+	CHECK(reader.Look(true, false, t + Reader::AGAIN));
 }
 
 TEST("Miraak: souls for who was in the fight and whose script did not lead his death, once")

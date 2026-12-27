@@ -1899,6 +1899,8 @@ namespace Session
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();
+		GameThread::Stage("Apocrypha::Frame");
+		Apocrypha::Frame(welcomed && !door.Shut());
 		OutOfSight::Frame();  // 3D made anew since the last frame
 		Horses::Tick();
 		TryAgain();
@@ -2029,8 +2031,6 @@ namespace Session
 			Scenes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Guards::Frame");
 			Guards::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Apocrypha::Frame");
-			Apocrypha::Frame();
 			GameThread::Stage("PlayerHits::Frame");
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Reactions::Frame");
