@@ -45,7 +45,8 @@ TEST("shut in: only with every way out locked, from the stage that locks them to
 {
 	const Facts all{ .shut = true, .inside = true, .locked = true };
 	CHECK(ShutIn(all));
-	for (const auto change : std::initializer_list<void (*)(Facts&)>{ [](Facts& a_f) { a_f.shut = false; }, [](Facts& a_f) { a_f.over = true; }, [](Facts& a_f) { a_f.inside = false; }, [](Facts& a_f) { a_f.locked = false; } }) {
+	for (const auto change : std::initializer_list<void (*)(Facts&)>{ [](Facts& a_f) { a_f.shut = false; }, [](Facts& a_f) { a_f.over = true; }, [](Facts& a_f) { a_f.inside = false; }, [](Facts& a_f) { a_f.locked = false; },
+			 [](Facts& a_f) { a_f.keyHere = true; } }) {
 		auto facts = all;
 		change(facts);
 		CHECK(!ShutIn(facts));
@@ -54,8 +55,8 @@ TEST("shut in: only with every way out locked, from the stage that locks them to
 
 TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over, and the embassy before and after the group has left")
 {
-	REQUIRE(ROWS.size() == 6);
-	const auto& [valor, home, before, after, tower, house] = ROWS;
+	REQUIRE(ROWS.size() == 8);
+	const auto& [valor, home, before, after, tower, house, shack, killed] = ROWS;
 	CHECK(std::string_view{ valor.quest } == "MQ305" && valor.shuts == 100 && valor.over == 300);
 	CHECK(valor.inside({ .cell = VALOR }) && !valor.inside({ .world = SOVNGARDE }) && !valor.inside(In(-287, 500)));
 	CHECK(std::ranges::none_of(valor.locks, [](std::uint32_t a_door) { return a_door == 0; }));
@@ -86,6 +87,13 @@ TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over,
 	CHECK(house.inside({ .cell = HOUSE }) && !house.inside({ .world = MARKARTH }));
 	CHECK(house.friendOut({ .world = MARKARTH }, 0) && !house.friendOut({ .cell = HOUSE }, 0) && !house.friendOut({ .world = SOLITUDE }, 0));
 	CHECK(house.locks[0] == 0x00018BF9 && house.door == 0x00018BF9 && house.world == MARKARTH);
+	for (const auto& row : { shack, killed }) {
+		CHECK(std::string_view{ row.quest } == "DB02" && row.proof[0] == 0 && row.keyOnBody && !row.friendOut);
+		CHECK(row.inside({ .cell = SHACK }) && !row.inside({ .world = TAMRIEL }));
+		CHECK(row.locks[0] == 0x00050F28 && row.locks[1] == 0 && row.door == 0x00050F28 && row.world == TAMRIEL);
+	}
+	// not at 10 or 30: she waits for a captive's death, and has the key for whoever talks with her then. The two never move at once
+	CHECK(shack.shuts == 40 && shack.over == killed.shuts && killed.shuts == 220 && killed.over == 0);
 	for (const auto& row : ROWS) {
 		CHECK((row.waits != nullptr) == (&row == &home));
 		CHECK((row.door != 0) + (row.marker != 0) + (row.spot.cell != 0) == 1);  // one way out for whoever is alone
@@ -206,6 +214,8 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	CHECK(code.contains("shutIn && Waits(a_row), RE::PlayerCharacter::GetSingleton()->IsInCombat())"));
 	CHECK(code.contains("sky->ReleaseWeatherOverride();"));
 	CHECK(code.contains("return !key || RE::PlayerCharacter::GetSingleton()->GetInventoryCounts("));  // whoever has the key walks out
+	CHECK(code.contains("out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(a_row.locks[0]);"));
+	CHECK(code.contains("(body && body->IsDead())"));  // Astrid alive, a friend's talk with her done, gives nobody her key
 	CHECK(code.contains("&& Bring::Reachable(one.id, SpotOf(one))"));  // one in Sovngarde or a place this game lacks is passed over
 	CHECK(!code.contains("MoveOurs("));
 	CHECK(!code.contains("MoveTo("));
