@@ -1,27 +1,19 @@
-# Scenes that move a quest (docs/DESIGN.md), and whom a script lets be hurt, with one real game and a bot.
+# Scenes that move a quest (docs/DESIGN.md), with one real game and a bot. Whom a script lets be hurt: the lane `safe`.
 #
 # CLAIM    The Nightingales' oath (TG08AOathScene 00058EED) takes our player's controls at stage 55 and gives them back at 57, set by
 #          its end alone. A step of each of its two runs to the last phase. (theirs) The friend's game leads it and runs Brynjolf, ours
 #          runs Karliah: ours waits in its last phase, controls gone, until the friend says it is over, and then comes to its end.
-#          (silent) The friend never says so: 90 s later ours goes on by itself. (ours) The friend only runs Brynjolf and plays no
-#          scene: our game leads, is given him, keeps him from the friend's fight, and the scene ends by itself.
-#          (guards) The College's last quest makes Ancano a ghost as he loads (its own script): said to the session. A friend's
-#          word that he is none, and is essential no more, is made here.
-#          (older) Our game hosts. A friend's word takes his protections off, and our player loads a save from before it: he is
-#          invulnerable and essential there, stays so, and is so in a save made then and loaded after the session. (He is a ghost
-#          again whatever we do: his own script makes him one as he loads. So that one says nothing here.)
-#          Before that they load a save made with the protections off: that is told to the session, as the friend may not have made it.
+#          (silent) The friend stays at phase 0: once ours has stood 30 s in its last phase the lead passes to it, it is given Brynjolf,
+#          and the scene ends by itself. (ours) The friend only runs Brynjolf and plays no scene: our game leads, is given him, keeps
+#          him from the friend's fight, and the scene ends by itself.
 # SCENE    A fresh world: the quest begun and set to 50 by the console, the two put on their circles by it, our player on theirs. What
 #          is judged begins with stage 55, by the console too (alone, a trigger in the room sets it). The friend stands between
 #          Karliah's circle and ours, and so does the Brynjolf they run (the bot's keep): 670 from his own circle. On it, his
 #          walk counts as done here though he is a copy, and nothing waits (seen: the scene came to its end by itself in 100 s).
-#          (older) hosts by itself, on the port 7780 unless the ini says another; its friend goes there.
 # HAPPENED `waits` is the fault as it was before: the scene stands in phase 11, movement=0, with one of its cast a copy.
-#          `older` fails without the mend at its first two states after the load: the game made the friend's word of the world that is
-#          gone again within a second of the load (the log's "is no longer invulnerable here"), and the new save has him so.
 # BACK     Load a save afterwards.
 #
-# About 19 minutes:  tools\fastlane\fastlane.ps1 oath -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+# About 11 minutes:  tools\fastlane\fastlane.ps1 oath -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
 title an oath that takes the controls, its cast split between two games
 
 step setup
@@ -125,9 +117,11 @@ dev console setstage TG08A 55
 wait until game 'Scenes: 00058EED is led by player [0-9]+.s' 20
 dev downed
 expect reply 'movement=0 '
-wait until game 'Scenes: 00058EED, phase 11: the step of 00020545 .* counts as done here: nobody has said more for too long' 330 -- the way out, with the friend still at phase 0
-wait until game 'Scenes: 00058EED is over here' 10
+wait until game 'Scenes: 00058EED is led by our game, with 2 of its cast' 330 -- the way out, with the friend still at phase 0
+wait until game 'Scenes: 00058EED is over here' 60
 wait 3
+dev 'quest TG08A'
+expect reply 'quest=TG08A .* done=([0-9]+,)*57' -- its own end set the stage (engine state)
 dev downed
 expect reply 'movement=1 '
 stop bot:friend
@@ -173,100 +167,6 @@ dev downed
 expect reply 'movement=1 '
 expect bot:friend has 'scene 00058EED is over'
 stop bot:friend
-
-step guards
-need game
-dev session leave
-wait 2
-restart server
-dev console startquest MG08 -- set-up: the College's last quest runs; its beginning may move our player
-wait 10
-dev 'quest MG08'
-need reply 'quest=MG08 .*enabled=1 '
-dev session join 127.0.0.1:$PORT
-wait until game 'Session: in the session as player [0-9]+' 30
-bot friend --live 1 --radius 60 --seconds 200
-wait until bot:friend 'welcomed as player ([0-9]+)' 15
-wait 5
-dev console 0001E7D8.moveto player -- set-up: he loads beside us, and his own script makes him a ghost
-expect engine 0001E7D8 3d == 1 20
-wait 3
-dev 'guards 1E7D8'
-dev guards
-wait until game 'Guards: a script here has 0001E7D8 made ghost' 15 -- the script's own call is seen
-dev 'guards 1E7D8'
-expect reply '^ghost=1 invulnerable=. essential=. ofQuest=1'
-tell bot:friend guard 1E7D8 ghost off
-tell bot:friend guard 1E7D8 invulnerable off
-tell bot:friend guard 1E7D8 essential off
-wait until game 'Guards: 0001E7D8 is no longer ghost here' 10
-dev 'guards 1E7D8'
-expect reply '^ghost=0 invulnerable=0 essential=0 ofQuest=1' -- our game runs him, and he can be hurt (engine state)
-stop bot:friend
-
-step older
-need game
-dev session leave
-wait 2
-dev console load SkyrimCoopLaneOath -- set-up: a world in which nothing was taken off him yet
-wait until game 'Load: done' 60
-expect engine 14 3d == 1 60
-dev console startquest MG08 -- set-up: its first stage makes him invulnerable
-wait 10
-dev 'quest MG08'
-need reply 'quest=MG08 .*enabled=1 '
-dev session host
-wait 5
-bot friend --live 1 --server 127.0.0.1:7780 --radius 60 --seconds 520
-wait until bot:friend 'welcomed as player ([0-9]+)' 15
-wait 5
-dev console 0001E7D8.moveto player
-expect engine 0001E7D8 3d == 1 20
-wait 5
-dev 'guards 1E7D8'
-need reply '^ghost=. invulnerable=1 essential=1 ofQuest=1' -- scene: he is safe
-dev console save SkyrimCoopLaneOathSafe
-wait until game 'Save: saving .SkyrimCoopLaneOathSafe' 10
-wait 8
-tell bot:friend guard 1E7D8 invulnerable off
-tell bot:friend guard 1E7D8 essential off
-wait until game 'Guards: 0001E7D8 is no longer essential here' 10
-wait 2
-dev 'guards 1E7D8'
-expect reply '^ghost=. invulnerable=0 essential=0 ofQuest=1' -- off in our game, by the session's word (engine state)
-dev console save SkyrimCoopLaneOathOff
-wait until game 'Save: saving .SkyrimCoopLaneOathOff' 10
-wait 8
-dev console load SkyrimCoopLaneOathOff -- the host loads a world in which it is off, and no script of it runs again
-wait until game 'Load: done' 60
-wait until game 'Guards: 0001E7D8 is no longer invulnerable in the world we loaded: told to the others' 40
-wait until bot:friend 'guard 0001E7D8 .*invulnerable off' 10 -- so a friend whose game had not made it yet still can
-dev console load SkyrimCoopLaneOathSafe -- the host goes back to before it
-wait until game 'Load: done' 60
-wait until game 'Guards: 0001E7D8 is still invulnerable in the world we loaded: told to the others' 40
-expect engine 14 3d == 1 60
-expect engine 0001E7D8 3d == 1 20 -- he is there, so a word that waited would be made
-wait 10
-dev quests
-expect reply ' host=1 .* resetsOut=0 ' -- the session has the older world now
-dev 'crime 1E7D8'
-expect reply 'copy=0 ' -- our game runs him
-dev guards
-dev 'guards 1E7D8'
-expect reply '^ghost=. invulnerable=1 essential=1 ofQuest=1' -- still safe in the older world (engine state)
-dev console save SkyrimCoopLaneOathAfter
-wait until game 'Save: saving .SkyrimCoopLaneOathAfter' 10
-wait 8
-stop bot:friend
-dev session leave
-wait 3
-dev console load SkyrimCoopLaneOathAfter
-wait until game 'Load: done' 60
-expect engine 14 3d == 1 60
-expect engine 0001E7D8 3d == 1 20
-wait 5
-dev 'guards 1E7D8'
-expect reply '^ghost=. invulnerable=1 essential=1 ofQuest=1' -- and in the save made then (engine state)
 
 step cleanup
 need game

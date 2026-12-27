@@ -11,7 +11,7 @@
 #include <vector>
 
 // Whom a script lets be hurt (docs/DESIGN.md): the server's book, the words on the wire and what each game makes of them. That a
-// script's call is seen and the word made in the engine is a game's to show: tools/fastlane/oath.lane.
+// script's call is seen and the word made in the engine is a game's to show: tools/fastlane/safe.lane.
 
 namespace
 {
