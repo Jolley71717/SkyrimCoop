@@ -59,6 +59,18 @@ namespace ApartRules
 		}
 	}
 
+	// The looks from mods (kModLook), in parts. A game says all of them as it comes to others in their opening, and again when
+	// one of them comes to where it is, not all the time. LOOK_PARTS is a large look: 47 parts for a head of 32,000 points, and
+	// 17 for its sliders, pictures, bones, skin, dyes and what it wears (those seen in the tests' games took 11). Two of
+	// them pass at once, the first and one said again, and one more every eight seconds.
+	inline constexpr double LOOK_PARTS = 64.0;
+	inline constexpr double MOD_LOOK_BURST = 2.0 * LOOK_PARTS;
+	inline constexpr double MOD_LOOK_PER_SECOND = LOOK_PARTS / 8.0;
+	// Our own game keeps a little under it, for what comes to the server closer together than it went: a look larger than that
+	// takes longer and still comes whole.
+	inline constexpr double OUR_MOD_LOOK_BURST = MOD_LOOK_BURST * 0.9;
+	inline constexpr double OUR_MOD_LOOK_PER_SECOND = MOD_LOOK_PER_SECOND * 0.9;
+
 	// What the server passes on of what a player in their opening is like (Protocol::OpeningPart), and how much of it: each
 	// kind has its own budget a player (TokenBucket) and its own size, so that none can crowd out another. A kind that is not
 	// here is not passed on, one carried inside another among them.
@@ -75,7 +87,7 @@ namespace ApartRules
 		{ Protocol::MessageType::kPlayerLooks, 8.0, 2.0, Protocol::MAX_LOOKS_SIZE, true },
 		{ Protocol::MessageType::kPlayerFace, 4.0, 1.0, Protocol::MAX_FACE_SIZE, true },
 		{ Protocol::MessageType::kPlayerActions, 48.0, 24.0, Protocol::MAX_PLAYER_ACTIONS_SIZE, true },
-		{ Protocol::MessageType::kModLook, 256.0, 64.0, Protocol::MAX_MOD_LOOK_PART + 64, true },
+		{ Protocol::MessageType::kModLook, MOD_LOOK_BURST, MOD_LOOK_PER_SECOND, Protocol::MAX_MOD_LOOK_PART + 64, true },
 	} };
 
 	// Its place in CARRIED; none: it is not passed on.

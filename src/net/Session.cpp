@@ -150,6 +150,7 @@ namespace Session
 		std::array<ModLooks::Settle, Protocol::MOD_LOOK_KINDS> modLooksSettle;
 		ModLooks::Outbox                                       modLooksOut;
 		TokenBucket                                            modLooksPace{ 2.0, 32.0 };
+		TokenBucket                                            modLooksThere{ ApartRules::OUR_MOD_LOOK_BURST, ApartRules::OUR_MOD_LOOK_PER_SECOND };  // in our own opening, besides
 		std::uint64_t                                          modLooksSent = 0;
 		std::size_t                                            modLooksLeft = 0;
 		std::size_t                                            overlaysLeft = 0;
@@ -293,7 +294,7 @@ namespace Session
 				nextFace = now + FACE_EVERY;
 				ReadModLooks(Face::Editing());
 			}
-			while (!modLooksOut.Empty() && modLooksPace.Take(now)) {
+			while (!modLooksOut.Empty() && modLooksPace.Take(now) && modLooksThere.Take(now)) {
 				a_say(Protocol::Encode(*modLooksOut.Next()));
 			}
 		}

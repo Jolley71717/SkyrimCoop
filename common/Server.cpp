@@ -168,8 +168,6 @@ namespace
 		// 32 a second (four a second of each at most). Past it dropped; that one fell is always taken.
 		bool        readsUps = false;
 		TokenBucket upBudget{ 64.0, 32.0 };
-		// What its player is like in their own opening (kOpening), passed to others in theirs: a place a second and looks
-		// every five; past it dropped, as both are said again.
 		// What it says of its own opening, a budget for each kind (ApartRules::CARRIED), where in it it last was, and when its place
 		// is due for those elsewhere in theirs.
 		std::vector<TokenBucket>    openingBudgets = [] {
