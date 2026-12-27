@@ -176,6 +176,7 @@ namespace QuestSync
 			bool                    asked = false;
 		};
 		std::vector<OwedSwitch> owedSwitches;
+		std::set<std::pair<std::uint32_t, std::uint16_t>> madeStages;  // made here for the session's word, of this world: SIDE_BRANCHES asks
 
 		// A thing an object of a quest gives, given to our player as the quest was made here to its end (HANDED_THINGS).
 		struct Handed
@@ -2044,6 +2045,7 @@ namespace QuestSync
 						busyWatch.Opens(Clock::now());
 					}
 					++counts.made;
+					madeStages.emplace(a_entry.questId, a_entry.index);
 					lastMade = std::format("{} {}", name, a_entry.index);
 					logs::info("Quests: made {} stage {} here (the session's word)", name, a_entry.index);
 					Crossings::Made(a_entry.questId, a_entry.index, a_reporter);
@@ -2520,9 +2522,19 @@ namespace QuestSync
 			}
 		}
 
+		// A stage our game's fragment set by our player's side of the war, where the one who did the stage says it (SIDE_BRANCHES).
+		bool OthersBranch(const Entry& a_entry)
+		{
+			const auto quest = a_entry.kind == Entry::kStage && !madeStages.empty() ? QuestOf(a_entry.questId) : nullptr;
+			return quest && QuestRules::OthersBranch(EditorId(quest), a_entry.index, [&](std::uint16_t a_stage) { return madeStages.contains({ a_entry.questId, a_stage }); });
+		}
+
 		// A stage done here: reported, held for the session's word, or this game's own.
 		void OfferStage(const Entry& a_entry, Clock::time_point a_now, std::vector<Entry>& a_news)
 		{
+			if (OthersBranch(a_entry)) {
+				return;
+			}
 			switch (ApartSay(a_entry.questId, a_now)) {
 			case QuestRules::Apart::Say::kReport:
 				if (view.Offer(a_entry)) {
@@ -2574,6 +2586,7 @@ namespace QuestSync
 			checks.clear();
 			wordsLost.clear();
 		owedSwitches.clear();
+		madeStages.clear();
 			owedWords.clear();  // the save loaded has its own words; the session's word owes them again
 			handed.clear();     // ... and its own things
 			// What happened before is in the world as it is, not news; its stages were set here all the same (a stop ends
@@ -3596,7 +3609,7 @@ namespace QuestSync
 		if (now >= nextPoll) {
 			nextPoll = now + POLL_EVERY;
 			for (const auto& entry : Polled()) {
-				if (ApartSay(entry.questId, now) == QuestRules::Apart::Say::kReport && view.Offer(entry)) {
+				if (!OthersBranch(entry) && ApartSay(entry.questId, now) == QuestRules::Apart::Say::kReport && view.Offer(entry)) {
 					news.push_back(entry);
 				}
 			}
@@ -3870,6 +3883,7 @@ namespace QuestSync
 		checks.clear();
 		wordsLost.clear();
 		owedSwitches.clear();
+		madeStages.clear();
 		owedWords.clear();
 		// the host's runs come again with its world; a radiant job this game ran for a run the new world does not have is
 		// stopped here once the runs had START_WAIT to come (StopOrphans)

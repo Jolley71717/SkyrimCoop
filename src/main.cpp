@@ -68,6 +68,7 @@
 #include "game/Rest.h"
 #include "game/Riding.h"
 #include "game/Changes.h"
+#include "game/Awaited.h"
 #include "game/ControlsBack.h"
 #include "game/WayBack.h"
 #include "game/Downed.h"
@@ -228,6 +229,7 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld(false);
 		ControlsBack::ForgetWorld();
+		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
 		WayBack::ForgetWorld();
@@ -307,6 +309,7 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
 		WayBack::ForgetWorld();
@@ -445,6 +448,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("Awaited::Frame");
+		Awaited::Frame();  // so too
 		GameThread::Stage("PutBy::Frame");
 		PutBy::Frame();  // so too
 		GameThread::Stage("ShutIn::Frame");
@@ -798,6 +803,7 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
 		WayBack::ForgetWorld();

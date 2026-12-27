@@ -1,0 +1,75 @@
+# Odahviing in the trap (MQ301) for a friend who was elsewhere (docs/DESIGN.md, "Who a quest has waiting").
+#
+# CLAIM    A friend calls Odahviing and has him in the trap (180) while our player is far away, and leaves before his scene is over. Our game
+#          sets the stage at its end (200) after a minute, he is in the trap here, held, and our player talks with him: the main quest goes
+#          on (220). Until then he stays off. With the friend's own 200 it is the same from there on.
+# ENGINE   Read in the game's scripts: stage 120 switches him off in every game, and only the caller's script switches him on
+#          again. His talk asks for nothing but stage 200 done and 220 not, so whoever finds him there can have it.
+# SCENE    The quest is started and set to 120 by the console, in Dragonsreach, as his place needs its soldiers' markers there. Then our player is in
+#          Riverwood. The friend is a bot that says the stages of the caller's game.
+# BREAK    The unit tests (tests/AwaitedTests.cpp). In this lane he is still off after stage 180.
+# BACK     Load a save after it: a quest of the main story was begun.
+#
+# About 4 minutes. Not in the lane: a save made while he was missing. Only how the world stands is asked, so it is the same rule.
+title Odahviing, trapped in a friend's game, is in the trap here too, and our player can talk with him
+step setup
+need game
+dev console coc WhiterunDragonsreach -- scene
+wait 5
+expect engine 14 3d == 1 60
+dev console startquest MQ301
+dev console setstage MQ301 120 -- scene: as the shared stage does in every game
+wait 3
+dev 'quest MQ301'
+expect reply 'done=[0-9,]*\b120\b'
+expect engine 00045921 disabled == 1 -- scene: off
+dev console coc RiverwoodSleepingGiantInn -- scene: our player is elsewhere
+wait 5
+expect engine 14 3d == 1 60
+step away
+need game
+bot caller --live 1 --cell 0 --worldspace 46033 --x 31400 --y 5000 --z -208 --radius 0 --seconds 120
+wait until bot:caller 'welcomed as player ([0-9]+)' 15
+wait 5
+tell bot:caller queststage 44C56 150
+wait 2
+tell bot:caller queststage 44C56 180
+wait 5
+dev 'quest MQ301'
+expect reply 'done=[0-9,]*\b180\b' -- happened: the friend's stage is made here
+expect engine 00045921 disabled == 1 -- before: still off, as he is not in the trap yet
+tell bot:caller quit
+expect exit bot:caller 0
+wait until game 'Quests: MQ301 180 was done for 60 s of play and Odahviing is off here' 90
+wait until game 'Quests: Odahviing \(00045921\) was off here though MQ301 200 is done' 20
+expect engine 00045921 disabled == 0 10 -- check: he is there (engine state)
+dev 'quest MQ301'
+expect reply 'done=[0-9,]*\b200\b' -- check: set here
+step talk
+need game
+dev console player.moveto 00046F03 -- set-up: to the trap
+wait 5
+expect engine 14 3d == 1 60
+expect engine 00045921 3d == 1 30 -- check: drawn
+expect engine 00045921 x >= 28900 -- check: at the trap's marker
+expect engine 00045921 x <= 31000
+expect engine 00045921 y >= 2400
+expect engine 00045921 y <= 4500
+expect engine 00045921 restrained == 1 -- check: held, as stage 200 has it
+dev use 00045921 -- our player talks with him, as the activate key does
+wait 3
+dev talk
+expect reply 'menu=1 partner=00045921' -- happened: the talk is open
+wait 12
+dev 'pad button a' -- the one thing to say, four times at most
+wait 12
+dev 'pad button a'
+wait 12
+dev 'pad button a'
+wait 12
+dev 'pad button a'
+wait 5
+dev 'quest MQ301'
+expect reply 'done=[0-9,]*\b220\b' -- check: the main quest goes on
+dev downed
+expect reply 'awaited: placed=1$' -- check: put there once, and left since

@@ -3257,6 +3257,22 @@ TEST("quest rules: a stage left out brings the NPC its alias always holds, and t
 	}
 }
 
+TEST("quest rules: which side of the peace talks speaks is said by the game of who did the stage, not by one it was made in")
+{
+	const auto made = [](std::vector<std::uint16_t> a_stages) { return [a_stages](std::uint16_t a_stage) { return std::ranges::contains(a_stages, a_stage); }; };
+	CHECK(QuestRules::OthersBranch("MQ302", 151, made({ 150 })));
+	CHECK(QuestRules::OthersBranch("mq302", 152, made({ 150 })));
+	CHECK(QuestRules::OthersBranch("MQ302", 181, made({ 150, 180 })));
+	CHECK(!QuestRules::OthersBranch("MQ302", 181, made({ 150 })));  // our player did this one
+	CHECK(!QuestRules::OthersBranch("MQ302", 151, made({})));
+	CHECK(!QuestRules::OthersBranch("MQ302", 160, made({ 150, 180 })));
+	CHECK(!QuestRules::OthersBranch("MQ301", 151, made({ 150 })));
+	for (const auto& row : QuestRules::SIDE_BRANCHES) {
+		CHECK(!QuestRules::StageRuleOf(QuestRules::STAGE_RULES, row.editorId, row.asks));  // made in every game
+		CHECK(row.sets[0] != row.sets[1]);
+	}
+}
+
 TEST("quest rules: the switches are of stages that are left out, of the base game's references, and name every later one")
 {
 	const auto& rows = QuestRules::STAGE_SWITCHES;

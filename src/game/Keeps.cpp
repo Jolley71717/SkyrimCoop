@@ -1281,6 +1281,14 @@ namespace Keeps
 		return vm && thing && vm->DispatchMethodCall1(thing, "Disable", RE::MakeFunctionArguments(false), none);
 	}
 
+	bool EndScene(RE::BGSScene* a_scene)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       scene = ObjectOf(a_scene, "Scene");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && scene && vm->DispatchMethodCall1(scene, "Stop", RE::MakeFunctionArguments(), none);
+	}
+
 	bool GiveRace(RE::Actor* a_actor, RE::TESRace* a_race)
 	{
 		const auto vm = VM::GetSingleton();
