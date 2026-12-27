@@ -447,3 +447,13 @@ drops.bare = {item} è di nuovo tuo, ma questo salvataggio non ha più il suo in
 drops.pack = Non c'è più posto dov'era: {item} è di nuovo nel tuo inventario.
 
 loot.own_back = I tuoi oggetti sono di nuovo nel tuo inventario. Questo corpo non resterà.
+putby.chest = Ciò che hai dato a Malborn è nel baule della cucina dell'ambasciata.
+putby.home = Ciò che hai dato a Malborn è nel tuo baule da Delphine.
+putby.bag = Ciò che avevi messo da parte per l'ambasciata è di nuovo nel tuo inventario.
+shutin.brought = Le porte alle spalle di {player} sono chiuse per sempre. Ora sei lì accanto.
+shutin.outside = L'ambasciata è chiusa per sempre. Ora sei fuori, davanti all'ingresso.
+shutin.kitchen = Le porte del ricevimento sono chiuse per sempre. Ora sei in cucina, dall'altra parte.
+shutin.valor = Le porte della sala sono chiuse per sempre. Ora sei fuori.
+shutin.home = Il tuo viaggio laggiù è finito. Sei di nuovo sulla montagna.
+shutin.tower = Le porte della torre sono chiuse. Ora sei fuori.
+shutin.house = La casa è chiusa per sempre. Ora sei fuori, davanti alla porta.

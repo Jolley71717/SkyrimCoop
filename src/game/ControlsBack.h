@@ -10,6 +10,8 @@ namespace ControlsBack
 {
 	// Each tick.
 	void Frame();
+	// All of them now, as a stage left out here would have.
+	void GiveAll();
 	// A load, a new game: what was seen is of the world before.
 	void ForgetWorld();
 	// For the developer channel.

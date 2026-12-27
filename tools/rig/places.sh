@@ -42,6 +42,10 @@ HonningbrewMeadery02 0003D35A - -
 Irkngthand02 0007614C - -
 Irkngthand04 000466CB - -
 SnowVeilSanctum02 00025E24 - -
+ThalmorEmbassy01 0007C98B - -
+Sovngarde01 00095C44 - -
+MarkarthAbandonedHouse 00018BE9 - -
+SolitudeCastleDourEmperorsTower 00019454 - -
 NightingaleHall01 00039850 - -
 Avanchnzel03 0004C6DD - -
 HighGateRuins03 0002F83D - -

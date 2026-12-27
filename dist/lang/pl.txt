@@ -447,3 +447,13 @@ drops.bare = {item} znów należy do ciebie, ale w tym zapisie nie ma już zakl�
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.
 
 loot.own_back = Twoje własne rzeczy wracają do twojego ekwipunku. To ciało nie przetrwa.
+putby.chest = To, co dałeś Malbornowi, jest w skrzyni w kuchni ambasady.
+putby.home = To, co dałeś Malbornowi, jest w twojej skrzyni u Delphine.
+putby.bag = To, co odłożyłeś na wyprawę do ambasady, wróciło do twojego ekwipunku.
+shutin.brought = Drzwi za graczem {player} zamknięto na dobre. Teraz jesteście razem.
+shutin.outside = Ambasadę zamknięto na dobre. Stoisz teraz na zewnątrz, przed głównym wejściem.
+shutin.kitchen = Drzwi na przyjęcie zamknięto na dobre. Jesteś teraz za nimi, w kuchni.
+shutin.valor = Drzwi sali zamknięto na dobre. Jesteś teraz na zewnątrz.
+shutin.home = Twoja podróż dobiegła tam końca. Jesteś z powrotem na górze.
+shutin.tower = Drzwi wieży są zamknięte. Jesteś teraz na zewnątrz.
+shutin.house = Dom zamknięto na dobre. Jesteś teraz przed drzwiami.

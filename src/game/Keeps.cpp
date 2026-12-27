@@ -56,6 +56,7 @@ namespace Keeps
 			std::uint64_t pastItems = 0;   // items of a story quest finished before us, not given
 			std::uint64_t pastAwards = 0;  // ... achievements
 			std::uint64_t again = 0;      // stages that would start a quest that is over again, not set
+			std::uint64_t notLeft = 0;    // stages that say our player has left a place they do not come from, not set
 			std::uint64_t notBegun = 0;   // stages and starts of a quest each player plays for themselves, not made for a friend
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 			std::uint64_t friendsUse = 0;  // takes from our player by the script of an object a friend used, not made
@@ -141,6 +142,21 @@ namespace Keeps
 				out.function = name;
 			}
 			return out;
+		}
+
+		// The form a script's event was told first (OnLocationChange: the location left). 0: none.
+		std::uint32_t FirstForm(const Stack& a_stack)
+		{
+			const auto* frame = a_stack.top;
+			while (frame && frame->previousFrame) {
+				frame = frame->previousFrame;
+			}
+			if (!frame || !frame->owningFunction || frame->owningFunction->GetParamCount() == 0) {
+				return 0;
+			}
+			const auto& first = frame->GetStackFrameVariable(0, frame->GetPageForFrame());
+			const auto  form = first.IsObject() ? first.Unpack<RE::TESForm*>() : nullptr;
+			return form ? form->GetFormID() : 0;
 		}
 
 		// `keeps awards off`, a test's: this PC's player is given no achievement, from the asking until the game closes. The game
@@ -546,6 +562,17 @@ namespace Keeps
 					++counts.again;
 					last = std::format("{}: stage {} not set, the quest is over", QuestName(quest->GetFormID()), stage);
 					logs::info("Keeps: {} is over here and its stage {} was left out: a script that sets it now would start the quest again, so it is not set", QuestName(quest->GetFormID()), stage);
+					return false;
+				}
+			}
+			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
+				if (QuestSync::LeftNothing(quest, stage, origin.function, FirstForm(a_stack))) {
+					std::lock_guard guard{ lock };
+					++counts.notLeft;
+					last = std::format("{}: stage {} not set, our player was not there", QuestName(quest->GetFormID()), stage);
+					logs::info("Keeps: {} stage {} says our player has left a place they do not come from: not set, whoever is there sets it", QuestName(quest->GetFormID()), stage);
 					return false;
 				}
 			}
@@ -1137,6 +1164,18 @@ namespace Keeps
 		       vm->DispatchMethodCall1(to, "SetOutfit", RE::MakeFunctionArguments(static_cast<RE::BGSOutfit*>(a_outfit), false), none);
 	}
 
+	bool MoveAll(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       from = ObjectOf(a_from, a_from && a_from->Is(RE::FormType::ActorCharacter) ? "Actor" : "ObjectReference");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		if (!vm || !from || !a_to) {
+			return false;
+		}
+		ActionLog::Did("move all of", a_from);
+		return vm->DispatchMethodCall1(from, "RemoveAllItems", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to), true, false), none);  // the owners kept, the quest items left: as MQ201's stage 90
+	}
+
 	bool SetGlobal(RE::TESGlobal* a_global, float a_value)
 	{
 		const auto vm = VM::GetSingleton();
@@ -1265,8 +1304,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} notBegun={} friendsUse={} friendsBoxes={} friendsChanges={} leftOpen={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} notLeft={} notBegun={} friendsUse={} friendsBoxes={} friendsChanges={} leftOpen={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.notBegun, counts.friendsUse, counts.friendsBoxes, counts.friendsChanges, counts.leftOpen, counts.moves, lastMove, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.notLeft, counts.notBegun, counts.friendsUse, counts.friendsBoxes, counts.friendsChanges, counts.leftOpen, counts.moves, lastMove, ledger.Size(), last);
 	}
 }

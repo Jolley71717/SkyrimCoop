@@ -5906,7 +5906,7 @@ namespace NpcSync
 			Pairs::NoteHandBack(a_actor, *left);
 		}
 		if (seated) {
-			RemotePlayers::DriveLegs(a_actor, { step.speed, step.direction });
+			RemotePlayers::DriveLegs(a_actor, { .speed = step.speed, .direction = step.direction, .drawn = runnerDrawn });
 			a_actor->UpdateNoAI(a_delta);
 			TellCopy(a_actor, key, step, events, runnerDrawn, logLeft);
 			return true;
@@ -5937,6 +5937,7 @@ namespace NpcSync
 		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));
 		legs.speed = step.speed;
 		legs.direction = step.direction;
+		legs.drawn = runnerDrawn;
 		RemotePlayers::DriveLegs(a_actor, legs);
 		// Where its graph's landings, take-offs and perchings glide to. The engine's AI tells a graph before each (+6B6920, the
 		// graph's TweenPosition, TweenRotation and TweenEntryDirection), and nobody tells a copy's, whose AI is held.
