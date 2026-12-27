@@ -226,6 +226,11 @@ TEST("look hold: every way out of the wheel gives the look back, and nothing els
 			const auto closes = code.find("wheel.Close();");
 			CHECK(closes != std::string::npos && code.find("wheel.Close();", closes + 1) == std::string::npos);
 		}
+		if (name == "src/game/GameThread.cpp") {  // a tick that fails before the pings' part is reached, each time
+			const auto  tick = body(code, "void GuardedTick()");
+			const auto  first = tick.find("Pings::CallOff();");
+			CHECK(first != std::string::npos && tick.find("Pings::CallOff();", first + 1) != std::string::npos);
+		}
 		if (name == "src/main.cpp") {
 			CHECK(body(code, "void LeaveWorld()").contains("Pings::CallOff();"));
 		}

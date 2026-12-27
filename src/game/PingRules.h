@@ -336,12 +336,14 @@ namespace PingRules
 			const auto it = marks.find(a_pinger);
 			return it != marks.end() && std::ranges::find(it->second.coming, a_playerId) != it->second.coming.end();
 		}
+		// Whether a tap on that mark answers it: a friend's, with no answer of ours yet. On one we answered a tap is a ping.
+		[[nodiscard]] bool MayAnswer(std::uint32_t a_us, std::uint32_t a_pinger) const { return a_pinger != a_us && marks.contains(a_pinger) && !Answered(a_us, a_pinger); }
 		// The friend's ping the wheel answers when the crosshair is on none: the newest that is up and has no answer of ours.
 		[[nodiscard]] std::optional<std::uint32_t> ToAnswer(std::uint32_t a_us, Clock::time_point a_now) const
 		{
 			std::optional<std::uint32_t> newest;
 			for (const auto& [player, mark] : marks) {
-				if (player != a_us && a_now < mark.until && !Answered(a_us, player) && (!newest || mark.until > marks.at(*newest).until)) {
+				if (MayAnswer(a_us, player) && a_now < mark.until && (!newest || mark.until > marks.at(*newest).until)) {
 					newest = player;
 				}
 			}

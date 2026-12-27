@@ -451,7 +451,7 @@ namespace Pings
 			return mark && PingRules::IsOn(RayOf(camera), mark->middle, mark->radius);
 		}
 
-		// Whose ping's mark the crosshair is on, of the friends' that are shown: the one nearest its middle.
+		// Whose ping's mark the crosshair is on, of the friends' that are shown and have no answer of ours: the one nearest its middle.
 		std::optional<std::uint32_t> OnFriends(RE::PlayerCharacter* a_player)
 		{
 			const auto camera = RE::Main::WorldRootCamera();
@@ -461,7 +461,7 @@ namespace Pings
 			std::vector<std::uint32_t>        whose;
 			std::vector<PingRules::Candidate> marks;
 			for (const auto& [id, mark] : board.Marks()) {
-				if (const auto drawn = id != us ? Drawn(mark.ping, a_player) : std::nullopt) {
+				if (const auto drawn = board.MayAnswer(us, id) ? Drawn(mark.ping, a_player) : std::nullopt) {
 					whose.push_back(id);
 					marks.push_back(*drawn);
 				}
@@ -474,7 +474,7 @@ namespace Pings
 		// crosses with that ping's end is nowhere.
 		void Answer(std::uint32_t a_pinger, const SendFn& a_send)
 		{
-			if (!board.Marks().contains(a_pinger) || board.Answered(us, a_pinger)) {
+			if (!board.MayAnswer(us, a_pinger)) {
 				return;
 			}
 			a_send(Protocol::Encode(Protocol::PingWord{ .word = Protocol::PingWord::kOnMyWay, .about = a_pinger }), true);

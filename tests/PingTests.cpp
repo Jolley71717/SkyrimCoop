@@ -712,6 +712,10 @@ TEST("ping answers: who is on their way is kept with the ping, once each, and go
 	CHECK(board.Marks().at(4).until == START + PingRules::LIFETIME);  // no longer up for it
 	CHECK(board.Answered(7, 4));
 	CHECK(!board.Answered(8, 4));
+	CHECK(!board.MayAnswer(7, 4));  // answered: a tap on that mark is a ping like any other
+	CHECK(board.MayAnswer(8, 4));
+	CHECK(!board.MayAnswer(4, 4));
+	CHECK(!board.MayAnswer(7, 99));
 	CHECK(!board.Answered(7, 5));
 	CHECK(board.Hear({ 4, 1 }, START + 2s));  // what it means changes, who is coming does not
 	CHECK(board.Answered(7, 4));
