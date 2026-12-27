@@ -179,6 +179,13 @@ namespace Keeps
 			return name && *name ? name : std::format("{:08X}", a_quest);
 		}
 
+		bool OfDawnguard(std::uint32_t a_ref)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto file = data ? data->LookupModByName("Dawnguard.esm") : nullptr;
+			return file && a_ref >> 24 == file->GetPartialIndex();
+		}
+
 		// Whether our player holds one of a_base that the quest holds in an alias: the quest's own, wherever it was picked up.
 		bool HeldFor(RE::TESObjectREFR* a_player, const RE::TESBoundObject* a_base, std::uint32_t a_quest)
 		{
@@ -229,6 +236,7 @@ namespace Keeps
 			kUnlockWord,  // Game.UnlockWord
 			kEnable,      // ObjectReference.Enable, EnableNoWait
 			kDisable,     // ObjectReference.Disable, DisableNoWait
+			kTravel,      // Game.EnableFastTravel
 			kSetGlobal,   // GlobalVariable.SetValue, which SetValueInt, Mod and the Value property come to
 		};
 
@@ -271,6 +279,7 @@ namespace Keeps
 				add("Game", "AddAchievement", Act::kAchievement);
 				add("Game", "TeachWord", Act::kTeachWord);
 				add("Game", "UnlockWord", Act::kUnlockWord);
+				add("Game", "EnableFastTravel", Act::kTravel);  // a native, put there by +A25A70
 				add("Scene", "Start", Act::kStartScene);
 				add("Scene", "ForceStart", Act::kStartScene);
 				add("ObjectReference", "Enable", Act::kEnable);
@@ -606,6 +615,18 @@ namespace Keeps
 				const auto to = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
 				// what was laid there and is taken back is no gift, and no second one
 				return laidBefore || !to || to->GetFormID() != PLAYER_REF || ObjectGives(origin, a_stack.stackID, to, arg(0).Unpack<RE::TESForm*>(), arg(1).GetSInt());
+			}
+			if (a_asked.act == Act::kTravel) {
+				const bool on = !arg(0).IsBool() || arg(0).GetBool();
+				if (on || !KeepRules::OfBalcony(origin.quest != 0 ? QuestName(origin.quest) : std::string{}, OfDawnguard(origin.giver) ? origin.giver : 0)) {
+					return true;
+				}
+				const auto story = QuestSync::StagesHere(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER, 0);
+				const bool may = KeepRules::MaySetTravel(on, true, story && story->first);
+				if (!may) {
+					logs::info("Keeps: fast travel stays on: {} {} is done, and nothing would turn it on again", KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
+				}
+				return may;
 			}
 			if (a_asked.act == Act::kStartScene) {  // a trigger box's too: a scene the session started once is our player's then
 				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {

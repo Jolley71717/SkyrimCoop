@@ -412,6 +412,21 @@ TEST("keeps: a guard that waits a minute in the world is told of once and looked
 
 // A real achievement can't be taken back, and a player's own must never be kept from them: the block is a test's alone, sits at
 // the game's one way out, and says it is there only by what is in the game's table.
+TEST("keeps: the balcony turns fast travel off for its fight, and never once its story is past it")
+{
+	using KeepRules::MaySetTravel;
+	using KeepRules::OfBalcony;
+	CHECK(OfBalcony("DLC1_BF_DunTempleQST", 0));
+	CHECK(OfBalcony("", 0x020144EF));
+	CHECK(!OfBalcony("", 0));
+	CHECK(!OfBalcony("DLC1VQ07", 0));  // its own 140 turns it off and on again, ten seconds later
+	CHECK(!OfBalcony("", 0x020144EE));
+	CHECK(MaySetTravel(false, true, false));   // our player's own fight
+	CHECK(!MaySetTravel(false, true, true));   // a friend was there first
+	CHECK(MaySetTravel(true, true, true));
+	CHECK(MaySetTravel(false, false, true));   // any other place's
+}
+
 TEST("achievements: kept out only by the test command, at the one way out, and said so by the game's table")
 {
 	const auto root = SourceTree::Root();

@@ -174,6 +174,21 @@ namespace KeepRules
 		kPast,
 	};
 
+	// Vyrthur's balcony (DLC1_BF_DunTempleQST, which each game plays for itself): its first stage, its last and a trigger on the way there
+	// turn fast travel off, and what turns it on again is DLC1VQ07 140, after his end. That one is the session's: where a friend was
+	// there first it is done already, and a player who comes to see the balcony later would have no fast travel for good. The fight there
+	// ends by itself without him: a line of somebody dead is over as it begins (+3AB540, +3AB8B0).
+	inline constexpr std::string_view BALCONY = "DLC1_BF_DunTempleQST";
+	inline constexpr std::uint32_t    BALCONY_TRIGGER = 0x0144EF;  // of Dawnguard.esm, without its place in the load order
+	inline constexpr std::string_view BALCONY_STORY = "DLC1VQ07";
+	inline constexpr std::uint16_t    BALCONY_OVER = 140;
+	[[nodiscard]] constexpr bool OfBalcony(std::string_view a_quest, std::uint32_t a_object)
+	{
+		return a_quest == BALCONY || (a_object != 0 && (a_object & 0xFFFFFF) == BALCONY_TRIGGER);
+	}
+	// Whether a script may turn fast travel on or off (Game.EnableFastTravel). a_over: BALCONY_OVER is done here.
+	[[nodiscard]] constexpr bool MaySetTravel(bool a_on, bool a_ofBalcony, bool a_over) { return a_on || !a_ofBalcony || !a_over; }
+
 	// Whether a fragment may set our player's race: who becomes a vampire, or is one no more, is who chose it. The functions of
 	// CharacterCalls.h are stopped before they come to it; this holds for a script not among them.
 	[[nodiscard]] constexpr bool MaySetRace(Whose a_whose) { return a_whose == Whose::kOurs; }
