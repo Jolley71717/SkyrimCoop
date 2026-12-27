@@ -222,6 +222,7 @@ namespace
 		case V::kSceneOver:
 		case V::kSceneSilent:
 		case V::kGuard:
+		case V::kMark:
 		case V::kKillMove:
 		case V::kFinish:
 		case V::kKnock:
@@ -501,8 +502,15 @@ int main(int argc, char* argv[])
 	bool                                        inMenu = false;  // --menu: said last
 	Protocol::PlayerStatus                      itsStatus;       // as last said (level, --menu)
 	std::map<std::uint32_t, Protocol::NpcState> lastHeard;  // the watched NPCs' last states
-	const auto sayWatched = [](NpcWatch::Watch& a_watch, const Protocol::NpcState& a_npc, std::uint32_t a_runner, Clock::time_point a_now) {
+	std::map<std::uint32_t, std::uint8_t>       markHeard;  // of the watched NPCs that have one
+	const auto sayWatched = [&](NpcWatch::Watch& a_watch, const Protocol::NpcState& a_npc, std::uint32_t a_runner, Clock::time_point a_now) {
 		const auto& s = a_npc.state;
+		if (const auto mark = a_npc.graph.mark) {
+			const auto [it, first] = markHeard.try_emplace(a_npc.key.id, *mark);
+			if (first || std::exchange(it->second, *mark) != *mark) {
+				std::cout << std::format("npc {:08X} mark {} (player {})", a_npc.key.id, *mark, a_runner) << std::endl;
+			}
+		}
 		for (const auto& what : a_watch.Heard(a_runner, { s.x, s.y, s.z }, a_now)) {
 			std::cout << std::format("npc {:08X} {} at {:.0f},{:.0f},{:.0f}", a_npc.key.id, what, s.x, s.y, s.z) << std::endl;
 		}
@@ -543,6 +551,7 @@ int main(int argc, char* argv[])
 	std::set<std::uint32_t>                lentOut;  // horse mine: those of its spawns that others ride, no states of them
 	std::vector<Protocol::HorseOwner>      horseBook;
 	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
+	std::map<std::uint32_t, std::uint8_t>  marks;  // mark: the values some of them are hidden by
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::map<std::uint32_t, Protocol::Scene> scenes;  // scene: those that play in its game, as last said
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
@@ -1478,6 +1487,13 @@ int main(int argc, char* argv[])
 			break;
 		case V::kSceneSilent:
 			scenes.erase(a_action.ref);
+			break;
+		case V::kMark:
+			if (a_action.on) {
+				marks[a_action.ref] = static_cast<std::uint8_t>(a_action.count);
+			} else {
+				marks.erase(a_action.ref);
+			}
 			break;
 		case V::kGuard:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcGuard{ .key = key(a_action.ref), .guard = static_cast<Protocol::Guard>(a_action.index), .on = a_action.on }), true);
@@ -2670,6 +2686,9 @@ int main(int argc, char* argv[])
 				}
 				for (const auto& [id, base] : kept) {
 					stand({ id, 0 }, base);
+					if (const auto mark = marks.find(id); mark != marks.end()) {
+						states.npcs.back().graph.mark = mark->second;
+					}
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}

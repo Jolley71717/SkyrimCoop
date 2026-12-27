@@ -918,6 +918,21 @@ TEST("bot flags: --do plays a scene, ends it, and says whom a script lets be hur
 	CHECK(a.size() == 4);
 }
 
+TEST("bot flags: --do says the value a script hides an NPC by")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	CHECK(BotScript::FromFlag("--do", "1:mark:22651:3;2:mark:22651:off", a) == R::kAdded);
+	REQUIRE(a.size() == 2);
+	CHECK(a[0].verb == BotScript::Verb::kMark);
+	CHECK(a[0].ref == 0x22651);
+	CHECK(a[0].on);
+	CHECK(a[0].count == 3);
+	CHECK(!a[1].on);
+	CHECK(BotScript::FromFlag("--do", "1:mark:22651:32", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:mark:22651", a) == R::kBad);
+}
+
 TEST("bot flags: --do asks for hours, answers and rests")
 {
 	std::vector<BotScript::Action> a;

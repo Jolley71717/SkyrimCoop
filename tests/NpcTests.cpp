@@ -102,6 +102,11 @@ TEST("npc protocol: claims, owners, states, actions and gear read back as they w
 	const Protocol::NpcGraph lands{ .turnDelta = 5, .pitchDelta = 6, .targetSpeed = 700, .landing = true };
 	const Protocol::NpcStates dragons{ .runner = 2, .npcs = { { WOLF, 0x000F77F8, StateAt(3, 20.0f), flight }, { GUARD, 0x000F77F8, StateAt(4, 20.0f), crash }, { ATRONACH_OF_1, 0x000F77F8, StateAt(5, 20.0f), lands } } };
 	CHECK(Protocol::DecodeNpcStates(Protocol::Encode(dragons)) == dragons);
+	// One a script hides by a value, that value 0 and the most, and nothing else of the state touched.
+	const Protocol::NpcGraph shown{ .landing = true, .mark = std::uint8_t{ 0 } }, hidden{ .crash = true, .mark = Protocol::MOST_MARK };
+	const Protocol::NpcStates marked{ .runner = 2, .npcs = { { GUARD, 0x0001B07C, StateAt(3, 20.0f), shown }, { WOLF, 0x0001B07C, StateAt(4, 20.0f), hidden } } };
+	CHECK(Protocol::DecodeNpcStates(Protocol::Encode(marked)) == marked);
+	CHECK(Protocol::Encode(marked).size() == Protocol::Encode(states).size());
 
 	const Protocol::NpcActions actions{ .runner = 2, .actions = { { GUARD, 1234, "attackStart" }, { WOLF, 0, "FlyStartCruise" } } };
 	CHECK(Protocol::DecodeNpcActions(Protocol::Encode(actions)) == actions);
