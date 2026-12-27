@@ -109,6 +109,8 @@ namespace NpcRules
 		// game knows of the crime.
 		bool                             sought = false;
 		bool                             staged = false;      // a guard we run in a scene here: said, so no friend's crime calls it away
+		// We are the host, and a quest of ours sent it where it is while another game ran it elsewhere (PlaceRules::Do::kAsk).
+		bool                             sent = false;
 		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
 		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
 		// A mount ridden here (docs/DESIGN.md, "Riding"): by our player or an NPC we run (ridden: it goes with its rider
@@ -217,6 +219,9 @@ namespace NpcRules
 			if (a_facts.followsUs) {
 				// A mount our rider sits on is asked for at the claim rate: rider and mount move in one game.
 				return since(a_facts.ridden ? CLAIM_EVERY : FOLLOWER_EVERY) ? Ask::kFollower : Ask::kNone;
+			}
+			if (a_facts.sent && !stands) {
+				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;  // refused while its runner's player fights or talks to it, or it follows them
 			}
 			return a_facts.sought && !stands && since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
 		case Owner::kNobody:
@@ -345,6 +350,11 @@ namespace NpcRules
 	// the rig's talk with a copy its greeting (said=0 again with it). The talk claims the NPC meanwhile (a talk is a
 	// fight: Decide), which the server may
 	// hold with its runner for a while (common/NpcBook.h, TAKEOVER_COOLDOWN); the talk goes on regardless.
+	// Never one placed for an NPC whose own is elsewhere here (a_placed): it is shut to activation, so no talk begins, but the
+	// engine sends the activate event before it looks at that (+2F11B0, ID 19796; SE +296C00, ID 19369), and that event names our
+	// player's TalkTarget. Such a copy counted as talking, was mirrored no longer, and was taken away in front of our player at
+	// each press, and placed again a second later (seen in a game).
+	[[nodiscard]] constexpr bool TalksWithUs(bool a_isTarget, bool a_spawn, bool a_placed) { return a_isTarget && !a_spawn && !a_placed; }
 	[[nodiscard]] inline Mode CopyMode(bool a_recentState, bool a_sameSpace, std::optional<float> a_fromOurPlayer, bool a_inTheAir = false, bool a_overLoaded = true,
 		bool a_talksWithUs = false)
 	{

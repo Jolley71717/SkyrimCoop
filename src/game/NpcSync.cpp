@@ -35,6 +35,7 @@
 #include "game/NpcRules.h"
 #include "game/Party.h"
 #include "game/PeaceRules.h"
+#include "game/PlaceRules.h"
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
 #include "game/OutOfSight.h"
@@ -127,8 +128,21 @@ namespace NpcSync
 			std::uint64_t                    castsSent = 0;  // its graph's cast events said (SpellRules::CastEvent), while we ran it
 			bool                             flying = false;  // the last state sent of it said it flies
 			NpcRules::Crash                  crash;           // its body's fall, once it died flying
+			std::optional<PlaceRules::Space> space;           // where the last scan saw it
 		};
 		std::map<Key, Loaded> loaded;
+		// One place for each NPC (PlaceRules.h; main thread). Those we run that went out of our loaded world by themselves; what is
+		// known of where each NPC another game ran is; and those whose place here our own quest made, which we ask for.
+		struct AwayOne
+		{
+			RE::ActorHandle   handle;
+			RE::FormID        id = 0;
+			Clock::time_point nextState{};
+		};
+		std::map<Key, AwayOne>          away;
+		std::map<Key, PlaceRules::Word> places;
+		std::set<Key>                   sentHere;
+		std::set<Key>                   placeOwed;  // to be put where its last runner had it, and not yet: not asked for from here meanwhile
 		NpcRules::LeftBehind  leftBehind;  // the load order's NPCs still in the engine's buffer, in a cell our player left
 		// Our own spawns (a summon of our player's) gone from `loaded` because our engine deleted them, not unloaded: their
 		// release says so (ClaimWhy::kGone, protocol 45), so the others' copies go at once. Filled by Scan, sent by Frame.
@@ -341,6 +355,8 @@ namespace NpcSync
 			std::uint64_t recelled = 0, recelledMounts = 0;
 			// Far copies loaded here placed where their runners have them (NpcRules::FarSnaps).
 			std::uint64_t farSnaps = 0;
+			// Our own put where their runner has them; those we run that went away by themselves, still run here (PlaceRules.h).
+			std::uint64_t placesTaken = 0, wentAway = 0;
 			// Our player's commanded actors (its process' list) at the last scan, and of those, how many neither process list held.
 			std::size_t ourCommanded = 0, ourCommandedOutside = 0;
 			// A friend's hits on NPCs we run: came, applied; the healths and deaths we said and heard; NPCs killed as
@@ -1958,6 +1974,177 @@ namespace NpcSync
 
 		NpcRules::Kill LastKill(RE::FormID a_id);  // the kill hook's, below
 
+		// ---- one place for each NPC (PlaceRules.h) ----
+		std::optional<PlaceRules::Space> SpaceNow(RE::Actor* a_actor)
+		{
+			const auto space = Space(a_actor);
+			return space ? std::optional{ PlaceRules::SpaceOf(*space) } : std::nullopt;
+		}
+
+		// Its place alone, for one that need not be loaded (Read asks its graph and its water too).
+		std::optional<Protocol::PlayerState> PlaceOf(RE::Actor* a_actor)
+		{
+			auto state = Space(a_actor);
+			if (state) {
+				const auto at = a_actor->GetPosition();
+				state->x = at.x;
+				state->y = at.y;
+				state->z = at.z;
+				state->heading = a_actor->GetAngleZ();
+			}
+			return state && state->IsFinite() ? state : std::nullopt;
+		}
+
+		// The game's clock, in hours.
+		float HoursNow()
+		{
+			const auto calendar = RE::Calendar::GetSingleton();
+			return calendar ? calendar->GetHoursPassed() : 0.0f;
+		}
+
+		// One the scan finds in our loaded world no more: kept as ours when it went by itself.
+		void GoesAway(const Key& a_key, const Loaded& a_npc)
+		{
+			const auto actor = a_npc.handle.get();
+			if (a_key.IsSpawn() || !Runs(a_key) || away.size() >= PlaceRules::MOST_AWAY || !actor || actor->GetFormID() != a_npc.id || actor->IsDeleted() ||
+				actor->IsDisabled() || actor->IsDead()) {
+				return;
+			}
+			const auto now = SpaceNow(actor.get());
+			if (PlaceRules::WentAway(a_npc.space, now) && away.try_emplace(a_key, AwayOne{ .handle = a_npc.handle, .id = a_npc.id }).second) {
+				++counts.wentAway;
+				logs::info("NPCs: {:08X} went to cell {:08X} world {:08X} by itself: still run here, and said to be there", a_key.id, now->cell, now->worldspace);
+			}
+		}
+
+		// After each scan, before its releases: where those are, and which a friend has come to (let go of below, for their game).
+		void TendAway(const SendFn& a_send, Clock::time_point a_now, const std::vector<Protocol::PlayerState>& a_friends)
+		{
+			Protocol::NpcStates states;
+			const auto          flush = [&] {
+				if (!states.npcs.empty()) {
+					counts.statesSent += states.npcs.size();
+					a_send(Protocol::Encode(states), false);
+					states.npcs.clear();
+				}
+			};
+			for (auto it = away.begin(); it != away.end();) {
+				auto& [key, one] = *it;
+				if (!Runs(key) || loaded.contains(key)) {
+					it = away.erase(it);  // another game's now, or seen here again
+					continue;
+				}
+				const auto actor = one.handle.get();
+				PlaceRules::AwayFacts facts;
+				facts.there = actor && actor->GetFormID() == one.id && !actor->IsDeleted() && !actor->IsDisabled();
+				const auto at = facts.there ? PlaceOf(actor.get()) : std::nullopt;
+				facts.there = at.has_value();
+				facts.alive = facts.there && !actor->IsDead();
+				for (const auto& state : a_friends) {
+					if (const auto apart = at ? PlaceRules::Apart(*at, state) : std::nullopt) {
+						facts.nearestFriend = (std::min)(facts.nearestFriend.value_or(*apart), *apart);
+					}
+				}
+				const bool stays = PlaceRules::StaysOurs(facts);
+				if (facts.alive && (!stays || a_now >= one.nextState)) {
+					one.nextState = a_now + PlaceRules::AWAY_EVERY;
+					auto state = *at;
+					state.sequence = sequences.Next(key);
+					state.sentMs = Protocol::SentMs(a_now);
+					states.npcs.push_back({ .key = key, .base = BaseOf(actor.get()), .state = state });
+					if (states.npcs.size() >= Protocol::MAX_NPC_STATES) {
+						flush();
+					}
+				}
+				if (!stays) {
+					logs::info("NPCs: {:08X}, away from here, is let go of: {}", key.id, facts.alive ? "a friend is where it is" : "it is not there any more");
+				}
+				it = stays ? std::next(it) : away.erase(it);
+			}
+			flush();
+		}
+
+		// Whether a quest that runs here says what it does: its package is a quest's, or it plays in a scene.
+		bool QuestSends(RE::Actor* a_actor)
+		{
+			const auto package = a_actor->GetCurrentPackage();
+			return a_actor->GetCurrentScene() || (package && package->ownerQuest && QuestFlags::Runs(*package->ownerQuest));
+		}
+
+		// Whether ours may be put somewhere else now: nothing here holds it or would be cut off.
+		bool FreeToGo(const Key& a_key, RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			return !a_actor->IsDeleted() && !a_actor->IsDisabled() && !a_actor->IsDead() && !Reanimated(a_actor) && !a_actor->IsOnMount() &&
+			       RiddenByOf(a_actor, RE::PlayerCharacter::GetSingleton()) == RiddenBy::kNobody &&
+			       !a_actor->IsPlayerTeammate() && !a_actor->GetCommandingActor() && !Followers::IsFollower(a_key.id) && !Followers::IsUnseen(a_key.id) && !Horses::IsUnseen(a_key.id) &&
+			       !Horses::Named(a_key.id) && !a_actor->GetCurrentScene() && !a_actor->IsInKillMove() && !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && Conversations::TalkTarget() != a_key.id &&
+			       !FoughtLately(a_key.id, a_now) && !LootSync::MenuShows(a_key.id) && !Changes::Told(a_key) && !kept.contains(a_key) && !standing.contains(a_key) && !stood.contains(a_key) &&
+			       !storyLeft.Has(a_key.id) && !sessionDead.contains(a_key);
+		}
+
+		// The update hook still moves it as a copy: let go of at the next look over the copies.
+		bool MovedAsCopy(const Key& a_key)
+		{
+			std::scoped_lock l{ copyLock };
+			const auto       copy = copies.find(a_key);
+			return copy != copies.end() && copy->second.mirror && !copy->second.spawned;
+		}
+
+		// Before each scan, so none is asked for from a place its last runner did not have it in: our own of each NPC another game
+		// runs, or ran last, put there when it is seen here, or is about to be run here, somewhere else.
+		void TendPlaces(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
+		{
+			sentHere.clear();
+			placeOwed.clear();
+			if (!LocalPlayer::InWorld()) {
+				return;
+			}
+			const auto hours = HoursNow();
+			for (auto& [key, word] : places) {
+				if (!word.Open()) {
+					continue;
+				}
+				const auto owner = owners.find(key);
+				PlaceRules::Facts facts;
+				facts.owner = owner == owners.end() ? PlaceRules::Owner::kNobody : owner->second == ourId ? PlaceRules::Owner::kUs : PlaceRules::Owner::kOther;
+				const auto own = facts.owner == PlaceRules::Owner::kUs ? nullptr : RE::TESForm::LookupByID<RE::Actor>(key.id);
+				if (own) {
+					facts.ours = PlaceOf(own);
+					facts.drawn = NpcRules::OursHere(ReadOurs(own)).drawn;
+					facts.theirsFromUs = a_here && OverLoadedCell(word.At()) ? PlaceRules::Apart(word.At(), *a_here) : std::nullopt;
+					if (facts.drawn || facts.theirsFromUs) {  // else it stays where it is, whatever these say
+						facts.host = ourId == hostId;
+						facts.sent = QuestSends(own);
+						facts.free = FreeToGo(key, own, a_now);
+					}
+				}
+				switch (word.Judge(facts, a_now, hours)) {
+				case PlaceRules::Do::kNothing:
+					break;
+				case PlaceRules::Do::kAsk:
+					sentHere.insert(key);
+					break;
+				case PlaceRules::Do::kFollow:
+					{
+						const auto& at = word.At();
+						GameThread::Stage("NpcSync::TendPlaces", key.id);
+						ActionLog::Did("move", own);
+						if (!MovedAsCopy(key) && CellKeep::PutInto(own, at.cell, at.worldspace, Numbers::Point(RE::NiPoint3{ at.x, at.y, at.z }, own->GetPosition(), "an NPC's place in its runner's game"),
+								Numbers::Or(at.heading, own->GetAngleZ(), "an NPC's heading in its runner's game"))) {
+							ActorEngine::NotePlaced(own);
+							word.Followed(a_now);
+							++counts.placesTaken;
+							logs::info("NPCs: our {:08X} goes from cell {:08X} world {:08X} to where {} it, cell {:08X} world {:08X} ({:.0f},{:.0f},{:.0f})", key.id, facts.ours->cell,
+								facts.ours->worldspace, facts.owner == PlaceRules::Owner::kOther ? "its runner has" : "its last runner had", at.cell, at.worldspace, at.x, at.y, at.z);
+						} else {
+							placeOwed.insert(key);
+						}
+						break;
+					}
+				}
+			}
+		}
+
 		void Scan(Clock::time_point a_now)
 		{
 			const auto lists = RE::ProcessLists::GetSingleton();
@@ -2109,6 +2296,9 @@ namespace NpcSync
 					npc.asLeft = asIs;
 					npc.kind = KindOf(actor.get());
 					npc.seen = a_now;
+					if (!npc.space || NpcRules::OursHere(ReadOurs(actor.get())).drawn) {
+						npc.space = SpaceNow(actor.get());  // not as it goes: one held here a while may still be listed on the other side of its door
+					}
 					npc.deathOwed = deathOwed;
 					if (!actor->IsDead() && !Reanimated(actor.get())) {
 						const auto owner = owners.find(key);
@@ -2122,9 +2312,11 @@ namespace NpcSync
 			EndMades(made, a_now);
 			TendOurMade(madeSeen, a_now);
 			TendLeft();
-			// Gone from this game's loaded world: one we ran is let go of (the next scan of the others' games claims it).
+			// Gone from this game's loaded world: one we ran is let go of (the next scan of the others' games claims it), but for
+			// one that went by itself.
 			for (auto it = loaded.begin(); it != loaded.end();) {
 				if (!found.contains(it->first)) {
+					GoesAway(it->first, it->second);
 					{
 						std::scoped_lock l{ raiseLock };
 						raises.Unloaded(it->second.id);
@@ -2447,6 +2639,7 @@ namespace NpcSync
 				}
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped);
 				facts.sought = Crime::Concerned(npc.id);
+				facts.sent = sentHere.contains(key);
 				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
 				const auto ridden = RiddenByOf(actor.get(), player);
 				facts.ridden = ridden == RiddenBy::kOurs;
@@ -2459,6 +2652,9 @@ namespace NpcSync
 				// Our horse too, got off or not: a friend's game would have it on its own feet, and it would be gone from beside us.
 				facts.held = facts.held || (a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player));
 				facts.inPair = !actor->IsDead() && (actor->IsInKillMove() || Pairs::Held(actor.get()));
+				if (facts.owner == NpcRules::Owner::kNobody && placeOwed.contains(key)) {
+					continue;
+				}
 				const auto ask = NpcRules::Decide(facts, a_now);
 				if (ask == NpcRules::Ask::kNone) {
 					continue;
@@ -2999,6 +3195,10 @@ namespace NpcSync
 							continue;
 						}
 					}
+					// Nobody runs it, and our own is here again (put where its last runner had it): never both.
+					if (nobody && copy.spawned && !key.IsSpawn() && !keepBody && NpcRules::OursHere(ReadOurs(RE::TESForm::LookupByID<RE::Actor>(key.id))).drawn) {
+						TakeAwaySpawn(key, copy, "our own is here now");
+					}
 					// The actor that shows it here.
 					RE::Actor*     actor = nullptr;
 					NpcRules::Ours ours;  // a load-order NPC's own reference here
@@ -3100,7 +3300,8 @@ namespace NpcSync
 					const auto fromUs = sameSpace ? std::optional{ Distance(sample->state, *a_here) } : std::nullopt;
 					// A flyer past MIRROR_WITHIN is followed only over cells this game has loaded (NpcRules::FLYER_MIRROR_WITHIN).
 					const bool overLoaded = !(inTheAir && fromUs && *fromUs > NpcRules::MIRROR_WITHIN) || OverLoadedCell(sample->state);
-					const auto mode = NpcRules::CopyMode(sample.has_value() && othersRun, sameSpace, fromUs, inTheAir, overLoaded, actor && !key.IsSpawn() && actor == talkingWith);
+					const auto mode = NpcRules::CopyMode(sample.has_value() && othersRun, sameSpace, fromUs, inTheAir, overLoaded,
+						NpcRules::TalksWithUs(actor && actor == talkingWith, key.IsSpawn(), copy.spawned));
 					if (mode != copy.mode && copy.mode == NpcRules::Mode::kMirror) {
 						counts.fallbackSilent += mode == NpcRules::Mode::kSilent ? 1 : 0;
 						counts.fallbackElsewhere += mode == NpcRules::Mode::kElsewhere ? 1 : 0;
@@ -4615,7 +4816,9 @@ namespace NpcSync
 					before.push_back(key);
 				}
 			}
+			TendPlaces(now, here);
 			Scan(now);
+			TendAway(a_send, now, friends);
 			ForgetOldFights(now, stopped);
 			// Ends seen late go first: the next one under such an id may be said in this same frame.
 			while (!endedSpawns.empty()) {
@@ -4635,7 +4838,7 @@ namespace NpcSync
 				if (made != ourMade.end() && made->second.rules.phase == MadeRules::Phase::kAsked) {
 					continue;  // granted as it was said (kNpcOwners came before its answer): the answer comes next
 				}
-				if (!loaded.contains(key) && !kept.contains(key) && !ourUps.contains(key)) {
+				if (!loaded.contains(key) && !away.contains(key) && !kept.contains(key) && !ourUps.contains(key)) {
 					// Our spawn our engine deleted (not one of our made NPCs: those end by their kMadeGone): said gone.
 					const bool deleted = made == ourMade.end() && deletedSpawns.contains(key);
 					releases.push_back({ key, deleted ? Protocol::ClaimWhy::kGone : Protocol::ClaimWhy::kRelease });
@@ -4749,6 +4952,10 @@ namespace NpcSync
 			lastKills.clear();
 		}
 		sequences.Clear();
+		away.clear();
+		places.clear();
+		sentHere.clear();
+		placeOwed.clear();
 		owners.clear();
 		active = false;
 		ourId = 0;
@@ -4879,6 +5086,7 @@ namespace NpcSync
 			return;
 		}
 		const auto       now = Clock::now();
+		const auto       hours = HoursNow();
 		std::vector<Key> another;  // keys that are another NPC's now, by their spawner's own word
 		std::unique_lock l{ copyLock };
 		for (const auto& npc : a_msg.npcs) {
@@ -4888,7 +5096,11 @@ namespace NpcSync
 			auto& copy = CopyOf(npc.key, a_msg.runner);
 			copy.base = npc.base;
 			// (a state older than the newest says nothing of whose the key is now)
-			if (copy.buffer.Push(npc.state, now) && copy.holder.Said(npc.base, a_msg.runner, npc.key.spawner)) {
+			const bool newer = copy.buffer.Push(npc.state, now);
+			if (newer && !npc.key.IsSpawn() && (places.size() < Protocol::MAX_NPCS || places.contains(npc.key))) {
+				places[npc.key].Said(npc.state, now, hours);
+			}
+			if (newer && copy.holder.Said(npc.base, a_msg.runner, npc.key.spawner)) {
 				copy.replace = copy.spawned;
 				copy.NoBody();
 				another.push_back(npc.key);
@@ -5640,6 +5852,13 @@ namespace NpcSync
 			lastKills.clear();
 		}
 		hitApplied.clear();
+		// Those away are let go of with the rest; what their runners said of the others holds in the new world too.
+		away.clear();
+		sentHere.clear();
+		placeOwed.clear();
+		for (auto& [key, word] : places) {
+			word.World();
+		}
 		std::scoped_lock f{ fightLock };
 		ourHits.clear();
 		struck.clear();
@@ -5865,7 +6084,7 @@ namespace NpcSync
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} keptDead={} sessionRaises={} nextLives={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
-				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} scriptsKept={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={} upsOurs={} upsTheirs={} upsShown={}",
+				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} scriptsKept={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={} upsOurs={} upsTheirs={} upsShown={} placesTaken={} wentAway={} away={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.handedInMenu, counts.letGo, counts.graphsReset, counts.landingsTold, counts.landingsForced, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsEndedLate, counts.spawnsGone, counts.keysReused, counts.spawnsPlaced, counts.spawnsTaken, counts.spawnsBack, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
@@ -5875,7 +6094,7 @@ namespace NpcSync
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
 				scriptKillsRefused.load(), scriptsKept.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside, ourUps.size(),
-				theirUps.size(), stood.size());
+				theirUps.size(), stood.size(), counts.placesTaken, counts.wentAway, away.size());
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.
@@ -5890,12 +6109,16 @@ namespace NpcSync
 		for (const auto& [key, copy] : copies) {
 			keys.insert(key);
 		}
+		for (const auto& [key, one] : away) {
+			keys.insert(key);
+		}
 		std::string out = std::format("npcs={}", keys.size());
 		std::size_t listed = 0;
 		for (const auto& key : keys) {
 			const auto npc = loaded.find(key);
 			const auto copy = copies.find(key);
-			const auto localId = npc != loaded.end() ? npc->second.id : copy != copies.end() ? copy->second.actorId : 0;
+			const auto gone = npc == loaded.end() ? away.find(key) : away.end();
+			const auto localId = npc != loaded.end() ? npc->second.id : gone != away.end() ? gone->second.id : copy != copies.end() ? copy->second.actorId : 0;
 			if (only && *only != key.id && *only != localId) {
 				continue;
 			}
@@ -5909,6 +6132,9 @@ namespace NpcSync
 			if (npc != loaded.end()) {
 				const auto held = npc->second.handle.get();
 				actor = held && held->GetFormID() == npc->second.id ? held.get() : nullptr;
+			} else if (gone != away.end()) {
+				out += std::format(" | {:08X} local={:08X} owner={} role=run away=1", key.id, localId, runner);  // not loaded: nothing of its body to read
+				continue;
 			} else if (copy != copies.end() && copy->second.actorId != 0) {
 				const auto held = copy->second.handle.get();
 				actor = held && held->GetFormID() == copy->second.actorId ? held.get() : nullptr;

@@ -1,7 +1,7 @@
 # A named NPC a friend's game runs beside our player, while this game has it at home far away (docs/DESIGN.md, "NPCs", "One of
-# ours that is elsewhere"): a follower, a quest's or a road encounter's. Published 0.3.2 showed nothing there: it only ever moved
+# ours that is elsewhere" and "One place for each NPC"): a follower, a quest's or a road encounter's. Published 0.3.2 showed nothing there: it only ever moved
 # this game's own reference, and only once that was drawn. Now a copy stands in: it moves, draws, dies as theirs does, goes when
-# it is let go of, is in no save, and this game's own NPC is still at home, alive and untouched.
+# it is let go of, is in no save, and this game's own NPC is still at home, alive and untouched, until it is its turn to run him.
 #   tools\fastlane\fastlane.ps1 bringnpc
 # Stand anywhere: the lane jumps to a test hall and to Riverwood's inn. It writes and loads a save of its own, SkyrimCoopLane, and
 # no other. An NPC killed in the inn just after our player left it is told to the friend; one the friend runs, only if a script killed him. Load a save after it. About six minutes.
@@ -59,21 +59,22 @@ step let-go
 need game
 expect engine $AGAIN 3d == 1
 wait until bot:friend 'do release 13486' 60
-wait 2
+# Nobody runs him now, and he stood beside our player: ours takes his place there (docs/DESIGN.md, "One place for each NPC").
+wait until game 'NPCs: our 00013486 goes from cell .* to where its last runner had it' 15
+wait until game 'of 00013486 taken away .our own is here now' 10 -- never two of him
+expect engine 00013486 3d == 1 10
+expect engine 00013486 life == 0 -- alive (0 is a living one)
+wait 8
 dev npcs 00013486
-expect reply ' owner=0 ' -- nobody runs him now, and our game, which has only a copy, does not ask to
-wait until game 'of 00013486 taken away' 40 -- nobody runs him: the copy goes
+expect reply ' local=00013486 .* role=run ' -- and run here, no copy left
 expect exit bot:friend 0
 wait until game 'Players: player $FRIEND left' 10
 dev console set gamehour to 21.1
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60
-expect engine 00013486 3d == 1 20 -- our own is at home, drawn
-expect engine 00013486 life == 0 -- alive (0 is a living one)
+expect engine 00013491 3d == 1 20 -- set-up: the inn's bard is at home, drawn
 wait 3
-dev npcs 00013486
-expect reply ' local=00013486 .* role=run ' -- and run here, no copy left
 
 step ours-comes
 need game

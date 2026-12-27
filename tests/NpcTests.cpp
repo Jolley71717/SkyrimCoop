@@ -920,6 +920,33 @@ TEST("npc rules: a far copy loaded here is placed at its runner's once it straye
 	CHECK(!FarSnaps(Mode::kTalking, true, 5000.0f));
 }
 
+TEST("npc rules: a copy placed for an NPC whose own is elsewhere is not in a talk when our player presses on it")
+{
+	using namespace NpcRules;
+	const auto pressed = [](bool a_placed) { return CopyMode(true, true, 100.0f, false, true, TalksWithUs(true, false, a_placed)); };
+	CHECK(pressed(false) == Mode::kTalking);  // our own reference talks by its own AI
+	CHECK(pressed(true) == Mode::kMirror);    // the placed one is shut to activation: moved on, and so never taken away for it
+	CHECK(SpawnLeaves(Mode::kTalking, 10s));  // what a talk would do to it
+	CHECK(!TalksWithUs(true, true, false));   // nor a friend's spawn, placed or a twin
+	CHECK(!TalksWithUs(false, false, false));
+}
+
+TEST("npc rules: the host's game asks for an NPC its quest sent elsewhere, and only while another game runs it")
+{
+	using namespace NpcRules;
+	const auto now = Clock::now();
+	Facts      facts{ .owner = Owner::kOther, .ours = 100.0f, .sent = true };
+	CHECK(Decide(facts, now) == Ask::kFight);
+	facts.lastClaim = now;
+	CHECK(Decide(facts, now + 1s) == Ask::kNone);
+	CHECK(Decide(facts, now + FIGHT_EVERY) == Ask::kFight);
+	facts.stopped = 1s;  // our world stands still: it could not run it
+	CHECK(Decide(facts, now + FIGHT_EVERY) == Ask::kNone);
+	facts.stopped.reset();
+	facts.sent = false;
+	CHECK(Decide(facts, now + FIGHT_EVERY) == Ask::kNone);
+}
+
 TEST("npc rules: a copy follows its runner only with a recent state in our player's space and reach")
 {
 	using namespace NpcRules;
