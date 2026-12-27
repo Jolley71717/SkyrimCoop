@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "ApartRules.h"
 #include "game/GhostRules.h"
 
 #include <limits>
@@ -277,4 +278,25 @@ TEST("ghost: as our opening ends a figure stands until its friend is drawn, and 
 	CHECK(GhostRules::StaysAfter(false, 2900ms));
 	CHECK(!GhostRules::StaysAfter(false, 3000ms));
 	CHECK(GhostRules::QuietAlpha(3000ms) == 0.0f);
+}
+
+TEST("ghost: a figure on foot stands from the end of our opening through the wait for the server's answer, until its friend is drawn")
+{
+	ApartRules::Door door;
+	REQUIRE(!door.Welcomed(true));
+	REQUIRE(door.Step(false) == ApartRules::Door::Do::kAsk);  // our opening ends in this frame
+	const auto ask = door.Word();
+	for (auto since = 0ms; since < 300ms; since += 16ms) {
+		CHECK(door.Step(false) == ApartRules::Door::Do::kNothing);
+		CHECK(door.Shut());  // no answer yet: still the opening's own frames
+		CHECK(GhostRules::StaysPastEnd(true, true, false, since));
+	}
+	REQUIRE(door.Answered(ask));
+	CHECK(!door.Shut());
+	CHECK(GhostRules::StaysPastEnd(true, true, false, 316ms));
+	CHECK(!GhostRules::StaysPastEnd(true, true, true, 332ms));  // the friend is drawn
+	// Never one on the cart, nor any with our player out of the world, nor one long not heard.
+	CHECK(!GhostRules::StaysPastEnd(false, true, false, 0ms));
+	CHECK(!GhostRules::StaysPastEnd(true, false, false, 0ms));
+	CHECK(!GhostRules::StaysPastEnd(true, true, false, 3000ms));
 }

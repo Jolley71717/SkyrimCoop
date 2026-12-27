@@ -2683,6 +2683,26 @@ namespace RemotePlayers
 			});
 		}
 
+		// Nothing stands here for them any more.
+		void StandsNoMore(Remote& a_remote)
+		{
+			a_remote.standIn = {};
+			a_remote.dressed = false;
+			a_remote.checked = false;
+			a_remote.wornShown = 0;
+			a_remote.voiceShown = 0;
+			a_remote.voiceWanted = 0;
+			a_remote.voiceJudged = false;
+			a_remote.drawFix.Reset();
+			a_remote.copy = nullptr;
+			a_remote.faceShown = 0;
+			a_remote.faceTried = 0;
+			a_remote.watch = {};
+			a_remote.equipNudge.Reset();
+			a_remote.drawnWatch.Reset();
+			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = a_remote.skinsShown = false;
+		}
+
 		// Out of the world, never both disabled and deleted in one frame (Retire.h): its AI stays off meanwhile. a_replaced:
 		// its friend is to be shown on another at once, and this one stands until that is to be seen.
 		void TakeAway(std::uint32_t a_id, Remote& a_remote, std::string_view a_why, bool a_replaced = false)
@@ -2930,26 +2950,6 @@ namespace RemotePlayers
 			a_remote.placedAt = Clock::now();
 			a_remote.tintAt = {};  // a new head is looked at as soon as it is there
 			++a_remote.placed;
-		}
-
-		// And no more.
-		void StandsNoMore(Remote& a_remote)
-		{
-			a_remote.standIn = {};
-			a_remote.dressed = false;
-			a_remote.checked = false;
-			a_remote.wornShown = 0;
-			a_remote.voiceShown = 0;
-			a_remote.voiceWanted = 0;
-			a_remote.voiceJudged = false;
-			a_remote.drawFix.Reset();
-			a_remote.copy = nullptr;
-			a_remote.faceShown = 0;
-			a_remote.faceTried = 0;
-			a_remote.watch = {};
-			a_remote.equipNudge.Reset();
-			a_remote.drawnWatch.Reset();
-			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = a_remote.skinsShown = false;
 		}
 
 		void Place(std::uint32_t a_id, Remote& a_remote, const Protocol::PlayerState& a_at)

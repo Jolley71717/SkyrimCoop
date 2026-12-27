@@ -470,10 +470,18 @@ namespace OpeningGhosts
 		over = false;
 		const auto now = Clock::now();
 		const auto ours = RE::PlayerCharacter::GetSingleton();
-		if (!ours || !LocalPlayer::InWorld() || !NewGame::InOpening()) {
+		const bool inWorld = ours && LocalPlayer::InWorld();
+		if (!inWorld || !NewGame::InOpening()) {
+			// Over, and the server has not answered yet: those on foot stay as After has them. What was heard of each is kept, as
+			// a save from inside the opening may still be loaded.
+			over = inWorld;
 			Record(false);
 			for (auto& [player, figure] : figures) {
-				Remove(player, figure, "our player is not in the opening");
+				if (figure.id != 0 && GhostRules::StaysPastEnd(figure.way == Way::kFoot, inWorld, false, now - *figure.heardAt)) {
+					Tend(player, figure, ours, std::nullopt, nullptr, now);
+				} else {
+					Remove(player, figure, "our player is not in the opening");
+				}
 			}
 			return;
 		}
@@ -626,11 +634,11 @@ namespace OpeningGhosts
 		}
 		const auto now = Clock::now();
 		const auto ours = RE::PlayerCharacter::GetSingleton();
-		const bool inWorld = LocalPlayer::InWorld();  // not behind a loading screen, nor at the main menu
+		const bool inWorld = ours && LocalPlayer::InWorld();  // not behind a loading screen, nor at the main menu
 		for (auto it = figures.begin(); it != figures.end();) {
 			auto& [player, figure] = *it;
 			const bool seen = RemotePlayers::IsSeen(player);
-			if (ours && inWorld && figure.id != 0 && GhostRules::StaysAfter(seen, now - *figure.heardAt)) {
+			if (figure.id != 0 && GhostRules::StaysPastEnd(figure.way == Way::kFoot, inWorld, seen, now - *figure.heardAt)) {
 				Tend(player, figure, ours, std::nullopt, nullptr, now);
 				++it;
 				continue;

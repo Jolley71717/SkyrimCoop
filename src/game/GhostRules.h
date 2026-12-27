@@ -177,6 +177,13 @@ namespace GhostRules
 		return !a_friendDrawn && a_since < QUIET_FOR + FADES_IN;
 	}
 
+	// Whether a figure stays past the end of our own opening: from the frame it ends in, through the wait for the server's
+	// answer (ApartRules::Door is shut until then), and on in the shared world. a_inWorld: our player is in a world now.
+	[[nodiscard]] constexpr bool StaysPastEnd(bool a_onFoot, bool a_inWorld, bool a_friendDrawn, Clock::duration a_since)
+	{
+		return a_onFoot && a_inWorld && StaysAfter(a_friendDrawn, a_since);
+	}
+
 	// ---- never drawn solid ----
 
 	// What its 3D is found to be, each frame. The engine sets an actor's body up in the physics world in one function alone
