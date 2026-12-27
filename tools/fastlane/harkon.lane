@@ -18,7 +18,7 @@ need game
 bot friend --live 1 --cell 02019DFE --worldspace 0 --x 3006 --y 2144 --z 8978 --radius 0 --seconds 400
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 tell bot:friend scene 2019FC1 2007C25 1 0 200EC8B 2002B74
-wait until bot:friend 'owner 0200EC8B player [0-9]+ \(ours\)' 15 -- scene: the friend's game runs him
+wait until bot:friend 'scene 02019FC1 is ours to lead .*cast 2' 15 -- scene: the friend's game leads it, and is given him to run
 tell bot:friend claim 200EC1B fight
 wait until bot:friend 'owner 0200EC1B player [0-9]+ \(ours\)' 15 -- scene: and his other body
 tell bot:friend keep 200EC8B 200EC8A

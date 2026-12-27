@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "Text.h"
 #include "game/BringRules.h"
+#include "game/Crossings.h"
 #include "game/LocalPlayer.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -254,6 +255,7 @@ namespace Bring
 			return answer;
 		}
 		Apocrypha::BeforeMove();
+		Crossings::BeforeMove(a_spot.cell, a_spot.world, a_spot.x, a_spot.y);
 		if (standIn) {
 			ActionLog::Did("move to a reference", player);
 			player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>

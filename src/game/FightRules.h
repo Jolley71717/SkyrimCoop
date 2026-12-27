@@ -97,6 +97,10 @@ namespace FightRules
 	// him, that game asks for the body well before this.
 	inline constexpr auto BODY_FOR = 10s;
 
+	// How long one whose word waited as a save was made may stand here with no fight, after the load of it, before the word is
+	// forgotten: the engine may begin the fight again a moment after the body is there.
+	inline constexpr auto LOADED_FOR = 10s;
+
 	// The fights of NPCs a script leads: each beginning waits until this game is known to run the NPC, and is forgotten when the
 	// fight ends first. So of two games whose quest puts him in the same fight, one's script begins.
 	class Book
@@ -111,7 +115,7 @@ namespace FightRules
 				if (!a_othersCopy && told.contains(a_id)) {
 					return Do::kPass;
 				}
-				owed.try_emplace(a_id, a_now);
+				owed.try_emplace(a_id, Wait{ .since = a_now });
 				return Do::kHold;
 			}
 			// The end is for who heard the beginning.
@@ -120,18 +124,30 @@ namespace FightRules
 			return heard || (!waited && !a_othersCopy) ? Do::kPass : Do::kHold;
 		}
 
-		// Whose scripts are to hear of their fight now. a_whose: who runs it; a_fights: whether it is in a fight here still.
-		template <class WhoseFn, class FightsFn>
-		[[nodiscard]] std::vector<std::uint32_t> Due(WhoseFn a_whose, FightsFn a_fights, Clock::time_point a_now)
+		// Whose scripts are to hear of their fight now. a_whose: who runs it; a_fights: whether it is in a fight here still; a_stands:
+		// whether it stands in this game's world. A quest's stage puts a boss in his fight with our player elsewhere, and what his script
+		// then asks of a body that is not there is lost (a death held back), though it begins but once: it waits for him.
+		template <class WhoseFn, class FightsFn, class StandsFn>
+		[[nodiscard]] std::vector<std::uint32_t> Due(WhoseFn a_whose, FightsFn a_fights, StandsFn a_stands, Clock::time_point a_now)
 		{
 			std::vector<std::uint32_t> out;
 			for (auto it = owed.begin(); it != owed.end();) {
-				if (!a_fights(it->first)) {
+				auto&      wait = it->second;
+				const bool fights = a_fights(it->first);
+				const bool stands = a_stands(it->first);
+				if (!fights && (!wait.loaded || (stands && a_now - wait.since >= LOADED_FOR))) {
 					it = owed.erase(it);
 					continue;
 				}
+				if (!stands) {
+					wait.since = a_now;  // who runs him is asked as he comes
+				}
+				if (!stands || !fights) {
+					++it;
+					continue;
+				}
 				const auto whose = a_whose(it->first);
-				if (whose == Whose::kUs || (whose == Whose::kNobody && a_now - it->second >= UNRUN_FOR)) {
+				if (whose == Whose::kUs || (whose == Whose::kNobody && a_now - wait.since >= UNRUN_FOR)) {
 					out.push_back(it->first);
 					told.insert(it->first);
 					it = owed.erase(it);
@@ -194,7 +210,26 @@ namespace FightRules
 		[[nodiscard]] bool        Told(std::uint32_t a_id) const { return told.contains(a_id); }
 		[[nodiscard]] std::size_t Count() const { return owed.size(); }
 		[[nodiscard]] std::size_t Bodies() const { return bodies.size(); }
-		void                      Clear()
+		// The session is over. A word still owed is kept: its boss is far away, or not loaded, and is told of the fight as he stands
+		// here. Told before, the death his script holds back once would be lost, and with it what he took from our player.
+		void Left()
+		{
+			told.clear();
+			quests.clear();
+			bodies.clear();
+		}
+		// Who is still to be told, for the save; and as it is loaded.
+		[[nodiscard]] std::vector<std::uint32_t> Waiting() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [id, wait] : owed) {
+				out.push_back(id);
+			}
+			std::ranges::sort(out);
+			return out;
+		}
+		void Loaded(std::uint32_t a_id, Clock::time_point a_now) { owed.insert_or_assign(a_id, Wait{ .since = a_now, .loaded = true }); }
+		void Clear()
 		{
 			owed.clear();
 			told.clear();
@@ -209,7 +244,12 @@ namespace FightRules
 			std::optional<Clock::time_point> oursSince;
 		};
 		std::unordered_map<std::uint32_t, Body>              bodies;
-		std::unordered_map<std::uint32_t, Clock::time_point> owed;
+		struct Wait
+		{
+			Clock::time_point since;
+			bool              loaded = false;  // from a save: its fight may only begin again
+		};
+		std::unordered_map<std::uint32_t, Wait>              owed;
 		std::unordered_set<std::uint32_t>                    told;
 		std::unordered_map<std::uint32_t, std::uint32_t>     quests;  // of whom was told, the quest whose script leads it
 	};

@@ -3859,6 +3859,9 @@ namespace QuestSync
 			if (ours) {
 				continue;  // our own report, now the session's: this game has it
 			}
+			if (entry.kind == Entry::kStage) {
+				Crossings::Heard(entry.questId, entry.index, a_batch.playerId);
+			}
 			maker.Add(entry, a_batch.playerId, now, nearAtStep);
 		}
 	}

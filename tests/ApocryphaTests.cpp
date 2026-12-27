@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/ApocryphaRules.h"
 
 // Miraak's end for more than one player (docs/DESIGN.md, "Miraak's end"): the rules. No game here.
@@ -54,6 +55,49 @@ TEST("Apocrypha: a player who came by no book is held as its reader, whoever rea
 	CHECK(reader.Look(true, false, false, t) == Hold::kHold);
 	CHECK(reader.Look(true, false, false, t + 1s) == Hold::kNothing);  // asked, the script machine has not come to it
 	CHECK(reader.Look(true, false, false, t + Reader::AGAIN) == Hold::kHold);
+}
+
+TEST("Apocrypha: a reader who left by a move to a friend is let go of after half a minute of play, whoever read a book is not")
+{
+	const auto t = Clock::time_point{} + 1h;
+	for (const bool session : { true, false }) {
+		Reader reader;
+		auto   now = t;
+		CHECK(reader.Look(true, true, false, now, session) == Hold::kNothing);
+		const auto away = [&](Clock::duration a_for, bool a_paused) {
+			for (Clock::duration done{}; done < a_for; done += 500ms) {
+				if (reader.Look(false, true, false, now += 500ms, session, a_paused) == Hold::kLetGo) {
+					return true;
+				}
+			}
+			return false;
+		};
+		CHECK(!away(Reader::AWAY - 1s, false));
+		CHECK(!away(10min, true));  // a menu
+		CHECK(away(2s, false));
+		CHECK(!away(Reader::AWAY - 1s, false));  // not done yet: asked again, not at every look
+		CHECK(away(2s, false));
+		CHECK(reader.Look(false, false, false, now += 1s, session) == Hold::kNothing);
+	}
+	// A book read: held first, there a moment later.
+	Reader reader;
+	auto   now = t;
+	for (int i = 0; i < 20; ++i) {
+		CHECK(reader.Look(false, true, false, now += 500ms) == Hold::kNothing);
+	}
+	CHECK(reader.Look(true, true, false, now += 1s) == Hold::kNothing);
+	for (int i = 0; i < 50; ++i) {
+		CHECK(reader.Look(false, true, false, now += 500ms) == Hold::kNothing);  // counted anew
+	}
+	CHECK(reader.Look(false, true, false, now += 1h) == Hold::kNothing);  // a stall is none of it
+	// Alone nobody is made a reader.
+	Reader alone;
+	CHECK(alone.Look(true, false, false, t, false) == Hold::kNothing);
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Apocrypha.cpp"));
+	CHECK(code.contains("LookReader(RE::PlayerCharacter::GetSingleton(), a_session);"));
+	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_session, ui && ui->GameIsPaused())"));
 }
 
 TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
@@ -184,4 +228,12 @@ TEST("Miraak: a ghost takes no blow of a friend's, a script kills it")
 	CHECK(!PassesThrough(false, false));
 	CHECK(PlacesWayHome(false));
 	CHECK(!PlacesWayHome(true));
+}
+
+TEST("Miraak: the book on his summit gives the controls back to who was never at its first visit, once it has risen")
+{
+	CHECK(TellsBook(true, true, false));
+	CHECK(!TellsBook(true, true, true));    // told already
+	CHECK(!TellsBook(true, false, false));  // the first visit: its own scene holds the reader
+	CHECK(!TellsBook(false, true, false));
 }

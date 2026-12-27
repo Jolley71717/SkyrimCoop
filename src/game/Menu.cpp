@@ -323,7 +323,7 @@ namespace Menu
 			world.duelWith = Duels::Ours().With();
 			world.horseLent = Horses::AnyLent();
 			if (const auto& crossing = Crossings::Now(); crossing.go || crossing.leave) {
-				world.crossing = { crossing.go, crossing.leave, crossing.place, crossing.who };
+				world.crossing = { crossing.go, crossing.leave, crossing.place, crossing.who, crossing.landing, crossing.later, crossing.book };
 			}
 			world.duelAsks = Duels::Ours().Asks();
 			world.duelAsked = Duels::Ours().Asked();

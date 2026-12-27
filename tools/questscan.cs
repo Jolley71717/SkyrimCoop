@@ -2642,6 +2642,33 @@ public static class MoveScan
 
     // Every script function that locks a door for a key or blocks its use, with the doors out of that door's cell and what is
     // left open of them: a stage's fragment runs in every game of a session, also in that of a player still behind the door.
+    // Every script function that is no stage's fragment and takes the player's controls: which it takes, whether that script gives
+    // them back itself, and where it stands (a stage's own are in Rows).
+    public static string Controls(string a_data)
+    {
+        Game.Load(a_data);
+        var names = new[] { "movement", "fighting", "view", "looking", "sneaking", "menus", "activating", "journal" };
+        var sb = new StringBuilder();
+        foreach (var kv in Game.scripts.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            SkyrimFiles.Quest quest;
+            Game.questOfScript.TryGetValue(kv.Key, out quest);
+            Func<SkyrimFiles.Func, string, bool> calls = (f, name) => f.Code.Any(i => i.Args.Count >= 3 && SkyrimFiles.Text(i).StartsWith("callstatic") && Is(i.Args[1], name));
+            bool gives = kv.Value.Funcs.Values.Any(f => calls(f, "EnablePlayerControls"));
+            foreach (var f in kv.Value.Funcs.Values)
+            {
+                if (StageOf(quest, f.Name) >= 0) continue;
+                foreach (var i in f.Code.Where(x => x.Args.Count >= 3 && SkyrimFiles.Text(x).StartsWith("callstatic") && Is(x.Args[1], "DisablePlayerControls")))
+                {
+                    var took = Enumerable.Range(0, 8).Where(k => Takes(i, 3, k, k == 0 || k == 1 || k == 5 || k == 6)).Select(k => names[k]).ToArray();
+                    if (took.Length == 0) continue;
+                    sb.AppendLine(string.Format("{0}\t{1}.{2}{3}\t{4}\t{5}", gives ? "gives back itself" : "NOT BY ITSELF", kv.Key, f.State.Length > 0 ? f.State + "." : "", f.Name, string.Join(" ", took), quest == null ? "" : quest.Edid));
+                }
+            }
+        }
+        return sb.ToString();
+    }
+
     public static string Locks(string a_data)
     {
         Game.Load(a_data);

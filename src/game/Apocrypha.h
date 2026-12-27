@@ -23,6 +23,6 @@ namespace Apocrypha
 	// Our player is about to be moved to a friend: a Black Book's way home is put where they stand.
 	void BeforeMove();
 
-	// Developer channel `apocrypha`: there=, home= (where the way home leads), reader= (whether the Black Books' quest holds our player), and of his fight dead=, counted=, state=, fought=, paid=.
+	// Developer channel `apocrypha`: there=, home= (where the way home leads), reader= (whether the Black Books' quest holds our player), and of his fight dead=, counted=, state=, fought=, paid=; frees= (whether the book on his summit gives the controls back; -1: not known).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

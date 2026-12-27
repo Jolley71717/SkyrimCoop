@@ -361,8 +361,11 @@ go.why.air = w powietrzu lub na nieznanym wierzchowcu
 go.why.closed = stamtąd nie ma wyjścia
 
 crossing.ask.body = Zadanie zabrało gracza {player} w to miejsce: {place}. Nie prowadzi tam żadna droga. Chcesz też tam wyruszyć?
+crossing.ask.later = Zadanie zabrało gracza {player} w to miejsce: {place}. Należy ono do dalszej części fabuły niż twoja. Nie prowadzi tam żadna droga. Chcesz też tam wyruszyć?
 crossing.go = Wyrusz do: {place}
 crossing.go.what = Przenosi ciebie i twoich towarzyszy do znajomego, który jest tam w ramach zadania. Wrócisz przez to menu.
+crossing.go.alone = Przenosi cię tam. Twoi towarzysze zostają. Wrócisz przez to menu.
+crossing.go.book = Przenosi cię tam. Twoi towarzysze zostają. Po walce wrócisz dzięki księdze, która tam jest.
 crossing.leave = Opuść: {place}
 crossing.leave.what = Przenosi ciebie i twoich towarzyszy z powrotem. Działa też w pojedynkę i po zadaniu.
 crossing.not_now = Nie teraz

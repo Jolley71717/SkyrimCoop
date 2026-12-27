@@ -8,6 +8,8 @@
 #include "game/BeastBloodRules.h"
 #include "game/Held.h"
 #include "game/CharacterCalls.h"
+#include "game/ControlsBack.h"
+#include "game/ControlsRule.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
 #include "game/QuestGifts.h"
@@ -145,6 +147,49 @@ namespace Keeps
 				out.function = name;
 			}
 			return out;
+		}
+
+		// The plugin of whatever a script on this stack stands on (a quest, an object, an effect), when it is not the game's own:
+		// ControlsRule::Net leaves alone what such a one takes. Empty: all of them are the game's, or what they stand on is not known.
+		// A script a mod puts on a thing of the game's counts as the game's.
+		std::string ForeignPlugin(const Stack& a_stack)
+		{
+			const auto vm = VM::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			for (const auto* frame = policy ? a_stack.top : nullptr; frame; frame = frame->previousFrame) {
+				const auto object = frame->self.IsObject() ? frame->self.GetObject() : nullptr;
+				if (!object) {
+					continue;
+				}
+				const auto handle = object->GetHandle();
+				const auto of = [&](RE::VMTypeID a_type) -> void* { return policy->HandleIsType(a_type, handle) ? policy->GetObjectForHandle(a_type, handle) : nullptr; };
+				const RE::TESForm* form = nullptr;
+				const RE::TESForm* spell = nullptr;
+				for (const auto type : { RE::FormType::Quest, RE::FormType::Info, RE::FormType::Scene, RE::FormType::Reference, RE::FormType::ActorCharacter, RE::FormType::Package, RE::FormType::Perk }) {
+					if (!form) {
+						form = static_cast<RE::TESForm*>(of(static_cast<RE::VMTypeID>(type)));
+					}
+				}
+				if (!form) {
+					if (const auto effect = static_cast<RE::ActiveEffect*>(of(RE::ActiveEffect::VMTYPEID))) {
+						form = effect->GetBaseObject();
+						spell = effect->spell;
+					} else if (const auto alias = static_cast<RE::BGSBaseAlias*>(of(RE::BGSRefAlias::VMTYPEID))) {
+						form = alias->owningQuest;
+					}
+				}
+				const auto ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
+				if (ref && !ref->GetFile(0)) {
+					form = ref->GetBaseObject();  // made in play
+				}
+				for (const auto* one : { form, spell }) {
+					const auto file = one ? one->GetFile(0) : nullptr;
+					if (file && !ControlsRule::GamesOwn(file->GetFilename())) {
+						return std::string{ file->GetFilename() };
+					}
+				}
+			}
+			return {};
 		}
 
 		// The form a script's event was told first (OnLocationChange: the location left). 0: none.
@@ -565,6 +610,16 @@ namespace Keeps
 			}
 			if (a_asked.act == Act::kGhost || a_asked.act == Act::kPlace) {
 				return true;
+			}
+			if (a_asked.hold && a_asked.hold->hold == StageMoves::Hold::kControls) {
+				const auto page = frame->GetPageForFrame();
+				const auto takes = [&](std::uint32_t a_index) {
+					const auto& one = frame->GetStackFrameVariable(a_index, page);
+					return one.IsBool() && one.GetBool();
+				};
+				if (takes(0) || takes(6)) {  // movement, activating: a mod may take the camera or the fight alone
+					ControlsBack::Taken(ForeignPlugin(a_stack));
+				}
 			}
 			if (a_asked.hold && a_asked.hold->ofPlayer) {  // the game moves many things; ours is told at once
 				const auto moved = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;

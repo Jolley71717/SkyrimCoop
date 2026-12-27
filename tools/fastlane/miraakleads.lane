@@ -1,18 +1,18 @@
 # The end of Miraak's fight (DLC2MQ06) led by our own game's script, a friend beside us (docs/DESIGN.md, "Miraak's end"). About eleven minutes.
 #   tools\fastlane\fastlane.ps1 miraakleads
 #
-# CLAIM    Two of his dragons died while our player was elsewhere: he still drinks from the third, dies, and pays our player once.
+# CLAIM    One of his dragons died while our player was elsewhere: he still drinks from the other two, dies, and pays our player once.
 #          Before it: a save made as the ride held our player, whose end never comes, lets them go again after the load.
 # COVERS   ApocryphaRules::Count and Souls (the game that leads him), PassesThrough, NpcSync's friends' blows; ControlsRule's end of a row.
 # ENGINE   Read in the game's data: his script counts a dragon only with its game's player in Apocrypha, and lets him die at exactly
 #          three. It pays 3 souls, one for each stolen (one more as the third dies there) and one for each dragon: 7 here.
-# SCENE    The console starts the quest, sets it to the fight (400), kills two dragons far off and moves our player to the summit. God mode.
+# SCENE    The console starts the quest, sets it to the fight (400), kills one dragon far off and moves our player to the summit. God mode.
 #          The rest is played: he turns on our player, the friend's blows bring him down, his own scenes do the rest.
-# HAPPENED counted=0 with dead=2 before it is put right; he is a ghost as he drinks; the third dragon dies by him; stage 580 by his scene.
+# HAPPENED counted=0 with dead=1 before it is put right; he is a ghost as he drinks; the other two die by him; stage 580 by his scene.
 # ELSE     The count could be right by his script alone: `counted=0` first, and the log's line. The souls could be ours to give: paid=0.
-# BREAK    The unit tests, red without the count, the wait and the ghost rule. A count left at two keeps him from dying: no 580.
+# BREAK    The unit tests, red without the count, the wait and the ghost rule. A count one short keeps him from dying: no 580.
 # BACK     Dragonborn's story is at its end and a save of its own is written: load a save after it, one with the quest not begun.
-title Miraak, led by our script, dies though two dragons died without us, and pays once
+title Miraak, led by our script, dies though a dragon died without us, and pays once
 step setup
 need game
 dev godmode on
@@ -39,6 +39,7 @@ expect reply 'movement=0 .*controls=' -- happened: our player is held
 dev console save SkyrimCoopLaneMiraakLeads
 wait 4
 dev console load SkyrimCoopLaneMiraakLeads
+wait until game 'Co-save: a quest held our player.s controls as this was saved' 60 -- check: the save names what holds them
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 dev downed
@@ -57,14 +58,14 @@ bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2900 --y 16980 --z 10553 
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 step count
 need game
-dev console 04019ACC.kill -- scene: two dragons die, our player elsewhere
-dev console 0401D573.kill
+dev console 04019ACC.kill -- scene: a dragon dies, our player elsewhere (the console's kill does nothing to the other two)
+expect engine 04019ACC dead == 1 5
 wait 2
 dev apocrypha
-expect reply '^there=0 .* dead=2 counted=0 .* mended=0 ' -- happened: his script missed them
-wait until game 'Miraak.s script here counted 0 dragons, and 2 are dead: put right$' 20
+expect reply '^there=0 .* dead=1 counted=0 .* mended=0 ' -- happened: his script missed it
+wait until game 'Miraak.s script here counted 0 dragons, and 1 are dead: put right$' 20
 dev apocrypha
-expect reply ' dead=2 counted=2 .* mended=1 ' -- check
+expect reply ' dead=1 counted=1 .* mended=1 ' -- check
 step blow
 need game
 dev console player.moveto 04027600 -- scene: his summit
@@ -76,23 +77,31 @@ wait 3
 dev npcs 0401FB99
 expect reply ' role=run ' -- scene: our game runs him
 dev apocrypha
-expect reply '^there=1 .* dead=2 counted=2 ' -- check: and it stays so with our player there
+expect reply '^there=1 .* dead=1 counted=1 ' -- check: and it stays so with our player there
 expect engine 0401FB99 health >= 100 -- scene: whole enough
 set HP 'describe 0401FB99' ' health=([0-9]+)'
 tell bot:friend hit 401FB99 100
 expect engine 0401FB99 health <= ${HP-60} 4 -- check: a friend's blow takes his health here
 step drinks
 need game
-expect engine 0401D572 dead == 0 -- the last dragon lives
+expect engine 0401D573 dead == 0 -- two dragons live
+expect engine 0401D572 dead == 0
 tell bot:friend hit 401FB99 5000 power -- low enough to drink; his script holds his death back
 expect engine 0401FB99 ghostBy ~ 'saved|told' 20 -- happened: he is a ghost as he drinks
 tell bot:friend hit 401FB99 50
 wait until game 'hit [0-9]+ on 0401FB99 goes through it: it is a ghost here' 5 -- check
-expect engine 0401D572 dead == 1 90 -- happened: he took the third
-expect engine 0401FB99 ghostBy == none 90
+expect engine 0401D573 dead == 1 90 -- happened: he took the second, not the dead one
+expect engine 0401FB99 ghostBy == none 90 -- he is none again
 wait 14 -- longer than the count waits before it mends
 dev apocrypha
-expect reply ' dead=3 counted=3 .* mended=1 ' -- check: his script counted this one itself, and once
+expect reply ' dead=2 counted=2 .* mended=1 ' -- check: his script counted this one itself, and once
+tell bot:friend hit 401FB99 5000 power
+expect engine 0401FB99 ghostBy ~ 'saved|told' 20
+expect engine 0401D572 dead == 1 90 -- happened: he took the third
+expect engine 0401FB99 ghostBy == none 90
+wait 14
+dev apocrypha
+expect reply ' dead=3 counted=3 .* mended=1 ' -- check: and this one
 step dies
 need game
 set SOULS 'keeps' ' souls=([0-9]+) '

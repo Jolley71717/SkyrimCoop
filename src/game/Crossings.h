@@ -15,6 +15,12 @@ namespace Crossings
 	// A stage of the session's word was just made here. a_reporter: the friend who set it now, 0 for the session's past.
 	void Made(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_reporter);
 
+	// A friend was heard to set a stage, made here or not: the end of a ride, when it is one (CrossingRules::LANDINGS).
+	void Heard(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_reporter);
+	// The mod is about to move our player there: where they stand now is their way home, when no other leads out, and their
+	// followers stay behind.
+	void BeforeMove(std::uint32_t a_cell, std::uint32_t a_world, float a_x, float a_y);
+
 	// Whether a run that began with that function of the quest's script is ours for the world.
 	[[nodiscard]] bool OurRun(std::uint32_t a_quest, std::string_view a_function);
 	// Such a run would move a_who to a_to. False: not moved, or once their fight is over.
@@ -29,7 +35,10 @@ namespace Crossings
 		bool        go = false;     // our player may go there
 		bool        leave = false;  // ... or home
 		std::string place;
-		std::string who;            // go: the friend who is there
+		std::string who;            // go: the friend who is there; empty: nobody, and our player's own quest goes on there
+		bool        landing = false;  // go: the end of a ride, where no follower comes along
+		bool        later = false;    // ... of a part of the story our player's own quest is far from
+		bool        book = false;     // ... whose way home is the quest's own
 	};
 	[[nodiscard]] const Open& Now();
 	// The menu's row: our player crosses once it has closed, or is told why not.

@@ -361,8 +361,11 @@ go.why.air = en el aire o en una montura desconocida
 go.why.closed = allí no hay salida
 
 crossing.ask.body = Una misión llevó a {player} a {place}. Ningún camino llega hasta allá. ¿Quieres ir también?
+crossing.ask.later = Una misión llevó a {player} a {place}. Ese lugar pertenece a una parte de la historia posterior a la tuya. Ningún camino llega hasta allá. ¿Quieres ir también?
 crossing.go = Ir a {place}
 crossing.go.what = Te lleva con tus seguidores hasta donde está el amigo que fue por una misión. Puedes regresar desde este menú.
+crossing.go.alone = Te lleva hasta allá. Tus seguidores se quedan. Puedes regresar desde este menú.
+crossing.go.book = Te lleva hasta allá. Tus seguidores se quedan. Un libro te trae de regreso cuando termina el combate.
 crossing.leave = Dejar {place}
 crossing.leave.what = Te lleva de regreso con tus seguidores. También funciona a solas y después de la misión.
 crossing.not_now = Por ahora no

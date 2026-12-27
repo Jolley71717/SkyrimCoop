@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "game/FightRules.h"
+#include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/StandInPeace.h"
@@ -25,6 +26,7 @@ namespace Fights
 		using State = RE::ACTOR_COMBAT_STATE;
 
 		std::atomic<bool> active{ false };
+		std::atomic<bool> waits{ false };  // somebody is still to be told: also with no session
 		std::uint32_t     ourId = 0;
 
 		std::mutex       lock;  // the book, asked by the engine's threads; never held as the scripts are told
@@ -37,6 +39,12 @@ namespace Fights
 		std::atomic<RE::FormID>    last{ 0 };
 		std::atomic<RE::FormID>    lastTarget{ 0 };
 		std::atomic<RE::FormID>    lastAsPlayer{ 0 };
+
+		// With the lock held, after each change of who waits.
+		void Note()
+		{
+			waits.store(book.Count() != 0, std::memory_order_relaxed);
+		}
 
 		// ---- what a script listens to ----
 
@@ -203,6 +211,15 @@ namespace Fights
 			return actor && !actor->IsDead() && actor->IsInCombat();
 		}
 
+		// Whether a script's word to a_id's body takes: StartDeferredKill writes into the actor's process of the nearer levels alone, and
+		// is lost with no word where there is none (+6CC910; its end is +6CC950, ID 38618).
+		bool Stands(RE::FormID a_id)
+		{
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			const auto process = actor ? actor->GetActorRuntimeData().currentProcess : nullptr;
+			return process && process->middleHigh && actor->Is3DLoaded();
+		}
+
 		// ---- the engine's word of a fight, to the scripts ----
 		//
 		// The script machine's sink of TESCombatEvent (+9DB950; SE +925DF0, ID 53154) hands it to the scripts on the actor and on its
@@ -233,18 +250,24 @@ namespace Fights
 
 		RE::BSEventNotifyControl CombatHook(void* a_this, const RE::TESCombatEvent* a_event, RE::BSTEventSource<RE::TESCombatEvent>* a_source)
 		{
-			const auto actor = a_event && active.load(std::memory_order_relaxed) && a_event->actor ? a_event->actor->As<RE::Actor>() : nullptr;
+			const bool session = active.load(std::memory_order_relaxed);
+			const auto actor = a_event && (session || waits.load(std::memory_order_relaxed)) && a_event->actor ? a_event->actor->As<RE::Actor>() : nullptr;
 			if (!actor || actor->IsPlayerRef() || RemotePlayers::IsStandInId(actor->GetFormID())) {
 				return originalCombat(a_this, a_event, a_source);
 			}
 			const auto id = actor->GetFormID();
+			if (!session && !Owed(id)) {
+				return originalCombat(a_this, a_event, a_source);
+			}
 			const bool begins = a_event->newState.get() != State::kNone;
 			const bool leads = LedBy(actor) != 0;
 			if (leads) {
 				sink.store(a_this, std::memory_order_relaxed);
 				source.store(a_source, std::memory_order_relaxed);
 				std::scoped_lock l{ lock };
-				if (book.Heard(id, begins, leads, NpcSync::OthersCopy(actor), Clock::now()) == FightRules::Do::kHold) {
+				const auto what = book.Heard(id, begins, leads, NpcSync::OthersCopy(actor), Clock::now());
+				Note();
+				if (what == FightRules::Do::kHold) {
 					if (begins) {
 						held.fetch_add(1, std::memory_order_relaxed);
 						last.store(id, std::memory_order_relaxed);
@@ -266,7 +289,12 @@ namespace Fights
 		void Tell(RE::FormID a_id)
 		{
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
-			const auto to = sink.load(std::memory_order_relaxed);
+			auto       to = sink.load(std::memory_order_relaxed);
+			auto       from = source.load(std::memory_order_relaxed);
+			if (!to) {  // after a load no fight may have been heard yet
+				to = static_cast<RE::BSTEventSink<RE::TESCombatEvent>*>(RE::SkyrimVM::GetSingleton());
+				from = RE::ScriptEventSourceHolder::GetSingleton()->GetEventSource<RE::TESCombatEvent>();
+			}
 			if (!actor || !to || !originalCombat) {
 				return;
 			}
@@ -281,7 +309,7 @@ namespace Fights
 			told.fetch_add(1, std::memory_order_relaxed);
 			lastTarget.store(event.targetActor ? event.targetActor->GetFormID() : 0, std::memory_order_relaxed);
 			logs::info("Fights: {:08X} is this game's: its script hears of the fight, with {:08X}", a_id, lastTarget.load(std::memory_order_relaxed));
-			originalCombat(to, &event, source.load(std::memory_order_relaxed));
+			originalCombat(to, &event, from);
 		}
 
 		// The script's alias onto the body that fights, as the script itself does it (the native of ForceRefTo, +A1B6A0, calls the same:
@@ -313,7 +341,8 @@ namespace Fights
 			{
 				std::scoped_lock l{ lock };
 				if (book.Count() != 0) {
-					due = book.Due(whose, InFight, now);
+					due = book.Due(whose, InFight, Stands, now);
+					Note();
 				}
 			}
 			for (const auto id : due) {
@@ -360,13 +389,64 @@ namespace Fights
 			TellDue(true);
 		}
 		std::scoped_lock l{ lock };
-		book.Clear();
+		book.Left();
+		if (book.Count() != 0) {
+			logs::info("Fights: {} boss(es) far from here are told of their fight as they come", book.Count());
+		}
+	}
+
+	void Alone()
+	{
+		if (active.load(std::memory_order_relaxed) || !hooked || !waits.load(std::memory_order_relaxed) || !LocalPlayer::InWorld()) {
+			return;
+		}
+		TellDue(true);
+		std::scoped_lock l{ lock };
+		book.Left();
+	}
+
+	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	{
+		const auto who = [] {
+			std::scoped_lock l{ lock };
+			return book.Waiting();
+		}();
+		if (!who.empty() && (!a_intf->OpenRecord(COSAVE_FIGHTS, COSAVE_FIGHTS_VERSION) ||
+								!a_intf->WriteRecordData(who.data(), static_cast<std::uint32_t>(who.size() * sizeof(std::uint32_t))))) {
+			logs::warn("Co-save: could not write which boss is still to be told of his fight");
+		}
+	}
+
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		constexpr std::uint32_t    MOST = 64;
+		std::vector<std::uint32_t> who;
+		if (a_version == COSAVE_FIGHTS_VERSION && a_length % sizeof(std::uint32_t) == 0 && a_length <= MOST * sizeof(std::uint32_t)) {
+			who.resize(a_length / sizeof(std::uint32_t));
+			if (a_intf->ReadRecordData(who.data(), a_length) != a_length) {
+				who.clear();
+			}
+		}
+		if (who.empty()) {
+			logs::warn("Co-save: which boss was still to be told of his fight can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::scoped_lock l{ lock };
+		for (const auto saved : who) {
+			RE::FormID id = 0;
+			if (a_intf->ResolveFormID(saved, id) && id != 0) {
+				book.Loaded(id, Clock::now());
+				logs::info("Co-save: {:08X} was still to be told of his fight", id);
+			}
+		}
+		Note();
 	}
 
 	void ForgetWorld()
 	{
 		std::scoped_lock l{ lock };
 		book.Clear();
+		Note();
 	}
 
 	bool Led(RE::Actor* a_actor)

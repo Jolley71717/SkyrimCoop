@@ -31,6 +31,9 @@ namespace Apocrypha
 		constexpr const char* FIGHT_SCRIPT = "DLC2MQ06MiraakBossBattle";
 		constexpr RE::FormID  BOOKS_QUEST = 0x016E21;  // DLC2BookDungeonController
 		constexpr const char* READER_SCRIPT = "DLC2BookDungeonPlayerAliasScript";  // on the alias that holds the reader
+		constexpr RE::FormID  HIS_BOOK = 0x02C583;     // DLC2BlackBook01RefDATA, the one his altar's book reads its settings from
+		constexpr const char* BOOK_SCRIPT = "DLC2BlackBookScript";
+		constexpr const char* GIVES_BACK = "ReenableControls";
 		constexpr auto        LOOK_EVERY = 500ms;
 
 		Count             count;
@@ -184,11 +187,49 @@ namespace Apocrypha
 			logs::info("Apocrypha: Miraak died by a friend's game's script, and our player was in the fight: they get their {} dragon souls", due);
 		}
 
-		// Our player is in Apocrypha and came by no book: the books' quest is told who its reader is, as it tells itself.
-		void LookReader(RE::PlayerCharacter* a_player)
+		RE::BSTSmartPointer<Object> BookOf()
+		{
+			RE::BSTSmartPointer<Object> script;
+			const auto                  book = FormOf<RE::TESObjectREFR>(HIS_BOOK);
+			const auto                  vm = Internal::VirtualMachine::GetSingleton();
+			const auto                  policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto                  handle = book && policy ? policy->GetHandleForObject(book->GetFormType(), book) : 0;
+			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, BOOK_SCRIPT, script)) {
+				script.reset();
+			}
+			return script;
+		}
+		std::optional<bool> GivesBack(const RE::BSTSmartPointer<Object>& a_book)
+		{
+			const auto value = a_book ? a_book->GetVariable(RE::BSFixedString{ std::format("::{}_var", GIVES_BACK).c_str() }) : nullptr;
+			return value && value->IsBool() ? std::optional{ value->GetBool() } : std::nullopt;
+		}
+
+		// In a session or not: the way home may be taken after it.
+		void LookBook(RE::PlayerCharacter* a_player)
+		{
+			const auto stages = QuestSync::StagesHere(QUEST, RISES, RISES);
+			if (!stages || !stages->first || !There(a_player)) {
+				return;
+			}
+			auto book = BookOf();  // (the script machine takes it by plain reference)
+			if (!TellsBook(true, stages->first, GivesBack(book).value_or(true))) {
+				return;
+			}
+			Variable yes;
+			yes.SetBool(true);
+			const bool did = Internal::VirtualMachine::GetSingleton()->SetPropertyValue(book, GIVES_BACK, yes);
+			logs::info("Apocrypha: the book on Miraak's summit was never told to give its reader's controls back: told now{}", did ? "" : " (the script machine refused)");
+		}
+
+		// Our player is in Apocrypha and came by no book: the books' quest is told who its reader is, as it tells itself. Running or not:
+		// the game begins that quest as its player first comes to Solstheim, where a friend's guest may never have been, and Miraak's own
+		// quest names the reader without asking either.
+		void LookReader(RE::PlayerCharacter* a_player, bool a_session)
 		{
 			const auto quest = FormOf<RE::TESQuest>(BOOKS_QUEST);
-			if (!There(a_player) || !quest || !QuestFlags::Runs(*quest)) {
+			const bool there = There(a_player);
+			if (!quest) {
 				return;
 			}
 			const auto ride = QuestSync::StagesHere(QUEST, RIDES, RISES);
@@ -196,7 +237,8 @@ namespace Apocrypha
 			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second);
 			const auto bound = BoundOf(quest, READER_SCRIPT);
 			const auto now = Clock::now();
-			const auto ask = bound.alias ? reader.Look(true, bound.alias->GetReference() != nullptr, leftOut, now) : Hold::kNothing;
+			const auto ui = RE::UI::GetSingleton();
+			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_session, ui && ui->GameIsPaused()) : Hold::kNothing;
 			if (ask == Hold::kNothing) {
 				return;
 			}
@@ -209,7 +251,8 @@ namespace Apocrypha
 			} else {
 				did = vm->DispatchMethodCall2(bound.handle, READER_SCRIPT, "Clear", RE::MakeFunctionArguments(), none);
 			}
-			logs::info("Apocrypha: {}{}", ask == Hold::kHold ? "our player came here by no book: the books' quest is told to send them home" : "the fight with Miraak is on: the books' quest takes nobody home from his summit",
+			logs::info("Apocrypha: {}{}", ask == Hold::kHold ? "our player came here by no book: the books' quest is told to send them home" :
+				!there ? "our player left by no book: the books' quest lets go of them" : "the fight with Miraak is on: the books' quest takes nobody home from his summit",
 				did ? "" : " (the script machine refused)");
 		}
 
@@ -272,9 +315,8 @@ namespace Apocrypha
 		}
 		looked = now;
 		Look(a_session);
-		if (a_session) {
-			LookReader(RE::PlayerCharacter::GetSingleton());
-		}
+		LookBook(RE::PlayerCharacter::GetSingleton());
+		LookReader(RE::PlayerCharacter::GetSingleton(), a_session);
 	}
 
 	void Clear()
@@ -317,8 +359,9 @@ namespace Apocrypha
 		const auto books = BoundOf(FormOf<RE::TESQuest>(BOOKS_QUEST), READER_SCRIPT);
 		const auto dead = fight.script ? DeadOf(*fight.script) : std::array<bool, DRAGONS>{};
 		const auto counted = fight.script ? CountedOf(*fight.script) : std::nullopt;
-		return std::format("there={} home={:08X}/{:08X} reader={} dead={} counted={} state={} fought={} paid={} mended={} souls={} held={}", There(player) ? 1 : 0, cell ? cell->GetFormID() : 0,
+		const auto frees = GivesBack(BookOf());
+		return std::format("there={} home={:08X}/{:08X} reader={} dead={} counted={} state={} fought={} paid={} mended={} frees={} souls={} held={}", There(player) ? 1 : 0, cell ? cell->GetFormID() : 0,
 			world ? world->GetFormID() : 0, books.alias && books.alias->GetReference() ? 1 : 0, std::ranges::count(dead, true), counted ? static_cast<int>(*counted) : -1,
-			!fight.script ? "none" : fight.script->currentState.empty() ? "-" : fight.script->currentState.c_str(), souls.Fought() ? 1 : 0, souls.Paid() ? 1 : 0, mended, given, held);
+			!fight.script ? "none" : fight.script->currentState.empty() ? "-" : fight.script->currentState.c_str(), souls.Fought() ? 1 : 0, souls.Paid() ? 1 : 0, mended, frees ? static_cast<int>(*frees) : -1, given, held);
 	}
 }

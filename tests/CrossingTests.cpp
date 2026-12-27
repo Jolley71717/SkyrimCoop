@@ -391,7 +391,136 @@ TEST("crossing shape: a stage's fragment, an event, another's move, another ques
 	CHECK(!with([](auto& a_f) { a_f.code[5].args[3] = "::temp9"; }));      // to a place it does not hold
 }
 
+// ---- the landings ----
+
+TEST("landing: a friend who was elsewhere may go after its rider, and nobody else's visit to that world opens it")
+{
+	const auto& skuldafn = *LandingOf("mq303");
+	const auto& miraak = *LandingOf("DLC2MQ06");
+	CHECK(!LandingOf("MS10"));
+	CHECK(MayGo(skuldafn, { .groupThere = true }));                   // their own quest far behind it, too
+	CHECK(!MayGo(miraak, { .groupThere = true, .runs = true }));      // a friend reads another Black Book near by
+	CHECK(MayGo(miraak, { .groupThere = true, .offered = true, .runs = true }));
+	CHECK(MayGo(miraak, { .groupThere = true, .reached = true, .runs = true }));
+	for (const auto& one : LANDINGS) {
+		CHECK(!MayGo(one, { .there = true, .groupThere = true, .offered = true, .reached = true, .runs = true }));
+		CHECK(!MayGo(one, { .groupThere = true, .offered = true, .reached = true, .over = true }));
+		CHECK(!MayGo(one, {}));
+		CHECK(!MayGo(one, { .offered = true, .runs = true }));        // the friend is gone, and our quest is not there
+		CHECK(MayGo(one, { .reached = true, .runs = true }));         // BREAK: our own quest goes on there, and no dragon flies twice
+		CHECK((one.before < one.stage && one.stage < one.over));
+	}
+}
+
+TEST("landing: home from Skuldafn for whoever a friend brought, whatever the friend, the quest and the session do")
+{
+	const auto& one = *LandingOf("MQ303");
+	for (const bool friendThere : { false, true }) {
+		for (const bool runs : { false, true }) {
+			for (const bool over : { false, true }) {
+				CHECK(MayLeave(one, { .there = true, .groupThere = friendThere, .reached = true, .runs = runs, .over = over, .brought = true }));
+			}
+		}
+	}
+	CHECK(!MayLeave(one, { .there = true, .reached = true, .runs = true }));  // who flew there goes on through the portal
+	CHECK(MayLeave(one, { .there = true, .reached = true, .over = true }));
+	CHECK(!MayLeave(one, { .brought = true }));
+	CHECK(!MayLeave(*LandingOf("DLC2MQ06"), { .there = true, .brought = true }));  // by his book
+}
+
+TEST("landing: the way home leads where our player left from, after a save and a load too, and else to any place they know")
+{
+	const Spot  at{ { .world = 0x278DD }, 1.0f, 2.0f, 3.0f, 0.0f };
+	const Spot  map{ LAND, 9.0f, 9.0f, 9.0f, 0.0f };
+	Book        book;
+	book.Made(0x46EF0, 55);  // a stage noted before its scripts were read
+	book.Land(0x46EF0, 60, 0x4DE49, at);
+	book.Went(0x46EF0, SHIP);
+	CHECK(!book.Next().has_value());  // nothing of it is to be run
+	book.Learned(0x46EF0, {});        // its scripts hold no such function
+	Book loaded;
+	REQUIRE(loaded.Load(book.Save(), Same));
+	const auto one = loaded.Find(0x46EF0);
+	REQUIRE(one);
+	REQUIRE(one->Out());
+	CHECK(one->Out()->at == at);
+	CHECK(!one->sailed);
+	CHECK(WayHome(*one, std::nullopt, map, Has) == SHIP);
+	CHECK(!loaded.IsLeg(0x46EF0, ""));
+
+	Book bare;  // brought by a version that did not keep where from
+	bare.Land(0x46EF0, 60, 0x4DE49, at);
+	CHECK(WayHome(*bare.Find(0x46EF0), std::nullopt, map, Has) == map);
+	Book none;
+	none.Land(0x46EF0, 60, 0x4DE49, {});
+	CHECK(!none.Find(0x46EF0));
+}
+
+TEST("landing: a follower who stayed behind is fetched once our player is out, whichever way led there, and nobody else is moved")
+{
+	const LeftNow out{ .ours = true, .out = true, .free = true };
+	CHECK(OfLeft(out) == Left::kFetch);
+	const auto with = [&](auto a_change) {
+		auto now = out;
+		a_change(now);
+		return OfLeft(now);
+	};
+	CHECK(with([](LeftNow& a) { a.out = false; }) == Left::kKeep);  // there still, or in Sovngarde
+	CHECK(with([](LeftNow& a) { a.out = a.ours = false; }) == Left::kKeep);
+	CHECK(with([](LeftNow& a) { a.free = false; }) == Left::kKeep);  // a fight first
+	CHECK(with([](LeftNow& a) { a.here = true; }) == Left::kForget);
+	CHECK(with([](LeftNow& a) { a.waits = true; }) == Left::kForget);
+	CHECK(with([](LeftNow& a) { a.ours = false; }) == Left::kForget);  // dismissed or dead
+	CHECK(with([](LeftNow& a) { a.friends = a.waits = true; }) == Left::kKeep);  // waits for the friend's sake
+}
+
+TEST("landing: who stayed behind is kept over a save, and a save of a version without them reads as before")
+{
+	auto       book = Sailed();
+	const auto before = book.Save();
+	book.Leave({ 0, 0xA2C94, 0x1348E });
+	const auto bytes = book.Save();
+	CHECK(bytes.size() == before.size() + 12);
+	Book loaded;
+	REQUIRE(loaded.Load(bytes, Same));
+	CHECK(loaded.LeftBehind() == std::set<std::uint32_t>{ 0xA2C94, 0x1348E });
+	CHECK(loaded.All().size() == book.All().size());
+	loaded.Settled(0x1348E);
+	CHECK(loaded.LeftBehind().size() == 1);
+	REQUIRE(loaded.Load(before, Same));
+	CHECK(loaded.LeftBehind().empty());
+	CHECK(!loaded.Load({ bytes.begin(), bytes.end() - 4 }, Same));
+	REQUIRE(loaded.Load(bytes, [](std::uint32_t a_id) { return a_id == 0xA2C94 ? 0u : a_id; }));  // a mod's, gone
+	CHECK(loaded.LeftBehind() == std::set<std::uint32_t>{ 0x1348E });
+	Book alone;  // nothing else in the book
+	alone.Leave({ 7 });
+	REQUIRE(loaded.Load(alone.Save(), Same));
+	CHECK(loaded.LeftBehind().contains(7));
+	loaded.Clear();
+	CHECK(loaded.LeftBehind().empty());
+}
+
 // ---- the game's side, read from its source ----
+
+TEST("landing wiring: a friend's word is heard before it is judged, and every move of the mod's keeps where from")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	{
+		// BREAK: MQ303's scripts have no move the search finds, so the stage that lands a friend was dropped before it was looked at
+		const auto all = read("game/Crossings.cpp");
+		const auto made = all.find("void Made(");
+		REQUIRE(made != std::string::npos);
+		CHECK(all.find("LandingOf(EditorId(quest))", made) < all.find("it->second.empty()", made));
+	}
+	const auto quests = read("game/QuestSync.cpp");
+	const auto heard = quests.find("Crossings::Heard(entry.questId, entry.index, a_batch.playerId);");
+	REQUIRE(heard != std::string::npos);
+	CHECK(heard < quests.find("maker.Add(entry, a_batch.playerId, now, nearAtStep);"));
+	CHECK(read("game/Bring.cpp").contains("Crossings::BeforeMove(a_spot.cell, a_spot.world, a_spot.x, a_spot.y);"));
+	CHECK(read("game/Crossings.cpp").contains("Apocrypha::BeforeMove();"));
+}
 
 TEST("crossing wiring: the way home is looked after alone too, and a load, a save, a new world and a friend's stage all reach it")
 {
