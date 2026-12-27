@@ -126,100 +126,40 @@ need game
 dev console cow EldergleamSanctuaryWorld 29 -5 -- set-up: its world first: the root is no reference the game holds from afar
 wait 6
 expect engine 14 3d == 1 60
-dev console player.moveto 00015CB2 -- set-up: to a root that shuts the Eldergleam
+dev console player.moveto 0010E990 -- set-up: to the game's own marker by a root that shuts the Eldergleam (a move to the root itself ends anywhere on it)
 wait 6
-dev console player.moveto 00015CB2
+dev console player.moveto 0010E990
 wait 4
 expect engine 14 3d == 1 60
 dev console player.additem 0001C492 1 -- set-up: Nettlebane
 dev console player.equipitem 0001C492
 wait 2
 bot onlooker --identity B079 --relative 1 --at 0,-150,0 --seconds 60 -- a friend who watches
-dev 'lookat 119090 -19396' -- the pad in, along the root
+dev 'lookat 119048 -19319' -- the root's middle, where it lies across the way
 wait 2
 dev pad button x 100 -- the blade out (the pad: once it is plugged in the game takes no key and no mouse)
 wait 3
-dev 'lookat 119535 -19533' -- the root is right by us, on no known side: a swing each way round, level and then low
-wait 1
-dev pad trigger r 1 150
+dev pad stick l 0 1 900 -- up to it
+wait 1.5
+dev where
+dev pad trigger r 1 150 -- a swing
 wait 0.4
 dev actions
-wait 1
-dev 'lookat 119447 -19321'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119235 -19233'
+wait 1.5
+dev 'lookat 119075 -19368' -- and at both its sides, should one miss
 wait 1
 dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119023 -19321'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 118935 -19533'
+wait 2
+dev 'lookat 119010 -19250'
 wait 1
 dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119023 -19745'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119235 -19833'
+wait 2
+dev 'lookat 00015CB2 aim' -- low, to its foot
 wait 1
 dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119447 -19745'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119535 -19533 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119447 -19321 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119235 -19233 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119023 -19321 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 118935 -19533 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119023 -19745 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119235 -19833 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
-dev 'lookat 119447 -19745 ground'
-wait 1
-dev pad trigger r 1 150
-wait 0.4
-wait 1
+wait 2
+dev where
+dev anims 00015CB2
 wait until game 'World: our player hit 00015CB2 .*whose script answers hits' 10
 wait 12
 dev refs
