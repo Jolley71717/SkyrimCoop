@@ -1345,6 +1345,7 @@ $upright
 title several things watched
 step one
 need game
+dev 'fake body off' -- no recording of an earlier case plays over what is set here
 dev 'fake set sit 0'
 watch 3 'sit=3' 'describe standin' ' sit=\S+| life=\S+' 'where' 'cell=\S+' server 'listening on UDP port'
 expect reply 'sit=0 .*cell=\S+ .*listening on UDP' -- its last reading
