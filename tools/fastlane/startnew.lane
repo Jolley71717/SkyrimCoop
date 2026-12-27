@@ -117,7 +117,7 @@ dev 'lookat $G'
 dev 'newgame friends'
 expect reply 'figures=1 shown=1 ' -- drawn (engine state)
 expect reply ' foot=1 alpha=1.00 walk=1 moved=[1-9][0-9]* face=own ' -- it walks by its friend's places, with their face
-expect reply 'solidFrames=0 '
+expect reply ' drawnFrames=[1-9][0-9]* solidFrames=0 ' -- never solid in any of the frames it was drawn in
 wait until bot:walker 'do draw on' 40
 wait 3
 dev 'newgame friends'
