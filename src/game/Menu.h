@@ -29,6 +29,8 @@ namespace Menu
 	// Opened on the page that asks the others for hours (Rest.cpp). False while it cannot come up: another menu, a load.
 	bool OpenRest();
 
+	// Opened on the question whether our player goes after a friend (Crossings.cpp). False as above.
+	bool OpenCrossing();
 	// For the developer channel's `menu`: "open", "close", "press <key> [...]", "page <lost|opening> [<notice key>]" (a page with
 	// a session that isn't there, for a picture: nothing chosen on it is done, until the menu closes), or nothing for what it shows: one line,
 	// key=value, never a name, a password or an address.

@@ -235,6 +235,12 @@ namespace Bring
 		}
 	}
 
+	BringRules::State Ours(const Spot& a_spot)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		return player ? Read(player, a_spot, nullptr) : BringRules::State{ .inWorld = false };
+	}
+
 	Answer Move(std::uint32_t a_friend, const Spot& a_spot, std::string& a_how)
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();

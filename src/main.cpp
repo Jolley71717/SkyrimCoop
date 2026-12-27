@@ -92,6 +92,7 @@
 #include "game/VirtualPad.h"
 #include "game/WorldClock.h"
 #include "game/Conversations.h"
+#include "game/Crossings.h"
 #include "game/Crime.h"
 #include "game/Pickups.h"
 #include "game/QuestGifts.h"
@@ -281,6 +282,7 @@ namespace
 		Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 		Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
 		Altars::AfterLoad(a_worked);  // ... and its altars
+		Crossings::AfterLoad();
 	}
 
 	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
@@ -339,6 +341,7 @@ namespace
 		MapShare::AfterLoad();
 		Pickups::NewGame();
 		Traps::AfterLoad(other);
+		Crossings::RevertCoSave();
 		Altars::RevertCoSave();  // nothing lies on a new world's altars
 		Altars::AfterLoad(true);
 		CheckSteam();
@@ -713,6 +716,7 @@ namespace
 		LootSync::WriteKept(a_intf);
 		HouseChests::WriteCoSave(a_intf);
 		Altars::WriteCoSave(a_intf);
+		Crossings::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
 		NpcSync::WriteCoSave(a_intf);
@@ -757,6 +761,8 @@ namespace
 				HouseChests::ReadCoSave(a_intf, version, length);
 			} else if (type == Altars::COSAVE_ALTARS) {
 				Altars::ReadCoSave(a_intf, version, length);
+			} else if (type == Crossings::COSAVE_CROSSINGS) {
+				Crossings::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
@@ -806,6 +812,7 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		HouseChests::RevertCoSave();
+		Crossings::RevertCoSave();
 		Altars::RevertCoSave();
 		Houses::ForgetWorld();
 		PutBy::RevertCoSave();

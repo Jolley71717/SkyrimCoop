@@ -9,6 +9,7 @@
 #include "game/BeastBlood.h"
 #include "game/BusyRules.h"
 #include "game/Console.h"
+#include "game/Crossings.h"
 #include "game/GameThread.h"
 #include "game/Guards.h"
 #include "game/Keeps.h"
@@ -2041,6 +2042,7 @@ namespace QuestSync
 					++counts.made;
 					lastMade = std::format("{} {}", name, a_entry.index);
 					logs::info("Quests: made {} stage {} here (the session's word)", name, a_entry.index);
+					Crossings::Made(a_entry.questId, a_entry.index, a_reporter);
 				}
 				break;
 			case Entry::kObjective:

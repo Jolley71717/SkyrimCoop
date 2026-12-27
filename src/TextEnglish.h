@@ -391,6 +391,19 @@ namespace Text
 		{ "go.why.air", "in the air or on an unknown mount" },
 		{ "go.why.closed", "no way out of there" },
 
+		// --- A quest that takes its player where no road leads (src/game/Crossings.cpp): the question, the menu's rows, the
+		// lines. {place} is the game's own name of it ---
+		{ "crossing.ask.body", "A quest has taken {player} to {place}. No road leads there. Go there too?" },
+		{ "crossing.go", "Go to {place}" },
+		{ "crossing.go.what", "Takes you and your followers to the friend who is there for a quest. You can go home from this menu." },
+		{ "crossing.leave", "Leave {place}" },
+		{ "crossing.leave.what", "Takes you and your followers home. This works alone too, and after the quest." },
+		{ "crossing.not_now", "Not now" },
+		{ "crossing.open", "{player} is at {place}. You can go there from the SkyrimCoop menu." },
+		{ "crossing.home", "You can leave {place} from the SkyrimCoop menu." },
+		{ "crossing.cant", "You can't travel right now ({why})." },
+		{ "crossing.somewhere", "a remote place" },
+
 		// --- Sleep and wait together (src/game/Rest.cpp): the ask and its answers in the menu, the notices, whom it waits
 		// for and why ---
 		{ "rest.menu", "Sleep or wait together" },
