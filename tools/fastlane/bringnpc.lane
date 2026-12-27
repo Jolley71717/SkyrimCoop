@@ -26,13 +26,14 @@ expect reply ' owner=$FRIEND role=copy .*dead=0 ' -- shown here, moved by the fr
 set COPY 'npcs 00013486' 'local=(FF[0-9A-F]{6}) ' -- by a copy, not by our own
 expect engine $COPY 3d == 1 10 -- drawn
 expect engine $COPY life == 0 -- alive
-expect engine $COPY race ~ Nord -- him: a man of his race
+expect engine $COPY race ~ 013746$ -- him: a man of his race (NordRace)
 expect engine 00013486 3d == 0 -- and our own was not brought
 
 step lives
 need game
 set X0 'describe $COPY' ' x=(-?[0-9.]+)'
 wait until bot:friend 'do circle 400' 30
+wait 5 -- a graph just placed can turn the first draw away: asked again
 dev npcs 00013486
 expect reply ' weapon=1 ' -- his weapon is out, as in the friend's game
 wait 3

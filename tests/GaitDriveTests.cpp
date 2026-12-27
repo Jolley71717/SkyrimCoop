@@ -96,3 +96,18 @@ TEST("gait drive: a stand-in's look is held with its legs; a copy's stays the en
 	table.Set(2, 0xFF000802, { 150.0f, 0.0f }, T0);
 	CHECK(!table.Get(2, 0xFF000802, T0)->look);
 }
+
+TEST("gait drive: a copy's weapon is kept out only while its runner moves it with it out")
+{
+	GaitDrive::Table<int> table;
+	CHECK(!table.Drawn(1, 0xFF000801, T0));
+	table.Set(1, 0xFF000801, { .speed = 100.0f, .drawn = true }, T0);
+	CHECK(table.Drawn(1, 0xFF000801, T0));
+	CHECK(!table.Drawn(1, 0xFF000802, T0));  // another actor at that address
+	CHECK(!table.Drawn(1, 0xFF000801, T0 + GaitDrive::FRESH + 1ms));  // left to its own AI
+	table.Set(1, 0xFF000801, { .speed = 100.0f }, T0 + 1ms);
+	CHECK(!table.Drawn(1, 0xFF000801, T0 + 1ms));  // its runner put it away: so may this game
+	table.Set(1, 0xFF000801, { .drawn = true }, T0 + 2ms);
+	table.Erase(1);
+	CHECK(!table.Drawn(1, 0xFF000801, T0 + 2ms));
+}
