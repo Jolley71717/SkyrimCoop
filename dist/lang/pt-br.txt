@@ -448,3 +448,4 @@ putby.chest = O que você deu a Malborn está no baú da cozinha da embaixada.
 putby.home = O que você deu a Malborn está no seu baú, com Delphine.
 putby.bag = O que você separou para a embaixada voltou ao seu inventário.
 shutin.brought = As portas atrás de {player} foram trancadas de vez. Agora vocês estão juntos.
+shutin.outside = A embaixada foi trancada de vez. Agora você está do lado de fora, diante da entrada.

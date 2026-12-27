@@ -2057,8 +2057,6 @@ namespace Session
 			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("GoTo::Frame");
 			GoTo::Frame();
-			GameThread::Stage("ShutIn::Frame");
-			ShutIn::Frame();
 			GameThread::Stage("Pings::Frame");
 			Pings::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LooseObjects::Frame");

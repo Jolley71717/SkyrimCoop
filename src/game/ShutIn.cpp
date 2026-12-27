@@ -49,6 +49,18 @@ namespace ShutIn
 			return { .cell = inside ? cell->GetFormID() : 0, .world = !inside && world ? world->GetFormID() : 0, .x = at.x, .y = at.y, .z = at.z };
 		}
 
+		// Where the hall's front door leads, by its own marker: the front court.
+		std::optional<Bring::Spot> Outside()
+		{
+			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(ShutInRules::FRONT);
+			const auto teleport = door ? door->extraList.GetByType<RE::ExtraTeleport>() : nullptr;
+			const auto data = teleport ? teleport->teleportData : nullptr;
+			if (!data) {
+				return std::nullopt;
+			}
+			return Bring::Spot{ .world = ShutInRules::TAMRIEL, .x = data->position.x, .y = data->position.y, .z = data->position.z, .heading = data->rotation.z };
+		}
+
 		// The friend to be brought to: one past the doors; once the group has left, any.
 		std::optional<RemotePlayers::Friend> FriendOut(bool a_over)
 		{
@@ -88,23 +100,33 @@ namespace ShutIn
 		}
 		const bool shutIn = ShutInRules::ShutIn(seen);
 		const auto to = shutIn ? FriendOut(seen.over) : std::nullopt;
-		if (!watch.Look(shutIn, to.has_value(), now)) {
+		const auto way = watch.Look(shutIn, seen.over, to.has_value(), now);
+		if (way == ShutInRules::Way::kNone) {
 			return;
 		}
-		const auto& state = *to->state;
-		std::string how;
-		const auto  answer = Bring::Move(to->id, { state.cell, state.worldspace, state.x, state.y, state.z, state.heading }, how);
+		std::string        how = "set outside its front door, with no friend to go to";
+		BringRules::Answer answer = BringRules::Answer::kPlace;
+		if (way == ShutInRules::Way::kFriend) {
+			const auto& state = *to->state;
+			answer = Bring::Move(to->id, { state.cell, state.worldspace, state.x, state.y, state.z, state.heading }, how);
+		} else if (const auto spot = Outside()) {
+			answer = Bring::MoveToSpot(*spot);
+		}
 		if (answer != BringRules::Answer::kCame) {
 			if (answer != refused) {
 				refused = answer;
-				logs::info("ShutIn: our player is shut in at the embassy, and can't be brought to player {} yet ({})", to->id, BringRules::AnswerName(answer));
+				logs::info("ShutIn: our player is shut in at the embassy, and can't be brought {} yet ({})", way == ShutInRules::Way::kFriend ? std::format("to player {}", to->id) : "outside", BringRules::AnswerName(answer));
 			}
 			return;
 		}
 		refused = BringRules::Answer::kCame;
-		watch.Moved(now);
+		watch.Moved(way, now);
 		++moved;
 		logs::info("ShutIn: our player was shut in at the embassy: {}", how);
+		if (way == ShutInRules::Way::kOutside) {
+			Show(std::string{ Text::Get("shutin.outside") });
+			return;
+		}
 		auto who = RemotePlayers::NameOf(to->id);
 		if (who.empty()) {
 			who = std::format("Player {}", to->id);

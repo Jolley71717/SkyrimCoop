@@ -83,6 +83,7 @@
 #include "game/SaveGuard.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
+#include "game/ShutIn.h"
 #include "game/SkillXp.h"
 #include "game/Sneaking.h"
 #include "game/StandInPeace.h"
@@ -224,6 +225,7 @@ namespace
 		Duels::ForgetWorld(false);
 		ControlsBack::ForgetWorld();
 		PutBy::ForgetWorld();
+		ShutIn::Clear();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -297,6 +299,7 @@ namespace
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
 		PutBy::ForgetWorld();
+		ShutIn::Clear();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -430,6 +433,8 @@ namespace
 		ControlsBack::Frame();  // in a session or not
 		GameThread::Stage("PutBy::Frame");
 		PutBy::Frame();  // so too
+		GameThread::Stage("ShutIn::Frame");
+		ShutIn::Frame();  // so too
 		GameThread::Stage("NpcSync::TendHomes");
 		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");
@@ -766,6 +771,7 @@ namespace
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
 		PutBy::ForgetWorld();
+		ShutIn::Clear();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();

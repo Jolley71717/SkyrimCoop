@@ -448,3 +448,4 @@ putby.chest = To, co dałeś Malbornowi, jest w skrzyni w kuchni ambasady.
 putby.home = To, co dałeś Malbornowi, jest w twojej skrzyni u Delphine.
 putby.bag = To, co odłożyłeś na wyprawę do ambasady, wróciło do twojego ekwipunku.
 shutin.brought = Drzwi za graczem {player} zamknięto na dobre. Teraz jesteście razem.
+shutin.outside = Ambasadę zamknięto na dobre. Stoisz teraz na zewnątrz, przed głównym wejściem.

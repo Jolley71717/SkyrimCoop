@@ -63,34 +63,85 @@ TEST("shut in: only with both ways locked, between the two stages")
 	CHECK(!ShutIn(facts));
 }
 
+namespace
+{
+	// Before the group has left.
+	bool ToFriend(Watch& a_watch, bool a_shutIn, bool a_friend, Clock::time_point a_now)
+	{
+		const auto way = a_watch.Look(a_shutIn, false, a_friend, a_now);
+		CHECK(way != Way::kOutside);
+		return way == Way::kFriend;
+	}
+}
+
 TEST("shut in: brought after ten seconds, asked again while they can't be, three times at most")
 {
 	Watch watch;
-	CHECK(!watch.Look(true, true, T0));
-	CHECK(!watch.Look(true, true, T0 + SETTLES - 1s));
-	CHECK(watch.Look(true, true, T0 + SETTLES));  // a fight: not moved
-	CHECK(!watch.Look(true, true, T0 + SETTLES + 1s));
-	CHECK(watch.Look(true, true, T0 + SETTLES + AGAIN));
+	CHECK(!ToFriend(watch, true, true, T0));
+	CHECK(!ToFriend(watch, true, true, T0 + SETTLES - 1s));
+	CHECK(ToFriend(watch, true, true, T0 + SETTLES));  // a fight: not moved
+	CHECK(!ToFriend(watch, true, true, T0 + SETTLES + 1s));
+	CHECK(ToFriend(watch, true, true, T0 + SETTLES + AGAIN));
 	auto now = T0 + SETTLES + AGAIN;
 	for (int k = 0; k < MOST; ++k) {
-		watch.Moved(now);
-		CHECK(!watch.Look(true, true, now + 1s));  // the move is under way
+		watch.Moved(Way::kFriend, now);
+		CHECK(!ToFriend(watch, true, true, now + 1s));  // the move is under way
 		now += SETTLES;
-		CHECK(watch.Look(true, true, now) == (k + 1 < MOST));
+		CHECK(ToFriend(watch, true, true, now) == (k + 1 < MOST));
 	}
-	CHECK(!watch.Look(true, true, now + 1h));
-	CHECK(!watch.Look(false, true, now + 2h));  // out: another time is another time
-	CHECK(!watch.Look(true, true, now + 3h));
-	CHECK(watch.Look(true, true, now + 3h + SETTLES));
+	CHECK(!ToFriend(watch, true, true, now + 1h));
+	CHECK(!ToFriend(watch, false, true, now + 2h));  // out: another time is another time
+	CHECK(!ToFriend(watch, true, true, now + 3h));
+	CHECK(ToFriend(watch, true, true, now + 3h + SETTLES));
 }
 
-TEST("shut in: not before a friend is past the doors, and at once when one is")
+TEST("shut in: before the group has left nobody is moved until a friend is past the doors, and at once when one is")
 {
 	Watch watch;
 	for (int s = 0; s < 60; ++s) {
-		CHECK(!watch.Look(true, false, T0 + std::chrono::seconds(s)));
+		CHECK(!ToFriend(watch, true, false, T0 + std::chrono::seconds(s)));
 	}
-	CHECK(watch.Look(true, true, T0 + 60s));
+	CHECK(ToFriend(watch, true, true, T0 + 60s));
+}
+
+TEST("shut in: once the group has left and with no friend to go to, set outside, once")
+{
+	Watch watch;
+	CHECK(watch.Look(true, true, false, T0) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + ALONE - 1s) == Way::kNone);  // a session may be on its way
+	CHECK(watch.Look(true, true, false, T0 + ALONE) == Way::kOutside);    // a talk: not moved
+	CHECK(watch.Look(true, true, false, T0 + ALONE + 1s) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + ALONE + AGAIN) == Way::kOutside);
+	watch.Moved(Way::kOutside, T0 + ALONE + AGAIN);
+	for (int s = 0; s < 120; ++s) {
+		CHECK(watch.Look(true, true, false, T0 + 60s + std::chrono::seconds(s)) == Way::kNone);
+	}
+	CHECK(watch.Look(true, true, true, T0 + 1h) == Way::kFriend);  // still to a friend who comes
+}
+
+TEST("shut in: a friend is gone to before the way outside, also after a loading screen of theirs")
+{
+	Watch watch;
+	CHECK(watch.Look(true, true, false, T0) == Way::kNone);
+	CHECK(watch.Look(true, true, true, T0 + 5s) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + 6s) == Way::kNone);
+	CHECK(watch.Look(true, true, false, T0 + ALONE + 4s) == Way::kNone);  // counted from when they were last there
+	CHECK(watch.Look(true, true, true, T0 + ALONE + 4500ms) == Way::kFriend);
+	// three moves to them that were no way out: then outside
+	auto now = T0 + 1min;
+	for (int k = 0; k < MOST; ++k) {
+		CHECK(watch.Look(true, true, true, now) == Way::kFriend);
+		watch.Moved(Way::kFriend, now);
+		now += SETTLES;
+	}
+	CHECK(watch.Look(true, true, true, now) == Way::kNone);
+	CHECK(watch.Look(true, true, true, now + ALONE) == Way::kOutside);
+	// time in the hall before the group has left does not count
+	Watch other;
+	CHECK(other.Look(true, false, false, T0) == Way::kNone);
+	CHECK(other.Look(true, false, false, T0 + 1h) == Way::kNone);
+	CHECK(other.Look(true, true, false, T0 + 1h + 1s) == Way::kNone);
+	CHECK(other.Look(true, true, false, T0 + 1h + ALONE) == Way::kOutside);
 }
 
 TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fight passes, and forgotten with the session")
@@ -99,9 +150,24 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/ShutIn.cpp"));
 	CHECK(code.contains("Bring::Move(to->id"));
+	CHECK(code.contains("Bring::MoveToSpot(*spot)"));
 	CHECK(!code.contains("MoveOurs("));
 	CHECK(!code.contains("MoveTo("));
 	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
-	CHECK(session.contains("ShutIn::Frame();"));
+	CHECK(!session.contains("ShutIn::Frame();"));  // also with no session
 	CHECK(session.contains("ShutIn::Clear();"));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("ShutIn::Frame();"));
+	std::size_t forgets = 0, clears = 0;
+	for (auto at = main.find("PutBy::ForgetWorld();"); at != std::string::npos; at = main.find("PutBy::ForgetWorld();", at + 1)) {
+		++forgets;
+	}
+	for (auto at = main.find("ShutIn::Clear();"); at != std::string::npos; at = main.find("ShutIn::Clear();", at + 1)) {
+		++clears;
+	}
+	CHECK(forgets == 3 && clears == forgets);  // a load, a new game, a revert
+	const auto bring = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Bring.cpp"));
+	const auto spot = bring.find("Answer MoveToSpot(");
+	REQUIRE(spot != std::string::npos);
+	CHECK(bring.find("BringRules::Refuse(", spot) < bring.find("MoveInto(player", spot));
 }

@@ -4,7 +4,8 @@
 #
 # CLAIM    What our player puts into Malborn's holder is never lost: the friend's next stage waits while it is open, and what comes
 #          too late is moved on, to the kitchen's chest, to Delphine's, or into the bag when her door is locked. A far player's
-#          step to another town does not end the embassy for the friend in it. One left in the hall is brought to the friend.
+#          step to another town does not end the embassy for the friend in it. One left in the hall is brought to the friend, and
+#          one who is there alone after the group has left is set outside.
 # COVERS   src/game/PutByRules.h, PutBy, BusyRules::Watch (the container), QuestRules::LeftNothing, ShutInRules.h, ShutIn.
 # SCENE    The inn at Riverwood, Whiterun, then the embassy's hall. The friend is a bot: it says the stages and stands in the kitchen.
 #          The holder is filled by the console, and its container is the quest's own, opened by its stage 70.
@@ -129,3 +130,26 @@ expect reply 'count=${BEFORE+6}' -- check: those at Delphine's too
 dev loot inv 000539EF
 expect reply '^ref=000539EF items=0'
 tell bot:ben quit
+
+step alone
+need game
+dev session leave -- as a save loaded alone
+wait 3
+dev console coc ThalmorEmbassy01
+wait 6
+expect engine 14 3d == 1 60
+dev console player.setpos x -300 -- the hall
+dev console player.setpos y 100
+dev console player.setpos z 20
+wait 3
+dev downed
+need reply 'shutin: shut=1 over=1 door=1 gate=[01] front=1 partySide=1 ' -- scene: every way out is locked (engine state)
+wait until game 'ShutIn: our player was shut in at the embassy: set outside its front door' 50 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x < -79600 -- check: where the hall's front door leads (engine state)
+expect engine 14 x > -80400
+expect engine 14 y > 114000
+expect engine 14 y < 114800
+wait 25
+expect game count 'our player was shut in at the embassy: set outside' == 1 -- check: once

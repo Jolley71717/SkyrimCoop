@@ -39,6 +39,8 @@ namespace Bring
 	// Our player to a friend: next to their stand-in when it is loaded here, else to the spot. Or why not, by Bring's rule
 	// (BringRules::Refuse): kCame when moved, and a_how says how. Nothing is shown or sent (also GoTo.cpp's move).
 	[[nodiscard]] BringRules::Answer Move(std::uint32_t a_friend, const Spot& a_spot, std::string& a_how);
+	// Our player to a spot by the same rule, with no friend there, in a session or not.
+	[[nodiscard]] BringRules::Answer MoveToSpot(const Spot& a_spot);
 	// Leaving the session.
 	void Clear();
 	// Dev channel `bring [status]`: `bring` asks as the key does; `bring status` says the counters:

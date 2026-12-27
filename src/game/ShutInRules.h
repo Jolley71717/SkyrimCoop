@@ -8,7 +8,9 @@
 // Immunity" stage 165 locks the doors between the party and the rest of the embassy for good, once the player is through them. A
 // friend who went on alone leaves the others in the hall: the doors take no pick and have no key, the front gate neither, and
 // fast travel is off until the group has left (stage 230). That stage also locks the hall's front door again, which takes no pick
-// either, from both sides: two load doors that lead to each other have one lock (+301360, ID 20223; SE 19818). Free of the game.
+// either, from both sides: two load doors that lead to each other have one lock (+301360, ID 20223; SE 19818). The game played alone
+// never has a player in the hall then: what sets that stage finds them outside, and every way back in is locked. So with no friend
+// to be brought to, our player is set outside that door. Free of the game.
 namespace ShutInRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -67,40 +69,61 @@ namespace ShutInRules
 	}
 
 	inline constexpr auto SETTLES = 10s;  // the friend may only just have gone through, and ours be on their heels
+	inline constexpr auto ALONE = 20s;    // with no friend to be brought to: one on a loading screen is none for a while, nor is there one while a session is being joined
 	inline constexpr auto AGAIN = 2s;     // while our player can't be moved: a talk, a menu, a fight (BringRules::Refuse)
 	inline constexpr int  MOST = 3;       // moves in one stay: the move that does not get them out is no way out
+
+	enum class Way
+	{
+		kNone,
+		kFriend,   // to them
+		kOutside,  // to where the hall's front door leads
+	};
 
 	class Watch
 	{
 	public:
-		// Whether our player is to be moved now. a_friend: somebody is past the doors, or, once the group has left, anywhere.
-		[[nodiscard]] bool Look(bool a_shutIn, bool a_friend, Clock::time_point a_now)
+		// Where our player is to be moved now. a_friend: somebody is past the doors, or, once the group has left (a_over), anywhere.
+		[[nodiscard]] Way Look(bool a_shutIn, bool a_over, bool a_friend, Clock::time_point a_now)
 		{
 			if (!a_shutIn) {
 				Clear();
-				return false;
+				return Way::kNone;
 			}
 			if (!since) {
 				since = a_now;
 				next = a_now + SETTLES;
 			}
-			if (!a_friend || moves >= MOST || a_now < next) {
-				return false;
+			const bool toFriend = a_friend && moves < MOST;
+			if (toFriend || !a_over || !alone) {
+				alone = a_now;
 			}
-			next = a_now + AGAIN;
-			return true;
+			if (a_now < next) {
+				return Way::kNone;
+			}
+			const auto way = toFriend ? Way::kFriend : !outside && a_now - *alone >= ALONE ? Way::kOutside : Way::kNone;
+			if (way != Way::kNone) {
+				next = a_now + AGAIN;
+			}
+			return way;
 		}
 		// They were moved.
-		void Moved(Clock::time_point a_now)
+		void Moved(Way a_way, Clock::time_point a_now)
 		{
-			++moves;
+			if (a_way == Way::kOutside) {
+				outside = true;
+			} else {
+				++moves;
+			}
 			next = a_now + SETTLES;
 		}
 		void Clear() { *this = {}; }
 
 	private:
 		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> alone;  // no friend to be brought to since then
 		Clock::time_point                next{};
 		int                              moves = 0;
+		bool                             outside = false;  // set there once: a move that does not get them out is no way out either
 	};
 }
