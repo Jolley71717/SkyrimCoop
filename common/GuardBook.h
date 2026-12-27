@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -19,7 +20,9 @@
 // No game and no network here: tests/GuardTests.cpp.
 namespace GuardBook
 {
+	// The book's end, and one player's part of it: past either the oldest word (of all, or of theirs) goes for a new one.
 	inline constexpr std::size_t MAX_WORDS = 256;
+	inline constexpr std::size_t MAX_WORDS_EACH = 64;
 
 	enum class Took
 	{
@@ -38,10 +41,18 @@ namespace GuardBook
 			if (a_said.on && off && it->second.by != a_player && (it->second.by != 0 || !a_runs)) {
 				return Took::kRefused;
 			}
-			if ((a_said.on && !off && !a_runs) || (it != words.end() && it->second.on == a_said.on) || (it == words.end() && words.size() >= MAX_WORDS)) {
+			if ((a_said.on && !off && !a_runs) || (it != words.end() && it->second.on == a_said.on)) {
 				return Took::kSame;
 			}
-			words[{ a_said.key, a_said.guard }] = { a_said.on, a_player };
+			if (it == words.end() || it->second.by != a_player) {
+				const auto theirs = [&](const auto& a_word) { return a_word.second.by == a_player; };
+				if (std::ranges::count_if(words, theirs) >= static_cast<std::ptrdiff_t>(MAX_WORDS_EACH)) {
+					DropOldest(theirs);
+				} else if (it == words.end() && words.size() >= MAX_WORDS) {
+					DropOldest([](const auto&) { return true; });
+				}
+			}
+			words[{ a_said.key, a_said.guard }] = { a_said.on, a_player, ++said };
 			return Took::kNews;
 		}
 
@@ -76,7 +87,24 @@ namespace GuardBook
 		{
 			bool          on = false;
 			std::uint32_t by = 0;
+			std::uint64_t at = 0;  // which one it was, of all that were said
 		};
+
+		template <class Which>
+		void DropOldest(Which a_which)
+		{
+			auto oldest = words.end();
+			for (auto it = words.begin(); it != words.end(); ++it) {
+				if (a_which(*it) && (oldest == words.end() || it->second.at < oldest->second.at)) {
+					oldest = it;
+				}
+			}
+			if (oldest != words.end()) {
+				words.erase(oldest);
+			}
+		}
+
+		std::uint64_t said = 0;
 		std::map<std::pair<Protocol::NpcKey, Protocol::Guard>, Word> words;
 	};
 }
