@@ -230,6 +230,12 @@ TEST("refs: what is shared of each kind, by what the engine keeps and never a sc
 	CHECK((Of(Facts{ .base = Base::kActivator }) == Shares{ .open = true }));
 	// ... and one with no open state (a trigger, a pillar) says none: what it reads is cut to nothing.
 	CHECK(!RefRules::Shared(Door(1, RefState::kUnknown, RefState::kUnknown), Of(Facts{ .base = Base::kActivator })).Says());
+	// Furniture: only the kind its player presses and never gets into
+	CHECK((Of(Facts{ .base = Base::kFurniture, .pressed = true }) == Shares{ .use = true }));
+	CHECK(!Of(Facts{ .base = Base::kFurniture }).Any());  // a seat, a throne, a station
+	CHECK(!Of(Facts{ .base = Base::kFurniture, .marker = true, .pressed = true }).Any());
+	CHECK(std::string_view{ RefRules::KindName(Facts{ .base = Base::kFurniture, .pressed = true }) } == "lever");
+	CHECK(std::string_view{ RefRules::KindName(Facts{ .base = Base::kFurniture }) } == "furniture");
 	CHECK(!Of(Facts{ .base = Base::kDoor, .marker = true }).Any());
 	CHECK(!Of(Facts{}).Any());
 	CHECK(std::string_view{ RefRules::KindName(Facts{ .base = Base::kDoor }) } == "door");

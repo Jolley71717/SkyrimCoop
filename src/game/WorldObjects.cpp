@@ -34,7 +34,7 @@
 #include <thread>
 #include <utility>
 
-// windows.h names GetObject a macro (GetObjectA); a Papyrus variable's GetObject is CommonLib's own.
+// windows.h names GetObject a macro (GetObjectA); a Papyrus variable's GetObject is CommonLib's own, and the default objects'.
 #ifdef GetObject
 #	undef GetObject
 #endif
@@ -488,6 +488,15 @@ namespace WorldObjects
 			return a_a->GetPosition().GetDistance(a_b->GetPosition());
 		}
 
+		// Furniture its player presses and never gets into: the game says so by a keyword, one of its default objects, and skips
+		// the seating for it. The pillar levers of Bleak Falls Barrow and Yngol Barrow are such, though their markers say a seat.
+		bool PressedOnly(const RE::TESFurniture* a_base)
+		{
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			const auto keyword = objects ? objects->GetObject<RE::BGSKeyword>(RE::DEFAULT_OBJECT::kKeywordActivatorFurnitureNoPlayer) : nullptr;
+			return a_base && keyword && a_base->HasKeyword(keyword);
+		}
+
 		RefRules::Facts FactsOf(RE::TESObjectREFR* a_ref)
 		{
 			RefRules::Facts facts;
@@ -515,6 +524,10 @@ namespace WorldObjects
 				}
 			case RE::FormType::Container:
 				facts.base = RefRules::Base::kContainer;
+				break;
+			case RE::FormType::Furniture:
+				facts.base = RefRules::Base::kFurniture;
+				facts.pressed = PressedOnly(base->As<RE::TESFurniture>());
 				break;
 			default:
 				break;
@@ -840,27 +853,31 @@ namespace WorldObjects
 			return VtableHook::Slot(vtable, 0x1, StandInTriggerHook<E>::Thunk, StandInTriggerHook<E>::Original, "World"sv, a_what);
 		}
 
-		// A friend's set-off, made here: OnTriggerEnter sent to the trigger's scripts and relayed to its aliases with
-		// a_actor as the one who walked in, as the game's own sink does (+9E01A0: SendEvent, then RelayEvent +9E3580). The
-		// script machine copies the argument as it sends (the game's sink passes one on its stack), so it is ours to keep.
-		bool SetOff(RE::TESObjectREFR* a_trigger, RE::TESObjectREFR* a_actor)
+		// A script event with a_actor as the one who did it, sent to a_ref's scripts and relayed to its aliases, as the game's
+		// own sinks do (a trigger's at +9E01A0: SendEvent, then RelayEvent +9E3580). The script machine copies the argument as it
+		// sends (the game's sink passes one on its stack), so it is ours to keep.
+		bool SendTo(RE::TESObjectREFR* a_ref, std::string_view a_event, RE::TESObjectREFR* a_actor)
 		{
 			using namespace RE::BSScript;
 			const auto skyrimVM = RE::SkyrimVM::GetSingleton();
 			const auto vm = Internal::VirtualMachine::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			if (!skyrimVM || !policy || !a_trigger || !a_actor) {
+			if (!skyrimVM || !policy || !a_ref || !a_actor) {
 				return false;
 			}
-			const auto handle = policy->GetHandleForObject(a_trigger->GetFormType(), a_trigger);
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
 			if (handle == policy->EmptyHandle()) {
 				return false;
 			}
-			RE::BSFixedString                               name{ TriggerRules::ENTER_EVENT.data() };
+			RE::BSFixedString                               name{ a_event.data() };
 			RE::FunctionArguments<RE::TESObjectREFR*> args{ std::move(a_actor) };
 			skyrimVM->SendAndRelayEvent(handle, &name, &args, nullptr);
 			return true;
 		}
+
+		// A friend's set-off, made here: OnTriggerEnter with a_actor as the one who walked in.
+		bool SetOff(RE::TESObjectREFR* a_trigger, RE::TESObjectREFR* a_actor) { return SendTo(a_trigger, TriggerRules::ENTER_EVENT, a_actor); }
+
 
 		// The game writes here (the lock, the open state, a stand-in's use) are the main thread's: each asserts it
 		// (MainThread::Assert: off it, logged once and counted, `refs` offmain=).
@@ -2764,7 +2781,10 @@ namespace WorldObjects
 		Lend(standIn, a_use.lent);
 		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
 		ActionLog::Did("use", ref);
-		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
+		// A lever that is furniture: its own activation turns away whoever is not the player (+26F340; SE +21A4B0, ID 17034),
+		// so its scripts are sent the use, once.
+		const bool made = facts.pressed ? SendTo(ref, "OnActivate"sv, standIn) : ref->ActivateRef(standIn, 0, nullptr, 0, false);
+		if (!made) {
 			++counts.usesRefused;
 			lastRefused = "the game refused it";
 			logs::info("World: player {} used {:08X} ({}); the game refused their stand-in's use", a_use.playerId, a_use.refId, RefRules::KindName(facts));

@@ -331,6 +331,8 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	REQUIRE(ready != std::string::npos);
 	CHECK(ready < use.find("ref->ActivateRef(standIn"));
 	CHECK(takes.contains("WorldObjects::FriendsUseMayTake(what)"));
+	// a lever that is furniture gets its use sent, once, and is never activated by the stand-in
+	CHECK(use.contains("facts.pressed?SendTo(ref,\"OnActivate\"sv,standIn):ref->ActivateRef(standIn,0,nullptr,0,false)"));
 	const auto may = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "bool FriendsUseMayTake(");
 	CHECK(may.contains("UseRules::MayTakeOurs(true,"));
 	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));

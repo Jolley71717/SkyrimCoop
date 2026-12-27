@@ -1,0 +1,39 @@
+# A lever that is furniture (docs/DESIGN.md, "A lever that is furniture"): the pillar lever of Bleak Falls Barrow. A friend's
+# press of it runs its script here, once; ours is told to the others; nobody is said to sit. What the script reads is the
+# engine's. About a minute.
+#   tools\fastlane\fastlane.ps1 pillars
+# Stand anywhere, in a game that has not opened that gate. Load a save after it.
+title the pillar lever of Bleak Falls Barrow works for a friend and is told when we press it
+
+step setup
+need game
+dev console tgm -- set-up: god mode on
+dev console player.moveto 000AA8C3 -- set-up: to the lever
+wait 6
+dev console player.moveto 000AA8C3 -- again: right after a load the first may be undone
+wait 4
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev script 000AA8C3 -- its scripts and their states, for the log
+
+step theirs
+need game
+bot presser --identity B07A --relative 1 --at 0,60,0 --use 000AA8C3:5 --seconds 40 -- a friend beside us, who presses it
+wait until game 'World: player [0-9]+ used 000AA8C3 \(lever\), use [0-9]+; their stand-in used it here' 30
+wait 12
+dev script 000AA8C3
+expect game none 'Furniture: .* 000AA8C3' -- nobody is put into it
+expect game none 'World: our player used 000AA8C3' -- and it is not taken for our press
+
+step ours
+need game
+bot onlooker --identity B07B --relative 1 --at 0,-90,0 --seconds 40
+wait 5
+dev use 000AA8C3 -- our own press
+wait until game 'World: our player used 000AA8C3 \(lever\)' 10
+wait 10
+expect game none 'Furniture: our player is in 000AA8C3'
+# To see by hand: the darts or the gate go once for one press, whoever presses.
+
+step out
+need game
+dev console tgm -- god mode off again
