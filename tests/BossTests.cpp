@@ -209,6 +209,8 @@ TEST("bosses: a friend's blow is given as the player's to no script that does an
 	CHECK(!Calls(With({ .op = PexRead::kCallStatic, .args = { "Game", "IncrementStat", "::nonevar" } })));
 	CHECK(!Calls(With(On("Further", "self")), CALL, { Fn("Further", { On("SetStage", "::Story_var") }) }));  // nor in a function it calls
 	CHECK(Calls(With(On("Further", "self")), CALL, { Fn("Further", {}) }));
+	CHECK(!Calls(BLOW, CALL, { Fn("OnBeginState", { On("SetStage", "::Story_var") }) }));  // nor as its state changes
+	CHECK(!Calls(BLOW, CALL, { Fn("OnEndState", { On("SetStage", "::Story_var") }) }));
 }
 
 TEST("bosses: a friend's blow is given as the player's where he is run, and to that script alone")

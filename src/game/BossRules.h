@@ -286,7 +286,10 @@ namespace BossRules
 							share = true;
 						} else if (Calls(i, "Start") && isScene(i.args[1])) {
 							starts = true;
-						} else if (!Calls(i, "IsPlaying") && !(Same(i.args[1], "self") && (Calls(i, "GotoState") || reach(i.args[0])))) {
+						} else if (Calls(i, "GotoState") && Same(i.args[1], "self")) {
+							reach("OnBeginState");  // the game runs these with it
+							reach("OnEndState");
+						} else if (!Calls(i, "IsPlaying") && !(Same(i.args[1], "self") && reach(i.args[0]))) {
 							return false;
 						}
 					} else if (i.op == PexRead::kCallParent || i.op == PexRead::kPropSet) {
