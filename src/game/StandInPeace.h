@@ -53,6 +53,8 @@ namespace StandInPeace
 	// a_attacker strikes a_target here, a blow, a shot or a harmful spell: noted when it is a friend's companion's on anyone but
 	// us, before the engine has the struck one react, so that it and its comrades may fight back (PeaceRules::JudgeCompanion). Any thread, no lock.
 	void Struck(RE::Actor* a_attacker, RE::Actor* a_target);
+	// Whether a_id is an enemy of the players this game runs, who may fight a stand-in (PeaceRules::Foe), at the last sweep. Any thread, no lock.
+	[[nodiscard]] bool IsFoeId(RE::FormID a_id);
 	// The session ended: the book of actors told to stop is emptied.
 	void Clear();
 	// Developer channel `peace`: whether each hook is in and how often it was asked and turned away (by kind: target,

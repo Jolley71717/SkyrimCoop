@@ -28,6 +28,7 @@ WarehouseBookshelves 000A0359 - -
 WarehouseCrafting 00104871 - -
 WarehousePrefabs 0009174E - -
 WarehouseTraps 000243DF - -
+DLC1VampireCastleBossRoom 02019DFE - -
 SolitudeCastleDour 000213A0 - -
 RiftenEsbernsVault 0003B696 - -
 DarkBrotherhoodSanctuary 000AD5A1 - -

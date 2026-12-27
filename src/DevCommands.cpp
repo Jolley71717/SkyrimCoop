@@ -78,6 +78,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Dragons.h"
+#include "game/Fights.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/Pings.h"
@@ -730,6 +731,12 @@ namespace DevCommands
 		std::string EffectsCommand(std::string_view a_args)
 		{
 			return Effects::Command(a_args);
+		}
+
+		// fights [<form id>]: what scripts heard of NPCs' fights, and who waits for its runner (Fights::Command).
+		std::string FightsCommand(std::string_view a_args)
+		{
+			return Fights::Command(a_args);
 		}
 
 		// minds [<form id>]: what calms, frightens, enrages or paralyses NPCs, held in every game (Minds::Command).
@@ -2291,6 +2298,7 @@ namespace DevCommands
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
 			{ "minds", MindsCommand },
+			{ "fights", FightsCommand },
 			{ "dragons", DragonsCommand },
 			{ "changes", ChangesCommand },
 			{ "damage", DamageCommand },

@@ -16,6 +16,8 @@
 #include "game/Bodies.h"
 #include "game/Damage.h"
 #include "game/EntryHook.h"
+#include "game/FightRules.h"
+#include "game/Fights.h"
 #include "game/Followers.h"
 #include "game/HorseRules.h"
 #include "game/Horses.h"
@@ -2592,6 +2594,7 @@ namespace NpcSync
 		}
 
 		std::optional<bool> OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now);  // the kill hook's, below
+		void EndDeferredKill(RE::Actor* a_actor);
 		void NobodyKills(RE::FormID a_id, Clock::time_point a_now);
 		bool EssentialNow(RE::Actor* a_actor);
 		RE::TESActorBase* EssentialBase(RE::Actor* a_actor);
@@ -2795,6 +2798,7 @@ namespace NpcSync
 									logs::warn("NPCs: {:08X} is dead in the session and still lives here: killed again (try {} of {})", key.id, tries, CopyHealth::KILL_TRIES);
 								}
 								OnWord word;  // the session's word (a copy's kill passes the kill hook as its runner's death does)
+								EndDeferredKill(actor.get());
 								if (tries % 2 == 1) {
 									ActionLog::Did("kill", actor);
 									actor->KillImpl(by.get(), 0.0f, true, false);
@@ -2873,7 +2877,11 @@ namespace NpcSync
 				if (target && target.get() == player && (key.IsSpawn() || NpcRules::OursHere(ReadOurs(actor.get())).drawn)) {
 					NoteFight(npc.id, a_now);
 				}
-				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped);
+				// (or a script leads its boss here, and moves it too: one game runs both)
+				const bool ledHere = Fights::LeadsHere(actor.get());
+				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped) || ledHere;
+				facts.ledThere = facts.fighting && !ledHere && facts.owner == NpcRules::Owner::kOther &&
+								 FightRules::StaysInFight(Fights::Led(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
 				facts.sought = Crime::Concerned(npc.id);
 				facts.sent = sentHere.contains(key);
 				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
@@ -4374,6 +4382,22 @@ namespace NpcSync
 		// record and calls the ordinary kill (CopyHealth::OnLiftedKill). Empty: it took; else why not, and its flag
 		// and health are as they were (one only our player may kill the engine itself has put down). The flag is written as it is because the engine's setter (+1DD2C0) records the change for the save at once, and
 		// this one is recorded only once the kill took.
+		// A quest's script may hold an actor's death back (its StartDeferredKill) until it says so, a boss's in every game as his hall
+		// loads: the engine's kill only counts then and leaves it alive (+6A9E50, ID 37896; SE +603B30, ID 36872). For one that died
+		// in its runner's game the script here never says so: ended by the engine's own function, as the script's end is, before
+		// the kill, so that one names its killer. Kind 0 is the scripts' own; another kind is left as it is.
+		void EndDeferredKill(RE::Actor* a_actor)
+		{
+			using EndFn = void (*)(RE::Actor*, std::uint8_t);
+			static REL::Relocation<EndFn> end{ REL::RelocationID(37664, 38618) };  // +6CC950; SE +6282A0
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			const auto high = process ? process->middleHigh : nullptr;
+			if (high && high->unk2F8 != 0) {  // how many kills wait, and one for the holding back itself
+				logs::info("NPCs: {:08X}'s death was held back by a script here: it dies as its runner says", a_actor->GetFormID());
+				end(a_actor, 0);
+			}
+		}
+
 		std::string KillEssential(RE::Actor* a_actor, RE::Actor* a_killer, float a_damage)
 		{
 			if (NativeRefusesKill(a_actor)) {
@@ -4904,6 +4928,7 @@ namespace NpcSync
 							EndFlight(actor.get());  // its runner's body lies: seen in a game, one that died flying fell through the ground
 						}
 						OnWord word;
+						EndDeferredKill(actor.get());
 						ActionLog::Did("kill", actor);
 						actor->KillImpl(by, 0.0f, true, false);
 					}
@@ -5514,12 +5539,14 @@ namespace NpcSync
 			RE::NiPointer<RE::Actor> hold;
 			const auto               by = ActorOfPlayer(a_msg.hitter, hold);
 			const auto               max = actor->GetActorValueMax(RE::ActorValue::kHealth);
-			const auto               damage = CopyHealth::PointsOf(hit.share, hit.points, max);
+			const bool               script = (hit.flags & Protocol::kHitScript) != 0;
+			// (nothing of one that nothing may hurt here now: FightRules::BlowLands; the answer gives the friend's copy its health back)
+			const bool               lands = FightRules::BlowLands(NativeRefusesKill(actor.get()), script);
+			const auto               damage = lands ? CopyHealth::PointsOf(hit.share, hit.points, max) : 0.0f;
 			// A kill no blow explains in the hitter's game (a script's, the console's), by the hitter's player only if the
 			// script named them: it dies of it unless it is essential here; an essential one dies only of one whose
 			// script took its protection off there (kHitLifted), and refuses any other, as Skyrim alone would only knock it
 			// down. Refused, it is left as it is and the answer says it lives, so the hitter sends it no more (CopyHealth::OnScriptKill).
-			const bool               script = (hit.flags & Protocol::kHitScript) != 0;
 			// (But one a story holds that not everybody is on one side of is each world's own: theirs is dead there already.)
 			const auto               storyKill = script && !hit.key.IsSpawn() ? StoryLives::OnScriptKill(QuestSync::StoryHolds(actor.get(), EssentialNow(actor.get())).whose, EssentialNow(actor.get())) : StoryLives::Word::kKills;
 			if (storyKill == StoryLives::Word::kWaits) {
@@ -5537,7 +5564,7 @@ namespace NpcSync
 				answersOwed.answers.push_back(answer);
 				continue;
 			}
-			const bool killing = CopyHealth::DiesOf(hit.flags, HealthOf(actor.get()), damage);
+			const bool killing = lands && CopyHealth::DiesOf(hit.flags, HealthOf(actor.get()), damage);
 			if (!killing && (hit.flags & Protocol::kHitKilling) != 0 && killsOutlived.fetch_add(1) < 20) {
 				logs::info("NPCs: player {}'s killing blow {} on {:08X} ({:.1f} points) left it alive here: its own health {:.1f} of {:.1f} outlasts their copy's",
 					a_msg.hitter, hit.seq, hit.key.id, damage, HealthOf(actor.get()), max);

@@ -798,6 +798,11 @@ namespace StandInPeace
 		return true;
 	}
 
+	bool IsFoeId(RE::FormID a_id)
+	{
+		return foes.Contains(a_id);
+	}
+
 	void Clear()
 	{
 		for (auto& [id, turn] : turns) {
