@@ -1,0 +1,104 @@
+# The end of Miraak's fight (DLC2MQ06) led by our own game's script, a friend beside us (docs/DESIGN.md, "Miraak's end"). About eight minutes.
+#   tools\fastlane\fastlane.ps1 miraakleads
+#
+# CLAIM    Two of his dragons died while our player was elsewhere: he still drinks from the third, dies, and pays our player once.
+# COVERS   ApocryphaRules::Count and Souls (the game that leads him), PassesThrough, NpcSync's friends' blows.
+# ENGINE   Read in the game's data: his script counts a dragon only with its game's player in Apocrypha, and lets him die at exactly
+#          three. It pays 3 souls, one for each stolen (one more as the third dies there) and one for each dragon: 7 here.
+# SCENE    The console starts the quest, sets it to the fight (400), kills two dragons far off and moves our player to the summit. God mode.
+#          The rest is played: he turns on our player, the friend's blows bring him down, his own scenes do the rest.
+# HAPPENED counted=0 with dead=2 before it is put right; he is a ghost as he drinks; the third dragon dies by him; stage 580 by his scene.
+# ELSE     The count could be right by his script alone: `counted=0` first, and the log's line. The souls could be ours to give: paid=0.
+# BREAK    The unit tests, red without the count, the wait and the ghost rule. A count left at two keeps him from dying: no 580.
+# BACK     Dragonborn's story is at its end and a save of its own is written: load a save after it, one with the quest not begun.
+title Miraak, led by our script, dies though two dragons died without us, and pays once
+step setup
+need game
+dev godmode on
+dev console coc WarehouseBookshelves -- scene: far from Apocrypha
+wait 6
+expect engine 14 3d == 1 60
+dev 'quest DLC2MQ06'
+need reply 'quest=DLC2MQ06 id=040179D7 .*current=0 ' -- his quest is not begun
+dev console set DLC2SoulStealCount to 0 -- scene: he stole none
+dev console startquest DLC2MQ06
+wait 3
+dev console setstage DLC2MQ06 10
+wait 3
+dev console setstage DLC2MQ06 300
+wait 3
+dev console setstage DLC2MQ06 400 -- scene: the fight
+wait 3
+dev 'quest DLC2MQ06'
+expect reply 'quest=DLC2MQ06 .*current=400 '
+dev apocrypha
+expect reply '^there=0 .* dead=0 counted=0 ' -- scene: his script is found, and our player is not there
+bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2900 --y 16980 --z 10553 --radius 0 --seconds 1200 -- the friend is on his summit
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+step count
+need game
+dev console 04019ACC.kill -- scene: two dragons die, our player elsewhere
+dev console 0401D573.kill
+wait 2
+dev apocrypha
+expect reply '^there=0 .* dead=2 counted=0 .* mended=0 ' -- happened: his script missed them
+wait until game 'Miraak.s script here counted 0 dragons, and 2 are dead: put right$' 20
+dev apocrypha
+expect reply ' dead=2 counted=2 .* mended=1 ' -- check
+step blow
+need game
+dev console player.moveto 04027600 -- scene: his summit
+wait 8
+expect engine 14 3d == 1 60
+expect engine 0401FB99 3d == 1 30
+expect engine 0401FB99 combat == 1 60 -- happened: he fights, which begins his script
+wait 3
+dev npcs 0401FB99
+expect reply ' role=run ' -- scene: our game runs him
+dev apocrypha
+expect reply '^there=1 .* dead=2 counted=2 ' -- check: and it stays so with our player there
+expect engine 0401FB99 health >= 100 -- scene: whole enough
+set HP 'describe 0401FB99' ' health=([0-9]+)'
+tell bot:friend hit 401FB99 100
+expect engine 0401FB99 health <= ${HP-60} 4 -- check: a friend's blow takes his health here
+step drinks
+need game
+expect engine 0401D572 dead == 0 -- the last dragon lives
+tell bot:friend hit 401FB99 5000 power -- low enough to drink; his script holds his death back
+expect engine 0401FB99 ghost ~ 'saved|told' 20 -- happened: he is a ghost as he drinks
+tell bot:friend hit 401FB99 50
+wait until game 'hit [0-9]+ on 0401FB99 goes through it: it is a ghost here' 5 -- check
+expect engine 0401D572 dead == 1 90 -- happened: he took the third
+expect engine 0401FB99 ghost == none 90
+wait 14 -- longer than the count waits before it mends
+dev apocrypha
+expect reply ' dead=3 counted=3 .* mended=1 ' -- check: his script counted this one itself, and once
+step dies
+need game
+set SOULS 'keeps' ' souls=([0-9]+) '
+tell bot:friend hit 401FB99 9000 power
+watch 240 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ '
+expect reply '[=,]580[, ]' -- check: his end came by his own scene
+watch 90 ' souls=${SOULS+7} ' keeps ' souls=[0-9]+ '
+expect reply ' souls=${SOULS+7} ' -- check: our player's souls, by his script
+expect engine 0401FB99 dead == 1 20
+dev apocrypha
+expect reply ' state=done fought=1 paid=0 ' -- check: we gave none beside them
+wait 10
+dev keeps
+expect reply ' souls=${SOULS+7} ' -- check: once
+step loaded
+need game
+dev console save SkyrimCoopLaneMiraakLeads
+wait 4
+dev console load SkyrimCoopLaneMiraakLeads
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 15
+dev keeps
+expect reply ' souls=${SOULS+7} ' -- check: not again by the load
+dev apocrypha
+expect reply ' state=done .* souls=0 '
+tell bot:friend quit
+expect exit bot:friend 0
+dev godmode off
