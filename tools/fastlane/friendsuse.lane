@@ -163,7 +163,7 @@ dev anims 00015CB2
 wait until game 'World: our player hit 00015CB2 .*whose script answers hits' 10
 wait 12
 dev refs
-expect reply 'effects=[1-9]' -- the root's opening was read, for the others
+expect reply 'effects=[1-9][0-9]*/[0-9]+/[1-9]' -- the root's opening was read, and sent to the others
 dev 'lookat stop'
 # To see by hand, with two players: the root opens for the friend who has no Nettlebane, and for one who joins after.
 
