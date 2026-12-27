@@ -7,7 +7,7 @@
 // hook of its own can then meet another one's. No game here: tests/TrampolineTests.cpp.
 namespace TrampolineRoom
 {
-	inline constexpr std::size_t SIZE = 1408;
+	inline constexpr std::size_t SIZE = 1536;
 	inline constexpr std::size_t RESERVE = 128;
 
 	[[nodiscard]] constexpr bool Enough(std::size_t a_left) { return a_left >= RESERVE; }

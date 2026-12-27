@@ -1,5 +1,5 @@
 # Whose a dragon is that a player tames with Bend Will (docs/DESIGN.md, "Riding dragons"): one a friend's game runs is ours to
-# tame, at first asking, and nobody else's while it is ours; one a friend has tamed is not. About six minutes.
+# tame, at first asking, and nobody else's while it is ours; one a friend has tamed is not. About seven minutes.
 #   tools\fastlane\fastlane.ps1 tames
 # Needs Dragonborn. Load a save where this burial mound never opened, the main quest is not at it, the third word's quest is not under
 # way and no dragon is tamed. Load the save again after: the mound is left open and the dragon tamed. Our player shouts for real, by a
@@ -50,6 +50,27 @@ dev tames
 expect reply 'taken=1 .* mine=00000000'
 dev 'lookat stop'
 expect exit bot:ann 0
+
+step rider
+need game
+bot cal --relative 1 --at 0,300,0 --seconds 60 --do 5:claim:FDBAF:tame;9:dragonup:FDBAF:ground;14:mount:FDBAF;42:dismount;52:claim:FDBAF:letgo
+wait until bot:cal 'owner 000FDBAF player [0-9]+ \(ours\)' 20 -- the friend has it, tamed
+wait until bot:cal 'do mount FDBAF' 16
+wait until game 'Riding: player [0-9]+ is on the dragon .*, by: (activate|console|direct)' 25 -- and by which way
+set RIDER 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $RIDER mounted == 1 5 -- on a mount (engine state)
+expect engine 000FDBAF rider ~ '^standin:' 5 -- that dragon
+wait 5
+expect engine $RIDER mounted == 1 -- and stays
+dev ride
+expect reply 'dragons hooked=1 kept=1'
+wait until bot:cal 'do dismount' 30
+expect engine $RIDER mounted == 0 15 -- off it
+expect engine 000FDBAF rider == none 5
+wait 3
+dev ride
+expect reply 'dragons hooked=1 kept=0' -- and it is no mount any more
+expect exit bot:cal 0
 
 step ours
 need game

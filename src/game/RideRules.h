@@ -35,6 +35,7 @@ namespace RideRules
 	inline constexpr auto READY_AFTER = 1s;
 	// In a round: the console's activate this long after the first try, and the round over this long after it began.
 	inline constexpr auto CONSOLE_AFTER = 2s;
+	inline constexpr auto DIRECT_AFTER = 4s;  // a dragon only: the engine's seat without the climb, this long after the first try
 	inline constexpr auto ROUND_LENGTH = 6s;
 	inline constexpr auto JUMP_WAIT = 3s;  // a try held for its rider's graph's landing at most (Seat)
 	inline constexpr auto ROUND_GAP = 5s;
@@ -59,6 +60,8 @@ namespace RideRules
 		bool onOther = false;    // the engine has it on another mount, or on one while it should be on foot
 		bool busy = false;       // the engine is getting it on or off now: wait
 		bool jumping = false;    // its graph is in a jump (bInJumpState): a try waits for its landing
+		bool direct = false;     // the engine's seat without the climb may be tried last in a round (a dragon: DragonSeat::Direct)
+		bool aloft = false;      // not on the wanted mount, which is in the air: nothing is tried, and all of it anew once it is down
 	};
 
 	enum class Act : std::uint8_t
@@ -69,6 +72,7 @@ namespace RideRules
 		kQuick,     // the engine's quick put-on (Actor::PutActorOnMountQuick): a seated rider finished onto its saddle
 		kDismount,  // off whatever it is on (Actor::StopInteractingQuick)
 		kHold,      // a seated rider put back on its saddle (placed where its mount is)
+		kDirect,    // seated without the climb (DragonSeat::Direct)
 	};
 
 	[[nodiscard]] constexpr std::string_view ActName(Act a_act)
@@ -86,6 +90,8 @@ namespace RideRules
 			return "dismount";
 		case Act::kHold:
 			return "hold";
+		case Act::kDirect:
+			return "direct";
 		}
 		return "?";
 	}
@@ -193,6 +199,12 @@ namespace RideRules
 				return Act::kNone;
 			}
 			seatedSince.reset();
+			if (a_facts.aloft) {
+				Reset();
+				rounds = 0;
+				givenUp = false;
+				return Act::kNone;
+			}
 			if (a_facts.busy || givenUp) {
 				return Act::kNone;
 			}
@@ -218,6 +230,9 @@ namespace RideRules
 					roundStart = a_now - CONSOLE_AFTER;  // its console's try once landed, the round's end after it
 				}
 				return Act::kNone;
+			} else if (a_facts.direct && step < 3 && in >= DIRECT_AFTER) {
+				step = 3;  // past the round's length too: the engine may have been busy with the climb all of it
+				return Tried(Act::kDirect);
 			} else if (step == 1 && in >= CONSOLE_AFTER && in < ROUND_LENGTH) {
 				step = 2;
 				return Tried(Act::kConsole);
@@ -273,9 +288,10 @@ namespace RideRules
 	class SaddleWatch
 	{
 	public:
-		Act Step(float a_gap, Clock::time_point a_now)
+		// a_far: a dragon's saddle is farther from its feet (DragonSeatRules::SADDLE_FAR).
+		Act Step(float a_gap, Clock::time_point a_now, float a_far = SADDLE_FAR)
 		{
-			if (!(a_gap > SADDLE_FAR)) {
+			if (!(a_gap > a_far)) {
 				farSince.reset();
 				finished = false;
 				return Act::kNone;

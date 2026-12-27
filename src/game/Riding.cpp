@@ -5,6 +5,7 @@
 #include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
+#include "game/DragonSeat.h"
 #include "game/EngineAction.h"
 #include "game/Furniture.h"
 #include "game/Knocks.h"
@@ -55,6 +56,8 @@ namespace Riding
 			RideRules::Handover              handover;  // an NPC's ride while its runner changes
 			bool                             held = false;  // kept as it was for its new runner to say (`ride`: handover=1)
 			std::uint64_t                    heard = 0;
+			bool                             onDragon = false;  // seated on one, last looked
+			DragonSeatRules::No              dragonNo = DragonSeatRules::No::kNone;  // why it can't get on one (logged as it changes)
 		};
 		std::map<Rider, Wanted> wanted;
 
@@ -387,7 +390,6 @@ namespace Riding
 					KeyText(a_wanted.mount), mount ? mount->GetFormID() : 0, rider->Is3DLoaded() ? 1 : 0, rider->IsDead() ? 1 : 0,
 					mount && mount->Is3DLoaded() ? 1 : 0, mount && mount->IsDead() ? 1 : 0);
 			}
-			a_wanted.ready = facts.ready;
 			facts.onWanted = on && mount && on.get() == mount.get();
 			facts.onOther = on && !facts.onWanted && facts.wanted;
 			if (on && !facts.wanted) {
@@ -395,6 +397,21 @@ namespace Riding
 				facts.onOther = false;
 			}
 			facts.busy = GettingOnOrOff(rider.get());
+			const bool dragon = mount && DragonSeat::Takes(mount.get());
+			if (dragon && ready) {
+				DragonSeat::Pair(rider.get(), mount.get());  // before anything is tried, and for the whole ride
+				if (!facts.onWanted) {
+					const auto no = DragonSeat::WhyNot(rider.get(), mount.get());
+					facts.direct = true;
+					facts.aloft = no == DragonSeatRules::No::kFlying;
+					facts.ready &= no == DragonSeatRules::No::kNone;
+					if (no != a_wanted.dragonNo) {
+						logs::info("Riding: {} beside the dragon {} ({:08X}): {}", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID(),
+							no == DragonSeatRules::No::kNone ? "it can get on" : DragonSeatRules::NoName(no));
+						a_wanted.dragonNo = no;
+					}
+				}
+			}
 			{
 				bool jumps = false;  // its graph in a jump: a try waits for its landing (RideRules::Seat)
 				facts.jumping = rider->GetGraphVariableBool("bInJumpState", jumps) && jumps;
@@ -402,6 +419,7 @@ namespace Riding
 			if (a_wanted.engineOn && !on) {
 				gotOff[a_rider] = GotOff{ .actor = rider->GetFormID() };
 			}
+			a_wanted.ready = facts.ready;
 			a_wanted.engineOn = on != nullptr;
 			a_wanted.onOther = facts.onOther;
 			a_wanted.busy = facts.busy;
@@ -419,6 +437,10 @@ namespace Riding
 				logs::info("Riding: {} not on {} yet: the console's activate ({})", RiderText(a_rider), KeyText(a_wanted.mount), ActivateReadings(rider.get(), mount.get()));
 				Unblocked(mount.get(), a_wanted.mount, [&] { Console::Run(std::format("{:08X}.activate {:08X}", mount->GetFormID(), rider->GetFormID())); });
 				break;
+			case RideRules::Act::kDirect:
+				logs::info("Riding: {} not on the dragon {} yet: seated without the climb", RiderText(a_rider), KeyText(a_wanted.mount));
+				DragonSeat::Direct(rider.get(), mount.get());
+				break;
 			case RideRules::Act::kDismount:
 				++counts.dismounts;
 				logs::info("Riding: {} gets off its mount", RiderText(a_rider));
@@ -428,6 +450,11 @@ namespace Riding
 				break;
 			}
 			const bool nowSeated = a_wanted.seat.Seated();
+			if (dragon && nowSeated && !a_wanted.onDragon) {
+				logs::info("Riding: {} is on the dragon {} ({:08X}), by: {}", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID(),
+					RideRules::ActName(a_wanted.seat.SeatedBy()));
+			}
+			a_wanted.onDragon = dragon && nowSeated;
 			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding(), a_wanted.climb.Step(nowSeated, GettingOnOrOff(rider.get()), a_now));
 			a_wanted.gap = -1.0f;
 			if (mount) {
@@ -438,7 +465,7 @@ namespace Riding
 			if (nowSeated && mount) {
 				const auto mountAt = mount->GetPosition();
 				a_wanted.gap = Distance(rider->GetPosition(), mountAt);
-				switch (a_wanted.saddle.Step(a_wanted.gap, a_now)) {
+				switch (a_wanted.saddle.Step(a_wanted.gap, a_now, dragon ? DragonSeatRules::SADDLE_FAR : RideRules::SADDLE_FAR)) {
 				case RideRules::Act::kQuick:
 					// The engine has it on that mount (its interaction names it) but not in the saddle: finished onto it.
 					++counts.quicks;
@@ -765,6 +792,7 @@ namespace Riding
 				++it;
 			}
 		}
+		DragonSeat::Frame();
 		TendGotOff(now);
 	}
 
@@ -837,6 +865,7 @@ namespace Riding
 				actor->StopInteractingQuick(true);
 			}
 		}
+		DragonSeat::Frame();  // nobody was said since the last: the dragons nobody is on are no mounts again
 		wanted.clear();
 		gotOff.clear();
 		said.Clear();
@@ -852,6 +881,7 @@ namespace Riding
 
 	void ForgetWorld()
 	{
+		DragonSeat::Forget();
 		lostMount = {};
 		lostMountId = 0;
 		holdAsked.reset();
@@ -1016,6 +1046,7 @@ namespace Riding
 		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={} graphsReset={} graphsNotReset={}", counts.sent, counts.heard,
 			counts.notBelieved, counts.lacked, counts.activates, counts.consoles, counts.quicks, counts.dismounts, counts.holds, counts.releases, counts.handedToUs,
 			counts.leaveDismounts, counts.leaveStuck, counts.lostDismounts, counts.lostCannot, counts.graphsReset, counts.graphsNotReset);
+		out += " | " + DragonSeat::Describe();
 		return out;
 	}
 }

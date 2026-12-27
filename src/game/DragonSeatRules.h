@@ -1,0 +1,95 @@
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+// A friend in the saddle of a dragon, the rules (docs/DESIGN.md, "Riding dragons"; the game's side is src/game/DragonSeat.cpp).
+// The engine puts a rider on a dragon as on a horse, but its check of the mount (+6D3720, ID 38706; SE +62F000, ID 37761) wants of
+// the rider of anything but a horse a perk that no stand-in has, and of the dragon the mount flag, which it works out anew at every
+// activate (+6ACD20, ID 37918; SE +606AC0, ID 36894) from a keyword the copy lacks. So for a pair another game says (that rider, that
+// dragon) the flag is kept, and the check's no is made a yes when nothing but the perk was missing. Its no doesn't say what it was
+// for, so all of what it asks is asked here again.
+// No game here: tests/DragonSeatTests.cpp.
+namespace DragonSeatRules
+{
+	inline constexpr float MOST_APART = 3000.0f;  // the check's own
+	// A dragon's place is by its feet and its saddle high above: farther than this is out of it. (A horse's is RideRules::SADDLE_FAR.)
+	inline constexpr float SADDLE_FAR = 600.0f;
+
+	struct Seen
+	{
+		bool  dead = false;        // rider or dragon
+		bool  flying = false;      // the dragon's fly state is any but on the ground, a perch too
+		bool  linked = false;      // somebody has the dragon as their mount, that rider too, or the rider has another mount
+		bool  sameSpace = true;    // rider and dragon in one worldspace, or one interior
+		float apart = 0.0f;
+		// What the check doesn't ask.
+		bool  held = false;        // one of them in a paired animation, or unconscious
+		bool  swims = false;       // one of them
+		// Only at the check itself: they pass by themselves while the rider waits beside the dragon.
+		bool  flagged = true;      // the dragon's mount flag
+		bool  gettingOn = false;   // the rider is getting on or off already
+		bool  inAir = false;       // the rider's body is
+		bool  knocked = false;     // the dragon is knocked, or about to be
+	};
+
+	enum class No : std::uint8_t
+	{
+		kNone,
+		kDead,
+		kFlying,
+		kTaken,
+		kApart,
+		kHeld,
+		kSwims,
+		kFlag,
+		kBusy,
+		kInAir,
+		kKnocked,
+	};
+	[[nodiscard]] constexpr std::string_view NoName(No a_no)
+	{
+		constexpr std::string_view NAMES[] = { "none", "dead", "flying", "taken", "apart", "held", "swims", "flag", "busy", "inair", "knocked" };
+		return NAMES[static_cast<std::size_t>(a_no)];
+	}
+
+	// Why the rider can't be brought to that dragon's saddle now.
+	[[nodiscard]] constexpr No WhyNot(const Seen& a_seen)
+	{
+		return a_seen.dead                                        ? No::kDead :
+		       a_seen.flying                                      ? No::kFlying :
+		       a_seen.linked                                      ? No::kTaken :
+		       !a_seen.sameSpace || !(a_seen.apart <= MOST_APART) ? No::kApart :
+		       a_seen.held                                        ? No::kHeld :
+		       a_seen.swims                                       ? No::kSwims :
+		                                                            No::kNone;
+	}
+
+	// ... and at the engine's check, whose no was that: kNone makes it a yes.
+	[[nodiscard]] constexpr No WhyNotAtCheck(const Seen& a_seen)
+	{
+		const auto no = WhyNot(a_seen);
+		return no != No::kNone    ? no :
+		       !a_seen.flagged    ? No::kFlag :
+		       a_seen.gettingOn   ? No::kBusy :
+		       a_seen.inAir       ? No::kInAir :
+		       a_seen.knocked     ? No::kKnocked :
+		                            No::kNone;
+	}
+
+	// The mount flag of one dragon we kept it on.
+	enum class Flag : std::uint8_t
+	{
+		kLeave,
+		kSet,
+		kAnew,  // worked out by the engine again: off, unless the dragon is one our own player may ride
+	};
+	// a_paired: another game says that somebody shown here rides it. a_linked: the engine has it as somebody's mount, or its last rider on
+	// one: a link with no flag is a mount the engine doesn't find, so the flag stays till the link is gone, whatever the other game says.
+	[[nodiscard]] constexpr Flag FlagOf(bool a_paired, bool a_linked, bool a_flagged)
+	{
+		return a_paired || a_linked ? (a_flagged ? Flag::kLeave : Flag::kSet) : Flag::kAnew;
+	}
+	// ... around a save, which holds the flag: only what is ridden keeps it. The next tick sets the others' again.
+	[[nodiscard]] constexpr Flag FlagInSave(bool a_linked) { return a_linked ? Flag::kLeave : Flag::kAnew; }
+}

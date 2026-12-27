@@ -891,6 +891,72 @@ TEST("ride seat: a rider whose graph is in a jump is not tried until it lands (b
 	CHECK(afoot.JumpWaits() == 0);
 }
 
+TEST("ride seat: on a dragon the seat without the climb is tried last in each round, however long the engine was busy; never on a horse")
+{
+	RideRules::Seat      seat;
+	const auto           t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .direct = true };
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	CHECK(seat.Step(facts, t + RideRules::DIRECT_AFTER - 100ms) == Act::kNone);
+	CHECK(seat.Step(facts, t + RideRules::DIRECT_AFTER) == Act::kDirect);
+	CHECK(seat.Step(facts, t + RideRules::DIRECT_AFTER + 100ms) == Act::kNone);  // once
+	CHECK(seat.Boarding());
+	facts.onWanted = true;
+	CHECK(seat.Step(facts, t + 5s) == Act::kNone);
+	CHECK(seat.SeatedBy() == Act::kDirect);
+	CHECK(RideRules::ActName(Act::kDirect) == "direct");
+
+	// the climb begun and given up by the engine after the round's length
+	RideRules::Seat climbs;
+	facts.onWanted = false;
+	CHECK(climbs.Step(facts, t) == Act::kActivate);
+	facts.busy = true;
+	CHECK(climbs.Step(facts, t + 3s) == Act::kNone);
+	CHECK(climbs.Step(facts, t + 8s) == Act::kNone);
+	facts.busy = false;
+	CHECK(climbs.Step(facts, t + 9s) == Act::kDirect);
+	CHECK(climbs.Step(facts, t + 9100ms) == Act::kNone);
+	CHECK(climbs.Rounds() == 1);
+
+	// not ready: not that way either
+	RideRules::Seat waits;
+	CHECK(waits.Step(facts, t) == Act::kActivate);
+	facts.ready = false;
+	CHECK(waits.Step(facts, t + 5s) == Act::kNone);
+
+	RideRules::Seat horse;
+	facts.ready = true;
+	facts.direct = false;
+	CHECK(horse.Step(facts, t) == Act::kActivate);
+	CHECK(horse.Step(facts, t + 5s) == Act::kConsole);
+	CHECK(horse.Step(facts, t + 5500ms) == Act::kNone);
+}
+
+TEST("ride seat: beside a dragon in the air nothing is tried nor given up, and all begins anew once it is down; one on it stays as it takes off")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .direct = true };
+	for (int i = 0; i < 200; ++i, t += 500ms) {
+		(void)seat.Step(facts, t);
+	}
+	CHECK(seat.GivenUp());
+	facts.aloft = true;
+	facts.ready = false;
+	CHECK(seat.Step(facts, t) == Act::kNone);
+	CHECK(!seat.GivenUp());
+	CHECK(!seat.Boarding());  // shown at its friend's place
+	CHECK(seat.Step(facts, t + 1h) == Act::kNone);
+	facts.aloft = false;
+	facts.ready = true;
+	CHECK(seat.Step(facts, t + 1h) == Act::kActivate);
+	facts.onWanted = true;
+	facts.aloft = true;
+	CHECK(seat.Step(facts, t + 1h + 1s) == Act::kNone);
+	CHECK(seat.Seated());
+}
+
 TEST("ride saddle: a seated rider far from its mount for a second is finished onto it, then put back each second; near, or not long, nothing")
 {
 	RideRules::SaddleWatch watch;
@@ -909,6 +975,11 @@ TEST("ride saddle: a seated rider far from its mount for a second is finished on
 	CHECK(watch.Quicks() == 2u);
 	CHECK(watch.Holds() == 2u);
 	CHECK(watch.Step(-1.0f, t + 8s) == Act::kNone);  // not seated
+	// a dragon's saddle is far above its feet
+	CHECK(watch.Step(far, t + 10s, 600.0f) == Act::kNone);
+	CHECK(watch.Step(far, t + 12s, 600.0f) == Act::kNone);
+	CHECK(watch.Step(601.0f, t + 13s, 600.0f) == Act::kNone);
+	CHECK(watch.Step(601.0f, t + 14s, 600.0f) == Act::kQuick);
 }
 
 TEST("ride graph left: got off while it still climbed on, its graph goes into the saddle after: reset; never while it rides, boards or sits")

@@ -70,6 +70,7 @@
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/DragonSeat.h"
 #include "game/Dragons.h"
 #include "game/Minds.h"
 #include "game/Party.h"
@@ -251,6 +252,7 @@ namespace
 	void LoadedWorld(bool a_worked)
 	{
 		SharedRolls::AfterLoad();
+		DragonSeat::AfterLoad();  // a dragon a friend rode as it was saved is no mount any more
 		RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 		Horses::Loaded();            // our player saved on a friend's horse is got up, should they sit on nothing
 		const bool other = WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active());  // we host and this is another world: the session's doors and traps are not its
@@ -519,6 +521,7 @@ namespace
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
 		SharedRolls::Install();  // levelled NPCs rolled alike in every game of a session (says why if not)
+		DragonSeat::Install();  // a friend is seen on the dragon they ride (says why if not)
 		Horses::Install();  // a press on a friend's horse asks to borrow it (says why if not)
 		Followers::Install();  // ours of a friend's follower out of sight while a copy shows them (says why if not)
 		Sneaking::Install();  // friends noticed by their own sneaking, and sneak attacks on copies (each part says why if not)
@@ -644,6 +647,7 @@ namespace
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
 			RemotePlayers::BeforeSave();
+			DragonSeat::BeforeSave();  // a friend's dragon nobody is on, now the stand-ins are off, is no mount in it
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
 			DropSync::BeforeSave(MessageText(a_msg));    // ... and no copy of a dropped item is in it, but our own items lying in the session are
 			break;
