@@ -79,5 +79,8 @@ TEST("marks: said by the runner, put on the copy, and given back wherever a copy
 	for (auto at = npcs.find("Marks::LetAllGo();"); at != std::string::npos; at = npcs.find("Marks::LetAllGo();", at + 1)) {
 		++all;
 	}
-	CHECK(all == 2);  // the session's end, and a load
+	CHECK(all == 3);  // the session's end, a load, and a save
+	const auto save = npcs.find("void BeforeSave()");
+	REQUIRE(save != std::string::npos);
+	CHECK(npcs.find("Marks::LetAllGo();", save) < npcs.find("WakeForSave();", save));
 }

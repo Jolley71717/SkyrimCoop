@@ -6414,6 +6414,7 @@ namespace NpcSync
 
 	void BeforeSave()
 	{
+		Marks::LetAllGo();  // the save has what our own scripts set; a copy is given its runner's again next tick
 		WakeForSave();
 		// Our own body that shows a friend's raised one is saved as the body it is: loaded without them it lies dead. The bits
 		// alone, for as long as the save is written (the engine's setter would have its 3D and its process follow).
