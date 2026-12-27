@@ -55,12 +55,18 @@ public:
 		if (!Fits(a_said)) {
 			return Take::kRefused;
 		}
+		if (a_said.each) {
+			return ReportEach(a_said, a_playerId);
+		}
 		if (a_said.stamp == 0 || a_said.stamp > MAX_STAMP) {
 			return Take::kRefused;
 		}
 		auto& player = players[a_playerId];
 		player.newest = (std::max)(player.newest, a_said.stamp);
 		const auto it = known.find(a_said.ref);
+		if (it != known.end() && it->second.word.each) {
+			return Take::kRefused;
+		}
 		if (it == known.end()) {
 			return a_said.things.empty() ? Take::kSame : First(a_said, a_playerId);  // off an altar nobody spoke of: nothing to take
 		}
@@ -114,7 +120,7 @@ public:
 		Answer out{ .stamp = player.newest };
 		for (auto& [ref, one] : known) {
 			const auto off = std::erase_if(one.word.things, [&](const Protocol::AltarThing& a_t) {
-				if (a_t.playerId != a_playerId || a_t.stamp <= holds) {
+				if (one.word.each || a_t.playerId != a_playerId || a_t.stamp <= holds) {
 					return false;
 				}
 				Keep(player.changes, { .stamp = a_t.stamp, .base = a_t.base, .count = a_t.count, .undone = out.stamp });
@@ -213,8 +219,32 @@ private:
 	{
 		const auto none = [](std::uint32_t a_id) { return a_id == PLAYER_REF || FormIds::IsRuntime(a_id); };
 		const auto bad = [&](const Protocol::AltarThing& a_t) { return a_t.base == 0 || none(a_t.base) || none(a_t.via); };
+		if (a_said.each && (a_said.things.size() > 1 || !a_said.took.empty() || a_said.stamp != 0)) {
+			return false;
+		}
 		return a_said.ref != 0 && !none(a_said.ref) && !none(a_said.via) && a_said.cell != 0 && !none(a_said.cell) && std::ranges::none_of(a_said.things, bad) &&
 		       std::ranges::none_of(a_said.took, bad);
+	}
+	// Whether it is full, as its last user left it. Every word is news: a game that has it so already is told that it was filled
+	// anew, so that it was empty there (HeldRules).
+	Take ReportEach(const Protocol::Altar& a_said, std::uint32_t a_playerId)
+	{
+		const auto it = known.find(a_said.ref);
+		if (it == known.end()) {
+			return First(a_said, a_playerId);
+		}
+		auto& word = it->second.word;
+		if (!word.each) {
+			return Take::kRefused;
+		}
+		word.things = a_said.things;
+		for (auto& thing : word.things) {
+			thing.playerId = a_playerId;
+			thing.stamp = 0;
+		}
+		word.playerId = a_playerId;
+		++word.turn;
+		return Take::kNews;
 	}
 	Take First(const Protocol::Altar& a_said, std::uint32_t a_playerId)
 	{
@@ -222,7 +252,7 @@ private:
 			return Take::kFull;
 		}
 		One one{ .cell = a_said.cell };
-		one.word = { .ref = a_said.ref, .via = a_said.via, .playerId = a_playerId, .things = a_said.things };
+		one.word = { .ref = a_said.ref, .via = a_said.via, .playerId = a_playerId, .things = a_said.things, .each = a_said.each, .turn = a_said.each ? 1u : 0u };
 		for (auto& thing : one.word.things) {
 			thing.playerId = a_playerId;
 			thing.stamp = a_said.stamp;

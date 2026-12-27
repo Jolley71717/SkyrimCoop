@@ -253,6 +253,8 @@ namespace ProtocolSamples
 		const AltarBatch changes{ false, false, { { .ref = REF, .via = REF_B, .things = { { BASE, 1, REF_B } }, .cell = CELL, .stamp = 1 }, { .ref = REF_B, .cell = CELL, .stamp = 2, .took = { { BASE, 1, 0, 2, 3 } } } } };
 		add("altars", Encode(changes, MT::kAltars), D(DecodeAltarBatch));
 		add("remote altars", Encode(altars, MT::kRemoteAltars), D(DecodeAltarBatch));
+		add("things each world has", Encode(AltarBatch{ .altars = { { .ref = REF, .things = { { BASE, 1 } }, .cell = CELL, .each = true }, { .ref = REF_B, .cell = CELL, .each = true } } }, MT::kAltars), D(DecodeAltarBatch));
+		add("remote things each world has", Encode(AltarBatch{ .altars = { { .ref = REF, .playerId = 2, .things = { { BASE, 1, 0, 2, 0 } }, .each = true, .turn = 3 }, { .ref = REF_B, .playerId = 2, .each = true, .turn = 4 } } }, MT::kRemoteAltars), D(DecodeAltarBatch));
 		add("ask altars", Encode(AltarAsk{ 3, { { 1ull << 40, 7 } } }), D(DecodeAltarAsk));
 		add("triggers done", Encode(TriggersDone{ { REF, REF_B } }), D(DecodeTriggersDone));
 		add("host triggers", Encode(TriggersDone{ { REF, REF_B } }, MT::kHostTriggers), D(DecodeTriggersDone));

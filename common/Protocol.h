@@ -302,6 +302,8 @@ namespace Protocol
 	//    others and for who joins or loads (kPuzzleWords).
 	// 53: a puzzle's thing that has moved on with no use since the last word on it is said too, and that word is out of force
 	//    (Puzzles::moved).
+	//    And things that hold an item (docs/DESIGN.md "Things that hold an item"): an altar's word may be of one every world has its
+	//    own of (Altar::each), and an altar may hold a gem or a key.
 	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -3282,6 +3284,10 @@ namespace Protocol
 		std::uint32_t           cell = 0;   // kAltars
 		std::uint32_t           stamp = 0;  // kAltars
 		std::vector<AltarThing> took;       // kAltars
+		// Every world has its own of what it holds (docs/DESIGN.md "Things that hold an item"): the word is only whether it is full,
+		// whoever said so last, and nothing is anybody's. No stamp and nothing taken. turn (kRemoteAltars): the words on it, counted.
+		bool          each = false;
+		std::uint32_t turn = 0;
 
 		bool operator==(const Altar&) const = default;
 	};
@@ -10042,6 +10048,8 @@ namespace Protocol
 	// count, via, playerId, stamp. kAltars: cell, stamp, a count of things laid and one of things taken, each: base, count, via, and of
 	// one taken playerId, stamp. The last ends with stamp, a count of what is handed (0 to MAX_ALTAR_HANDED), each: base, count. None
 	// for an altar of no reference, a thing of no form or no count, a form twice (laid and taken included), or a change that is none.
+	// After ref and via a byte: 1 for a thing every world has its own of (Altar::each), then of a kRemoteAltars its turn. Such a one
+	// has at most one thing, no stamp and none taken, and says so when it holds nothing.
 	inline std::vector<std::uint8_t> Encode(const AltarBatch& a_msg, MessageType a_type)
 	{
 		Writer     w{ a_type };
@@ -10070,6 +10078,10 @@ namespace Protocol
 			const auto& altar = a_msg.altars[i];
 			w.U32(altar.ref);
 			w.U32(altar.via);
+			w.U8(altar.each ? 1 : 0);
+			if (remote && altar.each) {
+				w.U32(altar.turn);
+			}
 			if (remote) {
 				w.U32(altar.playerId);
 				list(altar.things, true);
@@ -10140,6 +10152,14 @@ namespace Protocol
 			Altar altar;
 			altar.ref = r.U32();
 			altar.via = r.U32();
+			const auto each = r.U8();
+			altar.each = each == 1;
+			if (each > 1) {
+				return std::nullopt;
+			}
+			if (remote && altar.each) {
+				altar.turn = r.U32();
+			}
 			if (remote) {
 				altar.playerId = r.U32();
 			} else {
@@ -10148,6 +10168,13 @@ namespace Protocol
 			}
 			if (!r.Ok() || altar.ref == 0 || !list(altar.things, {}, remote) || (!remote && !list(altar.took, altar.things, true))) {
 				return std::nullopt;
+			}
+			if (altar.each) {
+				if (altar.things.size() > 1 || !altar.took.empty() || altar.stamp != 0) {
+					return std::nullopt;
+				}
+				msg.altars.push_back(std::move(altar));
+				continue;
 			}
 			if (!remote && altar.things.empty() && altar.took.empty()) {
 				return std::nullopt;
