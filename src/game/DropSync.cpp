@@ -5,6 +5,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/DropRules.h"
 #include "game/SaveWatch.h"
 #include "game/CellLists.h"
@@ -395,14 +396,14 @@ namespace DropSync
 				extra.SetCount(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_item.count, Protocol::MAX_DROP_COUNT)));
 			}
 			if (a_item.health > 1.0f && !extra.HasType<RE::ExtraHealth>()) {
-				extra.Add(new RE::ExtraHealth(a_item.health));
+				extra.Add(new RE::ExtraHealth(Numbers::Or(a_item.health, 1.0f, "an item's temper")));
 			}
 			if (a_item.enchantment != 0) {
 				if (const auto ench = RE::TESForm::LookupByID<RE::EnchantmentItem>(a_item.enchantment)) {
 					extra.SetEnchantment(ench, a_item.enchantmentMax, false);
 					if (a_item.charge >= 0.0f && !extra.HasType<RE::ExtraCharge>()) {
 						auto charge = new RE::ExtraCharge();
-						charge->charge = a_item.charge;
+						charge->charge = Numbers::Or(a_item.charge, 0.0f, "an item's charge");
 						extra.Add(charge);
 					}
 				}
@@ -502,6 +503,9 @@ namespace DropSync
 			const auto cell = a_item.cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(a_item.cell) : nullptr;
 			const auto world = a_item.worldspace != 0 ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_item.worldspace) : nullptr;
 			if (refuseSpots || DropRules::HomeOf(a_item, cell && cell->IsInteriorCell(), world != nullptr) != DropRules::Home::kSpot) {
+				return nullptr;
+			}
+			if (!Numbers::Good("a dropped item's place", a_item.x, a_item.y, a_item.z, a_item.angle)) {
 				return nullptr;
 			}
 			NoteThread("a dropped item's copy placed");
@@ -1589,7 +1593,7 @@ namespace DropSync
 		// A staff's, or a game-made enchanted weapon's: its enchantment is the form's own, and the stack has its charge alone.
 		if (a_item.enchantment == 0 && a_item.charge >= 0.0f && !a_list.HasType<RE::ExtraCharge>()) {
 			auto charge = new RE::ExtraCharge();
-			charge->charge = a_item.charge;
+			charge->charge = Numbers::Or(a_item.charge, 0.0f, "an item's charge");
 			a_list.Add(charge);
 		}
 	}

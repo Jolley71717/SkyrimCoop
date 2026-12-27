@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "DevLine.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/BodyRules.h"
 #include "game/CameraView.h"
@@ -453,6 +454,9 @@ namespace Bodies
 				logs::info("Bodies: {:08X} is not pushed as it falls: a bone here has a broken pose", a_fall.key.id);
 				return true;  // no push without the broken bone, nor of it
 			}
+			if (!Numbers::Good("a falling body's speed", a_fall.vx, a_fall.vy, a_fall.vz)) {
+				return true;
+			}
 			const auto velocity = ToHavok(BodyRules::Capped({ a_fall.vx, a_fall.vy, a_fall.vz }));
 			Locked(actor.get(), [&] {
 				for (const auto* list : { &bones, &carried }) {
@@ -551,7 +555,7 @@ namespace Bodies
 			const auto from = At(actor.get());
 			if (ObjectRules::Distance(from, there) > BodyRules::REF_SLACK) {
 				ActionLog::Often("move", actor);
-				actor->SetPosition(RE::NiPoint3{ there.x, there.y, there.z }, true);
+				actor->SetPosition(Numbers::Point(RE::NiPoint3{ there.x, there.y, there.z }, actor->GetPosition(), "a body's place"), true);  // engine-direct: the game's own placing, +6770A0
 				ActorEngine::NotePlaced(actor.get());
 				++counts.moved;
 			}
@@ -561,7 +565,7 @@ namespace Bodies
 			if (const auto fitting = BodyRules::FitOf(JustBones(fresh), a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				if (ObjectRules::Distance(At(actor.get()), from) > BodyRules::REF_SLACK) {
 					ActionLog::Often("move", actor);
-					actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
+					actor->SetPosition(Numbers::Point(RE::NiPoint3{ from.x, from.y, from.z }, actor->GetPosition(), "a body's place before"), true);  // engine-direct: the game's own placing, +6770A0
 					ActorEngine::NotePlaced(actor.get());
 				}
 				++counts.partial;
@@ -572,7 +576,11 @@ namespace Bodies
 			// is), written with no velocity under the world's lock. Nothing between this write and the read-back below rebuilds
 			// the 3D, so the bodies hold.
 			const auto put = [](RE::bhkRigidBody* a_body, const Protocol::Bone& a_to) {
-				auto             at = ToHavok(BodyRules::At(a_to));
+				const auto place = BodyRules::At(a_to);
+				if (!Numbers::Good("a bone's pose", place.x, place.y, place.z, a_to.rot.x, a_to.rot.y, a_to.rot.z, a_to.rot.w)) {
+					return;
+				}
+				auto             at = ToHavok(place);
 				RE::hkQuaternion rot;
 				rot.vec = RE::hkVector4{ a_to.rot.x, a_to.rot.y, a_to.rot.z, a_to.rot.w };
 				a_body->SetPositionAndRotation(at, rot);
@@ -599,7 +607,7 @@ namespace Bodies
 			if (const auto after = PartedOf(actor.get()); !BodyRules::ReadsBack(JustBones(after.ragdoll), after.carried.size(), fresh.size(), carried.size())) {
 				write(here, BodyRules::BackOf(JustBones(carried), JustBones(carriedBefore)));
 				ActionLog::Often("move", actor);
-				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
+				actor->SetPosition(Numbers::Point(RE::NiPoint3{ from.x, from.y, from.z }, actor->GetPosition(), "a body's place before"), true);  // engine-direct: the game's own placing, +6770A0
 				ActorEngine::NotePlaced(actor.get());
 				++counts.restored;
 				logs::warn("Bodies: {:08X} laid where its runner's lies read back wrong: every bone put back where it lay", a_rest.key.id);

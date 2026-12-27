@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/FollowerRules.h"
 #include "game/Followers.h"
@@ -439,7 +440,7 @@ namespace Horses
 			using MoveFn = void (*)(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&, const RE::NiPoint3&);
 			static REL::Relocation<MoveFn> move{ REL::RelocationID(56227, 56626) };  // +A5D370; SE +9AE5C0
 			ActionLog::Did("move", horse);
-			move(horse.get(), player->GetHandle(), cell, player->GetWorldspace(), to, RE::NiPoint3{ 0.0f, 0.0f, player->GetAngleZ() });
+			move(horse.get(), player->GetHandle(), cell, player->GetWorldspace(), Numbers::Point(to, at, "our horse's place"), RE::NiPoint3{ 0.0f, 0.0f, player->GetAngleZ() });
 			ActorEngine::NotePlaced(horse.get());
 			logs::info("Horses: our {:08X} is back, {}", a_id, back == HorseRules::Back::kToUs ? "at our side" : "where its rider got off");
 		}

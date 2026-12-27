@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "FormIds.h"
 #include "MainThread.h"
+#include "Numbers.h"
 #include "Text.h"
 #include "net/FormsCommand.h"
 #include "game/Conversations.h"
@@ -288,7 +289,7 @@ namespace Followers
 				return;
 			}
 			if (const auto value = gates[a_index].Look(a_withFriends, global->value, HiredMeanwhile(a_index))) {
-				global->value = *value;
+				global->value = Numbers::Or(*value, global->value, "the count of followers");
 				logs::info("Followers: the game's count {:08X} of our followers is {:.0f} {}", HIRE_COUNTS[a_index], *value,
 					a_withFriends ? "while our player talks with a friend's" : "again");
 			}

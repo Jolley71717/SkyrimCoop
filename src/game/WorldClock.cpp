@@ -1,6 +1,7 @@
 #include "game/WorldClock.h"
 
 #include "DevLine.h"
+#include "Numbers.h"
 #include "Text.h"
 #include "game/ClockRules.h"
 #include "game/LocalPlayer.h"
@@ -197,6 +198,9 @@ namespace WorldClock
 		void Shift(RE::Calendar* a_calendar, const ClockRules::Set& a_set, std::string_view a_why)
 		{
 			const auto from = a_calendar->gameHour->value;
+			if (!Numbers::Good("the clock's", a_set.hour, a_set.days)) {
+				return;
+			}
 			a_calendar->gameHour->value = a_set.hour;
 			// A change of weather under way runs by the hours since the sky's mark (Sky::Update, +412810): our move
 			// carries the mark with it, so the change goes on as it was (KeepWeatherYoung).
@@ -210,7 +214,7 @@ namespace WorldClock
 		void SetScale(RE::Calendar* a_calendar, float a_value, std::string_view a_why)
 		{
 			logs::info("Clock: timescale {:.2f} -> {:.2f} ({})", a_calendar->timeScale->value, a_value, a_why);
-			a_calendar->timeScale->value = a_value;
+			a_calendar->timeScale->value = Numbers::Or(a_value, a_calendar->timeScale->value, "the clock's pace");
 		}
 
 		// Our pin let go, the game's own way (its climate takes over): on leaving the owner's sky, the owner gone quiet or

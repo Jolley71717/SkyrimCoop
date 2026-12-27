@@ -1,6 +1,7 @@
 #include "game/Shots.h"
 
 #include "DevLine.h"
+#include "Numbers.h"
 #include "game/ArrowLandings.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
@@ -272,7 +273,8 @@ namespace Shots
 			if (!error || !a_fix) {
 				return error;
 			}
-			if (const auto turned = ShotRules::Reaimed(v.x, v.y, v.z, a_aim.pitch, a_aim.heading)) {
+			if (const auto turned = ShotRules::Reaimed(v.x, v.y, v.z, a_aim.pitch, a_aim.heading);
+				turned && Numbers::Good("a shot's way", (*turned)[0], (*turned)[1], (*turned)[2], a_aim.pitch, a_aim.heading)) {
 				const RE::NiPoint3 now{ (*turned)[0], (*turned)[1], (*turned)[2] };
 				// velocity is the same speed's in most launches; only then is it turned too.
 				const float speed = v.Length();
@@ -612,7 +614,7 @@ namespace Shots
 				return;
 			}
 			const auto base = RE::TESForm::LookupByID<RE::BGSProjectile>(a_shot.projectile);
-			if (!base) {
+			if (!base || !Numbers::Good("a friend's shot's", a_shot.x, a_shot.y, a_shot.z, a_shot.pitch, a_shot.heading, a_shot.power, a_shot.scale)) {
 				++counts.unknown;
 				return;
 			}
@@ -633,8 +635,8 @@ namespace Shots
 				const auto effect = data.spell->GetCostliestEffectItem();
 				data.area = effect ? static_cast<std::int32_t>(effect->GetArea()) : 0;
 			}
-			data.power = a_shot.power;
-			data.scale = a_shot.scale;
+			data.power = Numbers::Or(a_shot.power, 1.0f, "a friend's shot's power");
+			data.scale = Numbers::Or(a_shot.scale, 1.0f, "a friend's shot's size");
 			data.autoAim = false;
 			data.useOrigin = true;
 			data.alwaysHit = false;

@@ -271,6 +271,42 @@ namespace EngineDrive
 		return a_stalled ? Snap::kStall : Snap::kNone;
 	}
 
+	// The fastest an actor goes: what the game's data gives a dragon in flight (its movement type's run forward). An actor of
+	// ours above it has a speed no path of its owner's gave it.
+	inline constexpr float MOST_SPEED = 7400.0f;
+
+	// How fast the step a_step goes; none in no time.
+	[[nodiscard]] inline float SpeedOf(const Vec& a_step, float a_dt) { return a_step.IsFinite() && !(a_dt > 0.0f) ? 0.0f : a_step.Length() / a_dt; }
+
+	// a_velocity as an actor may be given it: none if it is no number, no faster than MOST_SPEED.
+	[[nodiscard]] inline Vec Bounded(const Vec& a_velocity)
+	{
+		if (!a_velocity.IsFinite()) {
+			return {};
+		}
+		const float speed = a_velocity.Length();
+		return speed > MOST_SPEED ? a_velocity * (MOST_SPEED / speed) : a_velocity;
+	}
+
+	// The step of an actor its owner places each frame (NotePlaced), in the actor's own frame: its owner's path over the
+	// frame. It moves the actor nowhere it stays, but the character controller takes its speed from it (+1064D20), and who
+	// shoots at it aims ahead by that speed. A flyer's frame is pitched as it is (its nose up below 0), and it goes up and
+	// down by it; on the ground that is the controller's.
+	[[nodiscard]] inline Vec PlacedStep(const Vec& a_velocity, float a_heading, float a_pitch, bool a_flies, float a_dt)
+	{
+		if (!(a_dt > 0.0f) || !std::isfinite(a_dt) || !std::isfinite(a_heading) || !std::isfinite(a_pitch)) {
+			return {};
+		}
+		auto step = ToLocal(Bounded(a_velocity) * a_dt, a_heading);
+		if (!a_flies) {
+			step.z = 0.0f;
+			return step;
+		}
+		const float c = std::cos(a_pitch);
+		const float s = std::sin(a_pitch);
+		return { step.x, step.y * c - step.z * s, step.y * s + step.z * c };
+	}
+
 	// One frame's step, in the world: the path's velocity over a_dt plus (1 - e^(-dt/catchUp)) of what the body is off its
 	// path, no more than catchUpMax a second; running, it slows rather than stepping back. Across the ground only: the
 	// character controller keeps the body on this game's ground and lets it fall.

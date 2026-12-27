@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/Effects.h"
 #include "game/HookTarget.h"
 #include "game/MindRules.h"
@@ -177,8 +178,8 @@ namespace Minds
 
 		void SetTime(RE::ActiveEffect* a_effect, float a_seconds, float a_left)
 		{
-			a_effect->duration = a_seconds;
-			a_effect->elapsedSeconds = (std::max)(0.0f, a_seconds - a_left);
+			a_effect->duration = Numbers::Or(a_seconds, a_effect->duration, "an effect's time");
+			a_effect->elapsedSeconds = Numbers::Or((std::max)(0.0f, a_seconds - a_left), a_effect->elapsedSeconds, "an effect's time gone");
 		}
 
 		// The effect as this game may hold it, by its own data (MindRules::Bounded); none with a_known false: no such item or
@@ -251,7 +252,7 @@ namespace Minds
 			data.magicItem = item;
 			data.effect = part;
 			data.explosionPoint = a_actor->GetPosition();
-			data.magnitude = a_effect.magnitude;
+			data.magnitude = Numbers::Or(a_effect.magnitude, 0.0f, "an effect's size");
 			data.power = 1.0f;
 			data.castingSource = static_cast<RE::MagicSystem::CastingSource>(a_effect.castingSource);
 			sure = true;
