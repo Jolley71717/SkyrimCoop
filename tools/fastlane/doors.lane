@@ -51,7 +51,12 @@ expect engine 14 y < 108800
 
 step house
 need game
-dev console setstage MS01IntroWorldScene 300 -- the city's opening scene is over: only then does the game begin DA10
+dev console startquest MS01IntroWorldScene -- set-up: the city's opening scene, which a new world has not begun
+wait 3
+dev console setstage MS01IntroWorldScene 300 -- set-up: it is over: only then does the game begin DA10
+wait 2
+dev quest MS01IntroWorldScene
+need reply 'done=\S*300' -- scene: so the game has it
 dev console coc MarkarthOrigin -- its story manager begins it as our player goes from the city's streets into a house, startquest does not
 wait 10
 expect engine 14 3d == 1 60
