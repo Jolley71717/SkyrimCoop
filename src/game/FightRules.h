@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -68,6 +69,14 @@ namespace FightRules
 		return !a_invulnerable || a_script;
 	}
 
+	// A boss of two bodies (Harkon): his script's alias stands on the one that fights, moved by the script, in its own game only.
+	// Whether an actor a leading script knows is another body of the one its alias stands on, not somebody else of the fight (a
+	// dragon Miraak calls) nor the same person elsewhere (Harkon in his hall).
+	[[nodiscard]] constexpr bool OtherBody(bool a_same, bool a_sameName, bool a_sameRace, bool a_sameCell)
+	{
+		return !a_same && a_sameName && a_sameRace && a_sameCell;
+	}
+
 	enum class Whose
 	{
 		kUs,
@@ -83,6 +92,10 @@ namespace FightRules
 
 	// How long a fight nobody runs yet waits for a game to take it before the scripts hear it all the same.
 	inline constexpr auto UNRUN_FOR = 10s;
+
+	// How long the other body of a boss fights here, ours, before this game's script is put on it. If another game's script leads
+	// him, that game asks for the body well before this.
+	inline constexpr auto BODY_FOR = 10s;
 
 	// The fights of NPCs a script leads: each beginning waits until this game is known to run the NPC, and is forgotten when the
 	// fight ends first. So of two games whose quest puts him in the same fight, one's script begins.
@@ -129,6 +142,42 @@ namespace FightRules
 			return out;
 		}
 
+		// The other body (OtherBody) of a boss the quest a_quest leads began to fight.
+		void BodyFights(std::uint32_t a_id, std::uint32_t a_quest) { bodies.insert_or_assign(a_id, Body{ .quest = a_quest }); }
+
+		// The bodies this game's script is to be put on: the game that led him is gone while he was in that body, and nobody's script
+		// here knows. a_wait: BODY_FOR, or none when no other game is left.
+		template <class WhoseFn, class FightsFn>
+		[[nodiscard]] std::vector<std::uint32_t> DueBodies(WhoseFn a_whose, FightsFn a_fights, Clock::time_point a_now, Clock::duration a_wait = BODY_FOR)
+		{
+			std::vector<std::uint32_t> out;
+			for (auto it = bodies.begin(); it != bodies.end();) {
+				auto& [id, body] = *it;
+				if (!a_fights(id)) {
+					it = bodies.erase(it);
+					continue;
+				}
+				if (a_whose(id) != Whose::kUs) {
+					body.oursSince.reset();
+					++it;
+					continue;
+				}
+				body.oursSince = body.oursSince.value_or(a_now);
+				const bool begun = std::ranges::any_of(quests, [&](const auto& a_one) { return a_one.second == body.quest; });
+				if (!begun && a_now - *body.oursSince < a_wait) {
+					++it;
+					continue;
+				}
+				if (!begun) {
+					out.push_back(id);
+				}
+				told.insert(id);
+				quests[id] = body.quest;
+				it = bodies.erase(it);
+			}
+			return out;
+		}
+
 		// Told of the fight of a_id, whom a script of the quest a_quest leads.
 		void Leads(std::uint32_t a_id, std::uint32_t a_quest) { quests[a_id] = a_quest; }
 		// Whether a script of a_quest leads somebody through a fight here now. Whom else it moves then (a boss's other body) is this
@@ -143,14 +192,22 @@ namespace FightRules
 		[[nodiscard]] bool        Owed(std::uint32_t a_id) const { return owed.contains(a_id); }
 		[[nodiscard]] bool        Told(std::uint32_t a_id) const { return told.contains(a_id); }
 		[[nodiscard]] std::size_t Count() const { return owed.size(); }
+		[[nodiscard]] std::size_t Bodies() const { return bodies.size(); }
 		void                      Clear()
 		{
 			owed.clear();
 			told.clear();
 			quests.clear();
+			bodies.clear();
 		}
 
 	private:
+		struct Body
+		{
+			std::uint32_t                    quest = 0;
+			std::optional<Clock::time_point> oursSince;
+		};
+		std::unordered_map<std::uint32_t, Body>              bodies;
 		std::unordered_map<std::uint32_t, Clock::time_point> owed;
 		std::unordered_set<std::uint32_t>                    told;
 		std::unordered_map<std::uint32_t, std::uint32_t>     quests;  // of whom was told, the quest whose script leads it

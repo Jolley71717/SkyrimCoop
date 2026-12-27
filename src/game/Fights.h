@@ -27,7 +27,8 @@ namespace Fights
 	[[nodiscard]] bool Owed(RE::FormID a_id);
 
 	// Developer channel `fights`: hooked=, asPlayer= (told as a fight with the player that began on a friend), lastAsPlayer= whose, held= (begun for a boss,
-	// waiting for its runner), told= (let through after), waiting= now, last= whose, and lastTarget=. `fights <form id>`: led=, the
+	// waiting for its runner), told= (let through after), puton= (a leading script put on
+	// the body its boss was left in), waiting= now, last= whose, and lastTarget=. `fights <form id>`: led=, the
 	// quest whose script leads or moves that actor (0: none), and whether its fight waits or was told.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

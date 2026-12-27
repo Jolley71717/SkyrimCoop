@@ -54,8 +54,12 @@ dev 'lookat stop'
 step dies
 need game
 expect engine 0200EC1B dead == 0
+dev npcs deaths 0200EC1B -- counted from here
 tell bot:friend died 200EC1B
 expect engine 0200EC1B dead == 1 8 -- check: dead here though a script held his death back
+wait 4
+dev npcs deaths 0200EC1B
+expect reply '^deaths=1$' -- check: and the engine told of it, once
 step handover
 need game
 tell bot:friend release 200EC8B

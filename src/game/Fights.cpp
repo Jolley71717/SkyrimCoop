@@ -33,6 +33,7 @@ namespace Fights
 		std::atomic<std::uint64_t> asPlayer{ 0 };
 		std::atomic<std::uint64_t> held{ 0 };
 		std::atomic<std::uint64_t> told{ 0 };
+		std::atomic<std::uint64_t> puton{ 0 };
 		std::atomic<RE::FormID>    last{ 0 };
 		std::atomic<RE::FormID>    lastTarget{ 0 };
 		std::atomic<RE::FormID>    lastAsPlayer{ 0 };
@@ -162,6 +163,40 @@ namespace Fights
 			return 0;
 		}
 
+		struct Lead
+		{
+			RE::BGSRefAlias* alias = nullptr;
+			RE::TESQuest*    quest = nullptr;
+		};
+		// The alias whose script leads a boss a_actor is the other body of (FightRules::OtherBody).
+		Lead OtherBodyOf(RE::Actor* a_actor)
+		{
+			const auto              cell = a_actor->GetParentCell();
+			std::set<RE::TESQuest*> quests;
+			for (const auto& part : PartsOf(a_actor)) {
+				if (!part.quest || !cell || !quests.insert(part.quest).second) {
+					continue;
+				}
+				std::vector<RE::BGSBaseAlias*> aliases;
+				{
+					RE::BSReadLockGuard reading{ part.quest->aliasAccessLock };
+					aliases.assign(part.quest->aliases.begin(), part.quest->aliases.end());
+				}
+				for (const auto one : aliases) {
+					if (!one || !ScriptLeads(one, a_actor)) {
+						continue;
+					}
+					const auto alias = one->GetVMTypeID() == RE::BGSRefAlias::VMTYPEID ? static_cast<RE::BGSRefAlias*>(one) : nullptr;
+					const auto stands = alias ? alias->GetActorReference() : nullptr;
+					if (stands && FightRules::OtherBody(stands == a_actor, _stricmp(stands->GetDisplayFullName(), a_actor->GetDisplayFullName()) == 0,
+									  stands->GetRace() == a_actor->GetRace(), stands->GetParentCell() == cell)) {
+						return { alias, part.quest };
+					}
+				}
+			}
+			return {};
+		}
+
 		bool InFight(RE::FormID a_id)
 		{
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
@@ -216,6 +251,11 @@ namespace Fights
 					}
 					return RE::BSEventNotifyControl::kContinue;
 				}
+			} else if (const auto other = begins ? OtherBodyOf(actor) : Lead{}; other.quest) {
+				sink.store(a_this, std::memory_order_relaxed);
+				source.store(a_source, std::memory_order_relaxed);
+				std::scoped_lock l{ lock };
+				book.BodyFights(id, other.quest->GetFormID());
 			}
 			RE::TESCombatEvent event{ *a_event };
 			event.targetActor = TargetFor(actor, a_event->targetActor, begins);
@@ -244,27 +284,51 @@ namespace Fights
 			originalCombat(to, &event, source.load(std::memory_order_relaxed));
 		}
 
+		// The script's alias onto the body that fights, as the script itself does it (the native of ForceRefTo, +A1B6A0, calls the same:
+		// +3D4FA0, ID 25052; SE +375050, ID 24523), and the word of the fight. The script's next jump then takes the health over from it.
+		void PutOn(RE::FormID a_id)
+		{
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			const auto other = actor ? OtherBodyOf(actor) : Lead{};
+			if (!other.alias) {
+				return;
+			}
+			logs::info("Fights: {:08X} is the body its boss fights in, and ours: the script that leads him is put on it", a_id);
+			other.alias->ForceRefTo(actor);
+			puton.fetch_add(1, std::memory_order_relaxed);
+			Tell(a_id);
+		}
+
 		// a_alone: no other game is left to lead anybody.
 		void TellDue(bool a_alone)
 		{
+			const auto whose = [&](RE::FormID a_id) {
+				const auto actor = a_alone ? nullptr : RE::TESForm::LookupByID<RE::Actor>(a_id);
+				const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
+				const auto runner = key ? NpcSync::RunnerOf(*key) : 0;
+				return a_alone || (runner != 0 && runner == ourId) ? FightRules::Whose::kUs : runner != 0 ? FightRules::Whose::kOther : FightRules::Whose::kNobody;
+			};
+			const auto              now = Clock::now();
 			std::vector<RE::FormID> due;
 			{
 				std::scoped_lock l{ lock };
-				if (book.Count() == 0) {
-					return;
+				if (book.Count() != 0) {
+					due = book.Due(whose, InFight, now);
 				}
-				due = book.Due(
-					[&](RE::FormID a_id) {
-						const auto actor = a_alone ? nullptr : RE::TESForm::LookupByID<RE::Actor>(a_id);
-						const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
-						const auto runner = key ? NpcSync::RunnerOf(*key) : 0;
-						return a_alone || (runner != 0 && runner == ourId) ? FightRules::Whose::kUs : runner != 0 ? FightRules::Whose::kOther : FightRules::Whose::kNobody;
-					},
-					InFight,
-					Clock::now());
 			}
 			for (const auto id : due) {
 				Tell(id);
+			}
+			// After those: a script that began by its own body's fight is told of no other.
+			{
+				std::scoped_lock l{ lock };
+				if (book.Bodies() == 0) {
+					return;
+				}
+				due = book.DueBodies(whose, InFight, now, a_alone ? Clock::duration::zero() : Clock::duration{ FightRules::BODY_FOR });
+			}
+			for (const auto id : due) {
+				PutOn(id);
 			}
 		}
 	}
@@ -349,7 +413,7 @@ namespace Fights
 				book.Told(id) ? 1 : 0, actor->IsInCombat() ? 1 : 0);
 		}
 		std::scoped_lock l{ lock };
-		return std::format("active={} hooked={} asPlayer={} lastAsPlayer={:08X} held={} told={} waiting={} last={:08X} lastTarget={:08X}", active.load() ? 1 : 0, hooked ? 1 : 0, asPlayer.load(), lastAsPlayer.load(), held.load(),
-			told.load(), book.Count(), last.load(), lastTarget.load());
+		return std::format("active={} hooked={} asPlayer={} lastAsPlayer={:08X} held={} told={} puton={} waiting={} last={:08X} lastTarget={:08X}", active.load() ? 1 : 0, hooked ? 1 : 0, asPlayer.load(), lastAsPlayer.load(), held.load(),
+			told.load(), puton.load(), book.Count(), last.load(), lastTarget.load());
 	}
 }

@@ -96,6 +96,48 @@ TEST("fights: whoever else a boss's script moves is run where the script leads h
 	CHECK(!book.LeadsNow(QUEST, Fights(true)));
 }
 
+TEST("fights: a boss left in his other body gets this game's script, once, and only where no game leads him")
+{
+	constexpr std::uint32_t QUEST = 0x02007C25;
+	constexpr std::uint32_t BODY = 0x0200EC1B;
+	const auto              t = Clock::now();
+	// The runner left while he was in that body, and his script's own one is not in a fight here.
+	Book left;
+	left.BodyFights(BODY, QUEST);
+	CHECK(left.DueBodies(Runs(Whose::kOther), Fights(true), t + 60s).empty());
+	CHECK(left.DueBodies(Runs(Whose::kNobody), Fights(true), t + 61s).empty());
+	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 62s).empty());  // another game's script may ask for him yet
+	CHECK(left.DueBodies(Runs(Whose::kOther), Fights(true), t + 63s).empty());
+	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 73s).empty());  // counted anew
+	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 73s + BODY_FOR) == std::vector<std::uint32_t>{ BODY });
+	CHECK(left.LeadsNow(QUEST, Fights(true)));  // so his first body is asked for too
+	CHECK(left.DueBodies(Runs(Whose::kUs), Fights(true), t + 99s).empty());
+	// The session is over: at once.
+	Book alone;
+	alone.BodyFights(BODY, QUEST);
+	CHECK(alone.DueBodies(Runs(Whose::kUs), Fights(true), t, Clock::duration::zero()).size() == 1);
+	// His script began here by its own body: not told again, but that body's fight counts as his.
+	Book begun;
+	CHECK(begun.Heard(BOSS, true, true, false, t) == Do::kHold);
+	CHECK(begun.Due(Runs(Whose::kUs), Fights(true), t).size() == 1);
+	begun.Leads(BOSS, QUEST);
+	begun.BodyFights(BODY, QUEST);
+	CHECK(begun.DueBodies(Runs(Whose::kUs), Fights(true), t).empty());
+	CHECK(begun.LeadsNow(QUEST, [](std::uint32_t a_id) { return a_id == BODY; }));
+	Book over;
+	over.BodyFights(BODY, QUEST);
+	CHECK(over.DueBodies(Runs(Whose::kUs), Fights(false), t).empty());
+	CHECK(over.Bodies() == 0);
+}
+
+TEST("fights: another body of a boss is the same one in the same place, not whom he calls")
+{
+	CHECK(OtherBody(false, true, true, true));
+	CHECK(!OtherBody(true, true, true, true));
+	CHECK(!OtherBody(false, false, false, true));  // Miraak's dragon
+	CHECK(!OtherBody(false, true, true, false));   // Harkon himself, in his hall
+}
+
 TEST("fights: everybody else's fights are told as ever, a copy's too")
 {
 	Book book;
@@ -146,6 +188,9 @@ TEST("fights: the game's side asks these rules where it has to")
 	CHECK(has(npcs, "EndDeferredKill(actor.get());if(tries%2==1){"));
 	CHECK(session.find("NpcSync::Frame(") < session.find("Fights::Frame()"));
 	CHECK(has(session, "Fights::Clear();"));
+	const auto fights = Packed(SourceTree::Read(*root / "src/game/Fights.cpp"));
+	CHECK(has(fights, "book.BodyFights(id,other.quest->GetFormID());"));
+	CHECK(has(fights, "other.alias->ForceRefTo(actor);"));
 	CHECK(has(start, "Fights::Install();"));
 	const auto first = start.find("Fights::ForgetWorld();");
 	CHECK(first != std::string::npos);
