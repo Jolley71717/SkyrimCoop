@@ -77,6 +77,27 @@ TEST("put by: with the way to the rest locked and no key, all of it comes into t
 	CHECK(Where({ .emptied = true, .barred = true, .held = 3, .home = 9 }) == To::kChest);  // they are at the embassy still
 }
 
+TEST("put by: what lies in the quest's own chest is moved only when our player can't go back for it")
+{
+	CHECK(Where({ .emptied = true, .done = true, .chest = 4 }) == To::kNone);  // they came out by the trapdoor
+	CHECK(Where({ .emptied = true, .done = true, .cutOff = true, .chest = 4 }) == To::kHome);
+	CHECK(Where({ .emptied = true, .done = true, .barred = true, .cutOff = true, .chest = 4 }) == To::kBag);
+	CHECK(Where({ .emptied = true, .cutOff = true, .chest = 4 }) == To::kNone);  // they are at the embassy still
+	CHECK(Where({ .emptied = true, .cutOff = true, .held = 1, .chest = 4 }) == To::kChest);
+	CHECK(Lost({ .done = true, .cutOff = true, .held = 1, .chest = 4 }) == 5);
+	CHECK(Lost({ .done = true, .held = 1, .chest = 4 }) == 1);
+
+	// said once both are empty, not when the first is
+	Mover mover;
+	Facts facts{ .emptied = true, .done = true, .cutOff = true, .held = 1, .chest = 4 };
+	CHECK(mover.Next(facts, T0).move == To::kNone);
+	CHECK(mover.Next(facts, T0 + SETTLES).move == To::kHome);
+	facts.held = 0;
+	CHECK(mover.Next(facts, T0 + SETTLES + 1s).moved == To::kNone);
+	facts.chest = 0;
+	CHECK(mover.Next(facts, T0 + SETTLES + 2s).moved == To::kHome);
+}
+
 TEST("put by: nothing is moved while a container is on screen")
 {
 	CHECK(Where({ .emptied = true, .container = true, .held = 3 }) == To::kNone);

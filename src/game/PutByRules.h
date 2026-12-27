@@ -27,6 +27,11 @@ namespace PutByRules
 	}
 	[[nodiscard]] constexpr bool IsHolder(std::uint32_t a_ref) { return a_ref != 0 && std::ranges::contains(LootRules::LENT, a_ref, &LootRules::Lent::holder); }
 
+	// ... and the way back to the chest once the group has left: the trapdoor to the cave below, which only a guard's key opens. Whoever
+	// walked out that way has opened it. The front door is locked for good then.
+	inline constexpr std::uint32_t CHESTS_DOOR = 0x0003650E;
+	inline constexpr std::uint32_t CHESTS_PLACE = 0x00018C92;  // the embassy, as a location
+
 	enum class To
 	{
 		kNone,
@@ -38,22 +43,28 @@ namespace PutByRules
 	struct Facts
 	{
 		bool          emptied = false;  // the stage that empties the holder is done here
-		bool          done = false;     // ... and the one that sends them to the rest of their things
+		bool          done = false;     // ... and the one that sends them to the rest of their things, and our player is not in the place itself
 		bool          container = false;  // a container is on screen: this one, or one of the others
 		bool          barred = false;   // the door to the rest is locked, and our player has no key to it
+		bool          cutOff = false;   // the way back to the chest is locked so too
 		std::uint32_t held = 0;         // things in the holder, without quest items
+		std::uint32_t chest = 0;        // ... in the chest
 		std::uint32_t home = 0;         // ... with the rest of their things
 	};
 
+	// What lies where our player can't get at it.
+	[[nodiscard]] constexpr std::uint32_t Lost(const Facts& a_facts) { return a_facts.held + (a_facts.done && a_facts.cutOff ? a_facts.chest : 0); }
+
 	[[nodiscard]] constexpr To Where(const Facts& a_facts)
 	{
+		const auto lost = Lost(a_facts);
 		if (a_facts.container || (!a_facts.emptied && !a_facts.done)) {
 			return To::kNone;
 		}
 		if (a_facts.done && a_facts.barred) {
-			return a_facts.held != 0 || a_facts.home != 0 ? To::kBag : To::kNone;
+			return lost != 0 || a_facts.home != 0 ? To::kBag : To::kNone;
 		}
-		return a_facts.held == 0 ? To::kNone : a_facts.done ? To::kHome : To::kChest;
+		return lost == 0 ? To::kNone : a_facts.done ? To::kHome : To::kChest;
 	}
 
 	inline constexpr auto SETTLES = 5s;  // the stage's own fragment may be at it
@@ -74,7 +85,7 @@ namespace PutByRules
 		{
 			Look       out;
 			const auto now = Where(a_facts);
-			if (asked != To::kNone && a_facts.held == 0 && (asked != To::kBag || a_facts.home == 0)) {
+			if (asked != To::kNone && Lost(a_facts) == 0 && (asked != To::kBag || a_facts.home == 0)) {
 				out.moved = asked;
 				asked = To::kNone;
 			}

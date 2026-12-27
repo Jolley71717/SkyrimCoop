@@ -47,9 +47,9 @@ namespace PutBy
 			return things;
 		}
 
-		bool Barred(RE::PlayerCharacter* a_player)
+		bool Barred(RE::PlayerCharacter* a_player, std::uint32_t a_door)
 		{
-			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(PutByRules::HOMES_DOOR);
+			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_door);
 			const auto lock = door ? door->GetLock() : nullptr;
 			if (!lock || !lock->IsLocked()) {
 				return false;
@@ -92,12 +92,16 @@ namespace PutBy
 			if (!holder || !chest || !home) {
 				continue;  // a mod took one away
 			}
+			const auto place = player->GetCurrentLocation();
+			const bool done = stages->second && !(place && place->GetFormID() == PutByRules::CHESTS_PLACE);
 			one.seen = {
 				.emptied = stages->first,
-				.done = stages->second,
+				.done = done,
 				.container = ui && ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME),
-				.barred = stages->second && Barred(player),
+				.barred = done && Barred(player, PutByRules::HOMES_DOOR),
+				.cutOff = done && Barred(player, PutByRules::CHESTS_DOOR),
 				.held = Things(holder),
+				.chest = Things(chest),
 				.home = Things(home),
 			};
 			const auto look = one.mover.Next(one.seen, now);
@@ -106,7 +110,7 @@ namespace PutBy
 				Say(look.moved);
 			}
 			if (one.mover.GaveUp() && !std::exchange(one.saidGaveUp, true)) {
-				logs::warn("Quests: {} thing(s) stay in {:08X}, where our player put them by for {}: moved {} times for nothing", one.seen.held, row.holder, row.quest, PutByRules::TRIES);
+				logs::warn("Quests: {} thing(s) stay where our player can't get at them, put by in {:08X} for {}: moved {} times for nothing", PutByRules::Lost(one.seen), row.holder, row.quest, PutByRules::TRIES);
 			}
 			if (look.move == To::kNone) {
 				continue;
@@ -116,9 +120,13 @@ namespace PutBy
 			if (look.move == To::kBag && one.seen.home != 0) {
 				asked = Keeps::MoveAll(home, to) && asked;
 			}
+			const bool fromChest = look.move != To::kChest && one.seen.cutOff && one.seen.chest != 0;
+			if (fromChest) {
+				asked = Keeps::MoveAll(chest, to) && asked;
+			}
 			++moves;
-			logs::info("Quests: {} thing(s) our player put by for {} lie in {:08X}, which its stage {} emptied before: to {} ({:08X}){}", one.seen.held, row.quest, row.holder,
-				row.emptied, Name(look.move), to->GetFormID(), asked ? "" : "; the script engine did not take the call");
+			logs::info("Quests: {} thing(s) our player put by for {} lie in {:08X}, which its stage {} emptied before, and {} in {:08X}, which they can't go back to: to {} ({:08X}){}", one.seen.held, row.quest, row.holder,
+				row.emptied, fromChest ? one.seen.chest : 0, row.chest, Name(look.move), to->GetFormID(), asked ? "" : "; the script engine did not take the call");
 		}
 	}
 
@@ -133,7 +141,7 @@ namespace PutBy
 		std::string out = std::format("moves={}", moves);
 		for (std::size_t k = 0; k < kept.size(); ++k) {
 			const auto& seen = kept[k].seen;
-			out += std::format(" {} emptied={} done={} held={} home={} barred={}", LootRules::LENT[k].quest, seen.emptied ? 1 : 0, seen.done ? 1 : 0, seen.held, seen.home, seen.barred ? 1 : 0);
+			out += std::format(" {} emptied={} done={} held={} chest={} home={} barred={} cutOff={}", LootRules::LENT[k].quest, seen.emptied ? 1 : 0, seen.done ? 1 : 0, seen.held, seen.chest, seen.home, seen.barred ? 1 : 0, seen.cutOff ? 1 : 0);
 		}
 		return out;
 	}
