@@ -4,10 +4,13 @@
 #include "game/LocalPlayer.h"
 #include "game/QuestSync.h"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
+#include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ControlsBack
 {
@@ -21,6 +24,7 @@ namespace ControlsBack
 		constexpr auto  LOOK_EVERY = std::chrono::seconds{ 1 };
 		constexpr float AT_TRIGGER = 2000.0f;  // units from the trigger box's middle: a big box, and a step or two past it
 
+		std::mutex          lock;  // watch
 		ControlsRule::Watch watch;
 		Clock::time_point   nextLook{};
 		std::uint32_t       given = 0;
@@ -152,7 +156,11 @@ namespace ControlsBack
 		ours.busy = !ours.canMove && Busy(player, ui);
 		ours.moved = !ours.canMove && Moved(player, ui);
 		ours.seated = !ours.canMove && Seated(player);
-		const auto back = watch.Look(ours, Look(player), now);
+		const auto heres = Look(player);
+		const auto back = [&] {
+			std::lock_guard guard{ lock };
+			return watch.Look(ours, heres, now);
+		}();
 		if (!back) {
 			return;
 		}
@@ -176,7 +184,38 @@ namespace ControlsBack
 			asked ? (row.saving ? "given back, saving and waiting too" : "given back") : "still off, the script engine did not take the call", given);
 	}
 
-	void ForgetWorld() { watch.Forget(); }
+	void ForgetWorld()
+	{
+		std::lock_guard guard{ lock };
+		watch.Forget();
+	}
+
+	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	{
+		const auto bytes = [] {
+			std::lock_guard guard{ lock };
+			return watch.Save();
+		}();
+		if (!bytes.empty() && (!a_intf->OpenRecord(COSAVE_CONTROLS, COSAVE_CONTROLS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size())))) {
+			logs::warn("Co-save: could not write which quest holds our player's controls");
+		}
+	}
+
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		constexpr std::uint32_t   MOST = 4096;
+		std::vector<std::uint8_t> bytes;
+		if (a_version == COSAVE_CONTROLS_VERSION && a_length <= MOST) {
+			bytes.resize(a_length);
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
+		}
+		std::lock_guard guard{ lock };
+		if (bytes.empty() || !watch.Load(bytes)) {
+			logs::warn("Co-save: which quest held our player's controls can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		logs::info("Co-save: a quest held our player's controls as this was saved; should it not give them back, we do");
+	}
 
 	std::string Describe()
 	{
@@ -184,6 +223,7 @@ namespace ControlsBack
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		using Flag = RE::PlayerCharacter::ByCharGenFlag;
 		const auto held = [&](Flag a_flag) { return player && player->GetGameStatsData().byCharGenFlag.any(a_flag) ? 0 : 1; };
+		std::lock_guard guard{ lock };
 		return std::format("movement={} saving={} waiting={} off={} given={} last={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1, held(Flag::kDisableSaving), held(Flag::kDisableWaiting),
 			std::chrono::duration_cast<std::chrono::seconds>(watch.Off()).count(), given, last);
 	}

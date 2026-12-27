@@ -5,6 +5,7 @@
 #include <chrono>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 // When our player's controls are given back because a quest that took them never will (src/game/ControlsRule.h). Whether the
 // game's own function gives them back is seen in a game only: tools/fastlane/stuck.lane.
@@ -521,6 +522,55 @@ TEST("controls: a quest that stops, or is finished by a friend, while it holds o
 			CHECK((given || at >= wait + 88));
 		}
 	}
+}
+
+TEST("controls: a save made while a quest that stopped holds our player says so: given back after the load, whatever its stages say")
+{
+	for (std::size_t k = 0; k < ROWS.size(); ++k) {
+		const auto& row = ROWS[k];
+		if (row.loadOnly) {
+			continue;
+		}
+		for (const bool given : { false, true }) {
+			Play  play;
+			auto& here = play.heres[k];
+			here.running = here.scene = true;
+			here.atTrigger = row.trigger != 0;
+			play.Run(5);
+			CHECK(play.watch.Save().empty());  // nothing holds them
+			here.taken = row.take != 0;
+			play.player.canMove = false;
+			play.Run(5);
+			here.running = here.scene = here.atTrigger = false;
+			here.given = given;
+			play.Run(5);
+			const auto saved = play.watch.Save();
+			REQUIRE(!saved.empty());
+
+			Play load;
+			load.heres = play.heres;
+			load.player.canMove = false;
+			REQUIRE(load.watch.Load(saved));  // BREAK: without it a giving stage done, or Maro's bridge, looks like a quest long over
+			int        at = 0;
+			const auto back = load.Run(400, seconds{ 1 }, &at);
+			REQUIRE(back.has_value());
+			CHECK(back->row == k);
+			CHECK(at >= static_cast<int>(row.wait.count()));
+			CHECK(at <= static_cast<int>(row.wait.count()) + 2);
+
+			Play free;  // the controls are on in the loaded world, and go later by something else
+			free.heres = play.heres;
+			REQUIRE(free.watch.Load(saved));
+			free.Run(2);
+			free.player.canMove = false;
+			CHECK(!free.Run(400).has_value());
+		}
+	}
+	Watch                           watch;
+	const std::vector<std::uint8_t> cut{ 5, 'M', 'Q' }, other{ 3, 'X', 'Y', 'Z' };
+	CHECK(!watch.Load(cut));
+	CHECK(watch.Load(other));  // a row of another version
+	CHECK(watch.Save().empty());
 }
 
 TEST("controls: under way, no scene playing, is not over: carried by a dragon or a carriage, moved by the game, in a fade; but not for good")

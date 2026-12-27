@@ -6,7 +6,10 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 // When our player's controls are given back because a quest that took them never will (docs/DESIGN.md, "Quests", "Controls a
 // quest never gives back"): the rules only, ControlsBack.cpp reads and changes the game.
@@ -186,8 +189,41 @@ namespace ControlsRule
 			return std::nullopt;
 		}
 
-
 		void Forget() { *this = {}; }
+
+		// For the save: the quests that took the controls that are off now, each by its name (a row's place changes from version to
+		// version) behind the name's length. Empty when none did. After a load of that save they are what took them, as before it: the
+		// stages alone can't tell a quest that stopped meanwhile from one finished long ago. The wait begins anew with the load.
+		[[nodiscard]] std::vector<std::uint8_t> Save() const
+		{
+			std::vector<std::uint8_t> out;
+			for (std::size_t k = 0; k < ROWS.size(); ++k) {
+				if (tookThem[k]) {
+					out.push_back(static_cast<std::uint8_t>(ROWS[k].quest.size()));
+					out.insert(out.end(), ROWS[k].quest.begin(), ROWS[k].quest.end());
+				}
+			}
+			return out;
+		}
+		// Before the first look at the loaded world, which drops them should the controls be on there. A name this version does not
+		// know is passed over. False: the record is cut off, and nothing of it is taken.
+		bool Load(std::span<const std::uint8_t> a_bytes)
+		{
+			std::array<bool, ROWS.size()> found{};
+			for (std::size_t at = 0; at < a_bytes.size();) {
+				const std::size_t length = a_bytes[at++];
+				if (length > a_bytes.size() - at) {
+					return false;
+				}
+				const std::string name{ a_bytes.begin() + static_cast<std::ptrdiff_t>(at), a_bytes.begin() + static_cast<std::ptrdiff_t>(at + length) };
+				at += length;
+				for (std::size_t k = 0; k < ROWS.size(); ++k) {
+					found[k] = found[k] || ROWS[k].quest == name;
+				}
+			}
+			tookThem = found;
+			return true;
+		}
 
 		[[nodiscard]] Clock::duration Off() const { return off; }
 
