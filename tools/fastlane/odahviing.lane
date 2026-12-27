@@ -6,7 +6,8 @@
 # ENGINE   Read in its code: that word comes once, as the fight begins, with its first target (+5610F0); no change of target is told.
 #          Read in the game's data: his alias asks for the player as the target before it moves the trap on; stage 120 switches him
 #          off in every game, and only the caller's switches him on again.
-# SCENE    The quest is started and set to 120 by the console. NPCs don't detect our player (tdetect), so that he waits for the friend's blow.
+# SCENE    With Aggression 3 the engine calls anybody an enemy, whatever the factions say (+68C170, asked by +68C9D0 ID 37537), which is
+#          what PeaceRules::Foe asks. The quest is started and set to 120 by the console. NPCs don't detect our player (tdetect), so that he waits for the friend's blow.
 # HAPPENED The friend's blow is taken here and turns him on their stand-in.
 # ELSE     Our player could have been his first target: lastTurnedOn and the hook's own count name the stand-in.
 # BREAK    The unit test, red without the rule. asPlayer is 0 before the blow.
@@ -81,7 +82,10 @@ dev 'fights 00045921'
 expect reply ' combat=0' -- scene: he fights nobody
 dev fights
 expect reply ' asPlayer=0 '
-dev console 00045921.addfac 0001BCC0 1 -- set-up: an enemy of the players, as his quest makes him later: only such a one turns on a friend who strikes
+dev console 00045921.setav aggression 3 -- set-up: an enemy of the players, which he is not by his factions: only such a one turns on a friend who strikes
+wait 1
+dev peace hostile 00045921 14
+expect reply '^hostile=1 ' -- scene
 tell bot:friend hit 45921 20
 wait 4
 dev peace

@@ -53,7 +53,7 @@ dev fights
 expect reply ' told=0 ' -- check
 step blow
 need game
-placed 14 3186 2069 8978 0 -- the bot has him stand at 3186 2144, the other body 90 beside
+place 14 3186 2069 8978 0 -- the bot has him stand at 3186 2144, the other body 90 beside
 dev 'lookat 0200EC8B aim'
 wait 2
 dev pad trigger r 1 300
