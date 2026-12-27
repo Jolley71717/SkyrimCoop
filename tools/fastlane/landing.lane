@@ -11,6 +11,8 @@
 # ELSE     The dragon could have brought them: nobody tamed one here. The quest could have moved them to Skuldafn: the log says who did.
 # BREAK    The unit tests, red without each rule. Without them: no question, and no way after the friend.
 # BACK     Load a save afterwards, one with neither quest begun.
+#
+# The menu is a loose file: not in a game whose ini has bInvalidateOlderFiles off, as a game without the user's mods has (see crossing).
 title a friend lands where only their dragon goes: our player is asked, follows, and comes home
 step setup
 need game

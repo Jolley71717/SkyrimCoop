@@ -37,6 +37,7 @@ expect reply 'movement=0 .*controls=' -- happened: our player is held
 dev console save SkyrimCoopLaneMiraakLeads
 wait 4
 dev console load SkyrimCoopLaneMiraakLeads
+wait until game 'Co-save: a quest held our player.s controls as this was saved' 60 -- check: the save names what holds them
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 dev downed

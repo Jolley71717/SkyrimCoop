@@ -1,9 +1,11 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/ControlsRule.h"
 
 #include <chrono>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -571,6 +573,18 @@ TEST("controls: a save made while a quest that stopped holds our player says so:
 	CHECK(!watch.Load(cut));
 	CHECK(watch.Load(other));  // a row of another version
 	CHECK(watch.Save().empty());
+}
+
+TEST("controls wiring: a save says which quest holds them, a load of it reads that, and a world left behind takes it along")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(main.contains("ControlsBack::WriteCoSave(a_intf);"));
+	CHECK(main.contains("ControlsBack::ReadCoSave(a_intf, version, length);"));
+	const auto revert = main.find("void OnRevert(");
+	REQUIRE(revert != std::string::npos);
+	CHECK(main.find("ControlsBack::ForgetWorld();", revert) != std::string::npos);
 }
 
 TEST("controls: under way, no scene playing, is not over: carried by a dragon or a carriage, moved by the game, in a fade; but not for good")
