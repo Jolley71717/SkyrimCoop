@@ -172,6 +172,7 @@ namespace
 		// Words about them (kPingWord): of the last ping passed on alone, so none of one the others did not get.
 		TokenBucket pingWordBudget{ Protocol::PING_WORD_BURST, Protocol::PING_WORDS_PER_SECOND };
 		bool        pingPassed = false;  // the last ping they sent went to the others, and they have not taken it away
+		std::set<std::uint32_t> pingAnswered;  // who said that they are on their way to it
 		// The player's own custom map marker (kWaypoint; worldspace 0: none), kept for whoever joins and passed on like the
 		// status: the same again is not, and past the budget the newest is owed.
 		Protocol::Waypoint waypoint;
@@ -3291,9 +3292,23 @@ void Server::Run()
 				ping->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*ping), true, &a_key);
 				a_peer.pingPassed = true;
+				a_peer.pingAnswered.clear();
 			}
 			break;
 		case MT::kPingWord:
+			if (auto answer = Protocol::DecodePingWord(a_data); answer && answer->about != 0) {
+				// To somebody else's ping, once for each that is up. It goes to its sender too, whose game shows it only then: one that
+				// crosses with that ping's end, or with their next one, reads the same on every screen.
+				const auto to = answer->about != a_peer.playerId ? peerOf(answer->about) : std::nullopt;
+				const auto pinger = to ? peers.find(*to) : peers.end();
+				if (pinger == peers.end() || !pinger->second.pingPassed || pinger->second.pingAnswered.contains(a_peer.playerId) || !a_peer.pingWordBudget.Take(Clock::now())) {
+					break;
+				}
+				pinger->second.pingAnswered.insert(a_peer.playerId);
+				answer->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*answer), true, nullptr);
+				break;
+			}
 			if (auto said = Protocol::DecodePingWord(a_data); said && said->word != Protocol::PingWord::kPassedOn && a_peer.pingPassed && a_peer.pingWordBudget.Take(Clock::now())) {
 				said->playerId = a_peer.playerId;
 				a_peer.pingPassed = said->word != Protocol::PingWord::kGone;

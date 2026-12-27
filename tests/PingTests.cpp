@@ -161,6 +161,15 @@ TEST("ping words: one goes and comes back as it was, and a released game reads t
 	longer.push_back(0);
 	CHECK(!Protocol::DecodePingWord(longer));
 
+	// An answer names whose ping it is of, and nothing else does.
+	const Word answer{ 2, Word::kOnMyWay, 3 };
+	CHECK(Protocol::DecodePingWord(Protocol::Encode(answer)) == std::optional{ answer });
+	CHECK(!Protocol::DecodePingWord(Protocol::Encode(Word{ 2, Word::kOnMyWay, 0 })));
+	for (const std::uint8_t other : { std::uint8_t{ 0 }, std::uint8_t{ 1 }, std::uint8_t{ 77 }, Word::kGone, Word::kPassedOn }) {
+		CHECK(!Protocol::DecodePingWord(Protocol::Encode(Word{ 0, other, 3 })));
+	}
+	static_assert(Protocol::VERSION >= 52);  // the first whose words say it
+
 	static_assert(static_cast<int>(MT::kPingWord) == 207);
 	CHECK(!Released::Knows(Protocol::Encode(word)[0]));
 	CHECK(Released::Knows(Protocol::Encode(Spot(1, 2))[0]));
@@ -240,6 +249,102 @@ TEST("server: a word of a ping comes after it, with the player named, and none c
 	deliver(Word{ 0, 1 });
 	REQUIRE(f.fake->Settle());
 	CHECK(Words(f, 1).empty());
+}
+
+TEST("server: an answer to a friend's ping goes to everybody, its sender too, once for each ping that is up, and to no other's word")
+{
+	Fixture f;
+	JoinTwo(f);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1u, 2u, 3u }) {
+		(void)f.fake->Take(peer);
+	}
+	const auto deliver = [&](PeerId a_from, const auto& a_msg) { f.fake->Deliver(a_from, Protocol::Encode(a_msg)); };
+	const auto answer = [&](PeerId a_from, std::uint32_t a_about) { deliver(a_from, Word{ 0, Word::kOnMyWay, a_about }); };
+	// What each was told since, the same for all three.
+	const auto told = [&] {
+		REQUIRE(f.fake->Settle());
+		std::vector<Word> words;
+		for (const auto& [word, reliable] : Words(f, 1)) {
+			CHECK(reliable);
+			words.push_back(word);
+		}
+		for (const PeerId other : { 2u, 3u }) {
+			std::vector<Word> theirs;
+			for (const auto& [word, reliable] : Words(f, other)) {
+				theirs.push_back(word);
+			}
+			CHECK(theirs == words);
+		}
+		return words;
+	};
+	const auto coming = [](std::uint32_t a_who, std::uint32_t a_to) { return Word{ a_who, Word::kOnMyWay, a_to }; };
+
+	answer(2, 1);  // no ping of theirs is up
+	CHECK(told().empty());
+
+	deliver(1, Spot(1, 2));
+	deliver(2, Word{ 0, 1, 1 });  // another word of theirs, and one that would take it away
+	deliver(2, Word{ 0, Word::kGone, 1 });
+	deliver(2, Word{ 0, Word::kPassedOn, 1 });
+	answer(1, 0);  // to nothing, though a ping of the sender's is up
+	answer(1, 1);  // to their own
+	answer(2, 999);  // to one who is not here
+	CHECK(told().empty());
+	deliver(2, Word{ 3, Word::kOnMyWay, 1 });  // the sender's, whoever it names
+	answer(3, 1);
+	answer(2, 1);  // again
+	CHECK((told() == std::vector{ coming(2, 1), coming(3, 1) }));
+
+	// Their next ping can be answered anew; one that is gone cannot, nor one that went to nobody.
+	std::this_thread::sleep_for(1100ms);
+	deliver(1, Spot(3, 4));
+	answer(2, 1);
+	CHECK((told() == std::vector{ coming(2, 1) }));
+	deliver(1, Word{ 0, Word::kGone });
+	answer(3, 1);
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 1).empty());  // (their own word: they are not told of it)
+	for (const PeerId other : { 2u, 3u }) {
+		const auto end = Words(f, other);
+		REQUIRE(end.size() == 1);
+		CHECK((end[0].first == Word{ 1, Word::kGone }));
+	}
+	auto inNoPlace = Spot(1, 2);
+	inNoPlace.worldspace = 0;
+	deliver(1, inNoPlace);
+	answer(3, 1);
+	CHECK(told().empty());
+
+	// Who pinged leaves, and nothing is left to answer.
+	deliver(3, Spot(5, 6));
+	REQUIRE(f.fake->Settle());
+	f.fake->Drop(3);
+	REQUIRE(f.fake->Settle());
+	answer(2, 3);
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 1).empty());
+}
+
+TEST("server: a flood of answers comes out of the words' budget, and one refused for that is no answer given")
+{
+	Fixture f;
+	JoinTwo(f);
+	f.fake->Deliver(1, Protocol::Encode(Spot(1, 2)));
+	f.fake->Deliver(2, Protocol::Encode(Spot(1, 2)));
+	for (int i = 0; i < 40; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(Word{ 0, static_cast<std::uint8_t>(i % 2 + 1) }));
+	}
+	f.fake->Deliver(2, Protocol::Encode(Word{ 0, Word::kOnMyWay, 1 }));
+	REQUIRE(f.fake->Settle());
+	const auto answers = [&] { return std::ranges::count_if(Words(f, 1), [](const auto& a_word) { return a_word.first.word == Word::kOnMyWay; }); };
+	CHECK(answers() == 0);
+	std::this_thread::sleep_for(1100ms);
+	f.fake->Deliver(2, Protocol::Encode(Word{ 0, Word::kOnMyWay, 1 }));
+	f.fake->Deliver(2, Protocol::Encode(Word{ 0, Word::kOnMyWay, 1 }));
+	REQUIRE(f.fake->Settle());
+	CHECK(answers() == 1);
 }
 
 TEST("server: a flood of words of one ping is cut")
@@ -585,6 +690,55 @@ TEST("ping words: one is of the player's ping that is up, and of no other, and n
 	ping.playerId = 2;
 	board.Add(ping, START + 11s);  // the next one is a plain one until its own word comes
 	CHECK(board.Marks().at(2).meaning == Meaning::kLook);
+}
+
+TEST("ping answers: who is on their way is kept with the ping, once each, and goes with it, with its next one or as they leave")
+{
+	PingRules::Board board;
+	const auto       ping = [&](std::uint32_t a_player, PingRules::Clock::time_point a_at) {
+		auto spot = Spot(1, 1);
+		spot.playerId = a_player;
+		board.Add(spot, a_at);
+	};
+	const auto answer = [&](std::uint32_t a_who, std::uint32_t a_to, PingRules::Clock::time_point a_at = START + 1s) { return board.Hear({ a_who, Word::kOnMyWay, a_to }, a_at); };
+	CHECK(!answer(7, 4));  // no ping of theirs is up
+	ping(4, START);
+	CHECK(answer(7, 4));
+	CHECK(answer(9, 4));
+	CHECK(!answer(7, 4));  // again
+	CHECK(!answer(4, 4));  // their own
+	CHECK(!answer(8, 5));  // of a player with none
+	CHECK((board.Marks().at(4).coming == std::vector{ 7u, 9u }));
+	CHECK(board.Marks().at(4).until == START + PingRules::LIFETIME);  // no longer up for it
+	CHECK(board.Answered(7, 4));
+	CHECK(!board.Answered(8, 4));
+	CHECK(!board.Answered(7, 5));
+	CHECK(board.Hear({ 4, 1 }, START + 2s));  // what it means changes, who is coming does not
+	CHECK(board.Answered(7, 4));
+	board.Forget(7);
+	CHECK((board.Marks().at(4).coming == std::vector{ 9u }));
+	CHECK(!answer(8, 4, START + PingRules::LIFETIME));  // over
+	ping(4, START + 3s);
+	CHECK(board.Marks().at(4).coming.empty());
+}
+
+TEST("ping answers: the wheel's answer is to the newest of the friends' pings that is up and not answered yet")
+{
+	PingRules::Board board;
+	const auto       ping = [&](std::uint32_t a_player, PingRules::Clock::time_point a_at) {
+		auto spot = Spot(1, 1);
+		spot.playerId = a_player;
+		board.Add(spot, a_at);
+	};
+	const auto to = [&](PingRules::Clock::time_point a_at) { return board.ToAnswer(1, a_at); };
+	CHECK(!to(START));
+	ping(3, START + 1s);
+	ping(2, START);
+	ping(1, START + 2s);  // ours
+	CHECK(to(START + 2s) == std::optional{ 3u });
+	CHECK(board.Hear({ 1, Word::kOnMyWay, 3 }, START + 2s));
+	CHECK(to(START + 2s) == std::optional{ 2u });
+	CHECK(!to(START + 10s));  // the one of 3 is up still, and has its answer
 }
 
 TEST("ping key: the game's own held time tells a tap from a hold, however long a frame hangs; another window calls it off")

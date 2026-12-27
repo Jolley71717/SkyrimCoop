@@ -1313,7 +1313,7 @@ int main(int argc, char* argv[])
 			}
 			break;
 		case V::kPingWord:
-			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref) }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref), .about = a_action.player }), true);
 			break;
 		case V::kHouse:
 			if (a_action.event == "at") {
@@ -2285,6 +2285,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodePingWord(data)) {
 							using Word = Protocol::PingWord;
 							std::cout << (msg->word == Word::kPassedOn ? std::string{ "ping words: passed on here" } :
+										  msg->about != 0 ? std::format("player {} is on their way to the ping of player {}", msg->playerId, msg->about) :
 																		 std::format("ping word from player {}: {}", msg->playerId,
 																			 msg->word == 1 ? "enemy" : msg->word == 2 ? "going" : msg->word == Word::kGone ? "gone" : std::to_string(msg->word)))
 									  << std::endl;

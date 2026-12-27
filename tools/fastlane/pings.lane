@@ -1,21 +1,21 @@
 # Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints"): our player points out the friend and the
 # friend's game hears it, and our own map marker placed, moved, taken off and placed again; the friend's ping and the marker on their own map are on our compass, and go, with the friend
 # too; a ping from somewhere else is told and never drawn. The key's touches: a tap, two taps, a hold, and a tap on our own
-# ping, each as the friend's game hears it; the friend's pings that mean an enemy, going there and nothing any more, here; and the arrow by a friend three metres above and below us, and none at one metre; and a
-# friend's ping at a real item, which reads as loot with its name. About 3 minutes.
+# ping, each as the friend's game hears it; an answer to a friend's ping, and theirs to ours; the friend's pings that mean an enemy, going there and nothing any more, here; and the arrow by a friend three metres above and below us, and none at one metre; and a
+# friend's ping at a real item, which reads as loot with its name. About 4 minutes.
 #   tools\fastlane\fastlane.ps1 pings
 # Stand outdoors in Tamriel on open, flat ground with nobody near (cow Tamriel -4 -6), in no menu, friends' pings and
 # markers shown and ours shared (the three settings on, as they are by default), and no marker of our own on the map: the
 # lane puts one there by the game's own functions (`pings mark`) and takes it off again, also when it fails half-way. The
 # game's autosaves off while it runs: a marker goes into a save. It ends in Esbern's vault in Riften (coc): load a save after it.
 # Gaps, to be checked by eye: the key on a keyboard, setting our own marker in the map menu itself, the names on the maps, and how it all looks:
-# each meaning's shape and color, the arrow right at a friend's marker on the compass, an item's name on a ping at it ("loot").
+# each meaning's shape and color, the arrow right at a friend's marker on the compass, an item's name on a ping at it ("loot"), and the wheel a held key opens.
 title pings and the markers friends put on their maps are shown, and go; one from elsewhere is told, not drawn
 
 step join
 need game
 set PATH 'ground 150,0 150,1' 'path=([-0-9,;]+)' -- where the friend stands: the crosshair takes nobody at 250 units
-bot friend --path $PATH --seconds 240 --live 1 -- does what the steps tell them to
+bot friend --path $PATH --seconds 300 --live 1 -- does what the steps tell them to
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 log ME bot:friend 'welcomed as player ([0-9]+)' -- its number
 wait until game 'Players: player $ME.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
@@ -75,6 +75,31 @@ wait 1
 dev pings
 expect reply 'marks=1 .*ping player=$ME .* means=look' -- a word said before a ping is not of it
 tell bot:friend pingword gone
+
+step answers
+need game
+wait 11 -- until no ping is up
+tell bot:friend pingplayer $ME -- at themselves, so its mark is on them
+wait 1
+aim $COPY
+dev 'pings press'
+wait until bot:friend 'player ([0-9]+) is on their way to the ping of player $ME' 5 -- a tap on it answers it, for everybody
+log US bot:friend 'player ([0-9]+) is on their way to the ping of player $ME'
+wait 1
+dev pings
+expect reply 'answersHeard=1 .*marks=1 .*ping player=$ME .* coming=1' -- on its mark here too, and no ping of ours
+dev 'pings press'
+wait 1
+dev pings
+expect reply 'answersSent=1 .*marks=1 .* coming=1' -- once for a ping
+wait 11
+dev 'pings press' -- with none of theirs there: a ping of ours at them
+wait 1
+tell bot:friend pinganswer $US
+wait 1
+dev pings
+expect reply 'marks=1 .*ping player=$US .* coming=1' -- their answer is on it
+wait 11 -- until it is over: the next steps count marks
 
 step above-and-below
 need game

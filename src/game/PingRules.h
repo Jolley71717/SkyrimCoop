@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 // Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints") with no game in them: what the crosshair is
 // on, when the key counts (what its taps mean is PingGestures.h), how long a ping is up and whose is shown, how a mark goes with what was pinged, and when our
@@ -102,6 +103,34 @@ namespace PingRules
 			return std::nullopt;
 		}
 	}
+
+	// What a stroke is to the wheel (PingWheel.h). The hold that was "going here" opens it, with that chosen, and letting go
+	// says what is chosen: so a hold says what it always did. a_touch: what the stroke came to by itself (Feel).
+	enum class WheelStep : std::uint8_t
+	{
+		kNothing,
+		kTouch,    // no matter of the wheel's: the touch counts as it is
+		kOpen,
+		kSay,      // let go: what is chosen
+		kCallOff,  // nothing is said
+	};
+	// a_may: the wheel can be up now. Where it cannot, or the key was let go before a frame could say that it was held, a
+	// hold is "going here" at once.
+	[[nodiscard]] constexpr WheelStep StepOf(bool a_open, bool a_may, const Stroke& a_stroke, const std::optional<PingGestures::Touch>& a_touch)
+	{
+		using What = Stroke::What;
+		if (a_open) {  // down again without a release: that was never seen
+			return a_stroke.what == What::kUp ? WheelStep::kSay : a_stroke.what == What::kStill ? WheelStep::kNothing : WheelStep::kCallOff;
+		}
+		if (!a_touch) {
+			return WheelStep::kNothing;
+		}
+		return a_may && a_stroke.what == What::kStill && a_touch->meaning == PingGestures::Meaning::kGoing ? WheelStep::kOpen : WheelStep::kTouch;
+	}
+
+	// Held, the key says so each frame: with no word of it for this long, the wheel closes and nothing is said.
+	inline constexpr auto KEY_SILENT = 500ms;
+	[[nodiscard]] constexpr bool KeyIsSilent(Clock::time_point a_heard, Clock::time_point a_now) { return a_now - a_heard >= KEY_SILENT; }
 
 	// The word (Protocol::PingWord) that says a meaning; none for a plain ping, which needs no word.
 	[[nodiscard]] constexpr std::optional<std::uint8_t> WordOf(PingGestures::Meaning a_meaning)
@@ -266,6 +295,7 @@ namespace PingRules
 			Protocol::Ping    ping;
 			Clock::time_point until{};
 			PingGestures::Meaning meaning = PingGestures::Meaning::kLook;
+			std::vector<std::uint32_t> coming;  // who is on their way to it, in the order they said so
 		};
 
 		void Add(const Protocol::Ping& a_ping, Clock::time_point a_now, PingGestures::Meaning a_meaning = PingGestures::Meaning::kLook)
@@ -273,23 +303,58 @@ namespace PingRules
 			marks[a_ping.playerId] = { a_ping, a_now + LIFETIME, a_meaning };
 		}
 		// What a player says of their last ping (Protocol::PingWord). One that is up no more has nothing to be said of.
-		void Hear(const Protocol::PingWord& a_word, Clock::time_point a_now)
+		// With about it is an answer to that player's ping: one for each player and ping, it does not keep the ping up longer.
+		// Whether it was news.
+		bool Hear(const Protocol::PingWord& a_word, Clock::time_point a_now)
 		{
+			if (a_word.about != 0) {
+				const auto to = marks.find(a_word.about);
+				if (to == marks.end() || to->second.until <= a_now || a_word.playerId == a_word.about || Answered(a_word.playerId, a_word.about)) {
+					return false;
+				}
+				to->second.coming.push_back(a_word.playerId);
+				return true;
+			}
 			const auto it = marks.find(a_word.playerId);
 			if (it == marks.end() || it->second.until <= a_now) {
-				return;
+				return false;
 			}
 			if (a_word.word == Protocol::PingWord::kGone) {
 				marks.erase(it);
 			} else {
 				it->second.meaning = PingGestures::MeaningOf(a_word.word);
 			}
+			return true;
 		}
 		void Expire(Clock::time_point a_now)
 		{
 			std::erase_if(marks, [&](const auto& a_entry) { return a_entry.second.until <= a_now; });
 		}
-		void                                         Forget(std::uint32_t a_playerId) { marks.erase(a_playerId); }
+		// Whether a player is on their way to another's ping.
+		[[nodiscard]] bool Answered(std::uint32_t a_playerId, std::uint32_t a_pinger) const
+		{
+			const auto it = marks.find(a_pinger);
+			return it != marks.end() && std::ranges::find(it->second.coming, a_playerId) != it->second.coming.end();
+		}
+		// The friend's ping the wheel answers when the crosshair is on none: the newest that is up and has no answer of ours.
+		[[nodiscard]] std::optional<std::uint32_t> ToAnswer(std::uint32_t a_us, Clock::time_point a_now) const
+		{
+			std::optional<std::uint32_t> newest;
+			for (const auto& [player, mark] : marks) {
+				if (player != a_us && a_now < mark.until && !Answered(a_us, player) && (!newest || mark.until > marks.at(*newest).until)) {
+					newest = player;
+				}
+			}
+			return newest;
+		}
+		// A player left: their ping goes with them, and so does what they answered.
+		void Forget(std::uint32_t a_playerId)
+		{
+			marks.erase(a_playerId);
+			for (auto& [player, mark] : marks) {
+				std::erase(mark.coming, a_playerId);
+			}
+		}
 		void                                         Clear() { marks.clear(); }
 		[[nodiscard]] std::map<std::uint32_t, Mark>& Marks() { return marks; }
 

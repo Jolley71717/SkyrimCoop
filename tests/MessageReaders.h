@@ -397,8 +397,9 @@ namespace MessageReaders
 		case MT::kPingWord:
 			if (const auto msg = Protocol::DecodePingWord(a_data)) {
 				PingRules::Board board;
-				board.Add({ .playerId = msg->playerId, .worldspace = 0x3C }, now);
+				board.Add({ .playerId = msg->about != 0 ? msg->about : msg->playerId, .worldspace = 0x3C }, now);
 				board.Hear(*msg, now);
+				(void)board.ToAnswer(1, now);
 			}
 			break;
 		case MT::kWaypoint:

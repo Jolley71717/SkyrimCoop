@@ -53,7 +53,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Werewolves and vampire lords (new in 0.4.0) | Friends see them |
 | Looks from RaceMenu (new in 0.4.0) | Body sliders and sculpted faces show on your character in a friend's game, if you both have the same mods. Tattoos and body paint too, since 0.4.2 |
 | Sleeping and waiting (new in 0.4.0) | The hours pass once everyone has agreed |
-| Text chat, pings, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map. Since 0.4.3 a ping says "look here", "enemy here" or "going here", and pings show on the compass |
+| Text chat, pings, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map. Since 0.4.3 a ping says "look here", "enemy here" or "going here", and pings show on the compass. Next: answers ("on my way") and a wheel to choose a ping from (written, not tested in a game yet) |
 | A friend above or below you (new in 0.4.3) | A small arrow next to their marker on the compass |
 | Bring friends to me (new in 0.4.0) | F8 asks every free friend to come to you |
 | Friendly fire, duels and one difficulty (new in 0.4.0) | Rules the host sets |

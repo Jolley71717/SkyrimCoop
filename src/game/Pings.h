@@ -23,8 +23,10 @@ namespace Pings
 	void Started(std::uint32_t a_us);
 	// Each frame in the session.
 	void Frame(const SendFn& a_send);
+	// A load begins: a touch of the key half done comes to nothing, and an open wheel closes.
+	void CallOff();
 	void Heard(const Protocol::Ping& a_ping);
-	// What a friend's last ping means, or that it is gone; or that the server passes such words on.
+	// What a friend's last ping means, that it is gone, or who is on their way to one (us too); or that the server passes such words on.
 	void Heard(const Protocol::PingWord& a_word);
 	void Heard(const Protocol::Waypoint& a_point);
 	// A player left: their ping and their waypoint go with them.
@@ -42,6 +44,7 @@ namespace Pings
 		std::uint32_t cell = 0;
 		std::uint32_t worldspace = 0;
 		float         x = 0, y = 0, z = 0;
+		std::size_t   coming = 0;  // how many are on their way to a ping
 	};
 	[[nodiscard]] std::vector<Mark> Marks();
 

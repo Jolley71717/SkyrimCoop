@@ -140,6 +140,7 @@
 //                          of the houses, and a move the session did not take, are printed; it owns none until it says so
 //   ping [HEX]             points out where the bot is, or HEX there (kPing)
 //   pingplayer ID          points out that player, where the bot is
+//   pinganswer ID          says it is on its way to that player's last ping (kPingWord)
 //   pingword WORD          of its last ping: enemy, going, look or gone, or a number (kPingWord)
 //   waypoint [X Y Z]       puts its own map marker there (none given: where the bot is), in the worldspace it is in (kWaypoint)
 //   nowaypoint             takes it off its map
@@ -711,6 +712,12 @@ namespace BotScript
 			a.verb = Verb::kPing;
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("pingplayer ID");
+			}
+		} else if (verb == "pinganswer") {
+			a.verb = Verb::kPingWord;
+			a.ref = Protocol::PingWord::kOnMyWay;
+			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
+				return bad("pinganswer ID");
 			}
 		} else if (verb == "pingword") {
 			a.verb = Verb::kPingWord;
