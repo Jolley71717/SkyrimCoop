@@ -2226,3 +2226,39 @@ TEST("npc rules: another base said by a spawn's own spawner is another NPC, once
 	CHECK(!named.Said(0x23ABE, 1, 0));  // a load-order NPC: its id is its own for good
 	CHECK(!named.Said(0x133C6, 1, 0));
 }
+
+TEST("npc rules: a copy that flies while its runner stands is told to land, straight, then the other way, then its flight is ended")
+{
+	using Grounding = NpcRules::Grounding;
+	using Step = Grounding::Step;
+	const NpcRules::Clock::time_point t0{ 100s };
+	Grounding                         one;
+	CHECK(one.Next(true, true, false, t0) == Step::kNone);
+	CHECK(one.Next(true, true, false, t0 + Grounding::AFTER - 1ms) == Step::kNone);
+	auto at = t0 + Grounding::AFTER;
+	CHECK(one.Next(true, true, false, at) == Step::kStraight);
+	CHECK(one.Next(true, true, false, at + Grounding::BETWEEN - 1ms) == Step::kNone);
+	CHECK(one.Next(true, true, false, at += Grounding::BETWEEN) == Step::kHasty);
+	CHECK(one.Next(true, true, false, at += Grounding::BETWEEN) == Step::kState);
+	CHECK(one.Next(true, true, false, at += Grounding::BETWEEN) == Step::kState);  // it rose again: again
+	// Its runner rises, it lands, or something else has it: from the start.
+	for (int i = 0; i < 3; ++i) {
+		CHECK(one.Next(i != 0, i != 1, i == 2, at) == Step::kNone);
+		CHECK(one.Next(true, true, false, at) == Step::kNone);
+		CHECK(one.Next(true, true, false, at += Grounding::AFTER) == Step::kStraight);
+	}
+}
+
+TEST("npc rules: in the game, a copy's missed landing is made up, its flight ends before it is killed, and its glides are told where to")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendCopyHealth(a_send, now);"));
+	CHECK(code.contains("grounding.Next(stands, true, held, a_now)"));
+	CHECK(code.contains("glideTo(a_actor, &at, &turn);"));
+	CHECK(code.contains("at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), \"where a copy's flight goes\");"));
+	const auto kill = code.find("case CopyHealth::Do::kKill:");
+	const auto ends = code.find("EndFlight(actor.get());", kill);
+	CHECK(kill != std::string::npos && ends < code.find("actor->KillImpl(by, 0.0f, true, false);", kill));
+}

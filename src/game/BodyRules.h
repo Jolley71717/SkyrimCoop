@@ -25,7 +25,8 @@
 //   death, nor while its animation still has it: a move's clip can hold a dead one still), or GIVE_UP after it (a body on a
 //   slope that slides for ever).
 // - A copy is laid where the runner's lies only when it is more than CORPSE_SLACK off (two games' ragdolls rarely fall
-//   the same; a few units is not worth a twitch), loaded within APPLY_RANGE of where the runner's lies, out of any pair and
+//   the same; a few units is not worth a twitch), loaded within APPLY_RANGE of where the runner's lies or fallen through
+//   the ground below it (MayLay), out of any pair and
 //   in its ragdoll for DEAD_FOR (Down: its own fall is over), and dead in the same life the rest is of (Waiting).
 // - It is never seen to jump: while it, or the place it would be laid, is in our player's view it waits (LayingOf), and is
 //   laid once neither is. Only one our player could not reach to search (Reached: nobody can stand by it, as the navmesh of
@@ -44,7 +45,8 @@ namespace BodyRules
 	inline constexpr auto  MIN_FALL = 500ms;
 	inline constexpr auto  GIVE_UP = 10s;
 	inline constexpr float CORPSE_SLACK = 96.0f;
-	inline constexpr float APPLY_RANGE = 4096.0f;
+	inline constexpr float APPLY_RANGE = ObjectRules::WRITE_JUMP;
+	inline constexpr float FALLEN_BELOW = 1000.0f;  // this far under the runner's it fell through the ground
 	inline constexpr auto  DEAD_FOR = 2s;
 	inline constexpr auto  FALL_WAIT = 3s;  // a fall heard before the copy died here waits this long for its death
 	inline constexpr auto  FALL_READ_WAIT = 1s;  // the runner's fall is read once its ragdoll starts, or this long after the death
@@ -486,6 +488,17 @@ namespace BodyRules
 		std::vector<Protocol::Bone> bones;
 		std::optional<bool>         answer;
 	};
+
+	// Whether a body at a_here may be laid at a_there: not across the map, but from any depth under it. One that fell through
+	// the ground falls 2,600 u a second, and is out of any range before both bodies are at rest.
+	[[nodiscard]] inline bool MayLay(const Vec& a_here, const Vec& a_there)
+	{
+		if (!ObjectRules::Finite(a_here) || !ObjectRules::Finite(a_there)) {
+			return false;
+		}
+		const bool fell = a_here.z < a_there.z - FALLEN_BELOW;
+		return ObjectRules::Distance({ a_here.x, a_here.y, fell ? a_there.z : a_here.z }, a_there) <= APPLY_RANGE;
+	}
 
 	// What becomes of a copy that needs laying. a_seen: it, or where it would lie, is in our player's view. a_reachedHere,
 	// a_reachedThere: asked only as far as needed (each goes through a cell's navmesh).
