@@ -103,7 +103,9 @@ wait until game 'Followers: our 00013486 is out of sight' 30
 expect engine 00013486 culled == 1 5 -- not drawn, though his 3D is here
 expect engine 00013486 3d == 1
 expect engine 00013486 walkThrough == 1 -- in nobody's way
-expect engine 00013486 ghost == told -- hit by nothing, as the engine itself answers, and no save knows
+expect engine 00013486 ghost == 1
+dev describe 00013486
+expect reply ' ghost=told( |$)' -- hit by nothing, as the engine itself answers, and no save knows
 dev describe 00013486
 expect reply ' disabled=0 ' -- never switched off
 dev npcs 00013486
@@ -151,7 +153,7 @@ expect engine 00013486 3d == 1 20
 dev describe 00013486
 expect reply ' disabled=0 ' -- there, and seen
 expect engine 00013486 culled == 0
-expect engine 00013486 ghost == none
+expect engine 00013486 ghost == 0
 expect engine 00013486 walkThrough == 0
 dev loot inv 00013486
 expect reply ' [|] $HAS$' -- with all he had

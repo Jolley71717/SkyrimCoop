@@ -83,11 +83,11 @@ step drinks
 need game
 expect engine 0401D572 dead == 0 -- the last dragon lives
 tell bot:friend hit 401FB99 5000 power -- low enough to drink; his script holds his death back
-expect engine 0401FB99 ghost ~ 'saved|told' 20 -- happened: he is a ghost as he drinks
+expect engine 0401FB99 ghost == 1 20 -- happened: he is a ghost as he drinks
 tell bot:friend hit 401FB99 50
 wait until game 'hit [0-9]+ on 0401FB99 goes through it: it is a ghost here' 5 -- check
 expect engine 0401D572 dead == 1 90 -- happened: he took the third
-expect engine 0401FB99 ghost == none 90
+expect engine 0401FB99 ghost == 0 90 -- he is none again
 wait 14 -- longer than the count waits before it mends
 dev apocrypha
 expect reply ' dead=3 counted=3 .* mended=1 ' -- check: his script counted this one itself, and once
