@@ -181,6 +181,17 @@ namespace RideBook
 			return out;
 		}
 
+		// A mount is another key's from now (common/MadeBook.h, Rename): its riders are on it still.
+		void Rename(const Protocol::NpcKey& a_from, const Protocol::NpcKey& a_to)
+			requires std::same_as<Item, Protocol::Ride>
+		{
+			for (auto& [rider, held] : rides) {
+				if (held.ride.mount == a_from) {
+					held.ride.mount = a_to;
+				}
+			}
+		}
+
 		// A change of a_sender's held back by its budget: its newest state goes later (Owed).
 		void Owe(std::uint32_t a_sender, const Item& a_ride) { owed[a_sender].insert(RiderOf(a_ride)); }
 

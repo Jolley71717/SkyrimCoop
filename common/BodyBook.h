@@ -144,6 +144,24 @@ namespace BodyBook
 			kept.erase(a_key);
 			fellBy.erase(a_key);
 		}
+		// It is another key's from now (common/MadeBook.h, Rename).
+		void Rename(const Protocol::NpcKey& a_from, const Protocol::NpcKey& a_to)
+		{
+			if (auto node = kept.extract(a_from)) {
+				node.key() = a_to;
+				node.mapped().body.key = a_to;
+				kept.insert(std::move(node));
+			}
+			if (auto node = fellBy.extract(a_from)) {
+				node.key() = a_to;
+				fellBy.insert(std::move(node));
+			}
+			for (auto& [player, bodies] : owed) {
+				for (auto& body : bodies) {
+					body.key = body.key == a_from ? a_to : body.key;
+				}
+			}
+		}
 		void Clear()
 		{
 			kept.clear();

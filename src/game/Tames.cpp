@@ -183,6 +183,13 @@ namespace Tames
 			static_cast<void>(a_put());  // the game's own answer, whatever it is
 			return;
 		}
+		if (key->IsSpawn() && key->spawner != ourId) {
+			// Only a copy is here, and it can't be made a real one yet (docs/DESIGN.md, "Known gap"): the server would give it to us.
+			++counts.notNow;
+			logs::info("Dragons: {:08X} is not tamed: player {}'s game made it", key->id, key->spawner);
+			RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.dragon_not_now").c_str());
+			return;
+		}
 		auto& dragon = dragons[*key];
 		if (dragon.rules.Shouted(Clock::now())) {
 			dragon.put = std::move(a_put);

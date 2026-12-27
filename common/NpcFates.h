@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 // NPCs' health and deaths, as the server keeps them (docs/DESIGN.md, "NPC health and deaths"). The game that runs an NPC
@@ -191,13 +192,37 @@ namespace NpcFates
 			return was != dead.end() ? std::optional{ Told(was->second, a_day) } : std::nullopt;
 		}
 
-		// A player left: their spawns are gone with them, dead or hurt.
-		void Left(std::uint32_t a_player)
+		// A player left: their spawns are gone with them, dead or hurt, but for a_keep (run on by the game that tamed it).
+		void Left(std::uint32_t a_player, const std::set<Protocol::NpcKey>& a_keep = {})
 		{
-			std::erase_if(said, [&](const auto& a_entry) { return a_entry.first.spawner == a_player; });
-			std::erase_if(dead, [&](const auto& a_entry) { return a_entry.first.spawner == a_player; });
+			const auto theirs = [&](const auto& a_entry) { return a_entry.first.spawner == a_player && !a_keep.contains(a_entry.first); };
+			std::erase_if(said, theirs);
+			std::erase_if(dead, theirs);
 			std::erase_if(lastRunner, [&](const auto& a_entry) { return a_entry.second.player == a_player; });
-			std::erase_if(unsaid, [&](const auto& a_entry) { return a_entry.first.spawner == a_player; });
+			std::erase_if(unsaid, theirs);
+		}
+
+		// It is another key's from now (common/MadeBook.h, Rename): as hurt as it was, and as dead.
+		void Rename(const Protocol::NpcKey& a_from, const Protocol::NpcKey& a_to)
+		{
+			const auto move = [&](auto& a_in) {
+				if (auto node = a_in.extract(a_from)) {
+					node.key() = a_to;
+					a_in.insert(std::move(node));
+				}
+			};
+			move(said);
+			move(dead);
+			move(lastRunner);
+			move(unsaid);
+			if (const auto it = dead.find(a_to); it != dead.end()) {
+				it->second.death.key = a_to;
+			}
+			if (const auto it = unsaid.find(a_to); it != unsaid.end()) {
+				for (auto& blow : it->second) {
+					blow.hit.key = a_to;
+				}
+			}
 		}
 
 		[[nodiscard]] bool IsDead(const Protocol::NpcKey& a_key) const { return dead.contains(a_key); }

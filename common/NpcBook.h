@@ -31,7 +31,8 @@
 //   who each hired the same follower: the first keeps it). Its runner says so (kFollower) when it starts following
 //   their player and every FOLLOWER_EVERY after, however the runner first got it. A runner that stops saying so, or
 //   says kHave instead (it was dismissed), no longer holds it as a follower;
-// - a spawn (an NPC one player's game made as it ran: a summon) is only ever its spawner's;
+// - a spawn (an NPC one player's game made as it ran: a summon) is only ever its spawner's, but for a dragon a friend tames: that
+//   friend's game runs it from then on under the same key (Lent), and its spawner's has it back by asking for it once it is nobody's;
 // - a game lets go of an NPC it no longer has loaded, or whose player went far; a player who leaves lets go of all of
 //   theirs (their spawns are gone with them).
 // No game and no network here: tests/NpcTests.cpp.
@@ -61,8 +62,9 @@ namespace NpcBook
 	class Book
 	{
 	public:
-		// a_tamer: whose the dragon is (common/TameBook.h); 0: nobody's.
-		Outcome Claim(std::uint32_t a_player, const Protocol::NpcClaim& a_claim, Clock::time_point a_now, std::uint32_t a_tamer = 0)
+		// a_tamer: whose the dragon is (common/TameBook.h); 0: nobody's. a_made: a spawn whose maker's game said what made it
+		// (common/MadeBook.h), so no summon and no mount: a friend may tame it.
+		Outcome Claim(std::uint32_t a_player, const Protocol::NpcClaim& a_claim, Clock::time_point a_now, std::uint32_t a_tamer = 0, bool a_made = false)
 		{
 			using Why = Protocol::ClaimWhy;
 			const auto it = entries.find(a_claim.key);
@@ -86,8 +88,10 @@ namespace NpcBook
 			if (a_claim.why == Why::kLetGo || a_claim.why == Why::kStillTame) {
 				return Outcome::kIgnored;  // of whose it is, not of who runs it
 			}
-			// A spawn is its spawner's game's alone: no other game has the NPC to run.
-			if (a_claim.key.IsSpawn() && a_claim.key.spawner != a_player) {
+			// A spawn is its spawner's game's alone: no other game has the NPC to run, but one whose player tames its copy.
+			const bool others = a_claim.key.IsSpawn() && a_claim.key.spawner != a_player;
+			const bool lent = it != entries.end() && it->second.lent;
+			if (others && !(a_made && a_claim.why == Why::kTame) && !(lent && it->second.owner == a_player)) {
 				return Outcome::kRefused;
 			}
 			if (it == entries.end()) {
@@ -100,6 +104,7 @@ namespace NpcBook
 												 .fought = a_claim.why == Why::kFight ? std::optional{ a_now } : std::nullopt,
 												 .follows = a_claim.why == Why::kFollower ? std::optional{ a_now } : std::nullopt,
 												 .sought = a_claim.why == Why::kCrime ? std::optional{ a_now } : std::nullopt,
+												 .lent = others,
 											 });
 				return Outcome::kGranted;
 			}
@@ -130,11 +135,15 @@ namespace NpcBook
 			}
 			// Its player's effect is on it and waits for this: once, and no fight or follower is worth its being lost. A guard in
 			// a scene of its runner's is: the scene would stand still for good.
-			if ((a_claim.why == Why::kChange || a_claim.why == Why::kTame) && !a_claim.key.IsSpawn()) {
+			if ((a_claim.why == Why::kChange || a_claim.why == Why::kTame) && (!a_claim.key.IsSpawn() || others || lent)) {
 				if (entry.staged && a_now - *entry.staged < TAKEOVER_COOLDOWN) {
 					return Outcome::kRefused;
 				}
-				entry = Entry{ .owner = a_player, .since = a_now, .fought = a_now, .follows = std::nullopt };
+				entry = Entry{ .owner = a_player, .since = a_now, .fought = a_now, .follows = std::nullopt, .lent = others };
+				return Outcome::kGranted;
+			}
+			if (lent && (!entry.fought || a_now - *entry.fought >= TAKEOVER_COOLDOWN)) {
+				entry = Entry{ .owner = a_player, .since = a_now };  // its spawner's again, whose own NPC it is
 				return Outcome::kGranted;
 			}
 			if (a_claim.key.IsSpawn() || a_now - entry.since < TAKEOVER_COOLDOWN) {
@@ -178,6 +187,34 @@ namespace NpcBook
 			}
 			entries[a_key] = Entry{ .owner = a_player, .since = a_now };
 			return true;
+		}
+
+		// Whether a friend's game runs a_key, a spawn of another's, since its player tamed it.
+		[[nodiscard]] bool Lent(const Protocol::NpcKey& a_key) const
+		{
+			const auto it = entries.find(a_key);
+			return it != entries.end() && it->second.lent;
+		}
+		// ... all of a_spawner's.
+		[[nodiscard]] std::vector<Protocol::NpcKey> LentOf(std::uint32_t a_spawner) const
+		{
+			std::vector<Protocol::NpcKey> out;
+			for (const auto& [key, entry] : entries) {
+				if (entry.lent && key.spawner == a_spawner) {
+					out.push_back(key);
+				}
+			}
+			return out;
+		}
+
+		// A lent one is its runner's own spawn from now, a_to.
+		void Rename(const Protocol::NpcKey& a_from, const Protocol::NpcKey& a_to)
+		{
+			if (auto node = entries.extract(a_from)) {
+				node.key() = a_to;
+				node.mapped().lent = false;
+				entries.insert(std::move(node));
+			}
 		}
 
 		// It is in a paired animation just passed on, on either side: with its runner until that is over. Said again meanwhile, or
@@ -236,6 +273,7 @@ namespace NpcBook
 			std::optional<Clock::time_point> sought;    // it was last after the owner's player for a crime (their kCrime)
 			std::optional<Clock::time_point> staged;    // the owner last said it is in a scene there (their kScene)
 			std::optional<Clock::time_point> paired;    // a paired animation with it in was last passed on
+			bool                             lent = false;  // another player's spawn, run here since this game's player tamed it
 		};
 
 		[[nodiscard]] static bool Follows(const Entry& a_entry, Clock::time_point a_now)

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,10 @@
 // The first is the one the server heard first, so two games making one at once agree which shows which. Two of one alias
 // shared apart (made where each player was) that come near each other later are made one (Merges): the later one gives
 // way. An entry goes when its NPC dies, its maker lets go of it (unloaded there) and when its maker leaves.
+// One that a friend tamed is run by that friend's game under its maker's key (common/NpcBook.h, Lent). Once its maker's game has it
+// no more (it left, or says it gone), the server keeps all it knows of it for RENAME_WAIT and the tamer's game says it as a spawn of
+// its own, naming the key it had (NpcMade::was): it is renamed in every book at once (Rename). Its maker's game may be given the
+// old key's number again by its engine: nothing is taken under that key until another RENAME_WAIT has passed.
 // No game and no network here: tests/MadeTests.cpp.
 namespace MadeBook
 {
@@ -41,6 +46,9 @@ namespace MadeBook
 	inline constexpr std::size_t MAX_SESSION = 128;
 	// Two shared ones of one alias are looked at for a merge this often.
 	inline constexpr auto MERGE_EVERY = 1s;
+	inline constexpr auto RENAME_WAIT = 10s;
+	// One that its tamer's game let go of is its maker's to take back for so long; then it is another's who has a copy of it.
+	inline constexpr auto BACK_WAIT = 5s;
 
 	[[nodiscard]] inline bool Placed(const Protocol::MadeSource& a_s)
 	{
@@ -115,8 +123,35 @@ namespace MadeBook
 			if (entries.size() >= MAX_SESSION || Of(a_player) >= MAX_PER_PLAYER) {
 				return { Protocol::MadeVerdict::kFull, {} };
 			}
-			entries.emplace(a_made.key, Entry{ a_made.key, a_made.source, ++order });
+			Reused(a_made.key);
+			entries.emplace(a_made.key, Entry{ a_made.key, a_made.source, ++order, {} });
 			return { Protocol::MadeVerdict::kShared, {} };
+		}
+
+		// a_made.was is a_made.key from now, made of what a_made says, in the place in the order it had. One that died is in the book
+		// no more, and stays out.
+		void Rename(const Protocol::NpcMade& a_made)
+		{
+			if (auto node = entries.extract(a_made.was)) {
+				node.key() = a_made.key;
+				node.mapped() = Entry{ a_made.key, a_made.source, node.mapped().order, a_made.was };
+				entries.insert(std::move(node));
+			}
+		}
+		// Another NPC has a_key now: no other is told as the one that had it.
+		void Reused(const Protocol::NpcKey& a_key)
+		{
+			for (auto& [key, entry] : entries) {
+				if (entry.was == a_key) {
+					entry.was = {};
+				}
+			}
+		}
+		// What a_key was before it was renamed, for whoever knew it by that.
+		[[nodiscard]] Protocol::NpcKey Was(const Protocol::NpcKey& a_key) const
+		{
+			const auto it = entries.find(a_key);
+			return it == entries.end() ? Protocol::NpcKey{} : it->second.was;
 		}
 
 		// Where its maker's game has it now (its runner's state).
@@ -136,11 +171,13 @@ namespace MadeBook
 
 		// Two of one quest's alias, shared by two games, that stand as twins now: the later of the two gives way (taken out
 		// of the book; its maker is told it is the earlier's twin). One that gives way gives way once, to the earliest.
-		[[nodiscard]] std::vector<Merge> Merges()
+		// a_stays(key): it can't give way now, run by another game than its maker's.
+		template <class Stays>
+		[[nodiscard]] std::vector<Merge> Merges(Stays&& a_stays)
 		{
 			std::vector<Merge> out;
 			for (const auto& [key, later] : entries) {
-				if (!later.source.ByAlias()) {
+				if (!later.source.ByAlias() || a_stays(key)) {
 					continue;
 				}
 				const Entry* first = nullptr;
@@ -159,6 +196,10 @@ namespace MadeBook
 			}
 			return out;
 		}
+		[[nodiscard]] std::vector<Merge> Merges()
+		{
+			return Merges([](const Protocol::NpcKey&) { return false; });
+		}
 
 		// Its NPC died, or its maker let go of it.
 		bool Erase(const Protocol::NpcKey& a_key) { return entries.erase(a_key) != 0; }
@@ -169,12 +210,12 @@ namespace MadeBook
 			return a_made.key.spawner == a_player && a_made.source.Gone() && entries.erase(a_made.key) != 0;
 		}
 
-		// A player left: every one their game made goes.
-		std::vector<Protocol::NpcKey> Leave(std::uint32_t a_player)
+		// A player left: every one their game made goes, but for a_keep (run on by the game that tamed it).
+		std::vector<Protocol::NpcKey> Leave(std::uint32_t a_player, const std::set<Protocol::NpcKey>& a_keep = {})
 		{
 			std::vector<Protocol::NpcKey> out;
 			for (auto it = entries.begin(); it != entries.end();) {
-				if (it->first.spawner == a_player) {
+				if (it->first.spawner == a_player && !a_keep.contains(it->first)) {
 					out.push_back(it->first);
 					it = entries.erase(it);
 				} else {
@@ -196,7 +237,7 @@ namespace MadeBook
 			std::vector<Protocol::NpcMade> out;
 			out.reserve(sorted.size());
 			for (const auto* entry : sorted) {
-				out.push_back({ entry->key, entry->source });
+				out.push_back({ entry->key, entry->source, entry->was });
 			}
 			return out;
 		}
@@ -220,6 +261,7 @@ namespace MadeBook
 			Protocol::NpcKey     key;
 			Protocol::MadeSource source;
 			std::uint64_t        order = 0;  // the server heard it as the order-th
+			Protocol::NpcKey     was;        // the key it had before (Rename)
 		};
 		std::map<Protocol::NpcKey, Entry> entries;
 		std::uint64_t                     order = 0;

@@ -77,6 +77,19 @@ public:
 		ended.insert(key);
 	}
 
+	// It is another key's from now (common/MadeBook.h, Rename): every move at it is one at that, under its number. One still under way
+	// by the old name is the server's to take so.
+	void Rename(const Protocol::NpcKey& a_from, const Protocol::NpcKey& a_to)
+	{
+		for (auto& move : moves) {
+			if (move.holderId == a_from.id && move.spawner == a_from.spawner) {
+				move.holderId = a_to.id;
+				move.spawner = a_to.spawner;
+			}
+		}
+		Born(a_to);
+	}
+
 	// A spawn is run or shared under that key (again): moves at it are its own.
 	void Born(const Protocol::NpcKey& a_spawn) { ended.erase(Key{ a_spawn.id, a_spawn.spawner }); }
 

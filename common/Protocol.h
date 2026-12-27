@@ -295,7 +295,8 @@ namespace Protocol
 	// 52: an NPC's state says whether it is landing (NpcGraph::landing), so a copy that is down before its runner is not told to
 	//    take off again.
 	// 53: a dragon a player tames is theirs until it is let go (docs/DESIGN.md "Riding dragons"; ClaimWhy::kTame and kLetGo,
-	//    NpcOwners::tamed). A ride says whether its mount is in the air (Ride::air).
+	//    NpcOwners::tamed). A ride says whether its mount is in the air (Ride::air). A made NPC may name the key it had (NpcMade::was),
+	//    and one gone from its maker's world while a friend's game runs it is told to that game alone (NpcOwners::gone, run on by it).
 	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -2159,7 +2160,8 @@ namespace Protocol
 
 	// full: every NPC someone runs (a joiner's first): a game forgets owners the list doesn't name. Else changes only.
 	// gone: spawns their spawner's engine deleted (ClaimWhy::kGone; each named in owners too, run by nobody now): a copy
-	// of one goes at once, a body too (no body keep: it lies in no world now), at most MAX_NPC_CLAIMS.
+	// of one goes at once, a body too (no body keep: it lies in no world now), at most MAX_NPC_CLAIMS. One named as the reader's own to
+	// run is a dragon it tamed: gone from its maker's world alone, to be said as the reader's own spawn (NpcMade::was).
 	// tamed: those of owners somebody has tamed (ClaimWhy::kTame) and who, whoever runs them, at most MAX_TAMED; one named in owners
 	// alone is nobody's. noTame: the answer no to the reader's kTame of each.
 	struct NpcOwners
@@ -8734,6 +8736,9 @@ namespace Protocol
 	{
 		NpcKey     key;
 		MadeSource source;
+		// The spawn of another player's that this one was until now, and that its copies show: a dragon its tamer's game runs on once its
+		// maker's has it no more (common/MadeBook.h). None: 0, 0. A reader that never knew that one takes this as any new spawn.
+		NpcKey was;
 		bool operator==(const NpcMade&) const = default;
 	};
 
@@ -8774,7 +8779,9 @@ namespace Protocol
 	[[nodiscard]] inline bool MadeHolds(const NpcMade& a_made)
 	{
 		const auto& s = a_made.source;
-		return a_made.key.id != 0 && a_made.key.IsSpawn() && (s.flags & ~kMadeAllFlags) == 0 && (s.ByAlias() || (s.quest == 0 && s.alias == 0)) && InWorld(s.x) &&
+		const auto& was = a_made.was;
+		const bool  named = was == NpcKey{} || (was.id != 0 && was.IsSpawn() && was.spawner != a_made.key.spawner && !s.Gone());
+		return named && a_made.key.id != 0 && a_made.key.IsSpawn() && (s.flags & ~kMadeAllFlags) == 0 && (s.ByAlias() || (s.quest == 0 && s.alias == 0)) && InWorld(s.x) &&
 		       InWorld(s.y) && InWorld(s.z);
 	}
 
@@ -8812,6 +8819,7 @@ namespace Protocol
 		for (std::size_t i = 0; i < count; ++i) {
 			WriteKey(w, a_msg.mades[i].key);
 			WriteMadeSource(w, a_msg.mades[i].source);
+			WriteKey(w, a_msg.mades[i].was);
 		}
 		return w.Data();
 	}
@@ -8834,6 +8842,7 @@ namespace Protocol
 			NpcMade made;
 			made.key = ReadKey(r);
 			made.source = ReadMadeSource(r);
+			made.was = ReadKey(r);
 			if (r.Ok() && !MadeHolds(made)) {
 				return std::nullopt;
 			}
@@ -8894,7 +8903,7 @@ namespace Protocol
 		return msg;
 	}
 
-	inline constexpr std::size_t MADE_BYTES = 8 + 1 + 7 * 4 + 3 * 4;
+	inline constexpr std::size_t MADE_BYTES = 8 + 1 + 7 * 4 + 3 * 4 + 8;
 	inline constexpr std::size_t MAX_NPC_MADES_SIZE = 1 + 4 + 1 + 1 + MAX_NPC_MADES * MADE_BYTES;
 	static_assert(MAX_NPC_MADES <= 0xFF && MAX_NPC_MADES_SIZE <= 2048, "a message of made NPCs stays small");
 

@@ -170,10 +170,23 @@ namespace MindBook
 			casters.erase(a_key);
 		}
 
-		// a_player left, and what its game made as it ran with it.
-		void Leave(std::uint32_t a_player)
+		// It is another key's from now (common/MadeBook.h, Rename).
+		void Rename(const Protocol::NpcKey& a_from, const Protocol::NpcKey& a_to)
 		{
-			const auto theirs = [&](const auto& a_entry) { return a_entry.first.IsSpawn() && a_entry.first.spawner == a_player; };
+			if (auto node = kept.extract(a_from)) {
+				node.key() = a_to;
+				kept.insert(std::move(node));
+			}
+			if (auto node = casters.extract(a_from)) {
+				node.key() = a_to;
+				casters.insert(std::move(node));
+			}
+		}
+
+		// a_player left, and what its game made as it ran with it, but for a_keep (run on by the game that tamed it).
+		void Leave(std::uint32_t a_player, const std::set<Protocol::NpcKey>& a_keep = {})
+		{
+			const auto theirs = [&](const auto& a_entry) { return a_entry.first.IsSpawn() && a_entry.first.spawner == a_player && !a_keep.contains(a_entry.first); };
 			std::erase_if(kept, theirs);
 			std::erase_if(casters, theirs);
 			for (auto& [key, players] : casters) {

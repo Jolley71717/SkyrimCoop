@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -104,10 +105,27 @@ namespace TameBook
 			return out;
 		}
 
+		// A player left: what their game made is nobody's, but for a_keep (run on by the game that tamed it). One its tamer had let
+		// unload would keep them from any other until the mark lapses.
+		void LeaveSpawns(std::uint32_t a_player, const std::set<Protocol::NpcKey>& a_keep)
+		{
+			std::erase_if(records, [&](const auto& a_e) { return a_e.first.first.spawner == a_player && !a_keep.contains(a_e.first.first); });
+		}
+
 		// Its life ended, or its game made it no more.
 		void Erase(const Protocol::NpcKey& a_key)
 		{
 			std::erase_if(records, [&](const auto& a_e) { return a_e.first.first == a_key; });
+		}
+
+		// It is another key's from now (common/MadeBook.h, Rename): all that is known of whose it is and was goes along.
+		void Rename(const Protocol::NpcKey& a_from, const Protocol::NpcKey& a_to)
+		{
+			for (auto it = records.lower_bound({ a_from, 0 }); it != records.end() && it->first.first == a_from; it = records.lower_bound({ a_from, 0 })) {
+				auto node = records.extract(it);
+				node.key().first = a_to;
+				records.insert(std::move(node));
+			}
 		}
 
 		// Often: the marks that ended by themselves since. a_rides(player, key): that player is on it now, in the game that runs it.

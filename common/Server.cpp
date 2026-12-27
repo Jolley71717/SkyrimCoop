@@ -637,6 +637,21 @@ void Server::Run()
 	std::set<Protocol::NpcKey>                npcHovers;
 	// NPCs out of the world in their runners' games, something else in their place (kNpcChanged): so while that game runs them.
 	std::set<Protocol::NpcKey> npcsChanged;
+	// Tamed dragons whose maker's game has them no more, until the game that runs them names them anew, and the names given (MadeBook.h).
+	struct Orphan
+	{
+		Clock::time_point until{};
+		bool              gone = false;  // its maker's game said it gone; else that player left
+	};
+	struct NewName
+	{
+		Protocol::NpcKey  now;
+		Clock::time_point until{};
+	};
+	std::map<Protocol::NpcKey, Orphan>  orphans;
+	std::map<Protocol::NpcKey, NewName> newNames;
+	// Those let go of by the game that had tamed them, until their maker's runs them again.
+	std::map<Protocol::NpcKey, Clock::time_point> goBack;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
 	// Of those dead, the ones a player's spell has up again, and whose each is (common/NpcUps.h), for whoever joins after.
@@ -805,6 +820,57 @@ void Server::Run()
 		endLife(a_key, a_ridesEnded, a_sitsEnded, a_racesEnded);
 		made.Erase(a_key);
 		loot.Ended(a_key);
+	};
+	// A tamed dragon that nobody named anew: it goes as it would have with its maker, or as its maker's game said.
+	const auto endOrphan = [&](const Protocol::NpcKey& a_key) {
+		const auto it = orphans.find(a_key);
+		if (it == orphans.end()) {
+			return;
+		}
+		const bool gone = it->second.gone;
+		orphans.erase(it);
+		(void)npcs.Claim(npcs.Owner(a_key), Protocol::NpcClaim{ a_key, Protocol::ClaimWhy::kRelease }, Clock::now());
+		std::vector<Protocol::Ride>   ridesEnded;
+		std::vector<Protocol::Sit>    sitsEnded;
+		std::vector<Protocol::NpcKey> racesEnded;
+		if (gone) {
+			endNpc(a_key, ridesEnded, sitsEnded, racesEnded);
+		} else {
+			endLife(a_key, ridesEnded, sitsEnded, racesEnded);
+			made.Erase(a_key);
+		}
+		Protocol::NpcOwners told{ .owners = { { a_key, 0 } } };
+		if (gone) {
+			told.gone.push_back(a_key);
+		}
+		broadcast(Protocol::Encode(told), true, nullptr);
+		sendRides(nullptr, nullptr, std::move(ridesEnded), false);
+		sendSits(nullptr, nullptr, std::move(sitsEnded), false);
+		for (const auto& npc : racesEnded) {
+			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = 0 }), true, nullptr);
+		}
+	};
+	// Its maker's game has it no more, and a friend's runs it: all that is kept of it waits for its new name.
+	const auto orphan = [&](const Protocol::NpcKey& a_key, bool a_gone) {
+		orphans.try_emplace(a_key, Orphan{ Clock::now() + options.renameWait, a_gone });
+		if (a_gone) {
+			// Its runner can't know: a player who left is told to all, this is not. Its own still, by the word, and gone from its maker's.
+			const auto runner = npcs.Owner(a_key);
+			if (const auto to = peerOf(runner)) {
+				Protocol::NpcOwners word{ .owners = { { a_key, runner } }, .gone = { a_key } };
+				if (const auto who = tames.Who(a_key, Clock::now()); who != 0) {
+					word.tamed.push_back({ a_key, who });
+				}
+				send(*to, Protocol::Encode(word), true);
+			}
+		}
+	};
+	// Whether a_player's own number can't be taken for a new NPC of theirs yet.
+	const auto nameHeld = [&](const Protocol::NpcKey& a_key) {
+		if (const auto it = newNames.find(a_key); it != newNames.end() && Clock::now() < it->second.until) {
+			return true;
+		}
+		return orphans.contains(a_key);
 	};
 	const auto sendRacesEnded = [&](const std::vector<Protocol::NpcKey>& a_npcs) {
 		for (const auto& npc : a_npcs) {
@@ -991,6 +1057,20 @@ void Server::Run()
 		}
 		// The dead their spells had up lie again, before they are nobody's.
 		sendDowns(ups.Left(a_peer.playerId), a_peer.playerId, Protocol::UpEnd::kLeft, &a_key);
+		// What their game made and a friend's runs waits for its new name; what they ran so of others goes.
+		std::set<Protocol::NpcKey> keep;
+		for (const auto& key : npcs.LentOf(a_peer.playerId)) {
+			orphan(key, false);
+			keep.insert(key);
+		}
+		tames.LeaveSpawns(a_peer.playerId, keep);
+		std::vector<Protocol::NpcKey> ends;
+		for (const auto& [key, one] : orphans) {
+			if (npcs.Runs(a_peer.playerId, key)) {
+				ends.push_back(key);
+			}
+		}
+		std::ranges::for_each(ends, endOrphan);
 		const auto free = tames.Leave(a_peer.playerId);  // the dragon they had tamed is anyone's
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
@@ -1003,6 +1083,9 @@ void Server::Run()
 				fates.Released(key);
 				rides.Left(key, Clock::now());
 				sits.Left(key, Clock::now());
+				if (key.IsSpawn() && key.spawner != a_peer.playerId) {
+					goBack.insert_or_assign(key, Clock::now() + options.backWait);
+				}
 			}
 			broadcast(Protocol::Encode(told), true, &a_key);
 			log(std::format("server: the {} NPC(s) player {} ran are nobody's now", released.size(), a_peer.playerId));
@@ -1016,21 +1099,21 @@ void Server::Run()
 		}
 		// What their game made goes from the book: a friend's game that shows one keeps its copy as its own (their twin of it
 		// was its own all along) and says it again as its made NPC.
-		if (const auto gone = made.Leave(a_peer.playerId); !gone.empty()) {
+		if (const auto gone = made.Leave(a_peer.playerId, keep); !gone.empty()) {
 			log(std::format("server: the {} NPC(s) player {}'s game made are no longer shared from it", gone.size(), a_peer.playerId));
 		}
-		fates.Left(a_peer.playerId);
-		minds.Leave(a_peer.playerId);
+		fates.Left(a_peer.playerId, keep);
+		minds.Leave(a_peer.playerId, keep);
 		dragons.Leave(a_peer.playerId);
 		// What their scripts made of NPCs is over with their world; a game whose own scripts did the same says it again.
 		std::erase_if(npcRaces, [&](const auto& a_npc) {
-			if (a_npc.first.spawner != a_peer.playerId && a_npc.second.by != a_peer.playerId) {
+			if ((a_npc.first.spawner != a_peer.playerId && a_npc.second.by != a_peer.playerId) || keep.contains(a_npc.first)) {
 				return false;
 			}
 			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = a_npc.first }), true, &a_key);
 			return true;
 		});
-		std::erase_if(npcHovers, [&](const auto& a_npc) { return a_npc.spawner == a_peer.playerId; });
+		std::erase_if(npcHovers, [&](const auto& a_npc) { return a_npc.spawner == a_peer.playerId && !keep.contains(a_npc); });
 		// Their ride, and those of the NPCs their game ran, end: the others get the riders off.
 		if (auto ended = rides.Leave(a_peer.playerId); !ended.empty()) {
 			sendRides(nullptr, &a_key, std::move(ended), false);
@@ -1374,7 +1457,7 @@ void Server::Run()
 			return;
 		}
 		nextMerge = a_now + MadeBook::MERGE_EVERY;
-		for (const auto& merge : made.Merges()) {
+		for (const auto& merge : made.Merges([&](const Protocol::NpcKey& a_key) { return npcs.Lent(a_key); })) {
 			const auto maker = merge.later.spawner;
 			// The maker hears it first (so it never claims it back as its own on hearing it is nobody's), then everyone.
 			if (const auto to = peerOf(maker)) {
@@ -1426,6 +1509,9 @@ void Server::Run()
 		npcRaces.clear();      // what its NPCs had become
 		npcHovers.clear();
 		npcsChanged.clear();   // nor which of them were something else
+		goBack.clear();
+		orphans.clear();       // nor which waited for a new name, or had one
+		newNames.clear();
 		for (const auto& up : ups.All()) {
 			sendDowns({ up.key }, up.player, Protocol::UpEnd::kLeft, nullptr);
 		}
@@ -2884,6 +2970,11 @@ void Server::Run()
 					}
 				} else {
 					for (auto e : batch->entries) {
+						// Said by the name it had a moment ago (MadeBook.h): of the same body.
+						if (const auto it = e.spawner != 0 ? newNames.find({ e.holderId, e.spawner }) : newNames.end(); it != newNames.end() && Clock::now() < it->second.until) {
+							e.holderId = it->second.now.id;
+							e.spawner = it->second.now.spawner;
+						}
 						E    out;
 						auto answer = e;
 						if (e.spawner == 0 && houses.Owns(a_peer.playerId, e.house)) {
@@ -3368,6 +3459,27 @@ void Server::Run()
 					if (!claim.key.IsSpawn() && FormIds::IsRuntime(claim.key.id)) {
 						continue;  // a number one game made as it ran, with no game named: in another it is somebody else
 					}
+					// A key whose NPC waits for its new name, or just had it: nothing new begins under it, and none but its runner speaks of it.
+					if (nameHeld(claim.key) && !(was != 0 && was == a_peer.playerId)) {
+						if (claim.why == Protocol::ClaimWhy::kGone && claim.key.spawner == a_peer.playerId) {
+							if (const auto it = orphans.find(claim.key); it != orphans.end()) {
+								it->second.gone = true;
+							}
+						} else if (claim.why != Protocol::ClaimWhy::kRelease && claim.why != Protocol::ClaimWhy::kGone && claim.why != Protocol::ClaimWhy::kLetGo &&
+								   claim.why != Protocol::ClaimWhy::kStillTame) {
+							(claim.why == Protocol::ClaimWhy::kTame ? notTamed : refused).owners.push_back({ claim.key, was });
+						}
+						continue;
+					}
+					// Gone from its maker's game while a friend's runs it: that one's own from now, once it says so.
+					if (claim.why == Protocol::ClaimWhy::kGone && claim.key.spawner == a_peer.playerId && npcs.Lent(claim.key)) {
+						orphan(claim.key, true);
+						continue;
+					}
+					if (orphans.contains(claim.key) && (claim.why == Protocol::ClaimWhy::kRelease || claim.why == Protocol::ClaimWhy::kGone)) {
+						endOrphan(claim.key);
+						continue;
+					}
 					// Whose a tamed dragon is (common/TameBook.h), whoever runs it: one of each word a message.
 					const auto tamer = tames.Who(claim.key, now);
 					if (claim.why == Protocol::ClaimWhy::kStillTame) {
@@ -3409,7 +3521,7 @@ void Server::Run()
 						}
 						continue;
 					}
-					const auto outcome = npcs.Claim(a_peer.playerId, claim, now, tamer);
+					const auto outcome = npcs.Claim(a_peer.playerId, claim, now, tamer, made.Find(claim.key).has_value());
 					if (tame) {
 						if (outcome != NpcBook::Outcome::kGranted && outcome != NpcBook::Outcome::kKept) {
 							notTamed.owners.push_back({ claim.key, was });
@@ -3422,6 +3534,9 @@ void Server::Run()
 						changes.owners.push_back({ claim.key, a_peer.playerId });
 						npcGear.erase(claim.key);  // the new runner reports its own
 						loot.Born(claim.key);
+						if (claim.key.spawner == a_peer.playerId && !made.Find(claim.key)) {
+							made.Reused(claim.key);
+						}
 						rides.Granted(claim.key, now);
 						sits.Granted(claim.key, now);
 						if (was != a_peer.playerId) {
@@ -3446,7 +3561,11 @@ void Server::Run()
 						fates.HandedOver(claim.key, was, now);
 						rides.Left(claim.key, now);
 						sits.Left(claim.key, now);
-						made.Erase(claim.key);  // its maker let go of it: said again if it loads there again
+						if (claim.key.spawner == a_peer.playerId) {
+							made.Erase(claim.key);  // its maker let go of it: said again if it loads there again
+						} else if (claim.key.IsSpawn()) {
+							goBack.insert_or_assign(claim.key, now + options.backWait);
+						}
 						break;
 					case NpcBook::Outcome::kGone:
 						// Its spawner's engine deleted it (protocol 45): run by nobody, and the copies go at once, a body too.
@@ -3533,7 +3652,69 @@ void Server::Run()
 				std::vector<Protocol::Ride> ridesEnded;  // of the ones gone, and their sits
 				std::vector<Protocol::Sit>  sitsEnded;
 				std::vector<Protocol::NpcKey> racesEnded;  // of those that were of another race
-				for (const auto& said : msg->mades) {
+				Protocol::NpcMades       renamed{ .sender = a_peer.playerId };
+				for (auto said : msg->mades) {
+					if (said.key.spawner == a_peer.playerId && nameHeld(said.key)) {
+						if (const auto it = orphans.find(said.key); said.source.Gone() && it != orphans.end()) {
+							it->second.gone = true;
+						} else if (!said.source.Gone()) {
+							answers.answers.push_back({ said.key, Protocol::MadeVerdict::kFull, {} });  // asked again later
+						}
+						continue;
+					}
+					if (said.source.Gone() && said.key.spawner == a_peer.playerId && npcs.Lent(said.key)) {
+						orphan(said.key, true);  // a friend's game runs it on
+						continue;
+					}
+					if (const auto it = newNames.find(said.was); it != newNames.end() && it->second.now == said.key && npcs.Runs(a_peer.playerId, said.key)) {
+						renamed.mades.push_back(said);  // said twice: passed on again, dead by now or not, and nothing more done
+						answers.answers.push_back({ said.key, Protocol::MadeVerdict::kShared, {} });
+						continue;
+					}
+					if (const auto was = said.was; was.IsSpawn()) {
+						const bool own = said.key.spawner == a_peer.playerId;
+						const bool free = npcs.Owner(said.key) == 0 && !made.Find(said.key) && !fates.IsDead(said.key);
+						if (own && free && orphans.contains(was) && npcs.Runs(a_peer.playerId, was)) {
+							// One step in every book: nothing of it is lost, and nothing left under the old name.
+							endNpc(said.key, ridesEnded, sitsEnded, racesEnded);
+							npcs.Rename(was, said.key);
+							made.Rename(said);
+							tames.Rename(was, said.key);
+							rides.Rename(was, said.key);
+							fates.Rename(was, said.key);
+							minds.Rename(was, said.key);
+							bodies.Rename(was, said.key);
+							loot.Rename(was, said.key);
+							if (auto node = npcGear.extract(was)) {
+								node.key() = node.mapped().key = said.key;
+								npcGear.insert(std::move(node));
+							}
+							if (auto node = npcRaces.extract(was)) {
+								node.key() = said.key;
+								npcRaces.insert(std::move(node));
+							}
+							if (npcHovers.erase(was) != 0) {
+								npcHovers.insert(said.key);
+							}
+							if (npcsChanged.erase(was) != 0) {
+								npcsChanged.insert(said.key);
+							}
+							dragons.Gone(was);
+							ups.Gone(was);
+							std::ranges::move(sits.Gone(was), std::back_inserter(sitsEnded));
+							orphans.erase(was);
+							newNames.insert_or_assign(was, NewName{ said.key, now + options.renameWait });
+							renamed.mades.push_back(said);
+							answers.answers.push_back({ said.key, Protocol::MadeVerdict::kShared, {} });
+							log(std::format("server: player {}'s made NPC {:08X} is player {}'s own from now, {:08X}", was.spawner, was.id, a_peer.playerId, said.key.id));
+							continue;
+						}
+						if (!made.Find(said.key) && npcs.Owner(was) != 0) {
+							answers.answers.push_back({ said.key, Protocol::MadeVerdict::kRefused, {} });  // its maker has it still
+							continue;
+						}
+					}
+					said.was = made.Was(said.key);
 					if (said.source.Gone()) {
 						// gone from its maker's world: the others' copies go with it (passed on), nothing to answer
 						if (made.Gone(a_peer.playerId, said)) {
@@ -3547,7 +3728,7 @@ void Server::Run()
 					const auto answer = made.Report(a_peer.playerId, said);
 					if (answer.verdict == Protocol::MadeVerdict::kShared) {
 						loot.Born(said.key);  // the claim below is no news while its maker still runs the one before
-						if (npcs.Claim(a_peer.playerId, Protocol::NpcClaim{ said.key, Protocol::ClaimWhy::kHave }, now) == NpcBook::Outcome::kGranted) {
+						if (npcs.Claim(a_peer.playerId, Protocol::NpcClaim{ said.key, Protocol::ClaimWhy::kHave }, now, tames.Who(said.key, now)) == NpcBook::Outcome::kGranted) {
 							granted.owners.push_back({ said.key, a_peer.playerId });
 							rides.Granted(said.key, now);
 							sits.Granted(said.key, now);
@@ -3557,6 +3738,16 @@ void Server::Run()
 						log(std::format("server: player {}'s made NPC {:08X} is the twin of player {}'s {:08X}", a_peer.playerId, said.key.id, answer.twin.spawner, answer.twin.id));
 					}
 					answers.answers.push_back({ said.key, answer.verdict, answer.twin });
+				}
+				if (!renamed.mades.empty()) {
+					// The name first, so nobody takes it for one more; then whose it is and who runs it, under it.
+					broadcast(Protocol::Encode(renamed), true, &a_key);
+					Protocol::NpcOwners told;
+					for (const auto& one : renamed.mades) {
+						told.owners.push_back({ one.key, a_peer.playerId });
+					}
+					nameTamed(told);
+					broadcast(Protocol::Encode(told), true, nullptr);
 				}
 				if (!granted.owners.empty()) {
 					broadcast(Protocol::Encode(granted), true, nullptr);
@@ -4940,6 +5131,28 @@ void Server::Run()
 				tellHorses();
 			}
 		}
+		// Tamed dragons nobody named anew in time, and old names that may be another's again.
+		std::vector<Protocol::NpcKey> unnamed;
+		for (const auto& [key, one] : orphans) {
+			if (now >= one.until) {
+				unnamed.push_back(key);
+			}
+		}
+		std::ranges::for_each(unnamed, endOrphan);
+		// One its tamer's game let go of, and its maker's doesn't run again: what made it is forgotten, so a friend who has a copy of it
+		// here may keep that as theirs, and its maker's game says it anew once it has it loaded.
+		std::erase_if(goBack, [&](const auto& a_one) {
+			if (npcs.Owner(a_one.first) != 0) {
+				return true;
+			}
+			if (now < a_one.second) {
+				return false;
+			}
+			made.Erase(a_one.first);
+			tames.Erase(a_one.first);
+			return true;
+		});
+		std::erase_if(newNames, [&](const auto& a_one) { return now >= a_one.second.until; });
 		// The rides and sits of NPCs let go of that nobody said anew (RideBook.h).
 		sendRides(nullptr, nullptr, rides.Overdue(now, options.rideWait), false);
 		sendSits(nullptr, nullptr, sits.Overdue(now, options.rideWait), false);
