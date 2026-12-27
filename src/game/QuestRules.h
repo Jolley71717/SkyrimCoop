@@ -1242,6 +1242,31 @@ namespace QuestRules
 		return out;
 	}
 
+	// A stage whose fragment sets one of two others by which side of the war its player is on. The game of who did it says which. Made
+	// here for them, it asks after our player, and one who stands apart in the war (common/SideBook.h) is answered the other way:
+	// said, that would have both in everybody's world. Season Unending (MQ302): 150 and 180 say who is angry and who asks for more,
+	// and 181 and 182 begin the talks of the one side or the other.
+	struct SideBranch
+	{
+		std::string_view             editorId;
+		std::uint16_t                asks = 0;
+		std::array<std::uint16_t, 2> sets{};
+	};
+	inline constexpr std::array SIDE_BRANCHES{
+		SideBranch{ "MQ302", 150, { 151, 152 } },
+		SideBranch{ "MQ302", 180, { 181, 182 } },
+	};
+
+	// Whether a stage done here is such an answer that is another player's to give. a_made: whether the asking stage was made here
+	// for the session's word.
+	template <class Made>
+	[[nodiscard]] bool OthersBranch(std::string_view a_editorId, std::uint16_t a_stage, Made&& a_made)
+	{
+		return std::ranges::any_of(SIDE_BRANCHES, [&](const SideBranch& a_b) {
+			return CompareName(a_b.editorId, a_editorId) == 0 && std::ranges::contains(a_b.sets, a_stage) && a_made(a_b.asks);
+		});
+	}
+
 	// Whether what an object of a quest gives (HANDED_THINGS) is given to our player as that quest is made here to its end.
 	// Only the session's past does that without them: they never came to the object, and once the quest is over it gives
 	// nothing any more (its alias is empty, or what opens the way to it is gone).
