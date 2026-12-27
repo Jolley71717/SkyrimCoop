@@ -6365,6 +6365,8 @@ namespace NpcSync
 		return it != owners.end() ? it->second : 0;
 	}
 
+	bool DrawnHere(RE::Actor* a_actor) { return NpcRules::OursHere(ReadOurs(a_actor)).drawn; }
+
 	bool Mirrored(const RE::Actor* a_actor)
 	{
 		if (!a_actor) {

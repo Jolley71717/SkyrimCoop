@@ -1300,7 +1300,9 @@ No stage is set, nothing is given, and no friend's game is told. Of the interior
 
 **The end.** As the leader's scene ends, as they leave, or after 6 s with no word (a load), the row is gone and the cast stays with whoever runs each, under the usual rules ("NPCs").
 
-**A follower's steps.** Once the leader is past a walk's last phase, or their scene is over, that step of a copy is marked done here, by the engine's own function for it, which sets the mark and does nothing else. The phase then ends by itself and its fragments run once, as ever. If the leader is lost in the middle, whoever still plays the scene asks for the cast and goes on from their own phase.
+**A follower's steps.** Once the leader is past a walk's last phase, or their scene is over, that step of a copy is marked done here, by the engine's own function for it, which sets the mark and does nothing else. The phase then ends by itself and its fragments run once, as ever. If the leader is lost in the middle, whoever still plays the scene asks for the cast and goes on from their own phase. A new leader's word counts from its first: each game counts its own rounds. The save keeps the phase and each step's marks (+3A8EB0, +3AAFA0), so a player who loads in the middle goes on from there, following.
+
+**A leader who gets no further.** A phase may wait for its own game's player, who left the PC. A game further on, that stood in one phase for 30 s while the leader stood in theirs, leads instead (`SceneBook::AHEAD_WAITS`), and the leader before follows. Not seen in a game yet.
 
 **Each kind of actor:**
 - a friend's follower stays with the friend, and a friend's own spawn with its maker: neither is given. Their step holds the leader's scene 30 s, then it counts as done;
@@ -1313,7 +1315,7 @@ Two players on different ways through the quest do not follow each other: the se
 
 **Never without controls for good.** A scene may take the player's controls and give them back only at its end, in one game alone. While our player's movement is off, a copy's step counts as done after the scene has stood 90 s in one phase, whatever its leader says (`SceneRules::LOCKED_WAITS`). And should such a scene end without its last word, `ControlsBack` gives them back ("Controls a quest never gives back").
 
-**A cast in two cells.** Each game asks only for those that are loaded there. One of the cast nobody has loaded is run by the engine of each game as it is alone.
+**A cast in two cells.** Each game asks only for those that are loaded there. Whoever leaves the room says the scene no more, though the engine keeps the room and all in it for a while; the lead lapses, and a player still there has it. Another player's half of a cast holds the leader's walks 30 s each. One of the cast nobody has loaded is run by the engine of each game as it is alone; while our player can't move, its step too holds them 90 s at most, and so does that of one who went away and stayed ours to run.
 
 **What it does not do.** It starts, stops and moves no scene, and moves nobody: whom a follower's game brings along or puts in place are other rules' business, and those leave an NPC in a scene alone. While a game stands still (a menu that pauses it, a load) it says nothing, so another may lead after 6 s.
 

@@ -16,6 +16,8 @@
 // - one row a scene: a second game is told who leads, never made a second leader;
 // - the row ends as its leader says the scene is over, leaves, or was not heard for LAPSE (a load, a game that hangs). Its cast
 //   then stays with whoever runs each, under the usual rules (common/NpcBook.h), so no actor is left with nobody;
+// - the lead passes to a game that is further on and gets no further (AHEAD_WAITS): its walks wait for a leader whose own
+//   scene waits for that player, who may have left the PC. The one before follows, and its walks are done as the new one's;
 // - an actor in two scenes at once is in the cast of the one said first;
 // - a player on another way through that quest than the leader's is not led by them: they wait, and lead their own after.
 // No game and no network here: tests/SceneTests.cpp.
@@ -27,6 +29,8 @@ namespace SceneBook
 	// A game says a scene it plays this often, and a leader not heard for LAPSE (two of them missed) leads no more.
 	inline constexpr auto        SAY_EVERY = 2s;
 	inline constexpr auto        LAPSE = 6s;
+	// A game further on than the leader that has stood in one phase this long, while the leader stood in theirs, leads instead.
+	inline constexpr auto        AHEAD_WAITS = 30s;
 	inline constexpr std::size_t MAX_CAST = Protocol::MAX_SCENE_CAST;
 	inline constexpr std::size_t MAX_ROWS_EACH = 8;  // the scenes one player's game leads at once
 
@@ -65,7 +69,7 @@ namespace SceneBook
 		{
 			auto it = rows.find(a_scene);
 			if (it != rows.end() && it->second.leader != a_player) {
-				if (a_now - it->second.heard < LAPSE) {
+				if (a_now - it->second.heard < LAPSE && !(a_together(it->second.leader) && StuckAhead(it->second, a_player, a_at, a_now))) {
 					return { a_together(it->second.leader) ? Answer::kFollows : Answer::kWaits, it->second.leader, {} };
 				}
 				rows.erase(it);
@@ -78,6 +82,9 @@ namespace SceneBook
 				it = rows.emplace(a_scene, Row{ .leader = a_player }).first;
 			}
 			auto& row = it->second;
+			if (row.at != a_at) {
+				row.ahead = {};  // they are getting on: whoever is further on waits anew
+			}
 			row.at = a_at;
 			row.heard = a_now;
 			row.cast.clear();
@@ -141,13 +148,36 @@ namespace SceneBook
 		void                      Clear() { rows.clear(); }
 
 	private:
+		struct Ahead
+		{
+			std::uint32_t     player = 0;  // 0: nobody
+			Place             at;
+			Clock::time_point since{};
+		};
 		struct Row
 		{
 			std::uint32_t                 leader = 0;
 			Place                         at;
 			Clock::time_point             heard{};
 			std::vector<Protocol::NpcKey> cast;
+			Ahead                         ahead;  // the first to be further on than the leader, and since when they stand there
 		};
+
+		// The rounds are each game's own count: the phases alone compare.
+		[[nodiscard]] static bool StuckAhead(Row& a_row, std::uint32_t a_player, Place a_at, Clock::time_point a_now)
+		{
+			auto& ahead = a_row.ahead;
+			if (a_at.phase <= a_row.at.phase) {
+				if (ahead.player == a_player) {
+					ahead = {};
+				}
+				return false;
+			}
+			if (ahead.player == 0 || (ahead.player == a_player && ahead.at != a_at)) {
+				ahead = { a_player, a_at, a_now };
+			}
+			return ahead.player == a_player && a_now - ahead.since >= AHEAD_WAITS;
+		}
 
 		[[nodiscard]] bool HeldElsewhere(std::uint32_t a_scene, const Protocol::NpcKey& a_key, Clock::time_point a_now) const
 		{
