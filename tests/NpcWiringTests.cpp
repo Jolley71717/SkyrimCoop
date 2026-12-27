@@ -392,6 +392,8 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	CHECK(judge.contains("BeastBloodRules::BarsOurLord(FriendsRun(from,a_stack.stackID),global->GetFormID(),barred)"));
 	CHECK(judge.contains("BeastBlood::Left(QuestName(quest->GetFormID()));returnfalse;"));
 	CHECK(Body(code, "void RevertCoSave()").contains("BeastBlood::Clear();"));
+	// who has not been at the embassy does not say they have left it
+	CHECK(judge.contains("if(QuestSync::LeftNothing(quest,stage,origin.function,FirstForm(a_stack))){"));
 	CHECK(Body(code, "Origin OriginOf(").contains("out.line=true;out.quest=topic"));
 	CHECK(Body(code, "KeepRules::By WhoseIs(").contains("marks.Of(a_origin.line,a_origin.scene,a_origin.quest,a_origin.function)"));
 	// what lay there and was picked up is gone: never asked for again

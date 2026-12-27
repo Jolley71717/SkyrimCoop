@@ -3268,3 +3268,28 @@ TEST("quest rules: the switches are of stages that are left out, of the base gam
 		}
 	}
 }
+
+TEST("quests: only a player who comes from the embassy says that they have left it")
+{
+	constexpr std::uint32_t EMBASSY = 0x00018C92, WHITERUN = 0x00018A56;
+	const auto              refused = [](std::uint32_t a_from, bool a_others = true, std::uint16_t a_stage = 230, std::string_view a_function = "OnLocationChange") {
+		return QuestRules::LeftNothing("MQ201", a_stage, a_function, a_from, a_others);
+	};
+	CHECK(refused(WHITERUN));
+	CHECK(refused(0));  // from the open country
+	CHECK(!refused(EMBASSY));
+	CHECK(!refused(WHITERUN, false));  // alone, nobody else would say it
+	CHECK(!refused(WHITERUN, true, 35));  // the same script's word that they came to the inn
+	CHECK(!refused(WHITERUN, true, 230, "Fragment_0"));  // the next quest's own fragment sets it too
+	CHECK(!QuestRules::LeftNothing("MQ202", 230, "OnLocationChange", WHITERUN, true));
+	CHECK(QuestRules::LeftNothing("mq201", 230, "onlocationchange", WHITERUN, true));  // the engine keeps a name as it was first written
+
+	QuestRules::NearFriends friends;
+	CHECK(!friends.Any());
+	friends.Join(2);
+	friends.Join(3);
+	friends.Leave(2);
+	CHECK(friends.Any());
+	friends.Leave(3);
+	CHECK(!friends.Any());
+}

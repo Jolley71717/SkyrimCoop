@@ -857,6 +857,7 @@ namespace QuestRules
 		void Join(std::uint32_t a_playerId) { friends.try_emplace(a_playerId); }
 		void Leave(std::uint32_t a_playerId) { friends.erase(a_playerId); }
 		void Clear() { *this = {}; }
+		[[nodiscard]] bool Any() const { return !friends.empty(); }
 
 		// Each frame in the world: who is near ours now.
 		template <class Near>
@@ -969,6 +970,28 @@ namespace QuestRules
 	[[nodiscard]] inline bool SetsOffAgain(std::span<const StageRule> a_rules, std::string_view a_editorId, std::uint16_t a_stage, const EndedQuest& a_quest)
 	{
 		return a_quest.shared && a_quest.ended && !a_quest.runs && !a_quest.stageDone && a_stage < a_quest.current && StageRowOf(a_rules, a_editorId, a_stage);
+	}
+
+	// A stage by which a quest says that the player has left a place, set by its script at any change of their location that ends
+	// elsewhere. Played alone, they can only come from there. A friend far away has the quest's stages too: their next step from
+	// one town to another would say it, and end the place for those who are still in it.
+	struct LeavingStage
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+		std::uint32_t    location = 0;  // of Skyrim.esm
+	};
+	inline constexpr std::array LEAVINGS{
+		LeavingStage{ "MQ201", 230, 0x00018C92 },  // the Thalmor Embassy: every room of it, the cave below and the grounds are that one location
+	};
+
+	// Whether the script's word that our player has left is not theirs to say: a_from, the location they come from, is another.
+	// Only with others in the session (a_others): alone, nobody else would ever say it.
+	[[nodiscard]] constexpr bool LeftNothing(std::string_view a_editorId, std::uint16_t a_stage, std::string_view a_function, std::uint32_t a_from, bool a_others)
+	{
+		return a_others && CompareName(a_function, "OnLocationChange") == 0 && std::ranges::any_of(LEAVINGS, [&](const LeavingStage& a_row) {
+			return a_row.stage == a_stage && a_row.location != a_from && CompareName(a_row.editorId, a_editorId) == 0;
+		});
 	}
 
 	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the

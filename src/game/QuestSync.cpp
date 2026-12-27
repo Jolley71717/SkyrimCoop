@@ -56,6 +56,7 @@ namespace QuestSync
 		constexpr std::size_t   MAX_QUEUED = 1024;
 		std::uint64_t           queueDropped = 0;  // under queueLock
 		std::uint64_t           droppedAtLoss = 0;  // ... as the host's game last left a session
+		std::atomic<bool>          othersIn{ false };  // another player is in the session (LeftNothing, any thread)
 		std::atomic<std::uint64_t> failedStarts{ 0 };  // start events of a start that failed (the sink, any thread)
 
 		// Every quest of the game, judged once by its record (QuestRules::Classify), built on the first frame in the world.
@@ -2762,6 +2763,11 @@ namespace QuestSync
 		return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, EditorId(a_quest), a_stage, { QuestRules::Classify(FactsOf(a_quest)) == Class::kShared, false, true, Current(a_quest), done });
 	}
 
+	bool LeftNothing(const RE::TESQuest* a_quest, std::uint16_t a_stage, std::string_view a_function, std::uint32_t a_from)
+	{
+		return a_quest && QuestRules::LeftNothing(EditorId(a_quest), a_stage, a_function, a_from, othersIn);
+	}
+
 	bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest) { return a_quest && QuestRules::OnlyItsPlayerBegins(FactsOf(a_quest)); }
 
 	bool RunsWithNone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages)
@@ -3766,12 +3772,14 @@ namespace QuestSync
 	{
 		if (a_playerId != 0 && a_playerId != ourId) {
 			friends.Join(a_playerId);
+			othersIn = friends.Any();
 		}
 	}
 
 	void PlayerLeft(std::uint32_t a_playerId)
 	{
 		friends.Leave(a_playerId);
+		othersIn = friends.Any();
 		maker.Left(a_playerId);  // the stages held for them are given up (their quests' later stages go on)
 	}
 
@@ -4194,6 +4202,7 @@ namespace QuestSync
 		runsFrom = 0;
 		view.ClearAll();
 		friends.Clear();  // and the play counted: the time at the main menu is no wait of the next session's
+		othersIn = false;
 		Forget();
 		opening.Clear();
 		busyWatch.Clear();
