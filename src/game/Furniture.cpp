@@ -833,6 +833,13 @@ namespace Furniture
 		return heldIds.contains(a_actor->GetFormID());
 	}
 
+	bool RunnerSits(const Protocol::NpcKey& a_npc)
+	{
+		const Rider rider{ .player = 0, .npc = a_npc };
+		const auto  it = wanted.find(rider);
+		return it != wanted.end() && it->second.sit.on && StillBelieved(rider, it->second);
+	}
+
 	bool Assisted(const RE::Actor* a_actor)
 	{
 		if (!a_actor || !anyAssisted.load(std::memory_order_acquire)) {

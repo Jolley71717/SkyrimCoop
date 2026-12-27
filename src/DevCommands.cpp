@@ -1739,6 +1739,9 @@ namespace DevCommands
 			add("ccSpeed", speeds.now ? speed(*speeds.now) : "none");
 			add("ccSpeedMax", speeds.now ? speed(speeds.most) : "none");
 			add("stepSpeedMax", speeds.now ? speed(speeds.step) : "none");
+			// of one we place: its path's speed as its last step was given it, and its controller's after that step
+			add("pathSpeed", speeds.now ? speed(speeds.path) : "none");
+			add("ccSpeedAfter", speeds.now ? speed(speeds.after) : "none");
 			add("airborne", flag(charState == 1 || charState == 2));
 			bool inJump = false;
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");

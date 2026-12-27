@@ -34,6 +34,7 @@ namespace ActorEngine
 	// The caller places this actor itself from now on, or it is leaving the world.
 	void Release(RE::Actor* a_actor, Body& a_body);
 	void Forget(RE::Actor* a_actor);
+	// The session or the world is over: nobody is moved, and nobody was ever placed.
 	void Clear();
 
 	// Who moved an actor last, for the developer channel's describe: the engine's movement step (ModifyMovementData is
@@ -67,8 +68,13 @@ namespace ActorEngine
 		std::optional<float> now;
 		float                most = 0.0f;
 		float                step = 0.0f;
+		float                path = 0.0f;   // of one we place: the speed of the path its last step was given
+		float                after = 0.0f;  // ... and its controller's after that step (NoteAfterStep)
 	};
 	[[nodiscard]] Speeds TakeSpeeds(RE::Actor* a_actor);
+	// Right before an actor of ours is placed again: its controller's speed is still what its last step left, which the
+	// placing sets to none (+6770A0). That is what whoever aims at it reads; it should be its path's. Returned as well.
+	std::optional<float> NoteAfterStep(RE::Actor* a_actor);
 	// Its height now, at a moment of its update (0 to 2, Driven::heights): which of them moves it.
 	void NoteHeight(const RE::Actor* a_actor, std::size_t a_moment);
 	[[nodiscard]] Driven DrivenOf(const RE::Actor* a_actor);
