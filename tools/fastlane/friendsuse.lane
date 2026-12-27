@@ -74,9 +74,15 @@ dev quest 000AEBFE
 need reply 'quest=C03Rampage .*enabled=0 '
 dev console setstage C03 20 -- set-up: the Circle waits at the font
 wait 5
-dev console player.moveto 00107A6B -- set-up: to the font
+dev quest 0001CEF4
+need reply 'quest=C03 .* current=20 ' -- the font does nothing at any other stage
+dev console player.moveto 000EC1A0 -- set-up: into the Underforge (a move to the font's own marker would have our player drink)
 wait 6
-dev console player.moveto 00107A6B
+dev console player.moveto 000EC1A0
+wait 1
+dev console player.setpos x -130 -- some steps from the font
+dev console player.setpos y 1232
+dev console player.setpos z -250
 wait 4
 expect engine 14 3d == 1 60
 dev keeps
@@ -93,8 +99,8 @@ expect reply 'has=0' -- gone again before the friend comes
 dev console setpqv C00 PlayerIsWerewolfVirgin true -- set-up: as joining the Companions leaves it, which this character never did
 set RACE 'keeps' 'race=([0-9A-F]{8})' -- what our player is
 dev where
-bot drinker --identity B077 --relative 1 --at 0,60,0 --use 00107A6B:5 --seconds 60 -- a friend beside us, who drinks
-wait until game 'World: player [0-9]+ used 00107A6B ' 30
+bot drinker --cell 000165A6 --worldspace 0 --x 16 --y 1232 --z -272 --identity B077 --do 5:sit:107A6B:102010 --seconds 60 -- a friend at the font, who drinks: their game says they are in its furniture
+wait until game 'Furniture: .* is put in 00107A6B ' 30 -- as the engine has anyone drink, so the font's script runs
 wait until game 'Keeps: the object 00107A6B, used by a friend, would begin C03Rampage' 15
 wait 15
 dev quest 000AEBFE
@@ -129,10 +135,17 @@ dev console player.additem 0001C492 1 -- set-up: Nettlebane
 dev console player.equipitem 0001C492
 wait 2
 bot onlooker --identity B079 --relative 1 --at 0,-150,0 --seconds 60 -- a friend who watches
-dev 'lookat 00015CB2 aim'
-dev 'keys press r 80' -- the blade out
+dev 'lookat 119090 -19396' -- along the root, from its end where we stand
+wait 2
+dev pad button x 100 -- the blade out (the pad: once it is plugged in the game takes no key and no mouse)
 wait 3
-dev 'keys press lmb 80' -- and one swing
+dev pad stick l 0 1 500 -- up to it
+wait 1
+dev pad trigger r 1 150 -- a swing, and two more should one miss
+wait 2
+dev pad trigger r 1 150
+wait 2
+dev pad trigger r 1 150
 wait until game 'World: our player hit 00015CB2 .*whose script answers hits' 10
 wait 12
 dev refs
