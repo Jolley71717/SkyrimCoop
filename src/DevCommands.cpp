@@ -26,6 +26,8 @@
 #include "game/FaceRules.h"
 #include "game/FriendMarkers.h"
 #include "game/Beasts.h"
+#include "game/Guards.h"
+#include "game/Scenes.h"
 #include "game/Altars.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
@@ -773,6 +775,18 @@ namespace DevCommands
 		std::string BeastsCommand(std::string_view)
 		{
 			return Beasts::Describe();
+		}
+
+		// scenes: the scenes a quest waits for that play here, and who leads each (Scenes::Describe).
+		std::string ScenesCommand(std::string_view)
+		{
+			return Scenes::Describe();
+		}
+
+		// guards [form id]: what scripts did of NPCs' protection, or what one NPC has here (Guards::Command).
+		std::string GuardsCommand(std::string_view a_args)
+		{
+			return Guards::Command(a_args);
 		}
 
 		// playerhits [last | find | skill <spell hex>]: what NPCs did to players by the one pipe (PlayerHits::Command).
@@ -2264,6 +2278,8 @@ namespace DevCommands
 			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
 			{ "duel", Duels::Command },
 			{ "beasts", BeastsCommand },
+			{ "scenes", ScenesCommand },
+			{ "guards", GuardsCommand },
 			{ "followers", FollowersCommand },
 			{ "horses", HorsesCommand },
 			{ "playerhits", PlayerHitsCommand },

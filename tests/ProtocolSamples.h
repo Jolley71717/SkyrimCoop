@@ -342,6 +342,8 @@ namespace ProtocolSamples
 		add("npc race", Encode(NpcRace{ 2, NPC, RACE }), D(DecodeNpcRace));
 		add("npc up", Encode(NpcUp{ 2, NPC, UpWhat::kUp, 0.5f, UpEnd::kFell }), D(DecodeNpcUp));
 		add("npc changed", Encode(NpcChanged{ 2, NPC, true }), D(DecodeNpcChanged));
+		add("scene", Encode(Scene{ 2, REF, QUEST, SceneWhat::kPlays, 1, 3, { NPC, SPAWN } }), D(DecodeScene));
+		add("npc guard", Encode(NpcGuard{ 2, NPC, Guard::kInvulnerable, false }), D(DecodeNpcGuard));
 		add("npc minds", Encode(NpcMinds{ 2, true, { { NPC, { { MAGIC_ITEM, 0, EFFECT, 10.0f, 0, 1, 1, 1, 60.0f, 30.0f, 2 } }, false, false } } }), D(DecodeNpcMinds));
 		add("allies", Encode(Allies{ 2, { NPC, SPAWN } }), D(DecodeAllies));
 		add("horses", Encode(Horses{ { REF, 0xFF001234 }, true }), D(DecodeHorses));

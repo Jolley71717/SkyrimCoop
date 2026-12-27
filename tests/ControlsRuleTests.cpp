@@ -399,6 +399,28 @@ TEST("controls: taken for the peace council while our player is not in its hall:
 	CHECK(back->why == Why::kNotThere);
 }
 
+TEST("controls: an oath whose scene ended without its last word gives them back, wherever it was; one that plays keeps them")
+{
+	for (const std::string_view quest : { "TG08A", "DLC2MQ05" }) {
+		Play play;
+		auto& here = play.heres[RowOf(quest)];
+		here.running = true;
+		play.Run(5);
+		here.taken = true;
+		here.scene = true;
+		play.player.canMove = false;
+		CHECK(!play.Run(300).has_value());
+		here.scene = false;  // whoever led it left, and it never set the stage that gives them back
+		int        looks = 0;
+		const auto back = play.Run(300, seconds{ 1 }, &looks);
+		REQUIRE(back.has_value());
+		CHECK(ROWS[back->row].quest == quest);
+		CHECK(back->why == Why::kSceneOver);
+		CHECK(looks >= 115);
+		CHECK(looks <= 125);
+	}
+}
+
 TEST("controls: the peace council's talks stop with our player at the table: given back two minutes later, not while they go on")
 {
 	const auto at = [] {

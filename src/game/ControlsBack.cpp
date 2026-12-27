@@ -61,7 +61,7 @@ namespace ControlsBack
 				here.past = row.past != 0 && quest->current >= row.past;
 				here.atTrigger = AtTrigger(a_player, row.trigger);
 				here.inHall = row.hall == 0 || !cell || cell->GetFormID() == row.hall;
-				here.scene = row.hall != 0 && ScenePlays(row.quest);
+				here.scene = (row.hall != 0 || row.scenes) && ScenePlays(row.quest);
 				here.current = quest->current;
 			}
 			return heres;

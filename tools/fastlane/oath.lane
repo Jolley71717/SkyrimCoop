@@ -1,0 +1,194 @@
+# Scenes that move a quest (docs/DESIGN.md), and whom a script lets be hurt, with one real game and a bot.
+#
+# CLAIM    The Nightingales' oath (TG08AOathScene 00058EED) takes our player's controls at stage 55 and gives them back at 57, set by
+#          its end alone. A step of each of its two runs to the last phase. (theirs) The friend's game leads it and runs Brynjolf, ours
+#          runs Karliah: ours waits in its last phase, controls gone, until the friend says it is over, and then comes to its end.
+#          (silent) The friend never says so: 90 s later ours goes on by itself. (ours) The friend only runs Brynjolf and plays no
+#          scene: our game leads, is given him, keeps him from the friend's fight, and the scene ends by itself.
+#          (guards) The College's last quest makes Ancano a ghost as he loads (its own script): said to the session. A friend's
+#          word that he is none, and is essential no more, is made here.
+# SCENE    A fresh world: the quest begun and set to 50 by the console, the two put on their circles by it, our player on theirs. What
+#          is judged begins with stage 55, by the console too (alone, a trigger in the room sets it).
+# HAPPENED `waits` is the fault as it was before: the scene stands in phase 11, movement=0, with one of its cast a copy.
+# BACK     Load a save afterwards.
+#
+# About 14 minutes:  tools\fastlane\fastlane.ps1 oath -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+title an oath that takes the controls, its cast split between two games
+
+step setup
+need game
+dev session leave
+wait 2
+dev console startquest TG08A -- set-up
+wait 5
+dev console coc NightingaleHall01 -- set-up
+wait 6
+expect engine 14 3d == 1 60
+dev console setstage TG08A 50 -- set-up: and its own moving of the two about is over
+wait 3
+dev console player.moveto 00047CD7 -- set-up: our player on their circle, the two on theirs
+wait 3
+dev console 00058F1A.enable -- set-up: she is off until the stage 0 of a quest that began in its own way
+wait 1
+dev console 00058F1A.moveto 00039E4D
+dev console 00020545.moveto 00039E4C
+expect engine 00058F1A 3d == 1 20
+expect engine 00020545 3d == 1 20
+wait 4
+dev 'quest TG08A'
+need reply 'quest=TG08A .*enabled=1 .*current=50 '
+dev console save SkyrimCoopLaneOath
+wait until game 'Save: saving .SkyrimCoopLaneOath' 10
+wait 4
+
+step theirs
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneOath
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev 'quest TG08A'
+need reply 'quest=TG08A .*enabled=1 .*current=50 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 5560 --y 12000 --z -241 --radius 0 --seconds 420
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+expect engine 00020545 3d == 1 20 -- scene: both of the cast are here
+expect engine 00058F1A 3d == 1 20
+wait 4
+tell bot:friend scene 58EED 57F99 1 0 20545
+wait until bot:friend 'scene 00058EED is ours to lead .*cast 1' 10 -- the friend's game leads, with Brynjolf
+tell bot:friend keep 20545 1B07D
+wait 3
+dev 'crime 00020545'
+expect reply 'copy=1 ' -- he is the friend's to run
+dev 'crime 00058F1A'
+expect reply 'copy=0 ' -- and Karliah ours: the cast is split
+dev console setstage TG08A 55 -- the oath begins here
+wait until game 'Scenes: 00058EED plays here' 15
+wait until game 'Scenes: 00058EED is led by player [0-9]+.s' 10 -- ours follows
+dev downed
+expect reply 'movement=0 ' -- the scene has our player's controls (engine state)
+watch 200 'scene=00058EED .*phase=11 ' 'scenes' 'scene=\S+|lead=\S+|phase=\S+|stood=\S+|marked=\S+' 'quest TG08A' 'current=\S+ '
+expect reply 'scene=00058EED .*phase=11 '
+
+step waits
+need game
+wait 20
+dev scenes
+expect reply 'scene=00058EED lead=theirs .*phase=11 ' -- the fault: it stands in its last phase for the friend's Brynjolf
+dev downed
+expect reply 'movement=0 ' -- with our player held
+tell bot:friend sceneover 58EED
+wait until game 'Scenes: 00058EED, phase 11: the step of 00020545 .* counts as done here: the game that leads is past it' 10
+wait until game 'Scenes: 00058EED is over here' 10
+wait 3
+dev 'quest TG08A'
+expect reply 'quest=TG08A .* done=([0-9]+,)*57' -- its own end set the stage (engine state)
+dev downed
+expect reply 'movement=1 ' -- and our player can move
+stop bot:friend
+
+step silent
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneOath
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev 'quest TG08A'
+need reply 'quest=TG08A .*enabled=1 .*current=50 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 5560 --y 12000 --z -241 --radius 0 --seconds 420
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+expect engine 00020545 3d == 1 20 -- scene: both of the cast are here
+expect engine 00058F1A 3d == 1 20
+wait 4
+tell bot:friend scene 58EED 57F99 1 0 20545
+wait until bot:friend 'scene 00058EED is ours to lead .*cast 1' 10
+tell bot:friend keep 20545 1B07D
+wait 3
+dev console setstage TG08A 55
+wait until game 'Scenes: 00058EED is led by player [0-9]+.s' 20
+dev downed
+expect reply 'movement=0 '
+wait until game 'Scenes: 00058EED, phase 11: the step of 00020545 .* counts as done here: nobody has said more for too long' 330 -- the way out, with the friend still at phase 0
+wait until game 'Scenes: 00058EED is over here' 10
+wait 3
+dev downed
+expect reply 'movement=1 '
+stop bot:friend
+
+step ours
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneOath
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev 'quest TG08A'
+need reply 'quest=TG08A .*enabled=1 .*current=50 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 5560 --y 12000 --z -241 --radius 0 --seconds 420
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+expect engine 00020545 3d == 1 20 -- scene: both of the cast are here
+expect engine 00058F1A 3d == 1 20
+wait 4
+tell bot:friend claim 20545 fight
+wait until bot:friend 'owner 00020545 player [0-9]+ .ours.' 10 -- he is the friend's, who plays no scene
+tell bot:friend keep 20545 1B07D
+wait 3
+dev 'crime 00020545'
+expect reply 'copy=1 '
+dev console setstage TG08A 55
+wait until game 'Scenes: 00058EED is led by our game, with 2 of its cast' 20
+wait 3
+dev 'crime 00020545'
+expect reply 'copy=0 ' -- he is ours now
+tell bot:friend claim 20545 fight
+wait 3
+dev 'crime 00020545'
+expect reply 'copy=0 ' -- and stays so
+wait until game 'Scenes: 00058EED is over here, 0 step.s. of copies' 240 -- to its end, nothing marked
+wait 3
+dev downed
+expect reply 'movement=1 '
+expect bot:friend has 'scene 00058EED is over'
+stop bot:friend
+
+step guards
+need game
+dev session leave
+wait 2
+restart server
+dev console startquest MG08 -- set-up: the College's last quest runs; its beginning may move our player
+wait 10
+dev 'quest MG08'
+need reply 'quest=MG08 .*enabled=1 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --radius 60 --seconds 200
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+dev console 0001E7D8.moveto player -- set-up: he loads beside us, and his own script makes him a ghost
+expect engine 0001E7D8 3d == 1 20
+wait until game 'Guards: a script here has 0001E7D8 made ghost' 15 -- the script's own call is seen
+dev 'guards 1E7D8'
+expect reply '^ghost=1 invulnerable=. essential=. ofQuest=1'
+tell bot:friend guard 1E7D8 ghost off
+tell bot:friend guard 1E7D8 invulnerable off
+tell bot:friend guard 1E7D8 essential off
+wait until game 'Guards: 0001E7D8 is no longer ghost here' 10
+dev 'guards 1E7D8'
+expect reply '^ghost=0 invulnerable=0 essential=0 ofQuest=1' -- our game runs him, and he can be hurt (engine state)
+stop bot:friend
+
+step cleanup
+need game
+dev session leave

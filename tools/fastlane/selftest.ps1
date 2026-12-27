@@ -1340,6 +1340,24 @@ $upright
 
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 
+	# watch: once a second, several things on one line, until its regex; the last reading is the reply.
+	$watch = Write-Lane 'watch' @"
+title several things watched
+step one
+need game
+dev 'fake set sit 0'
+watch 3 'sit=3' 'describe standin' ' sit=\S+| life=\S+' 'where' 'cell=\S+' server 'listening on UDP port'
+expect reply 'sit=0 .*cell=\S+ .*listening on UDP' -- its last reading
+dev 'fake set sit 3'
+watch 30 'sit=3' 'describe standin' ' sit=\S+' 'where' 'nothing like it'
+expect reply 'sit=3 \| -$' -- ended by its regex
+"@
+	Test-Case 'watch: readings until its regex or its time, the last one judged' @($watch) 0 @('watched for [34] s, and /sit=3/ never came', 'PASS +its last reading', 'watched for [01] s, until /sit=3/', 'PASS +ended by its regex') @('  FAIL  ')
+	foreach ($case in @(@('no pair', "watch 5 'x=1' 'where'"), @('an end that matches nothing at all', "watch 5 'x*' 'where' 'cell'"))) {
+		$bad = Write-Lane 'watch-unread' "title one that does not read`nstep one`n$($case[1])"
+		Test-Case "watch, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @('watch wants <seconds>', 'does not read')
+	}
+
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
 			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
 			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {

@@ -142,6 +142,8 @@ namespace CountedProtocol
 	COUNTED(DecodeMyLevel)
 	COUNTED(DecodeNpcActions)
 	COUNTED(DecodeNpcChanged)
+	COUNTED(DecodeScene)
+	COUNTED(DecodeNpcGuard)
 	COUNTED(DecodeNpcClaims)
 	COUNTED(DecodeNpcDeaths)
 	COUNTED(DecodeNpcEffects)

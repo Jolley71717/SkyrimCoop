@@ -20,6 +20,7 @@
 #include "game/HorseRules.h"
 #include "game/Horses.h"
 #include "game/Furniture.h"
+#include "game/Guards.h"
 #include "game/PairRules.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -752,6 +753,7 @@ namespace NpcSync
 		}
 
 		std::set<Key> kept;      // Hold
+		std::set<Key> casts;     // HoldCast
 		std::set<Key> standing;  // Stand
 
 		// Our world goes on after a menu that had it stand still for a_stood.
@@ -2458,6 +2460,7 @@ namespace NpcSync
 				facts.held = sayDeath || held.contains(npc.id) || (a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr);
 				// Our horse too, got off or not: a friend's game would have it on its own feet, and it would be gone from beside us.
 				facts.held = facts.held || (a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player));
+				facts.cast = casts.contains(key);
 				facts.inPair = !actor->IsDead() && (actor->IsInKillMove() || Pairs::Held(actor.get()));
 				const auto ask = NpcRules::Decide(facts, a_now);
 				if (ask == NpcRules::Ask::kNone) {
@@ -3801,9 +3804,14 @@ namespace NpcSync
 		bool BaseHook(const RE::BSScript::NF_util::NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm, RE::VMStackID a_stack,
 			RE::BSScript::Variable& a_result, const RE::BSScript::StackFrame& a_frame)
 		{
-			const auto base = active && a_this->GetName() == "SetEssential" ? a_self.Unpack<RE::TESNPC*>() : nullptr;
+			const bool invulnerable = active && a_this->GetName() == "SetInvulnerable";
+			const auto base = active && (invulnerable || a_this->GetName() == "SetEssential") ? a_self.Unpack<RE::TESNPC*>() : nullptr;
 			const bool was = base && base->IsEssential();
 			const bool did = originalBase(a_this, a_self, a_vm, a_stack, a_result, a_frame);
+			if (base) {
+				Guards::Called(invulnerable ? Protocol::Guard::kInvulnerable : Protocol::Guard::kEssential, base->GetFormID(),
+					base->actorData.actorBaseFlags.all(invulnerable ? RE::ACTOR_BASE_DATA::Flag::kInvulnerable : RE::ACTOR_BASE_DATA::Flag::kEssential));
+			}
 			if (was && !base->IsEssential()) {
 				std::scoped_lock l{ heldLock };
 				lifts.Lifted(a_stack, base->GetFormID());
@@ -4539,7 +4547,7 @@ namespace NpcSync
 		const auto native = [](const auto& a_vtable, DispatchFn a_hook, DispatchFn& a_original, std::string_view a_what) {
 			VtableHook::Slot<DispatchFn>(REL::Relocation<std::uintptr_t>{ a_vtable[0] }.address(), DISPATCH_INDEX, a_hook, a_original, "NPCs", a_what);
 		};
-		native(RE::VTABLE_BSScript__NativeFunction1_TESNPC_void_bool_, &BaseHook, originalBase, "scripts' SetEssential");
+		native(RE::VTABLE_BSScript__NativeFunction1_TESNPC_void_bool_, &BaseHook, originalBase, "scripts' SetEssential and SetInvulnerable");
 		native(RE::VTABLE_BSScript__NativeFunction0_BGSRefAlias_void_, &AliasHook, originalAlias, "scripts' alias Clear");
 		native(RE::VTABLE_BSScript__NativeFunction1_Actor_void_Actor___, &KillNativeHook, originalKillNative, "scripts' Kill");
 		if (!VtableHook::Slot<KillFn>(character.address(), KILL_INDEX, &KillHook, originalKill, "NPCs", "Character's kill")) {
@@ -5557,6 +5565,8 @@ namespace NpcSync
 			kept.erase(a_key);
 		}
 	}
+
+	void HoldCast(std::set<Key> a_cast) { casts = std::move(a_cast); }
 
 	void Stand(const Key& a_key, bool a_on)
 	{

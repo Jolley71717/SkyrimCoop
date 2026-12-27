@@ -218,6 +218,10 @@ namespace
 		case V::kRaise:
 		case V::kFell:
 		case V::kChanged:
+		case V::kScene:
+		case V::kSceneOver:
+		case V::kSceneSilent:
+		case V::kGuard:
 		case V::kKillMove:
 		case V::kFinish:
 		case V::kKnock:
@@ -448,6 +452,7 @@ int main(int argc, char* argv[])
 	auto          nextBeat = started;
 	auto          nextMod = started;
 	auto          nextTalk = started;
+	auto          nextScenes = started;
 	auto          nextAllies = started;
 	auto          lastStep = started;
 	bool          welcomed = false;
@@ -531,6 +536,7 @@ int main(int argc, char* argv[])
 	std::vector<Protocol::HorseOwner>      horseBook;
 	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
+	std::map<std::uint32_t, Protocol::Scene> scenes;  // scene: those that play in its game, as last said
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
 	std::map<std::uint32_t, std::uint32_t> makers;  // the others' spawns heard of, and whose game made each
 	std::set<std::uint32_t>                followers;  // follower: its player's
@@ -1440,6 +1446,27 @@ int main(int argc, char* argv[])
 		case V::kChanged:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcChanged{ .key = key(a_action.ref), .changed = a_action.on }), true);
 			break;
+		case V::kScene:
+			{
+				Protocol::Scene said{ .scene = a_action.ref, .quest = a_action.item, .what = Protocol::SceneWhat::kPlays, .round = static_cast<std::uint16_t>(a_action.count),
+					.phase = static_cast<std::uint16_t>(a_action.ammo) };
+				for (const auto npc : a_action.ids) {
+					said.cast.push_back(key(npc));
+				}
+				scenes[a_action.ref] = said;
+				Net::Send(peer, Protocol::Encode(said), true);
+			}
+			break;
+		case V::kSceneOver:
+			scenes.erase(a_action.ref);
+			Net::Send(peer, Protocol::Encode(Protocol::Scene{ .scene = a_action.ref, .what = Protocol::SceneWhat::kOver }), true);
+			break;
+		case V::kSceneSilent:
+			scenes.erase(a_action.ref);
+			break;
+		case V::kGuard:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcGuard{ .key = key(a_action.ref), .guard = static_cast<Protocol::Guard>(a_action.index), .on = a_action.on }), true);
+			break;
 		case V::kKillMove:
 			{
 				Protocol::Pair pair;
@@ -1676,6 +1703,19 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kNpcChanged:
 						if (const auto msg = Protocol::DecodeNpcChanged(data)) {
 							std::cout << std::format("npc {:08X} is {} (player {})", msg->key.id, msg->changed ? "changed" : "itself again", msg->runner) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kScene:
+						if (const auto msg = Protocol::DecodeScene(data)) {
+							constexpr std::string_view words[]{ "plays", "is over", "is ours to lead", "is led by them", "is led by them, on another way", "is not ours to lead", "has lost its leader" };
+							std::cout << std::format("scene {:08X} {} (player {}, round {}, phase {}, cast {})", msg->scene, words[static_cast<std::size_t>(msg->what)], msg->player, msg->round, msg->phase, msg->cast.size())
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcGuard:
+						if (const auto msg = Protocol::DecodeNpcGuard(data)) {
+							constexpr std::string_view words[]{ "ghost", "invulnerable", "essential" };
+							std::cout << std::format("guard {:08X} {} {} (player {})", msg->key.id, words[static_cast<std::size_t>(msg->guard)], msg->on ? "on" : "off", msg->player) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteLooks:
@@ -2401,6 +2441,7 @@ int main(int argc, char* argv[])
 					peer = nullptr;
 					talking.clear();
 					kept.clear();
+					scenes.clear();
 					allies.clear();
 					makers.clear();
 					mount = 0;
@@ -2590,6 +2631,12 @@ int main(int argc, char* argv[])
 			}
 		}
 		// Talk goes on: said again every 2 s, as a game does while the conversation lasts.
+		if (now >= nextScenes && !apart) {
+			nextScenes = now + std::chrono::seconds(2);
+			for (const auto& [id, said] : scenes) {
+				Net::Send(peer, Protocol::Encode(said), true);
+			}
+		}
 		if (now >= nextTalk && !apart) {
 			nextTalk = now + std::chrono::seconds(2);
 			for (const auto ref : talking) {

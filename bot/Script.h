@@ -68,6 +68,11 @@
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
 //   changed HEX on|off     that NPC, which the bot runs, is out of its world, something else in its place (NpcChanged)
+//   scene HEX QUEST ROUND PHASE [NPC ...]   the scene HEX of that quest plays in its game, this far, with those of its cast
+//                          there: said every 2 s as a game does, until said anew or over (Scene). The server's words are printed
+//   sceneover HEX          it is over in its game
+//   scenesilent HEX        it still plays, but its game says no more of it (a load, a freeze)
+//   guard HEX ghost|invulnerable|essential on|off   a script in its game made that NPC so, or took it off (NpcGuard)
 //   raise HEX [SHARE]   its player's spell has that body up again, at SHARE of its health (1) (NpcUp); said again: its health.
 //                          Its game runs it then: keep HEX BASE has it stand beside the bot
 //   fell HEX               and it lies again
@@ -331,6 +336,10 @@ namespace BotScript
 		kRaise,
 		kFell,
 		kChanged,
+		kScene,
+		kSceneOver,
+		kSceneSilent,
+		kGuard,
 		kGetUp,
 		kDown,
 		kHelp,
@@ -1181,6 +1190,30 @@ namespace BotScript
 				return bad("changed HEX on|off");
 			}
 			a.on = a_words[2] == "on";
+		} else if (verb == "scene") {
+			a.verb = Verb::kScene;
+			bool ok = n >= 4 && n <= 4 + Protocol::MAX_SCENE_CAST && Hex(a_words[1], a.ref) && Hex(a_words[2], a.item) && Replay::detail::Number(a_words[3], a.count) &&
+					  Replay::detail::Number(a_words[4], a.ammo) && a.count <= 0xFFFF && a.ammo <= 0xFFFF;
+			for (std::size_t i = 5; ok && i < a_words.size(); ++i) {
+				ok = Hex(a_words[i], a.ids.emplace_back());
+			}
+			if (!ok) {
+				return bad("scene HEX QUESTHEX ROUND PHASE [NPCHEX ...]");
+			}
+		} else if (verb == "sceneover" || verb == "scenesilent") {
+			a.verb = verb == "sceneover" ? Verb::kSceneOver : Verb::kSceneSilent;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad("sceneover HEX, scenesilent HEX");
+			}
+		} else if (verb == "guard") {
+			a.verb = Verb::kGuard;
+			constexpr std::string_view kinds[]{ "ghost", "invulnerable", "essential" };
+			const auto                 kind = n == 3 ? std::ranges::find(kinds, a_words[2]) : std::end(kinds);
+			if (kind == std::end(kinds) || !Hex(a_words[1], a.ref) || (a_words[3] != "on" && a_words[3] != "off")) {
+				return bad("guard HEX ghost|invulnerable|essential on|off");
+			}
+			a.index = static_cast<std::uint8_t>(kind - std::begin(kinds));
+			a.on = a_words[3] == "on";
 		} else if (verb == "raise" || verb == "fell") {
 			a.verb = verb == "raise" ? Verb::kRaise : Verb::kFell;
 			const bool share = verb == "raise" && n == 2;

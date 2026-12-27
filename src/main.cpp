@@ -17,6 +17,8 @@
 #include "game/ArrowLandings.h"
 #include "game/DropSync.h"
 #include "game/Beasts.h"
+#include "game/Guards.h"
+#include "game/Scenes.h"
 #include "game/Altars.h"
 #include "game/Bodies.h"
 #include "game/Chat.h"
@@ -230,6 +232,8 @@ namespace
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
+		Scenes::ForgetWorld();
+		Guards::ForgetWorld();
 		Followers::BeforeLoad();  // undone in this world first
 		Followers::ForgetWorld();
 		Houses::ForgetWorld();
@@ -299,6 +303,8 @@ namespace
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
+		Scenes::ForgetWorld();
+		Guards::ForgetWorld();
 		Followers::ForgetWorld();
 		Houses::ForgetWorld();
 		Horses::ForgetWorld();
@@ -526,6 +532,7 @@ namespace
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
+		Guards::Install();  // a script that makes an NPC a ghost, or takes it off, told to the others (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		ArrowLandings::Install();  // the game's own fault with many arrows landing at once (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
@@ -749,6 +756,8 @@ namespace
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
+		Scenes::ForgetWorld();
+		Guards::ForgetWorld();
 		Followers::ForgetWorld();
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();

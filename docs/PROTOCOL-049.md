@@ -43,7 +43,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 220, 221 | Beast forms | `kHover`, `kNpcRace` |
 | 222 to 224 | free | |
 | 225 | Changed targets | `kNpcChanged` |
-| 226, 227 | free | |
+| 226 | A scene that moves a quest (protocol 52) | `kScene` |
+| 227 | Whom a script lets be hurt (protocol 52) | `kNpcGuard` |
 | 228 | The whole group down (protocol 50) | `kGroupDown`; 229 kept for it. The third bit of the first byte of `kRules` is its switch |
 | 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
 | 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
