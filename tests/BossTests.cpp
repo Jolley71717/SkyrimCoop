@@ -114,6 +114,7 @@ TEST("bosses: one at his refuge waits as long as something can have him back, an
 	CHECK(!Patience({ .toCome = true }));
 	CHECK(Patience({ .last = Last::kAtRefuge }) == TOO_LONG);
 	CHECK(Patience({ .ghost = true }) == TOO_LONG);
+	CHECK(Patience({ .hides = true }) == TOO_LONG);  // loaded in the middle of a wave: his ghost is off then
 	CHECK(Patience({}) == UNCALLED);  // a world where it happened before, or loaded so
 }
 
@@ -143,6 +144,10 @@ TEST("bosses: the look goes on without a session, and only where our game runs h
 	CHECK(runs != std::string::npos && npcs.substr(runs, 400).find("owner != owners.end() && owner->second == ourId") != std::string::npos);
 	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
 	CHECK(bosses.find("!NpcSync::RunsHere(a_actor)") != std::string::npos);
+	const auto fight = bosses.find("bool OthersFight(");
+	CHECK(fight != std::string::npos && bosses.find("other.get() == a_actor || other->IsPlayerRef()", fight) != std::string::npos);  // his own fight holds him no longer
+	CHECK(bosses.find(".fight = OthersFight(a_actor)") != std::string::npos);
+	CHECK(bosses.find("Look(actor, last, played);") != std::string::npos);  // no time passes in a menu
 	const auto tend = bosses.find("void Tend()");
 	CHECK(tend != std::string::npos && bosses.substr(tend, bosses.find("\n\t}\n", tend) - tend).find("active") == std::string::npos);
 }

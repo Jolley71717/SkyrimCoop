@@ -342,7 +342,8 @@ namespace BossRules
 	{
 		Last last = Last::kUnknown;  // made or left out
 		bool ghost = false;          // as his script makes him while it has him wait
-		bool fight = false;          // he or a player with him fights: what he waits out goes on
+		bool hides = false;          // his script is one that has him wait so (Shape::hides), whether he is a ghost at the moment or not
+		bool fight = false;          // another fights there: his crew, whom he waits out. Not he himself, who may see a player he can't reach
 		bool toCome = false;         // an area not walked into yet has a script that knows him: it can call him back
 	};
 	inline constexpr auto MOVED_ON = std::chrono::seconds(5);
@@ -357,7 +358,7 @@ namespace BossRules
 		if (a_one.fight || a_one.toCome) {
 			return std::nullopt;
 		}
-		return a_one.last == Last::kAtRefuge || a_one.ghost ? TOO_LONG : UNCALLED;
+		return a_one.last == Last::kAtRefuge || a_one.ghost || a_one.hides ? TOO_LONG : UNCALLED;
 	}
 
 	// The clock of one: true once he is to be brought out.

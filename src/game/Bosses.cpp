@@ -59,6 +59,7 @@ namespace Bosses
 		constexpr auto                              LOOK_EVERY = std::chrono::seconds(1);
 		constexpr auto                              FIND_EVERY = std::chrono::seconds(5);
 		Clock::time_point                           nextLook{}, nextFind{};
+		Clock::time_point                           played{};  // the patients' clock: it stands still while the game does
 		constexpr float                   BESIDE = 10000.0f;  // a player he may be put beside, out of doors
 
 		std::atomic<std::uint64_t> left{ 0 }, placed{ 0 }, jumps{ 0 }, freed{ 0 }, caughtUp{ 0 };
@@ -217,7 +218,8 @@ namespace Bosses
 			return cell && other && (cell == other || (cell->IsExteriorCell() && other->IsExteriorCell() && a_one->GetWorldspace() == a_other->GetWorldspace()));
 		}
 
-		bool StandsAtRefuge(RE::Actor* a_actor)
+		// Whether he stands at a refuge of a script on him, and if so whether that script is one that hides him (Shape::hides).
+		std::optional<bool> StandsAtRefuge(RE::Actor* a_actor)
 		{
 			for (const auto& script : ScriptsOf(a_actor)) {
 				const auto shape = Known(PexRead::Lowered(script->GetTypeInfo()->GetName()));
@@ -228,11 +230,25 @@ namespace Bosses
 					const auto variable = Find(*script, name);
 					const auto place = variable && variable->IsObject() && variable->GetObject() ? variable->Unpack<RE::TESObjectREFR*>() : nullptr;
 					if (place && SamePlace(a_actor, place) && a_actor->GetPosition().GetDistance(place->GetPosition()) <= BossRules::AT_PLACE) {
-						return true;
+						return shape->hides;
 					}
 				}
 			}
-			return false;
+			return std::nullopt;
+		}
+
+		// Whether somebody else fights where he is: no player, friend's figure or follower. A copy fights as its runner's game has it: drawn.
+		bool OthersFight(RE::Actor* a_actor)
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			return lists && std::ranges::any_of(lists->highActorHandles, [&](const RE::ActorHandle& a_handle) {
+				const auto other = a_handle.get();
+				if (!other || other.get() == a_actor || other->IsPlayerRef() || RemotePlayers::IsStandInId(other->GetFormID()) || other->IsPlayerTeammate() || other->IsDead() || other->IsDisabled() ||
+					!SamePlace(a_actor, other.get())) {
+					return false;
+				}
+				return other->IsInCombat() || (NpcSync::OthersCopy(other.get()) && other->AsActorState()->IsWeaponDrawn());
+			});
 		}
 
 		RE::NiPointer<RE::Actor> NearestPlayer(RE::Actor* a_actor)
@@ -263,7 +279,7 @@ namespace Bosses
 		bool AnswersWalk(const Object& a_script)
 		{
 			const auto is = [](const IFunction* a_function, const char* a_name) { return a_function && PexRead::Same(a_function->GetName().c_str(), a_name); };
-			for (auto type = a_script.GetTypeInfo(); type && !PexRead::Same(type->GetName(), "ObjectReference"); type = type->GetParent()) {
+			for (auto type = a_script.GetTypeInfo(); type && type->IsLinkedValid() && !PexRead::Same(type->GetName(), "ObjectReference"); type = type->GetParent()) {
 				const auto states = type->GetNamedStateIter();
 				for (std::uint32_t s = 0; s < type->GetNumNamedStates(); ++s) {
 					if (!PexRead::Same(states[s].name.c_str(), a_script.currentState.c_str())) {
@@ -288,7 +304,7 @@ namespace Bosses
 
 		bool HoldsHim(const Object& a_script, RE::VMHandle a_him)
 		{
-			for (auto type = a_script.GetTypeInfo(); type; type = type->GetParent()) {
+			for (auto type = a_script.GetTypeInfo(); type && type->IsLinkedValid(); type = type->GetParent()) {
 				const auto variables = type->GetVariableIter();
 				for (std::uint32_t v = 0; v < type->GetNumVariables(); ++v) {
 					const auto variable = a_script.GetVariable(variables[v].name);
@@ -338,19 +354,20 @@ namespace Bosses
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			auto&      patient = patients[a_actor->GetFormID()];
-			if (!player || !a_actor->Is3DLoaded() || a_actor->IsDead() || a_actor->IsDeleted() || a_actor->IsDisabled() || !NpcSync::RunsHere(a_actor) || !SamePlace(a_actor, player) ||
-				!StandsAtRefuge(a_actor)) {
+			if (!player || !a_actor->Is3DLoaded() || a_actor->IsDead() || a_actor->IsDeleted() || a_actor->IsDisabled() || !NpcSync::RunsHere(a_actor) || !SamePlace(a_actor, player)) {
+				(void)patient.Over(std::nullopt, a_now);
+				return;
+			}
+			const auto hides = StandsAtRefuge(a_actor);
+			if (!hides) {
 				(void)patient.Over(std::nullopt, a_now);
 				return;
 			}
 			const auto         last = a_last.get();
-			BossRules::Waiting waiting{ .ghost = a_actor->IsGhost(), .fight = a_actor->IsInCombat() || player->IsInCombat() };
+			BossRules::Waiting waiting{ .ghost = a_actor->IsGhost(), .hides = *hides, .fight = OthersFight(a_actor) };
 			if (last) {
 				const bool there = SamePlace(a_actor, last.get()) && a_actor->GetPosition().GetDistance(last->GetPosition()) <= BossRules::AT_PLACE;
 				waiting.last = there ? BossRules::Last::kAtRefuge : BossRules::Last::kElsewhere;
-			}
-			for (const auto& [id, standIn] : RemotePlayers::StandIns()) {
-				waiting.fight = waiting.fight || (standIn && standIn->IsInCombat() && SamePlace(a_actor, standIn.get()));
 			}
 			if (waiting.last != BossRules::Last::kElsewhere && !waiting.fight) {
 				waiting.toCome = AreaToCome(a_actor);
@@ -551,16 +568,18 @@ namespace Bosses
 				return false;
 			}
 		}
-		return StandsAtRefuge(a_actor);
+		return StandsAtRefuge(a_actor).has_value();
 	}
 
 	void Tend()
 	{
 		const auto now = Clock::now();
-		if (now < nextLook || !LocalPlayer::InWorld()) {
+		const auto ui = RE::UI::GetSingleton();
+		if (now < nextLook || !LocalPlayer::InWorld() || !ui || ui->GameIsPaused()) {
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
+		played += LOOK_EVERY;
 		if (const auto lists = RE::ProcessLists::GetSingleton(); lists && now >= nextFind) {
 			nextFind = now + FIND_EVERY;
 			for (const auto& handle : lists->highActorHandles) {
@@ -588,7 +607,7 @@ namespace Bosses
 		}
 		for (const auto& [id, last] : all) {
 			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
-				Look(actor, last, now);
+				Look(actor, last, played);
 			}
 		}
 	}
