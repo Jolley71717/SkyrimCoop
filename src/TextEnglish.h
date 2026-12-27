@@ -393,7 +393,7 @@ namespace Text
 
 		// --- A quest that takes its player where no road leads (src/game/Crossings.cpp): the question, the menu's rows, the
 		// lines. {place} is the game's own name of it ---
-		{ "crossing.ask.body", "A quest has taken {player} to {place}. No road leads there. Do you want to go too?" },
+		{ "crossing.ask.body", "A quest has taken {player} to {place}. No road leads there. Go there too?" },
 		{ "crossing.go", "Go to {place}" },
 		{ "crossing.go.what", "Takes you and your followers to the friend who is there for a quest. You can go home from this menu." },
 		{ "crossing.leave", "Leave {place}" },
