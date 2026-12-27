@@ -27,6 +27,11 @@ namespace MindRules
 	inline constexpr std::int32_t AV_AGGRESSION = 0;
 	inline constexpr std::int32_t AV_CONFIDENCE = 1;
 	inline constexpr std::int32_t AV_PARALYSIS = 53;
+	// While it isn't 0 a dragon can't fly (the engine's bit for that is set with the value, +6C6F80 ID 38506, and asked by its
+	// own question whether an actor may fly, +673BB0 ID 37220; SE +5D0AD0 ID 36238), and Alduin can be hurt: an ability of his that needs him able to
+	// fly ends, and its script takes the mark off his record that nothing hurts him; able to fly again, he has both back. That
+	// is done in each game for the actor there, so each has the effect.
+	inline constexpr std::int32_t AV_DRAGONREND = 153;
 
 	// A kind whose magnitude is the highest level it works on, not how much it changes: the engine sets the value itself as
 	// the effect starts (TargetValueModifierEffect::Start, AE +5E5660, SE +565A80).
@@ -50,7 +55,7 @@ namespace MindRules
 			return false;
 		}
 		return LevelCapped(a_archetype) || Paralyses(a_archetype, a_value) ||
-		       ((a_archetype == EffectRules::kValueModifier || a_archetype == EffectRules::kPeakValueModifier) && (a_value == AV_AGGRESSION || a_value == AV_CONFIDENCE));
+		       ((a_archetype == EffectRules::kValueModifier || a_archetype == EffectRules::kPeakValueModifier) && (a_value == AV_AGGRESSION || a_value == AV_CONFIDENCE || a_value == AV_DRAGONREND));
 	}
 
 	// ---- one effect ----

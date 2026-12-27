@@ -2080,6 +2080,9 @@ namespace DevCommands
 			// what a quest can hold it by (a dragon in its mound): the engine's own answer to whether blows pass through it, its
 			// life state restrained, and whether it may fly
 			add("ghost", flag(actor->IsGhost()));
+			// whether blows and spells take nothing from it, by the engine's own answer (Alduin, until Dragonrend is on him)
+			add("invulnerable", flag(actor->AsMagicTarget()->IsInvulnerable()));
+			add("dragonrend", mind(RE::ActorValue::kDragonRend));
 			if (const auto state = actor->AsActorState()) {
 				add("restrained", flag(state->GetLifeState() == RE::ACTOR_LIFE_STATE::kRestrained));
 				add("mayFly", flag(state->actorState2.allowFlying != 0));
