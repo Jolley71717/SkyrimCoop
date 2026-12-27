@@ -44,6 +44,7 @@
 #include "game/StandInPeace.h"
 #include "game/StandInRules.h"
 #include "game/StateBuffer.h"
+#include "game/Tames.h"
 #include "game/ThroughSave.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
@@ -2200,6 +2201,7 @@ namespace RemotePlayers
 			// the graveyard's tend asks again until it is free, and disables it only then.
 			RideRules::Leave leave;
 			const bool       rideFree = Riding::Release(a_actor, leave);
+			Tames::Leaves(a_actor);  // our player's tamed dragon: out of its quest's hold first
 			// And out of its furniture (Furniture.h), for the same reason.
 			Furniture::Release(a_actor);
 			// And out of any paired animation playing here (Pairs.h): the other actor is let go with it.
@@ -2467,7 +2469,7 @@ namespace RemotePlayers
 							}
 							break;
 						}
-						if (!EngineDelete::MayNow(actor.get(), EngineDelete::Kind::kActor, a_save)) {
+						if (Tames::Held(actor.get()) || !EngineDelete::MayNow(actor.get(), EngineDelete::Kind::kActor, a_save)) {
 							break;  // kept out of this save below, as any other is; deleted at a later tick
 						}
 						PutPresetBack(actor.get());
@@ -3763,6 +3765,17 @@ namespace RemotePlayers
 				logs::info("Players: the friend's horse {:08X} our player has stays through the save, kept out of it", horse->GetFormID());
 			} else {
 				SendOut(horse.get(), {});
+				++taken;
+			}
+		}
+		// Friends' dragons that our game runs, tamed by our player: the same.
+		for (const auto& actor : NpcSync::StayThroughSave()) {
+			const auto base = actor->GetObjectReference();
+			if (KeepOutOfSave(actor.get())) {
+				takenForSave.push_back({ actor->GetFormID(), base ? base->GetFormID() : 0 });
+				logs::info("Players: {:08X}, a friend's dragon our game runs, stays through the save, kept out of it", actor->GetFormID());
+			} else {
+				SendOut(actor.get(), {});
 				++taken;
 			}
 		}

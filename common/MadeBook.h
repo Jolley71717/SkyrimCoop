@@ -82,6 +82,16 @@ namespace MadeBook
 		return *apart <= (same ? SAME_SPOT : BODY_SPOT);
 	}
 
+	// Whether they can be the same one at all, wherever each stands: a dragon flies far.
+	[[nodiscard]] inline bool SameKind(const Protocol::MadeSource& a_a, const Protocol::MadeSource& a_b)
+	{
+		if (a_a.body == 0 || a_a.body != a_b.body || a_a.ByAlias() != a_b.ByAlias()) {
+			return false;
+		}
+		return a_a.ByAlias() ? a_a.quest != 0 && a_a.quest == a_b.quest && a_a.alias == a_b.alias :
+		                       (a_a.made != 0 && a_a.made == a_b.made) || (a_a.pick != 0 && a_a.pick == a_b.pick);
+	}
+
 	struct Answer
 	{
 		Protocol::MadeVerdict verdict = Protocol::MadeVerdict::kRefused;
@@ -113,7 +123,7 @@ namespace MadeBook
 			}
 			const Entry* first = nullptr;
 			for (const auto& [key, entry] : entries) {
-				if (key.spawner != a_player && Twins(entry.source, a_made.source) && (!first || entry.order < first->order)) {
+				if (key.spawner != a_player && (Twins(entry.source, a_made.source) || Same(entry, a_made)) && (!first || entry.order < first->order)) {
 					first = &entry;
 				}
 			}
@@ -124,7 +134,10 @@ namespace MadeBook
 				return { Protocol::MadeVerdict::kFull, {} };
 			}
 			Reused(a_made.key);
-			entries.emplace(a_made.key, Entry{ a_made.key, a_made.source, ++order, {} });
+			away.erase(a_made.key);  // its maker has it again
+			const auto it = away.find(a_made.was);
+			const bool kept = it != away.end() && SameKind(it->second, a_made.source);
+			entries.emplace(a_made.key, Entry{ a_made.key, a_made.source, ++order, kept ? a_made.was : Protocol::NpcKey{}, kept });
 			return { Protocol::MadeVerdict::kShared, {} };
 		}
 
@@ -134,7 +147,7 @@ namespace MadeBook
 		{
 			if (auto node = entries.extract(a_made.was)) {
 				node.key() = a_made.key;
-				node.mapped() = Entry{ a_made.key, a_made.source, node.mapped().order, a_made.was };
+				node.mapped() = Entry{ a_made.key, a_made.source, node.mapped().order, a_made.was, false };
 				entries.insert(std::move(node));
 			}
 		}
@@ -144,6 +157,7 @@ namespace MadeBook
 			for (auto& [key, entry] : entries) {
 				if (entry.was == a_key) {
 					entry.was = {};
+					entry.kept = false;
 				}
 			}
 		}
@@ -204,16 +218,33 @@ namespace MadeBook
 		// Its NPC died, or its maker let go of it.
 		bool Erase(const Protocol::NpcKey& a_key) { return entries.erase(a_key) != 0; }
 
+		// Let go of by its tamer's game, and not run again by its maker's, which has it still, out of its loaded world: forgotten, but for
+		// what it was. A friend's game that keeps its copy as its own names it (NpcMade::was), and the two are one from then on, wherever
+		// they stand: the later said shows the earlier.
+		void LetGo(const Protocol::NpcKey& a_key)
+		{
+			if (auto node = entries.extract(a_key)) {
+				if (away.size() < MAX_SESSION || away.contains(a_key)) {
+					away[a_key] = node.mapped().source;
+				}
+			}
+		}
+
 		// Its maker says it is gone from its world (a_made.source.Gone()): true when it was shared (the others hear it).
 		bool Gone(std::uint32_t a_player, const Protocol::NpcMade& a_made)
 		{
-			return a_made.key.spawner == a_player && a_made.source.Gone() && entries.erase(a_made.key) != 0;
+			if (a_made.key.spawner != a_player || !a_made.source.Gone()) {
+				return false;
+			}
+			away.erase(a_made.key);
+			return entries.erase(a_made.key) != 0;
 		}
 
 		// A player left: every one their game made goes, but for a_keep (run on by the game that tamed it).
 		std::vector<Protocol::NpcKey> Leave(std::uint32_t a_player, const std::set<Protocol::NpcKey>& a_keep = {})
 		{
 			std::vector<Protocol::NpcKey> out;
+			std::erase_if(away, [&](const auto& a_one) { return a_one.first.spawner == a_player; });
 			for (auto it = entries.begin(); it != entries.end();) {
 				if (it->first.spawner == a_player && !a_keep.contains(it->first)) {
 					out.push_back(it->first);
@@ -253,7 +284,7 @@ namespace MadeBook
 			return static_cast<std::size_t>(std::ranges::count_if(entries, [&](const auto& a_entry) { return a_entry.first.spawner == a_player; }));
 		}
 		[[nodiscard]] std::size_t Size() const { return entries.size(); }
-		void                      Clear() { entries.clear(); }
+		void                      Clear() { entries.clear(); away.clear(); }
 
 	private:
 		struct Entry
@@ -261,9 +292,18 @@ namespace MadeBook
 			Protocol::NpcKey     key;
 			Protocol::MadeSource source;
 			std::uint64_t        order = 0;  // the server heard it as the order-th
-			Protocol::NpcKey     was;        // the key it had before (Rename)
+			Protocol::NpcKey     was;        // the key it had before (Rename), or of which it is a friend's copy, kept (LetGo)
+			bool                 kept = false;  // ... the latter: its maker may have its own still
 		};
-		std::map<Protocol::NpcKey, Entry> entries;
+		// a_made is the one that a_entry is, by what either was: its maker's own said anew, or one more friend's copy of it.
+		[[nodiscard]] static bool Same(const Entry& a_entry, const Protocol::NpcMade& a_made)
+		{
+			const bool one = (a_entry.kept && (a_entry.was == a_made.key || a_entry.was == a_made.was)) || (a_made.was.IsSpawn() && a_made.was == a_entry.key);
+			return one && SameKind(a_entry.source, a_made.source);
+		}
+
+		std::map<Protocol::NpcKey, Entry>                entries;
+		std::map<Protocol::NpcKey, Protocol::MadeSource> away;  // LetGo
 		std::uint64_t                     order = 0;
 	};
 }

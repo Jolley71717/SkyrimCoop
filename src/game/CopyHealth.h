@@ -899,12 +899,14 @@ namespace CopyHealth
 
 		std::map<Key, Protocol::NpcDeath> dead;  // and how each died
 		std::set<Key>                     ours;  // of those, the ones this game said
+		std::set<Key>                     lent;  // spawns of our own that died while a friend's game ran them (LentRules.h): that is news, and holds here
 		DeadHere                          here;  // those killed here, since the world loaded
 
 		void Forget(const Key& a_key)
 		{
 			dead.erase(a_key);
 			ours.erase(a_key);
+			lent.erase(a_key);
 			here.Forget(a_key.id);
 		}
 
@@ -920,6 +922,19 @@ namespace CopyHealth
 			return true;
 		}
 
+		// a_old is a_new from now.
+		void Rename(const Key& a_old, const Key& a_new)
+		{
+			if (auto node = dead.extract(a_old)) {
+				node.key() = node.mapped().key = a_new;
+				dead.insert(std::move(node));
+			}
+			if (ours.erase(a_old) != 0) {
+				ours.insert(a_new);
+			}
+			lent.erase(a_old);
+		}
+
 		// Our spawn was deleted by our engine: its death ends with it, as the server's does (NpcFates::Gone).
 		void Ended(const Key& a_key) { Forget(a_key); }
 
@@ -927,7 +942,7 @@ namespace CopyHealth
 		// True when a death was forgotten for it.
 		bool Born(const Key& a_key, DeadLooks a_looks, std::uint32_t a_ourId)
 		{
-			if (a_looks == DeadLooks::kBody || !a_key.IsSpawn() || a_key.spawner != a_ourId || !dead.contains(a_key)) {
+			if (a_looks == DeadLooks::kBody || !a_key.IsSpawn() || a_key.spawner != a_ourId || !dead.contains(a_key) || lent.contains(a_key)) {
 				return false;
 			}
 			Forget(a_key);
@@ -936,14 +951,18 @@ namespace CopyHealth
 
 		// The session's word of a death. False for a spawn of our own: nothing is to be done with it (one said late, the
 		// server's word to everyone, may name an id a new spawn of ours has by now), and for one of a life that is over (a_life: the
-		// one a levelled NPC is in now).
-		bool Word(const Protocol::NpcDeath& a_death, std::uint32_t a_ourId, std::uint32_t a_life = 0)
+		// one a levelled NPC is in now). a_lent: a friend's game runs it, one of our own included.
+		bool Word(const Protocol::NpcDeath& a_death, std::uint32_t a_ourId, std::uint32_t a_life = 0, bool a_lent = false)
 		{
-			if ((a_death.key.IsSpawn() && a_death.key.spawner == a_ourId) || a_death.life < a_life) {
+			const bool own = a_death.key.IsSpawn() && a_death.key.spawner == a_ourId;
+			if ((own && !a_lent) || a_death.life < a_life) {
 				return false;
 			}
 			if (dead.size() < Protocol::MAX_NPCS || dead.contains(a_death.key)) {
 				dead[a_death.key] = a_death;
+				if (own) {
+					lent.insert(a_death.key);
+				}
 			}
 			return true;
 		}
@@ -951,13 +970,14 @@ namespace CopyHealth
 		// Whether this game sees to it that one loaded here is dead (DeadHere says how).
 		[[nodiscard]] bool Kills(const Key& a_key, DeadLooks a_looks, bool a_weAreHost) const
 		{
-			return dead.contains(a_key) && a_looks != DeadLooks::kSessionsRaise && KillsOnLoad(a_weAreHost, ours.contains(a_key));
+			return dead.contains(a_key) && a_looks != DeadLooks::kSessionsRaise && (lent.contains(a_key) || KillsOnLoad(a_weAreHost, ours.contains(a_key)));
 		}
 
 		void Clear()
 		{
 			dead.clear();
 			ours.clear();
+			lent.clear();
 			here.Clear();
 		}
 	};

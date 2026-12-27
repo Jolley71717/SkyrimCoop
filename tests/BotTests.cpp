@@ -1135,6 +1135,19 @@ TEST("bot script: horses borrowed and lent, and one its game made to ride")
 	}
 }
 
+TEST("bot script: a spawn said to be one a script placed, or a kept copy of a friend's")
+{
+	const auto p = BotScript::Parse("0 made 12E82\n1 made 12E82 FF000801\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 2);
+	CHECK(p.actions[0].verb == BotScript::Verb::kMade);
+	CHECK(p.actions[0].ref == 0x12E82);
+	CHECK(p.actions[0].item == 0u);
+	CHECK(p.actions[1].item == 0xFF000801);
+	CHECK(!BotScript::Parse("0 made\n").error.empty());
+	CHECK(!BotScript::Parse("0 made 12E82 0\n").error.empty());
+}
+
 TEST("bot script: a spawn's id given again, said or silent")
 {
 	const auto p = BotScript::Parse("0 respawn 23ABE\n1 respawn 68D6E silent\n");

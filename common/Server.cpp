@@ -3709,12 +3709,11 @@ void Server::Run()
 							log(std::format("server: player {}'s made NPC {:08X} is player {}'s own from now, {:08X}", was.spawner, was.id, a_peer.playerId, said.key.id));
 							continue;
 						}
-						if (!made.Find(said.key) && npcs.Owner(was) != 0) {
-							answers.answers.push_back({ said.key, Protocol::MadeVerdict::kRefused, {} });  // its maker has it still
+						if (const auto by = npcs.Owner(was); !made.Find(said.key) && by != 0 && by != was.spawner) {
+							answers.answers.push_back({ said.key, Protocol::MadeVerdict::kRefused, {} });  // another game runs it by that name
 							continue;
 						}
 					}
-					said.was = made.Was(said.key);
 					if (said.source.Gone()) {
 						// gone from its maker's world: the others' copies go with it (passed on), nothing to answer
 						if (made.Gone(a_peer.playerId, said)) {
@@ -3726,6 +3725,7 @@ void Server::Run()
 						continue;
 					}
 					const auto answer = made.Report(a_peer.playerId, said);
+					said.was = made.Was(said.key);
 					if (answer.verdict == Protocol::MadeVerdict::kShared) {
 						loot.Born(said.key);  // the claim below is no news while its maker still runs the one before
 						if (npcs.Claim(a_peer.playerId, Protocol::NpcClaim{ said.key, Protocol::ClaimWhy::kHave }, now, tames.Who(said.key, now)) == NpcBook::Outcome::kGranted) {
@@ -5148,7 +5148,7 @@ void Server::Run()
 			if (now < a_one.second) {
 				return false;
 			}
-			made.Erase(a_one.first);
+			made.LetGo(a_one.first);
 			tames.Erase(a_one.first);
 			return true;
 		});

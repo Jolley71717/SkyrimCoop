@@ -30,6 +30,7 @@ namespace Minds
 	void Heard(const Protocol::NpcMinds& a_msg);
 	// A spawn is no more, and its key may be the next one's: nothing the session said of its mind is that one's.
 	void SpawnGone(const Protocol::NpcKey& a_key);
+	void Renamed(const Protocol::NpcKey& a_old, const Protocol::NpcKey& a_new);  // NpcMade::was
 	// Another player left, and their spawns with them: back again under the same number, their game gives those ids out anew.
 	void Left(std::uint32_t a_player);
 	void Clear();

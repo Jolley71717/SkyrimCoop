@@ -1,0 +1,101 @@
+# A dragon a friend's game made as it ran, tamed by our player with Bend Will (docs/DESIGN.md, "Riding dragons"): the copy here is
+# run by our game under its maker's name, goes back to its maker as our player leaves it, can be tamed again, and is our own once its
+# maker's world has it no more. About six minutes.
+#   tools\fastlane\fastlane.ps1 tamesmade
+# Needs Dragonborn. Load a save where the main quest is not at the burial mound by Kynesgrove, the third word's quest is not under
+# way and no dragon is tamed. Load the save again after: nothing here is to be kept. Our player shouts for real, by a pad plugged into
+# the game, so the mouse is not heard meanwhile.
+# Gaps: the friend is a bot, so its own dragon is no actor: that a real maker's stands still, keeps its quest's hold and gets up again
+# is for two games. So are a dragon in the air as it changes hands, a third player's copy, a save while it is tamed, and a load.
+title a dragon a friend's game made is ours to tame
+
+step setup
+need game
+dev console tgm -- set-up: it may fight us
+dev console player.addshout 040179D8 -- set-up: the shout, and its three words
+dev console player.teachword 040179D9
+dev console player.unlockword 040179D9
+dev console player.teachword 040179DA
+dev console player.unlockword 040179DA
+dev console player.teachword 040179DB
+dev console player.unlockword 040179DB
+dev console player.setav shoutrecoverymult 0 -- set-up: it is shouted twice
+dev actions equip voice 040179D8
+dev pad stick l 0 0 100 -- the pad is in
+set BASE 'crime 000FDBAF' 'base=(00[0-9A-F]{6})' -- a dragon's own base, one of the load order
+dev console cow Tamriel 10 0 -- the plain east of Whiterun
+wait 8
+expect engine 14 3d == 1 60
+dev tames
+expect reply 'ok active=[01] known=[01] .* mine=00000000' -- no dragon is ours yet
+
+step lent
+need game
+bot dora --live 1 --relative 1 --at 0,1200,0 --radius 0 --speed 0 --seconds 420
+wait until bot:dora 'welcomed as player [0-9]+' 15
+tell bot:dora spawn $BASE
+wait until bot:dora 'spawned FF[0-9A-F]{6}' 5
+log SPAWN bot:dora 'spawned (FF[0-9A-F]{6})'
+tell bot:dora made 12E82 -- a script of its game placed it
+wait until game 'spawn $SPAWN shown by a copy' 20
+log COPY game 'spawn $SPAWN shown by a copy ([0-9A-F]{8})'
+expect engine $COPY 3d == 1 15
+wait 3
+dev 'lookat $COPY aim'
+wait 1
+dev pad button rb 1500 -- our shout at it, all three words
+wait until game 'Dragons: our player shouts at $SPAWN to tame it' 6
+wait until game 'is run here now, by $COPY, the copy we had placed' 6
+wait until game 'Dragons: $SPAWN is ours to tame: the shout.s effect begins' 6
+wait until bot:dora 'spawn $SPAWN run by player [0-9]+ tamed by [0-9]+' 6 -- its maker hears whose it is
+dev 'lookat stop'
+wait 5
+dev tames
+expect reply 'begun=1 .* mine=$COPY' -- our own quest has the copy (engine state)
+expect reply '$SPAWN here: ours'
+
+# Our player is gone from it: it goes back to its maker, and nothing of it holds our quest.
+step back
+need game
+dev console coc WhiterunOrigin
+wait until game 'Dragons: $COPY leaves our world: our quest let go of it' 60
+expect engine 14 3d == 1 60
+wait until bot:dora 'spawn $SPAWN is ours again' 30
+wait 8 -- the quest's scenes are over, and looked at once more
+dev tames
+expect reply ' mine=00000000' -- the quest is free (engine state)
+
+step again
+need game
+dev console cow Tamriel 10 0
+wait until game 'spawn $SPAWN shown by a copy' 60 -- a new one
+log SECOND game 'spawn $SPAWN shown by a copy ([0-9A-F]{8})'
+expect engine 14 3d == 1 60
+expect engine $SECOND 3d == 1 15
+wait 5
+dev 'lookat $SECOND aim'
+wait 1
+dev pad button rb 1500
+wait until game 'is run here now, by $SECOND, the copy we had placed' 12
+wait 6
+dev 'lookat stop'
+dev tames
+expect reply 'begun=2 .* mine=$SECOND' -- it did not resist
+
+# Its maker's world has it no more: the same body is a spawn of our own from then on, still tame.
+step ours
+need game
+tell bot:dora despawn
+wait until bot:dora 'gone $SPAWN' 5
+wait until game 'is gone from its maker.s game: it is our own from now, $SECOND' 10
+wait until bot:dora 'made of player [0-9]+ $SECOND was $SPAWN' 10 -- the others hear its new name, and the old one
+expect engine $SECOND 3d == 1 -- the same body
+dev tames
+expect reply ' mine=$SECOND'
+expect reply '$SECOND here: ours'
+stop bot:dora
+wait 3
+expect engine $SECOND 3d == 1 -- and it stays as its maker leaves
+dev pad unplug
+dev console player.setav shoutrecoverymult 1 -- as it was
+dev console tgm

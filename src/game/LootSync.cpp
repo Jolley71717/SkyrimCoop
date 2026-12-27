@@ -1811,6 +1811,24 @@ namespace LootSync
 		bodyOn.erase({ a_spawn.id, a_spawn.spawner });
 	}
 
+	void SpawnRenamed(const Protocol::NpcKey& a_old, const Protocol::NpcKey& a_new)
+	{
+		const LootRules::SpawnBook::Key old{ a_old.id, a_old.spawner };
+		const LootRules::SpawnBook::Key now{ a_new.id, a_new.spawner };
+		std::lock_guard                 guard{ stateLock };
+		spawnBook.Rename(old, now);
+		if (auto node = deadSince.extract(old)) {
+			node.key() = now;
+			deadSince.insert(std::move(node));
+		}
+		std::lock_guard bodyGuard{ bodyLock };
+		if (auto node = bodyOn.extract(old)) {
+			node.key() = now;
+			bodyOn.erase(now);
+			bodyOn.insert(std::move(node));
+		}
+	}
+
 	bool BodyHolds(const Protocol::NpcKey& a_spawn, RE::Actor* a_body)
 	{
 		const auto      handle = a_body->GetHandle().native_handle();

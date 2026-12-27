@@ -658,6 +658,7 @@ namespace Session
 			Conversations::Left(a_id);
 			QuestSync::PlayerLeft(a_id);
 			Dragons::Left(a_id);
+			NpcSync::Left(a_id);  // before what forgets theirs: some are ours from now
 			Minds::Left(a_id);
 		}
 

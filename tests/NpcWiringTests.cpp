@@ -88,7 +88,7 @@ namespace
 		{ "void Scan(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
 		{ "void Scan(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
 		{ "void TendCopies(", "constautohorseIs=key.IsSpawn()?HorseRules::CopyWhile(Horses::LentTo(key),ourId):HorseRules::CopyIs::kShown;" },
-		{ "void TendCopies(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
+		{ "void TendCopies(", "constboolwant=!LentRules::Ours(key,ourId)&&horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
 		{ "void TendCopies(", ".known=!Horses::Friends(key)&&" },
 		{ "void TendCopyHealth(", "if(!one.key.IsSpawn()){copy.ShownBy(one.id);}" },
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
@@ -99,7 +99,7 @@ namespace
 		{ "void EndedSince(", "OurIdGone(a_key.id);" },
 		{ "void TendOurMade(", "if(gone){theDead.Ended(Key{it->first,ourId});OurIdGone(it->first);}" },
 		{ "void Scan(", "deletedSpawns.insert(it->first);theDead.Ended(it->first);OurIdGone(it->second.id);" },
-		{ "void Owners(", "for(constauto&key:a_msg.gone){if(key.spawner==ourId){continue;}health.erase(key);Minds::SpawnGone(key);" },
+		{ "void Owners(", "for(constauto&key:a_msg.gone){if(key.spawner==ourId){continue;}if(Runs(key)){TakeOver(key);continue;}health.erase(key);Minds::SpawnGone(key);" },
 		{ "void Mades(", "Minds::SpawnGone(made.key);LootSync::SpawnGone(made.key);" },
 		{ "bool Install()", "scriptsHooked=VtableHook::Slot<ScriptsFn>(RE::VTABLE_SkyrimVM[SCRIPTS_SINK].address(),1,&ScriptsHook," },
 	};

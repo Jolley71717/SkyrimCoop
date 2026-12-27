@@ -63,6 +63,8 @@ namespace NpcSync
 	// Levelled NPCs whose cell brought them back, here or in a friend's game (SharedRolls::TakeBegun): their death is over, and
 	// what was kept of the old one is not the next one's. A body here whose cell has not come back stays as it lies.
 	void NextLives();
+	// A player left: of theirs, the dragons our game runs on are ours from now (LentRules.h).
+	void Left(std::uint32_t a_player);
 	// Raised dead (docs/DESIGN.md, "Raised dead"): a body a friend's spell has up again, its health, that it fell; or what the
 	// server says of one of ours.
 	void Raised(const Protocol::NpcUp& a_msg);
@@ -107,6 +109,10 @@ namespace NpcSync
 	// A copy that left with its cell and is back in the world: true when it shows its friend's spawn again (CopyBack::WhatThen).
 	// False: the caller sends it out (main thread).
 	[[nodiscard]] bool TakeUp(RE::Actor* a_actor);
+	// The actors we placed that our game runs, our player's tamed dragons above all: they stay in the world through a save, kept out of it
+	// (RemotePlayers::BeforeSave, main thread).
+	[[nodiscard]] std::vector<RE::NiPointer<RE::Actor>> StayThroughSave();
+	[[nodiscard]] bool                                  StaysThroughSave(RE::FormID a_id);
 	// Our copies of friends' spawns that lie dead here (main thread).
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> SpawnBodies();
 	// Whether a_actor, made as the game ran, is in a save of ours: BeforeSave leaves it there (main thread; LootRules::Waiting::StaysInSave).

@@ -1,6 +1,7 @@
 #include "game/Tames.h"
 
 #include "Text.h"
+#include "game/LentRules.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/TameRules.h"
@@ -8,6 +9,7 @@
 #include <atomic>
 #include <format>
 #include <map>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -74,6 +76,85 @@ namespace Tames
 			}
 			const auto ref = handle.get();
 			return RE::NiPointer<RE::Actor>{ ref ? ref->As<RE::Actor>() : nullptr };
+		}
+
+		// ---- letting go of a dragon that leaves our world, and what a load may have left (main thread) ----
+		//
+		// The quest makes the dragon in its alias persistent, takes it for the player's follower and has scenes of its own on it. One taken
+		// out of our world with all that on would stay in it for good, marked as deleted, and the quest would take no other till a load. The
+		// save has none of it, but a scene can have been under way: it would hold up the next taming.
+		constexpr RE::FormID SCENES[] = { 0x017EB8, 0x026E8F, 0x01BD7E };  // two of the taming, one of letting it go
+		constexpr auto       LOOK_AGAIN = 5s;  // an update of the quest's already sent can begin the last one after all
+		std::optional<Clock::time_point> lookAgain;
+		std::map<RE::FormID, RE::ActorHandle> freed;  // out of the quest's hold, not deleted yet
+
+		// The functions below were read in these versions alone.
+		bool Knows()
+		{
+			static const bool known = REL::Module::get().version() == SKSE::RUNTIME_SSE_1_7_104 || REL::Module::get().version() == SKSE::RUNTIME_SSE_1_5_97;
+			return known;
+		}
+
+		template <class Fn>
+		void EachScene(Fn&& a_do)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			for (const auto id : SCENES) {
+				if (const auto scene = data ? data->LookupForm<RE::BGSScene>(id, PLUGIN) : nullptr) {
+					a_do(scene);
+				}
+			}
+		}
+
+		// One is under way, or its end is.
+		bool ScenePlays()
+		{
+			bool plays = false;
+			EachScene([&](const RE::BGSScene* a_scene) { plays = plays || a_scene->isPlaying || a_scene->isShuttingDown; });
+			return plays;
+		}
+
+		void EndScenes()
+		{
+			const auto quest = Quest();
+			if (!quest || !Knows()) {
+				return;
+			}
+			EachScene([](RE::BGSScene* a_scene) {
+				if (a_scene->isPlaying) {
+					using stop_t = void(RE::BGSScene*, bool);
+					static REL::Relocation<stop_t> stop{ REL::RelocationID(23675, 24140) };  // +3A8060 (SE +348820)
+					logs::info("Dragons: scene {:08X} of the taming plays with no dragon: stopped", a_scene->GetFormID());
+					stop(a_scene, false);  // engine-direct: what the scripts' own Stop ends in, +3A8060
+				}
+			});
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto handle = policy ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
+			if (policy && handle != policy->EmptyHandle()) {
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+				vm->DispatchMethodCall2(handle, "DLC2TameDragonScript", "UnregisterForUpdateGameTime", RE::MakeFunctionArguments(), none);
+			}
+		}
+
+		void Empty(std::string_view a_name)
+		{
+			const auto          quest = Quest();
+			RE::BGSBaseAlias*   found = nullptr;
+			if (quest) {
+				RE::BSReadLockGuard guard{ quest->aliasAccessLock };
+				for (const auto alias : quest->aliases) {
+					if (alias && alias->GetVMTypeID() == RE::BGSRefAlias::VMTYPEID && std::string_view{ alias->aliasName.c_str() } == a_name) {
+						found = alias;
+						break;
+					}
+				}
+			}
+			if (found) {
+				using clear_t = void(RE::TESQuest*, RE::BGSBaseAlias*);
+				static REL::Relocation<clear_t> clear{ REL::RelocationID(24522, 25051) };  // +3D4BC0 (SE +374B20)
+				clear(quest, found);  // engine-direct: what the scripts' own Clear ends in, +3D4BC0; it takes the lock let go of above
+			}
 		}
 
 		bool WorksHere()
@@ -165,6 +246,80 @@ namespace Tames
 		}
 	}
 
+	std::uint32_t Whose(const Protocol::NpcKey& a_key) { return TamedBy(a_key); }
+
+	void Renamed(const Protocol::NpcKey& a_old, const Protocol::NpcKey& a_new)
+	{
+		if (auto node = dragons.extract(a_old)) {
+			node.key() = a_new;
+			dragons.erase(a_new);
+			dragons.insert(std::move(node));
+		}
+		if (auto node = tamed.extract(a_old)) {
+			node.key() = a_new;
+			tamed.erase(a_new);
+			tamed.insert(std::move(node));
+		}
+	}
+
+	void Leaves(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return;
+		}
+		const auto mine = InAlias("Dragon");
+		const auto released = InAlias("DragonReleased");
+		const bool named = mine && mine.get() == a_actor;
+		const bool let = released && released.get() == a_actor;
+		if ((!named && !let) || !Knows()) {
+			return;  // no friend's is ever tamed where these aren't known (Shouted)
+		}
+		if (a_actor->IsPlayerTeammate()) {
+			using teammate_t = void(RE::Actor*, bool, bool);
+			static REL::Relocation<teammate_t> setTeammate{ REL::RelocationID(36707, 37717) };  // +6A01C0 (SE +5FA750)
+			setTeammate(a_actor, false, true);  // engine-direct: the scripts' own SetPlayerTeammate, +6A01C0: the player's count goes with it
+		}
+		if (named) {
+			Empty("Dragon");
+		}
+		if (let) {
+			Empty("DragonReleased");
+		}
+		if ((named || !mine) && (let || !released)) {
+			EndScenes();
+			lookAgain = Clock::now() + LOOK_AGAIN;
+		}
+		freed[a_actor->GetFormID()] = a_actor->GetHandle();
+		logs::info("Dragons: {:08X} leaves our world: our quest let go of it", a_actor->GetFormID());
+	}
+
+	bool Held(const RE::Actor* a_actor)
+	{
+		std::erase_if(freed, [](const auto& a_one) {
+			const auto actor = a_one.second.get();
+			return !actor || actor->GetFormID() != a_one.first || (actor->GetFormFlags() & RE::TESForm::RecordFlags::kPersistent) == 0;
+		});
+		return a_actor && freed.contains(a_actor->GetFormID());
+	}
+
+	void Tick()
+	{
+		if (lookAgain && Clock::now() >= *lookAgain) {
+			lookAgain.reset();
+			if (!InAlias("Dragon") && !InAlias("DragonReleased") && ScenePlays()) {
+				EndScenes();
+			}
+		}
+	}
+
+	void AfterLoad()
+	{
+		if (Quest() && !InAlias("Dragon") && !InAlias("DragonReleased")) {
+			EndScenes();
+			lookAgain = Clock::now() + LOOK_AGAIN;
+		}
+	}
+
 	void Shouted(RE::Actor* a_dragon, std::function<bool()> a_put)
 	{
 		++counts.shouts;
@@ -183,10 +338,10 @@ namespace Tames
 			static_cast<void>(a_put());  // the game's own answer, whatever it is
 			return;
 		}
-		if (key->IsSpawn() && key->spawner != ourId) {
-			// Only a copy is here, and it can't be made a real one yet (docs/DESIGN.md, "Known gap"): the server would give it to us.
+		if (LentRules::Friends(*key, ourId) && !Knows()) {
+			// Only a copy is here, and how the quest lets go of one is not known in this version of the game.
 			++counts.notNow;
-			logs::info("Dragons: {:08X} is not tamed: player {}'s game made it", key->id, key->spawner);
+			logs::info("Dragons: {:08X} is not tamed: player {}'s game made it, and this version of the game is not known well enough", key->id, key->spawner);
 			RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.dragon_not_now").c_str());
 			return;
 		}
@@ -214,6 +369,8 @@ namespace Tames
 		if (player) {
 			static_cast<void>(player->GetMount(mount));
 		}
+		// What the last one left is to be over first: its end would let go of this one.
+		const bool over = mine || InAlias("DragonReleased") || !ScenePlays();
 		// Those with no shout: one our save brings, and a mark of ours nobody needs.
 		if (mineKey && !mine->IsDead()) {
 			static_cast<void>(dragons[*mineKey]);
@@ -234,9 +391,9 @@ namespace Tames
 				.other = mine && mineKey != key && !mine->IsDead(),
 				.dead = actor && actor->IsDead(),
 				.here = here,
-				.real = real && dragon.ran,
+				.real = real && dragon.ran && over,
 				.ours = ours,
-				.spawn = key.IsSpawn(),
+				.spawn = LentRules::Ours(key, ourId),
 				.settled = here && NpcSync::AsRunners(key),
 				.ridden = actor && mount == actor,
 				.stopped = stopped,

@@ -172,6 +172,7 @@ namespace
 		case V::kUntalk:
 		case V::kUse:
 		case V::kSpawn:
+		case V::kMade:
 		case V::kDespawn:
 		case V::kAlly:
 		case V::kCrime:
@@ -528,6 +529,8 @@ int main(int argc, char* argv[])
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
 	std::set<std::uint32_t>                lentOut;  // horse mine: those of its spawns that others ride, no states of them
+	std::map<std::uint32_t, bool>          friendsRun;  // made: those of its spawns that a friend's game runs, no states of them; whether tamed
+	Clock::time_point                      nextBack{};  // ... and those tame no more are asked back
 	std::vector<Protocol::HorseOwner>      horseBook;
 	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
@@ -1124,6 +1127,22 @@ int main(int argc, char* argv[])
 				std::cout << std::format("spawned {:08X} of {:08X}", id, a_action.ref) << std::endl;
 			}
 			break;
+		case V::kMade:
+			if (spawns.empty()) {
+				std::cout << "made: no spawn stands" << std::endl;
+				break;
+			}
+			{
+				const auto& [id, base] = *spawns.rbegin();
+				Protocol::NpcMade made{ .key = { id, playerId } };
+				made.source = { .made = base, .pick = base, .body = a_action.ref, .cell = cell, .worldspace = cell ? 0 : worldspace, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z };
+				if (a_action.item != 0) {
+					made.was = key(a_action.item);
+				}
+				Net::Send(peer, Protocol::Encode(Protocol::NpcMades{ .mades = { made } }), true);
+				std::cout << std::format("made {:08X} of {:08X}", id, base) << std::endl;
+			}
+			break;
 		case V::kKeep:
 			kept[a_action.ref] = a_action.item;
 			Net::Send(peer, Protocol::Encode(Protocol::NpcHealths{ .npcs = { { key(a_action.ref), 1.0f } } }), true);
@@ -1151,6 +1170,7 @@ int main(int argc, char* argv[])
 					Net::Send(peer, Protocol::Encode(claims), true);
 				}
 				spawns.clear();
+				friendsRun.clear();
 				lentOut.clear();
 				spawnBodies.clear();
 			}
@@ -1769,6 +1789,17 @@ int main(int argc, char* argv[])
 								if (owner.key.spawner != 0 && owner.key.spawner != playerId) {
 									makers[owner.key.id] = owner.key.spawner;
 								}
+								if (owner.key.spawner == playerId && spawns.contains(owner.key.id)) {
+									const auto by = std::ranges::find(msg->tamed, owner.key, &Protocol::NpcOwner::key);
+									if (owner.owner != playerId) {
+										friendsRun[owner.key.id] = by != msg->tamed.end();
+										std::cout << std::format("spawn {:08X} run by player {}{}", owner.key.id, owner.owner,
+														 by != msg->tamed.end() ? std::format(" tamed by {}", by->owner) : std::string{})
+												  << std::endl;
+									} else if (friendsRun.erase(owner.key.id) != 0) {
+										std::cout << std::format("spawn {:08X} is ours again", owner.key.id) << std::endl;
+									}
+								}
 								if ((watched.contains(owner.key.id) || watches.contains(owner.key.id)) && owner.key.spawner == 0) {
 									const auto by = std::ranges::find(msg->tamed, owner.key, &Protocol::NpcOwner::key);
 									std::cout << std::format("owner {:08X} player {}{}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "",
@@ -1788,6 +1819,13 @@ int main(int argc, char* argv[])
 										Net::Send(peer, Protocol::Encode(claims), true);
 									}
 								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcMades:
+						if (const auto msg = Protocol::DecodeNpcMades(data)) {
+							for (const auto& made : msg->mades) {
+								std::cout << std::format("made of player {} {:08X} was {:08X}{}", made.key.spawner, made.key.id, made.was.id, made.source.Gone() ? " gone" : "") << std::endl;
 							}
 						}
 						break;
@@ -2407,6 +2445,7 @@ int main(int argc, char* argv[])
 					makers.clear();
 					mount = 0;
 					spawns.clear();
+					friendsRun.clear();
 					lentOut.clear();
 					horseBook.clear();
 					spawnBodies.clear();
@@ -2564,7 +2603,7 @@ int main(int argc, char* argv[])
 					states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
 				};
 				for (const auto& [id, base] : spawns) {
-					if (!lentOut.contains(id)) {
+					if (!lentOut.contains(id) && !friendsRun.contains(id)) {
 						stand({ id, playerId }, base);
 					}
 				}
@@ -2572,6 +2611,18 @@ int main(int argc, char* argv[])
 					stand({ id, 0 }, base);
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
+			}
+		}
+		if (!friendsRun.empty() && now >= nextBack) {
+			nextBack = now + std::chrono::seconds(5);
+			Protocol::NpcClaims claims;
+			for (const auto& [id, isTamed] : friendsRun) {
+				if (!isTamed) {
+					claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kHave });
+				}
+			}
+			if (!claims.claims.empty()) {
+				Net::Send(peer, Protocol::Encode(claims), true);
 			}
 		}
 		// A down goes on: said again every 5 s while it waits, as a game does.

@@ -1645,6 +1645,28 @@ namespace LootRules
 			cut.keys.erase(a_key);
 		}
 
+		// a_old is a_new from now, the copy that shows it the same one still.
+		void Rename(const Key& a_old, const Key& a_new)
+		{
+			if (auto node = books.extract(a_old)) {
+				node.key() = a_new;
+				for (auto& move : node.mapped().moves) {
+					move.holderId = a_new.first;
+					move.spawner = a_new.second;
+				}
+				books.erase(a_new);
+				books.insert(std::move(node));
+			}
+			if (auto node = bodies.extract(a_old)) {
+				node.key() = a_new;
+				bodies.erase(a_new);
+				bodies.insert(std::move(node));
+			}
+			if (cut.keys.erase(a_old) != 0) {
+				cut.keys.insert(a_new);
+			}
+		}
+
 		[[nodiscard]] const Cut& CutShort() const { return cut; }
 
 		void Clear()

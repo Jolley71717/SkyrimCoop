@@ -30,6 +30,7 @@ namespace NpcRules
 
 	// A game asks again for an NPC it was refused, or got no answer for, no sooner than this.
 	inline constexpr auto CLAIM_EVERY = 1s;
+	inline constexpr auto BACK_EVERY = 5s;  // for one of ours that a friend's game runs on (LentRules.h)
 	// An NPC nobody runs is asked for by the game whose player is nearest it (within CLAIM_MARGIN of the nearest friend),
 	// so it starts in the game where it is most likely to be fought; after CLAIM_ANYWAY_AFTER by any game that has it
 	// (the nearest friend's game may not have it loaded).
@@ -111,6 +112,8 @@ namespace NpcRules
 		bool                             staged = false;      // a guard we run in a scene here: said, so no friend's crime calls it away
 		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
 		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
+		bool                             lentOut = false;     // ... but this one of ours a friend's does, who tamed it (LentRules.h)
+		bool                             tamed = false;       // the session has it as a player's tamed dragon
 		// A mount ridden here (docs/DESIGN.md, "Riding"): by our player or an NPC we run (ridden: it goes with its rider
 		// at once, not at the follower's pace), or by an NPC another game runs (riddenThere: that game runs it).
 		bool                             ridden = false;
@@ -170,7 +173,9 @@ namespace NpcRules
 		if (a_facts.spawn) {
 			// Ours alone (common/NpcBook.h refuses it to anyone else): kept while it is loaded here, and asked for at once
 			// when nobody runs it. Letting it go would only have it asked for again.
-			return a_facts.owner == Owner::kNobody && since(CLAIM_EVERY) ? Ask::kHave : Ask::kNone;
+			// One of ours that a friend's game runs on, tame no more, is asked back; the server says when (its fight goes on there).
+			const bool back = a_facts.owner == Owner::kOther && a_facts.lentOut && !a_facts.tamed && since(BACK_EVERY);
+			return back || (a_facts.owner == Owner::kNobody && since(CLAIM_EVERY)) ? Ask::kHave : Ask::kNone;
 		}
 		switch (a_facts.owner) {
 		case Owner::kUs:
@@ -285,6 +290,15 @@ namespace NpcRules
 	{
 	public:
 		std::uint32_t Next(const Protocol::NpcKey& a_key) { return ++numbers[a_key]; }
+		// a_old is a_new from now, and its copies in the others' games go on with it: numbered above both.
+		void Rename(const Protocol::NpcKey& a_old, const Protocol::NpcKey& a_new)
+		{
+			if (const auto it = numbers.find(a_old); it != numbers.end()) {
+				const auto last = it->second;
+				numbers.erase(it);
+				numbers[a_new] = (std::max)(last, numbers[a_new]);
+			}
+		}
 		void          Clear() { numbers.clear(); }
 
 	private:

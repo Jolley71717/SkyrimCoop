@@ -24,6 +24,18 @@ namespace Tames
 	void Clear();
 	// A load or a new game, before it.
 	void ForgetWorld();
+	// ... and after a load, in a session or not: a scene of the taming that the save has under way with no dragon is ended.
+	void AfterLoad();
+	// Whose tamed dragon it is, as the server said; 0: nobody's.
+	[[nodiscard]] std::uint32_t Whose(const Protocol::NpcKey& a_key);
+	// It has another name in the session from now (NpcMade::was).
+	void Renamed(const Protocol::NpcKey& a_old, const Protocol::NpcKey& a_new);
+	// An actor we placed is about to be taken out of our world.
+	void Leaves(RE::Actor* a_actor);
+	// ... and may not be deleted yet: the game has it as persistent still (the quest's hold).
+	[[nodiscard]] bool Held(const RE::Actor* a_actor);
+	// Every frame, in a session or not.
+	void Tick();
 
 	// Whether a_base is the effect that tames a dragon. Any thread.
 	[[nodiscard]] bool IsTaming(const RE::EffectSetting* a_base);

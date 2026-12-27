@@ -9,6 +9,10 @@
 #include "RideBook.h"
 #include "ServerFixture.h"
 #include "TameBook.h"
+#include "game/CopyHealth.h"
+#include "game/LentRules.h"
+#include "game/LootRules.h"
+#include "game/NpcRules.h"
 
 #include <chrono>
 #include <optional>
@@ -443,6 +447,201 @@ TEST("lent dragon, server: one that goes with its maker, out of its tamer's load
 	const auto heard = HeardBy(s, 2);
 	CHECK(!heard.noTame);
 	CHECK((heard.tamed == Owners{ { placed, 2 } }));
+}
+
+TEST("lent dragon, server: a friend's kept copy and its maker's own are one, wherever each stands")
+{
+	const auto far = [](NpcMade a_made) {
+		a_made.source.x += 40000.0f;
+		return a_made;
+	};
+	const NpcKey copy{ 0xFF000777, 3 };
+	const NpcKey third{ 0xFF000778, 2 };
+	{
+		// The kept one first: its maker's shows it, and another friend's copy too.
+		Session s(10s, 1s);
+		s.Tamed();
+		s.Claim(2, Why::kRelease);
+		std::this_thread::sleep_for(1500ms);
+		s.Quiet();
+		s.Says(3, far(Dragon(copy, OLD)));
+		CHECK((HeardBy(s, 3).answers == std::vector{ MadeVerdict::kShared }));
+		CHECK((HeardBy(s, 2).mades == Mades{ far(Dragon(copy, OLD)) }));
+		s.Says(1, Dragon(OLD));
+		CHECK((HeardBy(s, 1).answers == std::vector{ MadeVerdict::kTwin }));
+		s.Says(2, Dragon(third, OLD));
+		CHECK((HeardBy(s, 2).answers == std::vector{ MadeVerdict::kTwin }));
+		// It ends there: its maker's own is one of its own again.
+		auto gone = far(Dragon(copy));
+		gone.source.flags = static_cast<std::uint8_t>(gone.source.flags | Protocol::kMadeGone);
+		s.Says(3, gone);
+		s.Quiet();
+		s.Says(1, Dragon(OLD));
+		CHECK((HeardBy(s, 1).answers == std::vector{ MadeVerdict::kShared }));
+	}
+	{
+		// Its maker first: the friend's shows that.
+		Session s(10s, 1s);
+		s.Tamed();
+		s.Claim(2, Why::kRelease);
+		std::this_thread::sleep_for(1500ms);
+		s.Quiet();
+		s.Says(1, Dragon(OLD));
+		CHECK((HeardBy(s, 1).answers == std::vector{ MadeVerdict::kShared }));
+		s.Says(3, far(Dragon(copy, OLD)));
+		CHECK((HeardBy(s, 3).answers == std::vector{ MadeVerdict::kTwin }));
+	}
+	{
+		// Its maker left meanwhile: nobody's old name counts, and an NPC of another kind is never one with it.
+		Session s(10s, 1s);
+		s.Tamed();
+		s.Claim(2, Why::kRelease);
+		std::this_thread::sleep_for(1500ms);
+		s.Quiet();
+		s.Says(3, far(Dragon(copy, OLD)));
+		static_cast<void>(HeardBy(s, 3));
+		auto other = Dragon(OLD);
+		other.source.body ^= 1;
+		s.Says(1, other);
+		CHECK((HeardBy(s, 1).answers == std::vector{ MadeVerdict::kShared }));
+	}
+}
+
+TEST("lent dragon: what a let go one was is forgotten once its maker's world has it no more, or its maker leaves")
+{
+	const NpcKey copy{ 0xFF000777, 3 };
+	const auto   letGo = [] {
+		MadeBook::Book book;
+		static_cast<void>(book.Report(1, Dragon(OLD)));
+		book.LetGo(OLD);
+		return book;
+	};
+	auto far = Dragon(OLD);
+	far.source.x += 40000.0f;
+	{
+		auto book = letGo();
+		CHECK(book.Report(3, Dragon(copy, OLD)).verdict == MadeVerdict::kShared);
+		CHECK(book.Report(1, far).verdict == MadeVerdict::kTwin);  // the same one still
+	}
+	{
+		auto book = letGo();
+		auto gone = Dragon(OLD);
+		gone.source.flags = Protocol::kMadeGone;
+		CHECK(!book.Gone(1, gone));
+		CHECK(book.Report(3, Dragon(copy, OLD)).verdict == MadeVerdict::kShared);
+		CHECK(book.Report(1, far).verdict == MadeVerdict::kShared);  // another one, under its id
+	}
+	{
+		auto book = letGo();
+		static_cast<void>(book.Leave(1));
+		CHECK(book.Report(3, Dragon(copy, OLD)).verdict == MadeVerdict::kShared);
+		CHECK(book.Report(1, far).verdict == MadeVerdict::kShared);  // its maker back, with another
+	}
+}
+
+TEST("lent dragon: asked back by its maker's game once it is tame no more, and not all the time")
+{
+	using namespace NpcRules;
+	const auto T0 = Clock::time_point{} + 1h;
+	Facts      facts{ .owner = Owner::kOther, .spawn = true };
+	CHECK(Decide(facts, T0) == Ask::kNone);  // a summon, say: nobody else can run it
+	facts.lentOut = facts.tamed = true;
+	CHECK(Decide(facts, T0) == Ask::kNone);
+	facts.tamed = false;
+	CHECK(Decide(facts, T0) == Ask::kHave);
+	facts.lastClaim = T0;
+	CHECK(Decide(facts, T0 + BACK_EVERY - 1ms) == Ask::kNone);
+	CHECK(Decide(facts, T0 + BACK_EVERY) == Ask::kHave);
+}
+
+TEST("lent dragon: its rules in a game")
+{
+	const auto T0 = LentRules::Clock::time_point{} + 1h;
+	CHECK(LentRules::Ours(OLD, 1));
+	CHECK(!LentRules::Ours(OLD, 2));
+	CHECK(LentRules::Friends(OLD, 2));
+	CHECK(!LentRules::Friends(OLD, 1));
+	const NpcKey placed{ 0x000FDBAF, 0 };
+	CHECK(!LentRules::Friends(placed, 2));
+	CHECK(!LentRules::Ours(placed, 0));
+
+	CHECK(LentRules::GoesBack(OLD, 2));
+	CHECK(!LentRules::GoesBack(OLD, 1));  // its maker's own word: a friend may keep it at once
+	CHECK(!LentRules::GoesBack(OLD, 0));
+	CHECK(!LentRules::GoesBack(placed, 2));
+	CHECK(LentRules::HAND_BACK > MadeBook::BACK_WAIT);
+	CHECK(LentRules::OLD_NAME < MadeBook::RENAME_WAIT);
+
+	using LentRules::Unseen;
+	CHECK(LentRules::WhenUnseen(false, false, true) == Unseen::kForget);
+	CHECK(LentRules::WhenUnseen(false, true, false) == Unseen::kForget);
+	CHECK(LentRules::WhenUnseen(true, false, false) == Unseen::kTakeOut);
+	CHECK(LentRules::WhenUnseen(true, true, false) == Unseen::kStay);
+	CHECK(LentRules::WhenUnseen(true, false, true) == Unseen::kStay);
+
+	LentRules::OldNames names;
+	names.Add(OLD, T0);
+	CHECK(names.Has(OLD, T0 + LentRules::OLD_NAME - 1ms));
+	CHECK(!names.Has(OLD, T0 + LentRules::OLD_NAME));
+	CHECK(!names.Has(NEW, T0));
+}
+
+TEST("lent dragon: one of ours that dies in the game of who tamed it dies here too, once")
+{
+	CopyHealth::SessionDead dead;
+	const Protocol::NpcDeath death{ .key = OLD, .killer = 3 };
+	CHECK(!dead.Word(death, 1));  // our own word come back
+	CHECK(dead.Word(death, 1, 0, true));
+	CHECK(!dead.Born(OLD, CopyHealth::DeadLooks::kRisen, 1));          // no new one under its id
+	CHECK(dead.Kills(OLD, CopyHealth::DeadLooks::kRisen, true));       // the host's too: no save's word
+	dead.Ended(OLD);
+	CHECK(!dead.Kills(OLD, CopyHealth::DeadLooks::kRisen, true));
+	CHECK(dead.Word(death, 2));
+	dead.Rename(OLD, NEW);
+	CHECK(!dead.dead.contains(OLD));
+	CHECK(dead.dead.at(NEW).key == NEW);
+	CHECK(dead.dead.at(NEW).killer == 3);
+}
+
+TEST("lent dragon: its states and the loot of its body go on under a new name")
+{
+	NpcRules::Sequences numbers;
+	for (int i = 0; i < 5; ++i) {
+		static_cast<void>(numbers.Next(OLD));
+	}
+	static_cast<void>(numbers.Next(NEW));
+	numbers.Rename(OLD, NEW);
+	CHECK(numbers.Next(NEW) == 6u);  // no copy refuses it for being older
+	CHECK(numbers.Next(OLD) == 1u);
+
+	LootRules::SpawnBook                  book;
+	const LootRules::SpawnBook::Key       old{ OLD.id, OLD.spawner };
+	const LootRules::SpawnBook::Key       now{ NEW.id, NEW.spawner };
+	const LootRules::SpawnBook::Copy      body{ 0xFF000123, 77 };
+	Protocol::LootEntry                   move;
+	move.holderId = OLD.id;
+	move.spawner = OLD.spawner;
+	move.itemId = 0xF;
+	move.count = -5;
+	move.number = 9;
+	CHECK(book.Add(move, body));
+	book.Rename(old, now);
+	CHECK(book.On(old).id == 0u);
+	CHECK((book.On(now) == body));
+	CHECK(book.Sync(now, body).empty());  // made there already
+	move.holderId = NEW.id;
+	move.spawner = NEW.spawner;
+	CHECK(!book.Add(move, body));  // the same move, heard again
+	{
+		LootRules::SpawnBook read;
+		static_cast<void>(read.Keep(old, body, {}, {}));
+		read.Rename(old, now);
+		CHECK(read.Held(old, { 0xFF000124, 78 }) == nullptr);
+		CHECK(read.Held(now, { 0xFF000124, 78 }) != nullptr);  // what lay on it is its next copy's too
+	}
+	const auto again = book.Sync(now, { 0xFF000124, 78 });
+	CHECK(again.size() == 1u);
+	CHECK((!again.empty() && again[0].holderId == NEW.id && again[0].spawner == NEW.spawner));
 }
 
 TEST("lent dragon, server: its maker back at that moment gets no new one under the old key until nobody can take the two for one")

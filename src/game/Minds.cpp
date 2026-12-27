@@ -368,6 +368,15 @@ namespace Minds
 
 	void SpawnGone(const Protocol::NpcKey& a_key) { npcs.erase(a_key); }
 
+	void Renamed(const Protocol::NpcKey& a_old, const Protocol::NpcKey& a_new)
+	{
+		if (auto node = npcs.extract(a_old)) {
+			node.key() = a_new;
+			npcs.erase(a_new);
+			npcs.insert(std::move(node));
+		}
+	}
+
 	void Left(std::uint32_t a_player)
 	{
 		std::erase_if(npcs, [&](const auto& a_entry) { return a_entry.first.IsSpawn() && a_entry.first.spawner == a_player; });

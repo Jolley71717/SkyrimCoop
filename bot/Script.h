@@ -88,6 +88,9 @@
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
 //   spawn BASE             its game makes an NPC of that base (a summon), which stands (or swims) beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
+//   made BODY [HEX]        its last spawn is no summon but one a script of its game placed, of race BODY, and is said so (NpcMades), for
+//                          a friend to tame, say, whose game runs it from then on; asked back each 5 s once it is tame no more. HEX:
+//                          it is its game's copy of that one of another player's, which it keeps
 //   despawn                its spawns are gone from its world, those that died there too (ClaimWhy::kGone, each printed)
 //   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
 //                          again; silent: with no word of it, as for one it had only let go of
@@ -276,6 +279,7 @@ namespace BotScript
 		kUse,
 		kPlace,
 		kSpawn,
+		kMade,
 		kDespawn,
 		kKeep,
 		kAlly,
@@ -1022,6 +1026,11 @@ namespace BotScript
 			a.verb = Verb::kSpawn;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad("spawn BASE");
+			}
+		} else if (verb == "made") {
+			a.verb = Verb::kMade;
+			if ((n != 1 && n != 2) || !Hex(a_words[1], a.ref) || (n == 2 && !Hex(a_words[2], a.item))) {
+				return bad("made BODY [HEX]");
 			}
 		} else if (verb == "keep") {
 			a.verb = Verb::kKeep;

@@ -254,6 +254,7 @@ namespace
 		SharedRolls::AfterLoad();
 		RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 		DragonSeat::AfterLoad();     // ... and then the dragon one of them sat on is no mount any more
+		Tames::AfterLoad();          // the taming's scenes, when the save has no dragon for them
 		Horses::Loaded();            // our player saved on a friend's horse is got up, should they sit on nothing
 		const bool other = WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active());  // we host and this is another world: the session's doors and traps are not its
 		NewGame::Loaded(a_worked);  // which world the save says it is: another one, or none said, is not the new game begun together
@@ -417,6 +418,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("Tames::Tick");
+		Tames::Tick();  // the same
 		GameThread::Stage("WayBack::Frame");
 		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");
