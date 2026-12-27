@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -89,6 +90,9 @@ namespace QuestSync
 	void PlayerJoined(std::uint32_t a_playerId);
 	void PlayerLeft(std::uint32_t a_playerId);
 
+	// Whether a quest runs in this game with none of a_stages done. Main thread.
+	[[nodiscard]] bool RunsWithNone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages);
+
 	// For quest rewards (src/game/QuestRewards.h): what this game is with a quest (shared here, started, the session's
 	// stages of it still to make, the last one made), whether the session shares a quest here, and whether this game
 	// makes other players' words now (not while the host's game waits for its reset to come back: they are the old
@@ -105,6 +109,10 @@ namespace QuestSync
 	// Whether a script that sets this stage would set off again a quest that is over here (QuestRules::SetsOffAgain), in a
 	// session or not. Reads only the quest's record and what the game holds of it: any thread of the script engine asks.
 	[[nodiscard]] bool SetsOffAgain(RE::TESQuest* a_quest, std::uint16_t a_stage);
+	// The tick: a word of power a friend was taught in a talk (QuestGifts), taught our player too, and unlocked if theirs was.
+	// True: they have it so. Else it is under way, to be asked again.
+	bool TeachWord(RE::TESWordOfPower* a_word, bool a_unlock, std::uint32_t a_quest, std::uint16_t a_stage);
+
 	// QuestRules::OnlyItsPlayerBegins, by the quest's record: any thread asks, as above. A mod's quest
 	// that its rules file, or what its scripts do, makes each player's own is not told here: that list is the main thread's.
 	[[nodiscard]] bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest);
@@ -112,6 +120,8 @@ namespace QuestSync
 	// Whether a quest, by its editor ID, runs here, which of two stages it has done and its current one, in a session or not
 	// (ControlsBack).
 	// None: this game has no such quest.
+	// Whether a quest, by its editor ID, runs in this game or ever did; none: this game has no such quest.
+	[[nodiscard]] std::optional<bool> RanHere(std::string_view a_editorId);
 	struct TwoStages
 	{
 		bool running = false;

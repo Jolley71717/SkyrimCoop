@@ -1,10 +1,10 @@
 # A door that takes weapons from "the player" takes none of ours when a friend uses it (docs/DESIGN.md, "Never our player's
 # own"): the ceremonial axe and sword the door of Volunruud asks for. Our own use of it takes them as ever. The counts are the
-# engine's inventory. About two minutes.
+# engine's inventory. Then the Companions' blood font ("A friend's choice stays theirs"). About four minutes.
 #   tools\fastlane\fastlane.ps1 friendsuse
 # Stand anywhere, in a game that has not opened that door. It writes and loads a save of its own, SkyrimCoopLaneFriendsUse, and
 # no other. Load a save after it.
-title a friend's use of Volunruud's door leaves our player's ceremonial weapons alone
+title a friend's use of Volunruud's door leaves our player's ceremonial weapons alone, and the blood font's night is the drinker's
 
 step setup
 need game
@@ -63,6 +63,63 @@ dev drops count $ONE
 expect reply 'count=0$' -- takes them as the game does
 dev drops count $TWO
 expect reply 'count=0$'
+
+step font
+need game
+dev quest 0001CEF4
+need reply 'quest=C03 .*completed=0 failed=0 ' -- "The Silver Hand" is not over in this save
+dev quest 000AEBFE
+need reply 'quest=C03Rampage .*enabled=0 '
+dev console setstage C03 20 -- set-up: the Circle waits at the font
+wait 5
+dev console player.moveto 00107A6B -- set-up: to the font
+wait 6
+dev console player.moveto 00107A6B
+wait 4
+expect engine 14 3d == 1 60
+dev keeps
+set RACE 'keeps' 'race=([0-9A-F]{8})' -- what our player is
+dev where
+bot drinker --identity B077 --relative 1 --at 0,60,0 --use 00107A6B:5 --seconds 60 -- a friend beside us, who drinks
+wait until game 'World: player [0-9]+ used 00107A6B ' 30
+wait until game 'Keeps: the object 00107A6B, used by a friend, would begin C03Rampage' 15
+wait 15
+dev quest 000AEBFE
+expect reply 'quest=C03Rampage .*enabled=0 ' -- no night of ours (engine state)
+dev keeps
+expect reply 'race=$RACE ' -- we are what we were
+dev 'keeps spell 00092C48'
+expect reply 'has=0' -- without the power
+dev 'keeps blood'
+expect reply 'aela=00013746 gearPut=0' -- and Aela is herself, with her things (engine state)
+dev console setstage C03 25 -- the story goes on for everybody
+wait 15
+dev 'keeps blood'
+expect reply 'blood=0 saysBlood=0 saysWerewolf=0 firstChange=0 night=0 ' -- and does not take us for a werewolf
+expect game none 'Quests: our player moved'
+# To see by hand, on a full save: after C03 200 Aela offers our player the gift, and their first change ends by itself.
+
+step root
+need game
+dev console player.moveto 00015CB2 -- set-up: to a root that shuts the Eldergleam
+wait 6
+dev console player.moveto 00015CB2
+wait 4
+expect engine 14 3d == 1 60
+dev console player.additem 0001C492 1 -- set-up: Nettlebane
+dev console player.equipitem 0001C492
+wait 2
+bot onlooker --identity B079 --relative 1 --at 0,-150,0 --seconds 60 -- a friend who watches
+dev 'lookat 00015CB2 aim'
+dev 'keys press r 80' -- the blade out
+wait 3
+dev 'keys press lmb 80' -- and one swing
+wait until game 'World: our player hit 00015CB2 .*whose script answers hits' 10
+wait 12
+dev refs
+expect reply 'effects=[1-9]' -- the root's opening was read, for the others
+dev 'lookat stop'
+# To see by hand, with two players: the root opens for the friend who has no Nettlebane, and for one who joins after.
 
 step out
 need game

@@ -1,5 +1,7 @@
 #include "game/QuestGifts.h"
 
+#include "TaughtRows.h"
+
 #include "FormIds.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
@@ -8,6 +10,7 @@
 #include "game/RewardRules.h"
 
 #include <array>
+#include <map>
 #include <mutex>
 #include <set>
 
@@ -39,6 +42,8 @@ namespace QuestGifts
 			std::uint64_t dropped = 0;   // never ours from the session
 			std::uint64_t refused = 0;   // an object's second of what a friend's use gave
 			std::uint64_t full = 0;
+			std::uint64_t taught = 0;    // words and spells a talk of ours taught, with a stage
+			std::uint64_t learned = 0;   // ... of a friend's talk, here
 		};
 		Counts      counts;
 		std::string last = "none";
@@ -57,6 +62,51 @@ namespace QuestGifts
 			logs::info("Gifts: an object ({:08X}) {} {:08X} x{} {} our player as it set stage {} of quest {:08X}", a_gift.giver, InWorld(a_gift) ? "put" : "gave", a_gift.itemId,
 				a_gift.count, InWorld(a_gift) ? "in the world for" : "to", a_gift.stage, a_gift.questId);
 			toSay.Add(a_gift, a_sayAt);
+		}
+
+		// Whether that quest teaches it (TaughtRows).
+		bool TaughtBy(std::uint32_t a_quest, const RE::TESForm* a_form)
+		{
+			const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
+			const auto of = quest ? quest->GetFile(0) : nullptr;
+			const auto from = a_form ? a_form->GetFile(0) : nullptr;
+			return of && from && TaughtRows::Teaches(of->GetFilename(), quest->GetLocalFormID(), from->GetFilename(), a_form->GetLocalFormID());
+		}
+
+		// Under the lock: the same of what a talk taught them.
+		void Learned(const QuestGift& a_gift, Clock::time_point a_sayAt)
+		{
+			if (!TaughtBy(a_gift.questId, RE::TESForm::LookupByID(a_gift.itemId)) || !book.Ours(a_gift)) {
+				return;
+			}
+			++counts.taught;
+			last = std::format("taught {:08X} {} {:08X}", a_gift.questId, a_gift.stage, a_gift.itemId);
+			logs::info("Gifts: a talk taught our player {:08X} (level {}) as it set stage {} of quest {:08X}", a_gift.itemId, a_gift.count, a_gift.stage, a_gift.questId);
+			toSay.Add(a_gift, a_sayAt);
+		}
+
+		bool Teaches(const RE::TESForm* a_form) { return a_form && (a_form->GetFormType() == RE::FormType::WordOfPower || a_form->GetFormType() == RE::FormType::Spell); }
+
+		constexpr auto                             SPELL_AGAIN = 5s;
+		std::map<std::uint32_t, Clock::time_point> spellsAsked;  // the tick's alone
+
+		// What a friend was taught, taught our player. True: they know it. The script engine takes its time over it, so it is
+		// asked for again until the game says so.
+		bool Learn(RE::TESForm* a_form, const QuestGift& a_gift)
+		{
+			if (const auto word = a_form->As<RE::TESWordOfPower>()) {
+				return QuestSync::TeachWord(word, a_gift.count >= GiftRules::WORD_UNLOCKED, a_gift.questId, a_gift.stage);
+			}
+			const auto spell = a_form->As<RE::SpellItem>();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!spell || (player && player->HasSpell(spell))) {
+				return true;
+			}
+			const auto now = Clock::now();
+			if (const auto it = spellsAsked.find(a_gift.itemId); (it == spellsAsked.end() || now - it->second >= SPELL_AGAIN) && Keeps::AddSpell(spell)) {
+				spellsAsked[a_gift.itemId] = now;
+			}
+			return false;
 		}
 
 		std::uint32_t Named(std::uint32_t a_id) { return FormIds::IsRuntime(a_id) ? 0 : a_id; }
@@ -127,6 +177,9 @@ namespace QuestGifts
 			if (!base) {
 				return true;  // not in this game: nothing to give, ever
 			}
+			if (Teaches(base)) {
+				return Learn(base, gift);
+			}
 			if (gift.placed != 0) {
 				if (const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(gift.placed); ref && !ref->IsDeleted()) {
 					return !InWorld(gift) ? Keeps::HandOver(ref) : !ref->IsDisabled() || Keeps::Enable(ref);
@@ -196,7 +249,34 @@ namespace QuestGifts
 		std::lock_guard guard{ lock };
 		const auto      now = Clock::now();
 		for (const auto& gift : stacks.Set(a_stack, a_quest, a_stage, now)) {
-			Took(gift, now);
+			if (Teaches(RE::TESForm::LookupByID(gift.itemId))) {
+				Learned(gift, now + GiftRules::MORE_WAIT);  // a word may be unlocked after the stage
+			} else {
+				Took(gift, now);
+			}
+		}
+	}
+
+	void Taught(std::uint32_t a_stack, std::uint32_t a_form, std::uint32_t a_level)
+	{
+		const auto form = RE::TESForm::LookupByID(a_form);
+		if (!Teaches(form) || FormIds::IsRuntime(a_form)) {
+			return;
+		}
+		std::lock_guard guard{ lock };
+		const auto      now = Clock::now();
+		if (const auto whole = stacks.Gave(a_stack, { .itemId = a_form, .count = a_level }, now, GiftRules::More::kLevel)) {
+			Learned(*whole, now + GiftRules::MORE_WAIT);
+		}
+	}
+
+	void OursAlone(std::uint32_t a_stack)
+	{
+		std::lock_guard guard{ lock };
+		for (const auto& gift : stacks.OursAlone(a_stack, Clock::now())) {
+			book.TakeBack(gift);
+			toSay.Drop(gift);
+			logs::info("Gifts: {:08X}, taught in a talk with stage {} of quest {:08X}, is our player's alone: they paid for it, or it goes with what they became", gift.itemId, gift.stage, gift.questId);
 		}
 	}
 
@@ -329,6 +409,12 @@ namespace QuestGifts
 				continue;
 			}
 			book.Given(gift);
+			if (Teaches(RE::TESForm::LookupByID(gift.itemId))) {
+				++counts.learned;
+				last = std::format("learned {:08X} {} {:08X}", gift.questId, gift.stage, gift.itemId);
+				logs::info("Gifts: our player knows {:08X}, which a friend was taught in a talk as it set stage {} of quest {:08X}", gift.itemId, gift.stage, gift.questId);
+				continue;
+			}
 			++(had.from == From::kOwed ? counts.owed : InWorld(gift) ? counts.placed : counts.given);
 			last = std::format("given {:08X} {} {:08X}", gift.questId, gift.stage, gift.itemId);
 			logs::info("Gifts: {:08X} x{} {} for stage {} of quest {:08X}, which {}", gift.itemId, gift.count, InWorld(gift) ? "put in our world" : "given to our player", gift.stage, gift.questId,
@@ -343,6 +429,10 @@ namespace QuestGifts
 			// a story the session had finished before our player came gives only what the story needs (KeepRules)
 			if (a_gifts.past && QuestSync::StageHere(gift.questId, gift.stage).withheld) {
 				continue;
+			}
+			if (const auto form = RE::TESForm::LookupByID(gift.itemId); Teaches(form) && (gift.placed != 0 || !TaughtBy(gift.questId, form))) {
+				++counts.dropped;
+				continue;  // only what the quest itself gives is given
 			}
 			kept.push_back(gift);
 		}
@@ -446,6 +536,7 @@ namespace QuestGifts
 	void RevertCoSave()
 	{
 		std::lock_guard guard{ lock };
+		spellsAsked.clear();
 		book.Clear();
 		stacks.Clear();
 		stages.clear();
@@ -468,7 +559,7 @@ namespace QuestGifts
 		if (!a_args.empty()) {
 			return "error: usage: gifts [list]";
 		}
-		return std::format("known={} waiting={} ours={} said={} heard={} given={} owed={} placed={} dropped={} refused={} full={} last=\"{}\"", book.All().size(), book.Waiting().size(), counts.ours,
-			counts.said, counts.heard, counts.given, counts.owed, counts.placed, counts.dropped, counts.refused, counts.full, last);
+		return std::format("known={} waiting={} ours={} said={} heard={} given={} owed={} placed={} dropped={} refused={} full={} taught={} learned={} last=\"{}\"", book.All().size(), book.Waiting().size(), counts.ours,
+			counts.said, counts.heard, counts.given, counts.owed, counts.placed, counts.dropped, counts.refused, counts.full, counts.taught, counts.learned, last);
 	}
 }

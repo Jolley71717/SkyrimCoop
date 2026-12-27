@@ -37,6 +37,21 @@ namespace GiftRules
 		return a_a.placed == 0 && a_b.placed == 0 && a_a.itemId == a_b.itemId && a_a.giver == a_b.giver && a_a.flags == a_b.flags;
 	}
 
+	// What a talk teaches is a gift as well: the run begun by a line that teaches our player a word of power or a spell runs in
+	// the game of the player who talks alone, and the stage it sets in every game. The item is the word or the spell; of a word
+	// the count says how far it was taught.
+	inline constexpr std::uint32_t WORD_KNOWN = 1;     // Game.TeachWord
+	inline constexpr std::uint32_t WORD_UNLOCKED = 2;  // ... and Game.UnlockWord: no dragon soul is asked for it
+
+	[[nodiscard]] constexpr bool WordHad(std::uint32_t a_taught, bool a_known, bool a_unlocked) { return a_known && (a_unlocked || a_taught < WORD_UNLOCKED); }
+
+	// How a second call for the same thing in one run counts.
+	enum class More : std::uint8_t
+	{
+		kAdds,   // three taproots
+		kLevel,  // a word taught, then unlocked: the further of the two
+	};
+
 	// The things and stages of the script runs under way. A thing goes with the last stage its run set before it, or with
 	// the first one it sets after it.
 	class Stacks
@@ -44,20 +59,30 @@ namespace GiftRules
 	public:
 		// What an object's script gave our player (a_gift without quest and stage). With a stage set before it: the gift, its
 		// count that of the whole run so far.
-		std::optional<QuestGift> Gave(std::uint32_t a_stack, QuestGift a_gift, Clock::time_point a_now)
+		std::optional<QuestGift> Gave(std::uint32_t a_stack, QuestGift a_gift, Clock::time_point a_now, More a_more = More::kAdds)
 		{
 			auto& run = Run(a_stack, a_now);
+			if (run.alone) {
+				return std::nullopt;
+			}
 			auto& things = run.quest != 0 ? run.given : run.things;
 			a_gift.questId = run.quest;
 			a_gift.stage = run.stage;
+			const auto say = [&] {
+				if (run.quest == 0) {
+					return std::optional<QuestGift>{};
+				}
+				Said(run, a_gift);
+				return std::optional{ a_gift };
+			};
 			const auto it = std::ranges::find_if(things, [&](const QuestGift& a_g) { return SameKind(a_g, a_gift); });
 			if (it != things.end()) {
-				it->count = (std::min)(it->count + a_gift.count, Protocol::MAX_REWARD_COUNT);
+				it->count = a_more == More::kLevel ? (std::max)(it->count, a_gift.count) : (std::min)(it->count + a_gift.count, Protocol::MAX_REWARD_COUNT);
 				a_gift = *it;
 			} else {
 				things.push_back(a_gift);
 			}
-			return run.quest != 0 ? std::optional{ a_gift } : std::nullopt;
+			return say();
 		}
 
 		// A thing the run put in the world was taken out of it again before its stage: only shown (the hammer laid on the
@@ -78,9 +103,21 @@ namespace GiftRules
 			for (auto& gift : out) {
 				gift.questId = a_quest;
 				gift.stage = a_stage;
+				Said(run, gift);
 			}
 			run.given = out;
 			return out;
+		}
+
+		// What the run teaches is our player's alone: it makes them another kind of being (a vampire's gift, taken in a talk), or
+		// they pay for it (a College mage's spells, whose stage may come before the gold). What it taught already, to be taken back.
+		std::vector<QuestGift> OursAlone(std::uint32_t a_stack, Clock::time_point a_now)
+		{
+			auto& run = Run(a_stack, a_now);
+			run.alone = true;
+			run.things.clear();
+			run.given.clear();
+			return std::exchange(run.said, {});
 		}
 
 		[[nodiscard]] std::size_t Size() const { return runs.size(); }
@@ -94,8 +131,17 @@ namespace GiftRules
 			std::uint16_t          stage = 0;
 			std::vector<QuestGift> things;     // given, no stage set yet
 			std::vector<QuestGift> given;      // ... with the last stage it set
+			std::vector<QuestGift> said;       // ... with any stage it set
+			bool                   alone = false;  // OursAlone
 			Clock::time_point      last;
 		};
+
+		static void Said(One& a_run, const QuestGift& a_gift)
+		{
+			if (std::ranges::none_of(a_run.said, [&](const QuestGift& a_g) { return a_g.questId == a_gift.questId && a_g.stage == a_gift.stage && SameKind(a_g, a_gift); })) {
+				a_run.said.push_back(a_gift);
+			}
+		}
 
 		One& Run(std::uint32_t a_stack, Clock::time_point a_now)
 		{
@@ -128,6 +174,7 @@ namespace GiftRules
 			std::erase_if(waits, [&](const auto& a_w) { return a_w.second <= a_now && (out.push_back(a_w.first), true); });
 			return out;
 		}
+		void Drop(const QuestGift& a_gift);
 		void Clear() { waits.clear(); }
 
 	private:
@@ -166,6 +213,11 @@ namespace GiftRules
 		} else if (waits.size() < MAX_TO_SAY) {
 			waits.push_back({ a_gift, a_at });
 		}
+	}
+
+	inline void ToSay::Drop(const QuestGift& a_gift)
+	{
+		std::erase_if(waits, [&](const auto& a_w) { return SameGift(a_w.first, a_gift); });
 	}
 
 	// What the judgement of the session's word on a stage (QuestRules::Judge) means for the gifts that wait for it.
@@ -291,6 +343,11 @@ namespace GiftRules
 			if (const auto it = Find(a_gift); it != had.end()) {
 				it->waits = false;
 			}
+		}
+		// Ours after all, no gift (Stacks::OursAlone).
+		void TakeBack(const QuestGift& a_gift)
+		{
+			std::erase_if(had, [&](const Had& a_h) { return a_h.from == From::kOurs && SameGift(a_h.gift, a_gift); });
 		}
 		void Drop(const QuestGift& a_gift)
 		{
