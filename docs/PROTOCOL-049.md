@@ -99,7 +99,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKGF` | 1 | `QuestGifts::COSAVE_GIFTS` | gifts of quests' objects our player had, and those that wait |
 | `SKRL` | 1 | `SharedRolls::COSAVE_HARDER` | NPCs rolled above our player's level, to be put back (docs/DESIGN.md, "Shared enemy rolls") |
 | `SKGV` | 1 | `SharedRolls::COSAVE_GIFTS` | levelled NPCs our player gave to or took from |
-| `SKHD` | 1, new | `Held::COSAVE_HELD` | things that hold an item: how each thing stands, a count (4), then for each its reference (4), what lies there or did last (4), its cell (4), and 0 empty, 1 full, 2 full of our player's own, 3 not known, with a run of ours about to fill it, 4 not known, and a friend's if anything lies there (4) |
+| `SKHD` | 1, new | `Held::COSAVE_HELD` | things that hold an item: how each thing stands, a count (4), then for each its reference (4), what lies there or did last (4), its cell (4), and 0 empty, 1 full, 2 full of our player's own, 3 not known, with a run of ours about to fill it, 4 not known, and a friend's if anything lies there, 5 that and 3 at once (4) |
 | `SKWD` | 3 (1 and 2 are still read) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192; and last the pieces uses moved (version 3): a count (4), then for each its reference (4), its cell (4), enabled or not (1), which parts are owed (1), its last animation's length (1) and name, oldest first, at most 4096. Version 1 has neither areas nor pieces, version 2 no pieces. This layout must not change |
 
 ## The trampoline

@@ -686,6 +686,74 @@ TEST("held: another gem in the socket than the session's is taken out first, and
 	CHECK(book.Say(T0 + 8s + HeldRules::SETTLE).empty());
 }
 
+TEST("held: a friend's gem stays the friend's while it isn't known whether it lies there still, over a save too")
+{
+	const auto word = Protocol::Altar{ .ref = 0x100, .playerId = 2, .things = { { CUBE, 1 } }, .cell = PLACE, .each = true, .turn = 1 };
+	const auto again = [&](bool a_own) {
+		Each each;
+		each.Session(true);
+		each.Heard(word, false, false, T0);
+		each.Moved(0x100, CUBE, PLACE, true, a_own, Who::kNobody, T0);
+		auto next = word;
+		next.turn = 2;  // laid anew: something had emptied it there
+		each.Heard(next, false, false, T0 + 60s);
+		return each;
+	};
+	auto theirs = again(false);
+	REQUIRE(!theirs.Full(0x100));
+	CHECK(!theirs.GivesUs(0x100, false));
+	CHECK(theirs.GivesUs(0x100, true));  // a certain thing comes to whoever takes it
+	CHECK(again(true).GivesUs(0x100, false));
+
+	const auto same = [](std::uint32_t a_id) { return a_id; };
+	Each       loaded;
+	REQUIRE(loaded.Load(theirs.Save(), same));
+	CHECK(!loaded.Full(0x100));
+	CHECK(!loaded.GivesUs(0x100, false));
+	theirs.Began(0x100, *theirs.Owes(0x100));  // ... and in the middle of the run that asks after it
+	REQUIRE(loaded.Load(theirs.Save(), same));
+	CHECK(!loaded.GivesUs(0x100, false));
+
+	// Known again: laid out of our player's bag, or found empty.
+	loaded.Moved(0x100, CUBE, PLACE, false, false, Who::kNobody, T0);
+	loaded.Moved(0x100, CUBE, PLACE, true, true, Who::kNobody, T0);
+	CHECK(loaded.GivesUs(0x100, false));
+	theirs.Ran(0x100, Run{}, false);
+	CHECK(theirs.Full(0x100) == false);
+	CHECK(theirs.GivesUs(0x100, false));
+}
+
+TEST("held: each way a thing stands is read from a save as it was written, and one this build does not know is left out")
+{
+	const auto same = [](std::uint32_t a_id) { return a_id; };
+	const auto read = [&](std::uint8_t a_how) {
+		std::vector<std::uint8_t> bytes{ 1, 0, 0, 0 };
+		for (const std::uint32_t n : { std::uint32_t{ 0x100 }, CUBE, PLACE, std::uint32_t{ a_how } }) {
+			for (int i = 0; i < 4; ++i) {
+				bytes.push_back(static_cast<std::uint8_t>(n >> (8 * i)));
+			}
+		}
+		Each each;
+		CHECK(each.Load(bytes, same));
+		return each;
+	};
+	CHECK(read(0).Full(0x100) == false);
+	CHECK(read(1).Full(0x100) == true);
+	CHECK(!read(1).GivesUs(0x100, false));
+	CHECK(read(2).Full(0x100) == true);
+	CHECK(read(2).GivesUs(0x100, false));
+	CHECK((!read(3).Full(0x100) && read(3).GivesUs(0x100, false)));
+	CHECK((!read(4).Full(0x100) && !read(4).GivesUs(0x100, false)));
+	CHECK((!read(5).Full(0x100) && !read(5).GivesUs(0x100, false)));
+	for (const std::uint8_t how : { 4, 5 }) {
+		CHECK(read(how).Save().back() == 0);
+		CHECK(read(how).Save()[16] == how);
+	}
+	CHECK(read(5).Size() == 1);
+	CHECK(read(6).Size() == 0);
+	CHECK(read(255).Size() == 0);
+}
+
 TEST("held: whatever two or three players lay, take, leave, load and join late, no world has fewer cubes than the quest gave it, nor a gem more or less than it had, and all stand alike")
 {
 	std::mt19937 dice{ 53 };
