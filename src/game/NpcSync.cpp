@@ -37,6 +37,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/MadeRules.h"
+#include "game/Marks.h"
 #include "game/Minds.h"
 #include "game/MoveActions.h"
 #include "game/NpcRules.h"
@@ -991,6 +992,7 @@ namespace NpcSync
 		{
 			Protocol::NpcGraph graph;
 			graph.crash = a_crash;
+			graph.mark = Marks::Of(a_actor);
 			if (a_kind == NpcRules::Kind::kDragon) {
 				graph.turnDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "TurnDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
 				graph.pitchDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "PitchDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
@@ -1227,6 +1229,7 @@ namespace NpcSync
 			if (!a_actor) {
 				return;
 			}
+			Marks::LetGo(a_actor);
 			RemotePlayers::StopLegs(a_actor);
 			const auto now = Clock::now();
 			if (const auto last = letGoAt.find(a_actor->GetFormID()); last != letGoAt.end() && now - last->second < LET_GO_AGAIN) {
@@ -4708,6 +4711,7 @@ namespace NpcSync
 			};
 			std::vector<Flyer> flyers;
 			std::vector<std::pair<RE::NiPointer<RE::Actor>, bool>> landing;  // begun since the last tick; whether its runner stands
+			std::vector<std::pair<RE::NiPointer<RE::Actor>, std::uint8_t>> marks;  // copies and the value their runner's script hides them by
 			{
 				std::scoped_lock l{ copyLock };
 				for (auto& [key, copy] : copies) {
@@ -4720,6 +4724,9 @@ namespace NpcSync
 					const bool flies = there && Flying(actor.get());
 					const bool runnerFlies = (copy.lastDrawn.flags & Protocol::kFlying) != 0;
 					const auto fly = there ? FlyStateOf(actor.get()) : RE::FLY_STATE::kNone;
+					if (there && copy.graph.mark) {
+						marks.emplace_back(actor, *copy.graph.mark);
+					}
 					if (there) {
 						if (const auto was = std::exchange(copy.flew, fly); fly == RE::FLY_STATE::kLanding && was != fly) {
 							landing.emplace_back(actor, !runnerFlies);
@@ -4732,6 +4739,9 @@ namespace NpcSync
 						copy.flightMend = {};
 					}
 				}
+			}
+			for (const auto& [actor, mark] : marks) {
+				Marks::Follow(actor.get(), mark);
 			}
 			for (const auto& [actor, stands] : landing) {
 				if (flightsLogged++ < FLIGHTS_LOGGED) {
@@ -5221,6 +5231,7 @@ namespace NpcSync
 
 	void Clear()
 	{
+		Marks::LetAllGo();
 		WakeAll();
 		nextHomes = {};  // back at once, before their own day takes them on
 		EndBorrowed();
@@ -6295,6 +6306,7 @@ namespace NpcSync
 
 	void ForgetWorld()
 	{
+		Marks::LetAllGo();
 		WakeAll();  // a load that is refused leaves this world standing
 		nextHomes = {};
 		borrowing.reset();

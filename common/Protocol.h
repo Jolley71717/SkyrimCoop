@@ -315,6 +315,8 @@ namespace Protocol
 	//    And friends on foot in the opening (docs/DESIGN.md "Friends in the opening"): what a player there is like (kOpening) also
 	//    carries their face, what mods add to their looks and what they do, each within a budget of its own at the server, and
 	//    their place as often as in the shared world, to those in the same part of the opening. A place more: outside again.
+	//    And an NPC's state says the value a script of its runner's game hides them by (NpcGraph::mark; docs/DESIGN.md "Unseen by a
+	//    value a script sets").
 	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -2356,9 +2358,12 @@ namespace Protocol
 		std::int16_t targetSpeed = 0;
 		bool         crash = false;
 		bool         landing = false;
+		// Any NPC's: the value a script hides them by, for one an ability of theirs asks (game/MarkRules.h), at most MOST_MARK; none for the rest.
+		std::optional<std::uint8_t> mark;
 
 		bool operator==(const NpcGraph&) const = default;
 	};
+	inline constexpr std::uint8_t MOST_MARK = 31;
 
 	inline constexpr float GRAPH_DELTA_SCALE = 1000.0f;
 	inline constexpr float GRAPH_SPEED_SCALE = 1.0f;
@@ -6569,7 +6574,7 @@ namespace Protocol
 			w.U16(static_cast<std::uint16_t>(graph.turnDelta));
 			w.U16(static_cast<std::uint16_t>(graph.pitchDelta));
 			w.U16(static_cast<std::uint16_t>(graph.targetSpeed));
-			w.U8(static_cast<std::uint8_t>((graph.crash ? 1 : 0) | (graph.landing ? 2 : 0)));
+			w.U8(static_cast<std::uint8_t>((graph.crash ? 1 : 0) | (graph.landing ? 2 : 0) | (graph.mark ? 4 | (std::min)(*graph.mark, MOST_MARK) << 3 : 0)));
 		}
 		return w.Data();
 	}
@@ -6597,6 +6602,9 @@ namespace Protocol
 			const auto bits = r.U8();
 			npc.graph.crash = (bits & 1) != 0;
 			npc.graph.landing = (bits & 2) != 0;
+			if ((bits & 4) != 0) {
+				npc.graph.mark = static_cast<std::uint8_t>(bits >> 3);
+			}
 			if (r.Ok() && (npc.key.id == 0 || !npc.state.IsFinite())) {
 				return std::nullopt;
 			}

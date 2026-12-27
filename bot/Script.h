@@ -73,6 +73,7 @@
 //   sceneover HEX          it is over in its game
 //   scenesilent HEX        it still plays, but its game says no more of it (a load, a freeze)
 //   guard HEX ghost|invulnerable|essential on|off   a script in its game made that NPC so, or took it off (NpcGuard)
+//   mark HEX 0..31|off     that NPC, one it keeps, is hidden by this value of its script's in its game (NpcGraph::mark)
 //   raise HEX [SHARE]   its player's spell has that body up again, at SHARE of its health (1) (NpcUp); said again: its health.
 //                          Its game runs it then: keep HEX BASE has it stand beside the bot
 //   fell HEX               and it lies again
@@ -348,6 +349,7 @@ namespace BotScript
 		kSceneOver,
 		kSceneSilent,
 		kGuard,
+		kMark,
 		kGetUp,
 		kDown,
 		kHelp,
@@ -1234,6 +1236,12 @@ namespace BotScript
 			}
 			a.index = static_cast<std::uint8_t>(kind - std::begin(kinds));
 			a.on = a_words[3] == "on";
+		} else if (verb == "mark") {
+			a.verb = Verb::kMark;
+			a.on = n == 2 && a_words[2] != "off";
+			if (n != 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || (a.on && (!Replay::detail::Number(a_words[2], a.count) || a.count > Protocol::MOST_MARK))) {
+				return bad("mark HEX 0..31|off");
+			}
 		} else if (verb == "raise" || verb == "fell") {
 			a.verb = verb == "raise" ? Verb::kRaise : Verb::kFell;
 			const bool share = verb == "raise" && n == 2;
