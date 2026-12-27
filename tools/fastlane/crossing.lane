@@ -39,6 +39,8 @@ expect engine 00056B01 disabled == 0 -- the island's ship is there (engine state
 expect engine 0005227F disabled == 1 -- and the one in Windhelm is not
 expect engine 14 world ~ ':00003C$' 2 -- our player was not moved
 wait until game 'Crossings: 0001DBFC: our player is asked whether they go too' 15
+dev crossings
+expect reply '^go=1 leave=0 ' -- the way there is open, none home
 dev menu
 expect reply 'page=crossing .*rows=cross,stay'
 dev menu press to:cross select
