@@ -609,15 +609,43 @@ TEST("tame rules: out of our loaded world it is ours still and may be run elsewh
 	CHECK(one.Keeps());
 	auto back = here;
 	back.real = back.ours = false;  // a friend's, shown as a copy, at first where we left it
-	CHECK(one.Look(back, US, T0 + 22s) == Do::kNothing);
-	CHECK(one.Look(back, US, T0 + 31s) == Do::kStill);
-	CHECK(one.Look(back, US, T0 + 40s) == Do::kNothing);
+	CHECK(one.Look(back, US, T0 + 26s) == Do::kNothing);
+	CHECK(one.Look(back, US, T0 + 30s) == Do::kStill);
+	CHECK(one.Look(back, US, T0 + 35s) == Do::kNothing);
 	back.settled = true;
+	CHECK(one.Look(back, US, T0 + 35500ms) == Do::kAsk);
+	CHECK(one.Look(back, US, T0 + 36s) == Do::kNothing);
 	CHECK(one.Look(back, US, T0 + 41s) == Do::kAsk);
-	CHECK(one.Look(back, US, T0 + 42s) == Do::kNothing);
-	CHECK(one.Look(back, US, T0 + 46s) == Do::kAsk);
 	CHECK(one.Look(here, US, T0 + 52s) == Do::kNothing);
 	CHECK(one.Look(here, US, T0 + 61s) == Do::kAsk);
+}
+
+TEST("tame rules: a copy that never comes to show its runner's dragon is asked for all the same, ten seconds after it loaded")
+{
+	TameRules::Taming one;
+	TameRules::Facts  copy{ .named = true, .here = true, .tamedBy = US };
+	CHECK(one.Look(copy, US, T0) == Do::kStill);
+	CHECK(one.Look(copy, US, T0 + 9900ms) == Do::kNothing);
+	CHECK(one.Look(copy, US, T0 + 10s) == Do::kAsk);
+	CHECK(one.Look(copy, US, T0 + 12s) == Do::kNothing);
+	CHECK(one.Look(copy, US, T0 + 15s) == Do::kAsk);
+	auto gone = copy;
+	gone.here = false;
+	CHECK(one.Look(gone, US, T0 + 16s) == Do::kNothing);
+	CHECK(one.Look(copy, US, T0 + 30s) == Do::kStill);  // loaded anew: from the start
+	CHECK(one.Look(copy, US, T0 + 39s) == Do::kNothing);
+	CHECK(one.Look(copy, US, T0 + 40s) == Do::kAsk);
+
+	// one the session has as nobody's
+	TameRules::Taming brought;
+	copy.tamedBy = 0;
+	CHECK(brought.Look(copy, US, T0) == Do::kNothing);
+	CHECK(brought.Look(copy, US, T0 + 9900ms) == Do::kNothing);
+	CHECK(brought.Look(copy, US, T0 + 10s) == Do::kAsk);
+	CHECK(brought.Look(copy, US, T0 + 20s) == Do::kNothing);
+	CHECK(brought.Look(copy, US, T0 + 40s) == Do::kAsk);
+	copy.tamedBy = THEM;
+	CHECK(brought.Look(copy, US, T0 + 90s) == Do::kNothing);
 }
 
 TEST("tame rules: one our own game made stays with it while it is ours, loaded or not, or a friend's copy would be a second one")

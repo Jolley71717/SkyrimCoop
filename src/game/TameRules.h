@@ -24,6 +24,7 @@ namespace TameRules
 	inline constexpr auto SCRIPT_WAIT = 10s;  // then, in play, for the quest to take it; one it takes later is ours still
 	inline constexpr auto TAME_EVERY = 15s;   // said again while it is ours (TameBook::LAPSE)
 	inline constexpr auto ASK_AGAIN = 30s;    // for one our quest holds that is nobody's in the session (a save loaded)
+	inline constexpr auto SETTLE_WAIT = 10s;  // a copy loaded here this long is asked for though it doesn't show its runner's dragon yet
 	inline constexpr auto TAKE_BACK = 5s;     // for one of ours loaded here again that a friend's game still runs
 
 	// Asked as the shout lands, before the session: what the quest's script would refuse, or has nothing to do for, goes on as with no
@@ -133,6 +134,9 @@ namespace TameRules
 			const bool taken = a_facts.tamedBy != 0 && a_facts.tamedBy != a_us;
 			const auto passed = last ? a_now - *last : Clock::duration::zero();
 			last = a_now;
+			hereSince = a_facts.here ? std::optional{ hereSince.value_or(a_now) } : std::nullopt;
+			// Its runner's may be too far off to be shown, or silent: one jump is less harm than no dragon.
+			const bool settled = a_facts.settled || (hereSince && a_now - *hereSince >= SETTLE_WAIT);
 			keeps = at == At::kGranted || at == At::kBegun || (marked && (a_facts.here || a_facts.ridden || a_facts.spawn));
 			if (at == At::kNone && a_facts.named && !a_facts.dead) {
 				// Not of a shout: our quest has one the session doesn't know as ours (a save loaded, or one it took late).
@@ -183,7 +187,7 @@ namespace TameRules
 				if (marked) {
 					was = true;
 					ended = gaveUp = false;
-					if (!a_facts.here || (!a_facts.ours && !a_facts.settled)) {
+					if (!a_facts.here || (!a_facts.ours && !settled)) {
 						return Due(TAME_EVERY, a_now) ? Do::kStill : Do::kNothing;
 					}
 					return Due(a_facts.ours ? Clock::duration{ TAME_EVERY } : Clock::duration{ TAKE_BACK }, a_now) ? Do::kAsk : Do::kNothing;
@@ -193,7 +197,7 @@ namespace TameRules
 					said.reset();  // once more, at once
 				}
 				gaveUp = gaveUp && !a_facts.ridden;
-				return a_facts.here && (a_facts.ours || a_facts.settled) && !taken && !gaveUp && Due(ASK_AGAIN, a_now) ? Do::kAsk : Do::kNothing;
+				return a_facts.here && (a_facts.ours || settled) && !taken && !gaveUp && Due(ASK_AGAIN, a_now) ? Do::kAsk : Do::kNothing;
 			case At::kNone:
 				break;
 			}
@@ -238,6 +242,7 @@ namespace TameRules
 		At                               at = At::kNone;
 		Clock::time_point                since{};
 		std::optional<Clock::time_point> last;  // the last look
+		std::optional<Clock::time_point> hereSince;  // it has been loaded here since
 		std::optional<Clock::time_point> said;  // when the session was last told or asked
 		bool                             refused = false;
 		bool                             was = false;     // it was marked ours at the last look
