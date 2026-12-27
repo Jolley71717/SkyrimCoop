@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -14,8 +15,10 @@ namespace ApocryphaRules
 	using namespace std::chrono_literals;
 
 	inline constexpr std::string_view QUEST = "DLC2MQ06";
+	inline constexpr std::uint16_t    RIDES = 330;    // the dragon carries its rider to him: the books' reader is let go of on purpose
 	inline constexpr std::uint16_t    FIGHT = 400;    // he and his dragons fight
 	inline constexpr std::uint16_t    DIES = 550;     // his death is called for, in every game
+	inline constexpr std::uint16_t    RISES = 580;    // his book rises, and the quest makes our player its reader
 	inline constexpr std::uint16_t    LEFT = 600;     // a player left Apocrypha: his body and the dragons are switched off, the quest stops
 	inline constexpr std::size_t      DRAGONS = 3;
 
@@ -151,25 +154,67 @@ namespace ApocryphaRules
 	// Apocrypha (there it is already the place they came from).
 	[[nodiscard]] constexpr bool PlacesWayHome(bool a_there) { return !a_there; }
 
+	// Miraak's quest holds no reader from the ride to him until his book rises, so that who goes down at his summit is not taken home
+	// out of the fight. A friend's game may never have made the ride's stage. By this game's own quest, not the session's: its own
+	// book rises by it, and makes our player the reader. Only at his summit: another Black Book read meanwhile is as ever.
+	[[nodiscard]] constexpr bool ReaderLeftOut(bool a_atSummit, bool a_rides, bool a_fight, bool a_rises) { return a_atSummit && (a_rides || a_fight) && !a_rises; }
+
+	enum class Hold : std::uint8_t
+	{
+		kNothing,
+		kHold,   // our player is to be its reader
+		kLetGo,  // it is to hold nobody
+	};
+
 	// The Black Books' own quest sends home only whom it holds as its reader, and it takes no friend who came another way: the book
-	// would take their controls and leave them there. Whether to have it hold our player now.
+	// would take their controls and leave them there. Whether to have it hold our player now, or nobody (ReaderLeftOut).
 	class Reader
 	{
 	public:
 		static constexpr auto AGAIN = 5s;  // the script machine answers later
 
-		bool Look(bool a_there, bool a_held, Clock::time_point a_now)
+		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now)
 		{
-			if (!a_there || a_held || (asked && a_now - *asked < AGAIN)) {
-				return false;
+			if (!a_there || a_held != a_leftOut || (asked && a_now - *asked < AGAIN)) {
+				return Hold::kNothing;
 			}
 			asked = a_now;
-			return true;
+			return a_leftOut ? Hold::kLetGo : Hold::kHold;
 		}
 		void Forget() { asked.reset(); }
 
 	private:
 		std::optional<Clock::time_point> asked;
+	};
+
+	// The stage that raises his book is his death scene's, or a friend's word. A game that has neither (its friend was lost in the
+	// middle, its own scene never came to its end) would leave our player on the summit with no way out: past RISES_AFTER of play
+	// with him at his end, the stage is set here.
+	inline constexpr auto RISES_AFTER = 120s;
+	class Shut
+	{
+	public:
+		// a_over: his death is called for, or he is dead. a_paused: the game stands still, and the scene with it.
+		bool Look(bool a_atSummit, bool a_over, bool a_rises, bool a_paused, Clock::time_point a_now)
+		{
+			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
+			last = a_now;
+			if (!a_atSummit || !a_over || a_rises) {
+				waited = {};
+				return false;
+			}
+			waited += step;
+			if (waited < RISES_AFTER) {
+				return false;
+			}
+			waited = {};
+			return true;
+		}
+		void Forget() { *this = {}; }
+
+	private:
+		std::optional<Clock::time_point> last;
+		Clock::duration                  waited{};
 	};
 
 	// Whether a friend's blow on an NPC we run takes nothing: a ghost, whom no blow, shot or spell touches in the engine

@@ -49,11 +49,49 @@ TEST("Apocrypha: a player who came by no book is held as its reader, whoever rea
 {
 	Reader     reader;
 	const auto t = Clock::time_point{} + 1h;
-	CHECK(!reader.Look(false, false, t));
-	CHECK(!reader.Look(true, true, t));
-	CHECK(reader.Look(true, false, t));
-	CHECK(!reader.Look(true, false, t + 1s));  // asked, the script machine has not come to it
-	CHECK(reader.Look(true, false, t + Reader::AGAIN));
+	CHECK(reader.Look(false, false, false, t) == Hold::kNothing);
+	CHECK(reader.Look(true, true, false, t) == Hold::kNothing);
+	CHECK(reader.Look(true, false, false, t) == Hold::kHold);
+	CHECK(reader.Look(true, false, false, t + 1s) == Hold::kNothing);  // asked, the script machine has not come to it
+	CHECK(reader.Look(true, false, false, t + Reader::AGAIN) == Hold::kHold);
+}
+
+TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
+{
+	CHECK(ReaderLeftOut(true, true, false, false));
+	CHECK(ReaderLeftOut(true, false, true, false));    // BREAK: a friend whose game never made the ride's stage: down in the fight, they would be taken home
+	CHECK(!ReaderLeftOut(true, false, false, false));  // their own quest is not there yet: the way home stays
+	CHECK(!ReaderLeftOut(false, true, true, false));   // another Black Book read meanwhile: they must get out of it
+	CHECK(!ReaderLeftOut(true, true, true, true));
+
+	// A friend brought before their own quest came to the fight: held, let go of as it does, held again once the book rises.
+	Reader     reader;
+	const auto t = Clock::time_point{} + 1h;
+	CHECK(reader.Look(true, false, false, t) == Hold::kHold);
+	CHECK(reader.Look(true, true, true, t + 10s) == Hold::kLetGo);
+	CHECK(reader.Look(true, false, true, t + 20s) == Hold::kNothing);
+	reader.Forget();  // a load in the fight
+	CHECK(reader.Look(true, false, true, t + 30s) == Hold::kNothing);
+	CHECK(reader.Look(true, false, false, t + 40s) == Hold::kHold);
+}
+
+TEST("Miraak: his book rises for a player whose game never heard of it")
+{
+	Shut       shut;
+	auto       now = Clock::time_point{} + 1h;
+	const auto play = [&](Clock::duration a_for, bool a_over, bool a_rises, bool a_paused) {
+		bool rose = false;
+		for (Clock::duration done{}; done < a_for; done += 500ms) {
+			rose = shut.Look(true, a_over, a_rises, a_paused, now += 500ms) || rose;
+		}
+		return rose;
+	};
+	CHECK(!play(10min, false, false, false));  // he fights
+	CHECK(!play(RISES_AFTER - 10s, true, false, false));
+	CHECK(!play(10min, true, false, true));    // a pause is no play: his scene stands still too
+	CHECK(play(15s, true, false, false));      // BREAK: the friend was lost as he died: shut in on the summit
+	CHECK(!play(10min, true, true, false));    // it rose
+	CHECK(!shut.Look(false, true, false, false, now + 10min));
 }
 
 TEST("Miraak: souls for who was in the fight and whose script did not lead his death, once")

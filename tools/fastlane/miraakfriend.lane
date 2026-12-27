@@ -5,7 +5,8 @@
 # COVERS   Apocrypha.cpp: the souls, the stage that waits, the way home, the reader; Bring::Move with the marker's call before it.
 # ENGINE   Read in the game's data: his script pays its own game's player alone; stage 600 switches his body off; the books' quest sends
 #          home only the reader it holds, to a marker that lies in a cell with no way out until somebody reads.
-# SCENE    The console starts the quest, sets it to the fight (400) and kills the three dragons, so that nothing else hits our player. The
+# SCENE    The console starts the quest (300) and kills the three dragons, so that nothing else hits our player; once they are there it
+#          sets the ride (330, 335) and the fight (400), as a friend's ride does. The
 #          bot stands on the summit and runs Miraak. The bot has no scripts: it says his death and the stages his script would set.
 # HAPPENED Our player comes by the friend's ask; Miraak is dead here; the stage 600 is said while our player is there.
 # ELSE     The souls could be the script's own: it never led here, and the log says who gave them. The book could take a reader who
@@ -26,12 +27,10 @@ dev console startquest DLC2MQ06
 wait 3
 dev console setstage DLC2MQ06 10
 wait 3
-dev console setstage DLC2MQ06 300
-wait 3
-dev console setstage DLC2MQ06 400 -- scene: the fight
+dev console setstage DLC2MQ06 300 -- scene: before the ride
 wait 3
 dev 'quest DLC2MQ06'
-expect reply 'quest=DLC2MQ06 .*current=400 '
+expect reply 'quest=DLC2MQ06 .*current=300 '
 dev console 04019ACC.kill -- scene: no dragon is left
 dev console 0401D573.kill
 dev console 0401D572.kill
@@ -59,7 +58,19 @@ expect engine 14 z >= 10400 -- check: on the ground of his summit, not under it
 wait 7
 dev apocrypha
 expect reply '^there=1 home=000A0359/00000000 reader=1 ' -- check: the way home lies where they stood, and the book knows them
-expect reply ' fought=1 paid=0 .* souls=0 held=1$'
+expect reply ' paid=0 .* souls=0 held=1$'
+step fight
+need game
+dev console setstage DLC2MQ06 330 -- scene: the friend rides, and the books' reader is let go of
+wait 3
+dev console setstage DLC2MQ06 335
+wait 2
+dev console setstage DLC2MQ06 400 -- scene: the fight
+wait 12 -- longer than the reader would take to be held again
+dev apocrypha
+expect reply '^there=1 .* reader=0 .* fought=1 paid=0 .* held=1$' -- check: not held again: who goes down here is not taken home
+dev downed
+expect reply 'movement=1 .*controls=' -- scene: our player is free to move
 step dies
 need game
 expect engine 0401FB99 3d == 1 30
@@ -112,6 +123,8 @@ expect reply 'count=${HAD+1}$' -- check: our player has it
 step home
 need game
 expect engine 14 world ~ '1C0B2'
+dev apocrypha
+expect reply '^there=1 .* reader=1 ' -- check: his book has risen, and knows our player
 dev script 0401FE92
 expect reply 'rewardsShown=0' -- scene: nobody opened it yet
 dev use 040275DA -- the book on its stand

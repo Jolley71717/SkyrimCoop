@@ -2791,6 +2791,8 @@ namespace QuestSync
 		return TwoStages{ Runs(quest), done(a_first), done(a_second), Current(quest) };
 	}
 
+	bool SetStageHere(std::string_view a_editorId, std::uint16_t a_stage) { return Run(std::format("setstage {} {}", a_editorId, a_stage)); }
+
 	bool HearsOthers() { return !QuestRules::OfAWorldGone(AwaitsReset(), worldChanged); }
 
 	bool HostsWorld() { return host && ourId != 0; }

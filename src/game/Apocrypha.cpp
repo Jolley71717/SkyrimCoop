@@ -22,6 +22,7 @@ namespace Apocrypha
 		constexpr const char* PLUGIN = "Dragonborn.esm";
 		constexpr RE::FormID  LOCATION = 0x016E2B;     // DLC2ApocryphaLocation, over every part of it but the open one
 		constexpr RE::FormID  WORLD = 0x01C0B2;        // DLC2ApocryphaWorld, with his summit; the game's own scripts ask for both
+		constexpr RE::FormID  SUMMIT = 0x03A1E7;       // DLC2ApocrypaMiraaksTowerLocation, the sixteen cells about him
 		constexpr RE::FormID  WAY_HOME = 0x016E23;     // the marker the Black Books' script puts where their reader stands
 		constexpr RE::FormID  FIGHT_QUEST = 0x0179D7;  // DLC2MQ06
 		constexpr RE::FormID  STOLEN = 0x0200E0;       // DLC2SoulStealCount
@@ -33,6 +34,7 @@ namespace Apocrypha
 		Count             count;
 		Souls             souls;
 		Reader            reader;
+		Shut              shut;
 		Clock::time_point looked{};
 		std::uint32_t     mended = 0;
 		std::uint32_t     given = 0;
@@ -62,6 +64,13 @@ namespace Apocrypha
 				}
 			}
 			return false;
+		}
+
+		// His summit, all of it: its cells lie in a location of their own.
+		bool AtSummit(const RE::PlayerCharacter* a_player)
+		{
+			const auto summit = FormOf<RE::BGSLocation>(SUMMIT);
+			return a_player && summit && a_player->GetCurrentLocation() == summit;
 		}
 
 		// A script on one of a quest's aliases.
@@ -180,14 +189,39 @@ namespace Apocrypha
 			if (!There(a_player) || !quest || !QuestFlags::Runs(*quest)) {
 				return;
 			}
+			const auto ride = QuestSync::StagesHere(QUEST, RIDES, RISES);
+			const auto fight = QuestSync::StagesHere(QUEST, FIGHT, RISES);
+			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second);
 			const auto bound = BoundOf(quest, READER_SCRIPT);
-			if (!bound.alias || !reader.Look(true, bound.alias->GetReference() != nullptr, Clock::now())) {
+			const auto now = Clock::now();
+			const auto ask = bound.alias ? reader.Look(true, bound.alias->GetReference() != nullptr, leftOut, now) : Hold::kNothing;
+			if (ask == Hold::kNothing) {
 				return;
 			}
+			const auto vm = Internal::VirtualMachine::GetSingleton();
 			RE::BSTSmartPointer<IStackCallbackFunctor> none;
-			const bool did = Internal::VirtualMachine::GetSingleton()->DispatchMethodCall2(bound.handle, READER_SCRIPT, "ForceRefTo", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_player)), none);
-			++held;
-			logs::info("Apocrypha: our player came here by no book: the books' quest is told to send them home{}", did ? "" : " (the script machine refused)");
+			bool did = false;
+			if (ask == Hold::kHold) {
+				++held;
+				did = vm->DispatchMethodCall2(bound.handle, READER_SCRIPT, "ForceRefTo", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_player)), none);
+			} else {
+				did = vm->DispatchMethodCall2(bound.handle, READER_SCRIPT, "Clear", RE::MakeFunctionArguments(), none);
+			}
+			logs::info("Apocrypha: {}{}", ask == Hold::kHold ? "our player came here by no book: the books' quest is told to send them home" : "the fight with Miraak is on: the books' quest takes nobody home from his summit",
+				did ? "" : " (the script machine refused)");
+		}
+
+		// Our player on the summit, him at his end, and his book not risen: in a session or not.
+		void LookShut(RE::PlayerCharacter* a_player, const RE::TESQuest* a_quest, const Bound& a_fight)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto ends = QuestSync::StagesHere(QUEST, DIES, RISES);
+			const auto him = a_fight.alias ? a_fight.alias->GetActorReference() : nullptr;
+			const bool over = ends && QuestFlags::Runs(*a_quest) && (ends->first || (him && him->IsDead()));
+			if (shut.Look(AtSummit(a_player), over, ends && ends->second, ui && ui->GameIsPaused(), Clock::now())) {
+				const bool did = QuestSync::SetStageHere(QUEST, RISES);
+				logs::info("Apocrypha: Miraak is at his end and his book did not rise here: stage {} is set for our player's way home{}", RISES, did ? "" : " (the game refused)");
+			}
 		}
 
 		void Look(bool a_session)
@@ -197,6 +231,7 @@ namespace Apocrypha
 			const auto stages = quest && player ? QuestSync::StagesHere(QUEST, FIGHT, DIES) : std::nullopt;
 			if (!stages || !stages->first) {
 				count.Forget();
+				shut.Forget();
 				if (stages && a_session) {
 					(void)souls.Look(false, stages->second, false, Script::kNone);
 				}
@@ -207,6 +242,7 @@ namespace Apocrypha
 			if (fight.script && !stages->second && state == Script::kFight) {
 				LookCount(fight);
 			}
+			LookShut(player, quest, fight);
 			if (!a_session) {
 				return;
 			}
@@ -245,6 +281,7 @@ namespace Apocrypha
 	void ForgetWorld()
 	{
 		count.Forget();
+		shut.Forget();
 		souls.NewWorld();
 		reader.Forget();
 	}
