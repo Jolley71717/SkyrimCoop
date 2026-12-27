@@ -32,20 +32,14 @@ namespace Held
 
 		constexpr RE::FormID  PLAYER_REF = 0x14;
 		constexpr auto        LOOK_EVERY = 1s;
-		constexpr auto        QUIET = 10s;      // no run of ours this long after a use or a friend's word: scripts wait for their animations
+		constexpr auto        QUIET = 10s;      // no run of ours this long after our player's use: scripts wait for their animations
 		constexpr auto        AGAIN = 15s;      // ... and after one of ours, until the next
-		constexpr auto        LISTENS = 2min;   // GetItemCount is looked up this long after a friend's use, or a run of ours
+		constexpr auto        LISTENS = 2min;   // GetItemCount is looked up this long after a run of ours
 		constexpr auto        LEAST_RUN = 1s;   // a stack begun just now may not be on the engine's lists yet
 		constexpr auto        MOST_RUN = 2min;
 		constexpr float       IN_DOORWAY = 150.0f;
 		constexpr std::size_t MAX_KNOWN = 1024;
-		constexpr std::size_t MAX_HAND = 64;
 
-		struct Thing
-		{
-			std::uint32_t form = 0;  // a kind, or one thing by its reference
-			std::uint32_t count = 0;
-		};
 		// One of ours. The call that begins a script makes its stack (+14BCB20), which has the next number of the engine's count: the
 		// stack is one of those made between two looks at the count, and of those only ours is this thing's with our player as its user.
 		struct Run
@@ -62,7 +56,7 @@ namespace Held
 		std::mutex                                           lock;  // over everything below but the atomics
 		Each                                                 each;
 		Each                                                 before;  // as it was when a load was begun
-		std::vector<Thing>                                   toHand, handBefore;
+		HeldRules::Kept                                      kept;    // what our player's uses came to
 		std::map<std::uint32_t, Place>                       known;  // by reference, as last read
 		std::unordered_map<std::uint32_t, Clock::time_point> quiet;
 		std::vector<Run>                                     runs;
@@ -77,7 +71,7 @@ namespace Held
 
 		struct Counts
 		{
-			std::uint64_t uses = 0, friends = 0, said = 0, heard = 0, runs = 0, handed = 0, refused = 0;
+			std::uint64_t uses = 0, said = 0, heard = 0, runs = 0, refused = 0;
 		};
 		Counts      counts;
 		std::string last = "none";
@@ -100,12 +94,6 @@ namespace Held
 		{
 			const auto it = std::ranges::find_if(runs, [&](const Run& a_r) { return a_stack >= a_r.from && a_stack < a_r.to; });
 			return it != runs.end() ? &*it : nullptr;
-		}
-		void Hand(const Thing& a_thing)
-		{
-			if (toHand.size() < MAX_HAND) {
-				toHand.push_back(a_thing);
-			}
 		}
 
 		std::uint32_t HeldByPlayer(std::uint32_t a_base)
@@ -258,6 +246,7 @@ namespace Held
 					return;  // not to be brought here, and not for ever
 				}
 				told = *owes;
+				each.Began(a_ref, told);
 				Know(*place);
 				runs.push_back({ .ref = a_ref, .from = from, .to = 0xFFFFFFFF, .told = told, .answers = HeldRules::Answers{ told }, .begun = a_now });
 				Listen(a_now);
@@ -277,37 +266,54 @@ namespace Held
 				sent ? "" : " (the script engine took no call)");
 		}
 
+		// The things at rest: neither used nor run just now. Under the lock.
+		void EraseBusy(std::vector<std::uint32_t>& a_refs)
+		{
+			std::erase_if(a_refs, [&](std::uint32_t a_ref) { return quiet.contains(a_ref) || std::ranges::find(runs, a_ref, &Run::ref) != runs.end(); });
+		}
+
+		// What a quest's scene filled or emptied with no item moved, near us now: its script's state is the truth.
+		void LookAgain(const std::vector<std::uint32_t>& a_rest)
+		{
+			for (const auto id : a_rest) {
+				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+				const auto place = Loaded(ref) ? WorldObjects::HeldAt(ref) : std::nullopt;
+				if (!place || !place->full) {
+					continue;
+				}
+				std::lock_guard guard{ lock };
+				if (!quiet.contains(id) && each.Full(id) != place->full) {
+					logs::info("Held: {:08X} stands {} by its script's state", id, *place->full ? "full" : "empty");
+					each.Found(id, place->certain || place->bases.size() == 1 ? place->bases.front() : 0, *place->full);
+				}
+			}
+		}
+
 		void Settle(Clock::time_point a_now)
 		{
 			EndRuns(a_now);
-			std::vector<Thing>         hand;
-			std::vector<std::uint32_t> open, theirs;
+			std::vector<std::uint32_t> rest, open, theirs;
+			bool                       look = false;
 			{
 				std::lock_guard guard{ lock };
-				hand = std::exchange(toHand, {});
 				theirs = std::exchange(notOurs, {});
 				if (a_now >= nextLook) {
+					look = true;
 					nextLook = a_now + LOOK_EVERY;
 					std::erase_if(quiet, [&](const auto& a_q) { return a_q.second <= a_now; });
-					open = each.Open();
-					std::erase_if(open, [&](std::uint32_t a_ref) { return quiet.contains(a_ref) || std::ranges::find(runs, a_ref, &Run::ref) != runs.end(); });
+					rest = each.All();
+					EraseBusy(rest);
 				}
+			}
+			if (look) {
+				LookAgain(rest);
+				std::lock_guard guard{ lock };
+				open = each.Open();
+				EraseBusy(open);
 			}
 			for (const auto by : theirs) {
 				const auto name = by != 0 ? RemotePlayers::NameOf(by) : std::string{};
 				RE::SendHUDMessage::ShowHUDMessage(Text::Format("held.theirs", { { "player", name.empty() ? Text::Get("talk.another") : name } }).c_str());
-			}
-			for (const auto& one : hand) {
-				const auto form = RE::TESForm::LookupByID(one.form);
-				const auto thing = form ? form->As<RE::TESObjectREFR>() : nullptr;
-				const bool done = !form || (thing ? Keeps::HandOver(thing) : Keeps::Hand(form, one.count, nullptr));
-				std::lock_guard guard{ lock };
-				if (!done) {
-					Hand(one);  // the script engine took no call: again next tick
-				} else if (form) {
-					++counts.handed;
-					logs::info("Held: {:08X} came out for a friend, and is our player's own: handed to them", one.form);
-				}
 			}
 			if (!WorldRecord::OldWorld()) {
 				for (const auto ref : open) {
@@ -321,35 +327,9 @@ namespace Held
 			runs.clear();
 			known.clear();
 			quiet.clear();
+			kept.Clear();
 			notOurs.clear();
 			listens.store(0, std::memory_order_relaxed);
-		}
-
-		// A friend's stand-in is the user. It holds what the friend held, on loan; of our player's nothing is counted, taken or given:
-		// the session's word brings the rest, by a run of ours.
-		std::optional<Verdict> JudgeFriends(const Call& a_call, const Place& a_place, const Named& a_named, std::uint32_t a_on)  // under the lock
-		{
-			if (a_named.bases.empty() || (a_on != PLAYER_REF && a_on != a_call.user)) {
-				return std::nullopt;
-			}
-			const auto base = a_place.certain ? a_place.bases.front() : a_named.bases.front();
-			switch (a_call.act) {
-			case Act::kCount:
-				return a_on == PLAYER_REF ? std::optional{ Verdict{ .made = false } } : std::nullopt;
-			case Act::kTake:
-				if (a_on == PLAYER_REF) {
-					return Verdict{ .made = false };
-				}
-				each.Moved(a_place.ref, base, a_place.cell, true, false, Who::kNobody, Clock::now());
-				return Verdict{};
-			case Act::kGive:
-				if (each.GivesUs(a_place.ref, a_place.certain)) {
-					Hand({ a_named.ref != 0 ? a_named.ref : a_named.bases.front(), 1 });
-				}
-				each.Moved(a_place.ref, base, a_place.cell, false, false, Who::kNobody, Clock::now());
-				return Verdict{ .made = false };
-			}
-			return std::nullopt;
 		}
 
 		std::optional<Verdict> JudgeOwn(Run& a_run, const Call& a_call, const Place& a_place, const Named& a_named, std::uint32_t a_has)  // under the lock
@@ -397,6 +377,7 @@ namespace Held
 			const auto base = a_place.certain ? a_place.bases.front() : a_named.bases.front();
 			Hush(a_place.ref, now + QUIET);
 			++counts.uses;
+			kept.Moved(a_place.ref, a_call.stack, a_call.act == Act::kTake, now);
 			if (a_call.act == Act::kTake) {
 				each.Moved(a_place.ref, base, a_place.cell, true, a_has != 0, Who::kOurs, now);
 				last = std::format("ours {:08X} took {:08X}", a_place.ref, base);
@@ -421,14 +402,10 @@ namespace Held
 		Know(std::move(a_place));
 	}
 
-	void FriendsUse(Place a_place)
+	std::optional<bool> Kept(std::uint32_t a_ref, Clock::time_point a_at)
 	{
 		std::lock_guard guard{ lock };
-		const auto      now = Clock::now();
-		Hush(a_place.ref, now + QUIET);
-		Know(std::move(a_place));
-		Listen(now);
-		++counts.friends;
+		return kept.Of(a_ref, a_at, Clock::now());
 	}
 
 	bool Answers() { return Clock::now().time_since_epoch().count() < listens.load(std::memory_order_relaxed); }
@@ -453,10 +430,10 @@ namespace Held
 	std::optional<Verdict> Judge(const Call& a_call)
 	{
 		const auto on = a_call.on ? a_call.on->GetFormID() : 0;
-		if (a_call.object == 0 || (on != PLAYER_REF && !a_call.friends)) {
+		if (a_call.object == 0 || on != PLAYER_REF || a_call.friends) {  // a friend's use runs none of its scripts here (WorldObjects::Use)
 			return std::nullopt;
 		}
-		const bool           own = !a_call.friends && Own(a_call.stack, a_call.object, a_call.user);
+		const bool           own = Own(a_call.stack, a_call.object, a_call.user);
 		std::optional<Place> place;
 		bool                 stands = false;
 		{
@@ -466,7 +443,7 @@ namespace Held
 			}
 			stands = each.Knows(a_call.object);
 		}
-		if (!own && !a_call.friends && a_call.user != PLAYER_REF) {
+		if (!own && a_call.user != PLAYER_REF) {
 			return std::nullopt;
 		}
 		if (!place && stands) {  // a script a save caught halfway goes on: nobody used the thing in this world yet
@@ -477,15 +454,10 @@ namespace Held
 		}
 		const auto    named = NamedBy(a_call.form, *place);
 		std::uint32_t has = 0;
-		if (!a_call.friends) {
-			for (const auto base : place->certain ? place->bases : named.bases) {
-				has += HeldByPlayer(base);
-			}
+		for (const auto base : place->certain ? place->bases : named.bases) {
+			has += HeldByPlayer(base);
 		}
 		std::lock_guard guard{ lock };
-		if (a_call.friends) {
-			return JudgeFriends(a_call, *place, named, on);
-		}
 		if (own) {
 			const auto run = RunOf(a_call.stack);
 			return run ? JudgeOwn(*run, a_call, *place, named, has) : std::nullopt;
@@ -516,9 +488,6 @@ namespace Held
 			}
 			++counts.heard;
 			each.Heard(word, word.playerId == ourId, a_batch.all, now);
-			if (!a_batch.all && word.playerId != ourId) {
-				Hush(word.ref, now + QUIET);  // the friend's use may still be on its way to being made here by their stand-in
-			}
 			logs::info("Held: the session has {:08X} {}", word.ref, word.things.empty() ? "empty" : std::format("full, of {:08X}", word.things.front().base));
 		}
 		recordDue = recordDue || (a_batch.last && host);
@@ -550,14 +519,14 @@ namespace Held
 			std::vector<Protocol::Altar> news, record;
 			{
 				std::lock_guard guard{ lock };
-				news = each.Say(now);
+				news = each.Say(now, host);
 				if (std::exchange(recordDue, false)) {
 					record = each.Record();
 				}
 				counts.said += news.size() + record.size();
 			}
 			for (const auto& one : news) {
-				logs::info("Held: our player {} {:08X}: the session is told", one.things.empty() ? "emptied" : "filled", one.ref);
+				logs::info("Held: {} {:08X} here: the session is told", one.things.empty() ? "emptied" : "filled", one.ref);
 			}
 			for (auto& packet : Protocol::AltarBatches(news, Protocol::MessageType::kAltars)) {
 				a_send(std::move(packet));
@@ -586,7 +555,6 @@ namespace Held
 	{
 		std::lock_guard guard{ lock };
 		before = each;
-		handBefore = toHand;
 	}
 
 	void AfterLoad(bool a_worked)
@@ -594,10 +562,8 @@ namespace Held
 		std::lock_guard guard{ lock };
 		if (!a_worked) {
 			each = before;  // SKSE's revert came, and no save after it
-			toHand = handBefore;
 		}
 		before.Clear();
-		handBefore.clear();
 		recordDue = false;
 		each.Session(active);  // the session's words are asked for again (Altars)
 		ForgetRuns();
@@ -608,21 +574,10 @@ namespace Held
 		std::vector<std::uint8_t> bytes;
 		{
 			std::lock_guard guard{ lock };
-			if (each.Size() == 0 && toHand.empty()) {
+			if (each.Size() == 0) {
 				return;
 			}
-			const auto put = [&](std::uint32_t a_n) {
-				for (int i = 0; i < 4; ++i) {
-					bytes.push_back(static_cast<std::uint8_t>(a_n >> (8 * i)));
-				}
-			};
-			put(static_cast<std::uint32_t>(toHand.size()));
-			for (const auto& one : toHand) {
-				put(one.form);
-				put(one.count);
-			}
-			const auto rest = each.Save();
-			bytes.insert(bytes.end(), rest.begin(), rest.end());
+			bytes = each.Save();
 		}
 		if (!a_intf->OpenRecord(COSAVE_HELD, COSAVE_HELD_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write how the things that hold an item stand");
@@ -631,9 +586,8 @@ namespace Held
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
-		constexpr std::size_t     MOST = Each::MAX_BYTES + 4 + 8 * MAX_HAND;
 		std::vector<std::uint8_t> bytes;
-		if (a_version == COSAVE_HELD_VERSION && a_length <= MOST) {
+		if (a_version == COSAVE_HELD_VERSION && a_length <= Each::MAX_BYTES) {
 			bytes.resize(a_length);
 			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
 		}
@@ -641,41 +595,18 @@ namespace Held
 			RE::FormID id = 0;
 			return a_intf->ResolveFormID(a_saved, id) ? id : 0;
 		};
-		std::size_t at = 0;
-		const auto  get = [&]() -> std::uint32_t {
-            if (bytes.size() - at < 4) {
-                at = bytes.size();
-                return 0;
-            }
-            std::uint32_t n = 0;
-            for (int i = 0; i < 4; ++i) {
-                n |= static_cast<std::uint32_t>(bytes[at++]) << (8 * i);
-            }
-            return n;
-		};
-		std::vector<Thing> hand;
-		const auto         count = get();
-		for (std::uint32_t i = 0; i < count && at < bytes.size(); ++i) {
-			const auto form = get();
-			const auto many = get();
-			if (const auto id = form != 0 ? now(form) : 0; id != 0 && many != 0 && hand.size() < MAX_HAND) {
-				hand.push_back({ id, many });
-			}
-		}
 		std::lock_guard guard{ lock };
-		if (!each.Load({ bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.end() }, now)) {
+		if (!each.Load(bytes, now)) {
 			logs::warn("Co-save: the record of the things that hold an item can't be read (version {}, {} bytes): it starts empty", a_version, a_length);
 		} else {
-			logs::info("Co-save: {} thing(s) that hold an item, {} to hand to our player", each.Size(), hand.size());
+			logs::info("Co-save: {} thing(s) that hold an item", each.Size());
 		}
-		toHand = std::move(hand);
 	}
 
 	void RevertCoSave()
 	{
 		std::lock_guard guard{ lock };
 		each.Clear();
-		toHand.clear();
 		ForgetRuns();
 	}
 
@@ -690,12 +621,12 @@ namespace Held
 			for (const auto& script : a_place.scripts) {
 				scripts += (scripts.empty() ? "" : ",") + script;
 			}
-			return std::format("held={:08X} holds={} certain={} scripts={}", a_place.ref, bases, a_place.certain ? 1 : 0, scripts);
+			return std::format("held={:08X} holds={} certain={} state={} scripts={}", a_place.ref, bases, a_place.certain ? 1 : 0, !a_place.full ? "unknown" : *a_place.full ? "full" : "empty", scripts);
 		};
 		if (words.empty()) {
 			std::lock_guard guard{ lock };
-			return std::format("things={} uses={} friends={} said={} heard={} runs={} running={} handed={} notGiven={} toHand={} last={}", each.Size(), counts.uses, counts.friends,
-				counts.said, counts.heard, counts.runs, runs.size(), counts.handed, counts.refused, toHand.size(), last);
+			return std::format("things={} uses={} said={} heard={} runs={} running={} notGiven={} last={}", each.Size(), counts.uses, counts.said, counts.heard, counts.runs, runs.size(),
+				counts.refused, last);
 		}
 		if (words.size() == 1 && words[0] == "all") {
 			const auto all = WorldObjects::HeldThings();

@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -10,8 +11,8 @@
 #include <vector>
 
 // Things that hold an item for whoever uses them, the game side (docs/DESIGN.md, "Things that hold an item"; the rules, free of the
-// game, are src/game/HeldRules.h, and which things those are src/game/HeldScripts.h). WorldObjects says when one is used, by our
-// player or a friend's stand-in; Keeps asks here what a script's run is to be told as it counts, takes or gives. How each stands is
+// game, are src/game/HeldRules.h, and which things those are src/game/HeldScripts.h). WorldObjects says when our player uses one (a
+// friend's use runs none of its scripts here: the session's word brings what it did); Keeps asks here what a script's run is to be told as it counts, takes or gives. How each stands is
 // kept here, said to the session after our player's use, and brought to the session's word by the thing's own script, run once
 // more with our player as its user: many of these scripts heed nobody else.
 //
@@ -27,13 +28,15 @@ namespace Held
 		std::vector<std::uint32_t> bases;     // what it may hold
 		bool                       certain = false;  // certain references, which every world has of its own
 		std::vector<std::string>   scripts;
+		std::optional<bool>        full;  // by the state its script is in now (HeldScripts::StandsOf); none: that says nothing
 	};
 
-	// Before the thing's script runs: our player's use, and a friend's stand-in's.
+	// Before the thing's script runs: our player's use.
 	void OurUse(Place a_place);
-	void FriendsUse(Place a_place);
+	// Whether that use, begun at a_at, left the thing other than it was (HeldRules::Kept). None: not known yet.
+	[[nodiscard]] std::optional<bool> Kept(std::uint32_t a_ref, std::chrono::steady_clock::time_point a_at);
 
-	// Whether any run may have to be answered now: GetItemCount is asked by many scripts, and of the others nothing is looked up.
+	// Whether a run of ours may have to be answered now: GetItemCount is asked by many scripts, and of the others nothing is looked up.
 	[[nodiscard]] bool Answers();
 	// Whether a stack is a run of ours, begun for the session's word and not by our player's use.
 	[[nodiscard]] bool Own(std::uint32_t a_stack, std::uint32_t a_object, std::uint32_t a_user);
@@ -77,7 +80,7 @@ namespace Held
 	void BeforeLoad();
 	void AfterLoad(bool a_worked);
 
-	// The co-save: what is to be handed to our player, and how each thing stands (HeldRules::Each::Save).
+	// The co-save: how each thing stands (HeldRules::Each::Save).
 	inline constexpr std::uint32_t COSAVE_HELD = 0x44484B53;  // "SKHD"
 	inline constexpr std::uint32_t COSAVE_HELD_VERSION = 1;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);

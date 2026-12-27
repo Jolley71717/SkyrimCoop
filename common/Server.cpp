@@ -320,6 +320,9 @@ namespace
 		// What lies on altars (docs/DESIGN.md, "Altars that take armor or weapons"): batches, as the traps'. Past the budget a word
 		// is dropped (said once, counted): the others' altar stays as it was until the next use of it.
 		TokenBucket   altarBudget{ 40.0, 4.0 };  // the host says all its world's at once: up to 32 batches
+		TokenBucket   heldBudget{ 40.0, 4.0 };   // ... and of the things every world has its own item for, which are said by themselves
+		HeldUses      heldUses;
+		bool          toldNoHeldUse = false;
 		TokenBucket   altarAskBudget{ 2.0, 0.2 };
 		std::optional<Protocol::AltarAsk> altarAskOwed;
 		std::uint64_t altarsDropped = 0;
@@ -2215,6 +2218,7 @@ void Server::Run()
 				passed.playerId = a_peer.playerId;
 				if (passed.kind == Protocol::Activation::kUse) {
 					a_peer.puzzleUses.Used(passed.refId, Clock::now());
+					a_peer.heldUses.Used(passed.refId, a_peer.place, Clock::now());
 					puzzles.Unsay(passed.refId, a_peer.playerId);  // how its puzzle stands is not known till their word on it comes
 				}
 				if (passed.kind == Protocol::Activation::kTrigger) {
@@ -2413,7 +2417,9 @@ void Server::Run()
 					}
 					break;
 				}
-				if (!a_peer.altarBudget.Take(Clock::now())) {
+				const bool held = std::ranges::any_of(batch->altars, &Protocol::Altar::each);
+				const bool lies = batch->altars.empty() || !std::ranges::all_of(batch->altars, &Protocol::Altar::each);
+				if ((held && !a_peer.heldBudget.Take(Clock::now())) || (lies && !a_peer.altarBudget.Take(Clock::now()))) {
 					if (a_peer.altarsDropped++ == 0) {
 						log(std::format("server: player {} says what lies on its altars faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
 					}
@@ -2427,7 +2433,11 @@ void Server::Run()
                     }
 				};
 				for (const auto& altar : batch->altars) {
-					switch (batch->record ? altars.Fill(altar, a_peer.playerId) : altars.Report(altar, a_peer.playerId, a_peer.place)) {
+					const bool used = altar.each && ((hostId != 0 && a_peer.playerId == hostId) || a_peer.heldUses.Follows(altar, a_peer.place, Clock::now()));
+					if (altar.each && !batch->record && !used && !std::exchange(a_peer.toldNoHeldUse, true)) {
+						log(std::format("server: player {} says how {:08X} stands with no use of it before; not kept (said once)", a_peer.playerId, altar.ref));
+					}
+					switch (batch->record ? altars.Fill(altar, a_peer.playerId) : altars.Report(altar, a_peer.playerId, a_peer.place, used)) {
 					case AltarBook::Take::kNews:
 						news.push_back(*altars.Find(altar.ref));
 						break;

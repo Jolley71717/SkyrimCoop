@@ -4,6 +4,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -45,18 +46,20 @@ public:
 	// taken back at once), and must not pass for one from after the answer.
 	static constexpr std::uint32_t GAP = 1000;
 
-	explicit AltarBook(std::size_t a_max = Protocol::MAX_ALTARS, std::uint64_t a_session = 1) :
-		max(a_max), session(a_session)
+	explicit AltarBook(std::size_t a_max = Protocol::MAX_ALTARS, std::uint64_t a_session = 1, std::size_t a_maxEach = Protocol::MAX_HELD_THINGS) :
+		max(a_max), maxEach(a_maxEach), session(a_session)
 	{}
 
 	// A player's word. a_place: the interior cell they are in, else their worldspace, as their game last said.
-	Take Report(const Protocol::Altar& a_said, std::uint32_t a_playerId, std::uint32_t a_place)
+	// a_used: they used the thing lately, where it stands (HeldUses), or the word is the host's: asked for a thing every world has its
+	// own item for.
+	Take Report(const Protocol::Altar& a_said, std::uint32_t a_playerId, std::uint32_t a_place, bool a_used = false)
 	{
 		if (!Fits(a_said)) {
 			return Take::kRefused;
 		}
 		if (a_said.each) {
-			return ReportEach(a_said, a_playerId);
+			return a_used ? ReportEach(a_said, a_playerId) : Take::kRefused;
 		}
 		if (a_said.stamp == 0 || a_said.stamp > MAX_STAMP) {
 			return Take::kRefused;
@@ -182,6 +185,7 @@ public:
 	void Clear()
 	{
 		known.clear();
+		eachKnown = 0;
 		players.clear();
 		++session;
 	}
@@ -234,7 +238,7 @@ private:
 			return First(a_said, a_playerId);
 		}
 		auto& word = it->second.word;
-		if (!word.each) {
+		if (!word.each || a_said.cell != it->second.cell) {
 			return Take::kRefused;
 		}
 		word.things = a_said.things;
@@ -248,7 +252,7 @@ private:
 	}
 	Take First(const Protocol::Altar& a_said, std::uint32_t a_playerId)
 	{
-		if (known.size() >= max) {
+		if (a_said.each ? eachKnown >= maxEach : known.size() - eachKnown >= max) {  // room of its own for either kind
 			return Take::kFull;
 		}
 		One one{ .cell = a_said.cell };
@@ -259,11 +263,47 @@ private:
 		}
 		std::ranges::sort(one.word.things, {}, &Protocol::AltarThing::base);  // one order: the same things are the same word
 		known.emplace(a_said.ref, std::move(one));
+		eachKnown += a_said.each ? 1 : 0;
 		return Take::kNews;
 	}
 
 	std::size_t                               max;
+	std::size_t                               maxEach;
+	std::size_t                               eachKnown = 0;
 	std::uint64_t                             session;
 	std::unordered_map<std::uint32_t, One>    known;
 	std::unordered_map<std::uint32_t, Player> players;
+};
+
+// What one player used lately, and where they were as they did: the word on a thing every world has its own item for follows a use
+// of theirs, made where it stands. They may be far away by the time the word comes, and a script may take a while.
+class HeldUses
+{
+public:
+	using Clock = std::chrono::steady_clock;
+	static constexpr auto        WINDOW = std::chrono::minutes{ 5 };
+	static constexpr std::size_t MOST = 256;
+
+	void Used(std::uint32_t a_ref, std::uint32_t a_place, Clock::time_point a_now)
+	{
+		std::erase_if(uses, [&](const auto& a_e) { return a_now - a_e.second.at > WINDOW; });
+		if (uses.size() >= MOST && !uses.contains(a_ref)) {
+			uses.erase(std::ranges::min_element(uses, {}, [](const auto& a_e) { return a_e.second.at; }));
+		}
+		uses[a_ref] = { a_place, a_now };
+	}
+	// a_place: where they are now. Through a door as the use was made, the server may have had the place before or after it.
+	[[nodiscard]] bool Follows(const Protocol::Altar& a_said, std::uint32_t a_place, Clock::time_point a_now) const
+	{
+		const auto it = uses.find(a_said.ref);
+		return it != uses.end() && a_now - it->second.at <= WINDOW && a_said.cell != 0 && (a_said.cell == it->second.place || a_said.cell == a_place);
+	}
+
+private:
+	struct Use
+	{
+		std::uint32_t     place = 0;
+		Clock::time_point at{};
+	};
+	std::unordered_map<std::uint32_t, Use> uses;
 };

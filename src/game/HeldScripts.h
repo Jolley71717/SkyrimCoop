@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Which things hold an item for whoever uses them (docs/DESIGN.md, "Things that hold an item"), read from their scripts' own
@@ -27,7 +28,20 @@ namespace HeldScripts
 	using Lookup = std::function<const PexRead::Script*(std::string_view)>;
 
 	// The variables that lead to what is held, in small letters: one of the script's own, and from there one of the script it names.
+	// One the code casts to another script than it is declared of says so after AS (a quest's variable, and the script on that quest).
 	using Path = std::vector<std::string>;
+	inline constexpr char AS = '#';
+
+	// Whether an object stands full, by the state its script is in: a state in which a use only gives is a full one's, and then one in which
+	// a use takes is an empty one's. None of the two: the state says nothing (it is busy, or its script has no such states).
+	using States = std::map<std::string, bool>;  // in small letters
+
+	// A step of a path: the variable, and the script the code takes it for (empty: as declared).
+	[[nodiscard]] inline std::pair<std::string, std::string> StepOf(const std::string& a_step)
+	{
+		const auto as = a_step.find(AS);
+		return as == std::string::npos ? std::pair{ a_step, std::string{} } : std::pair{ a_step.substr(0, as), a_step.substr(as + 1) };
+	}
 
 	inline constexpr int         MAX_PARENTS = 16;
 	inline constexpr int         MAX_ROUNDS = 32;   // of the walk, until it learns no more
@@ -46,13 +60,38 @@ namespace HeldScripts
 		class Walk
 		{
 		public:
-			Walk(std::string_view a_type, const Lookup& a_lookup) :
-				lookup(a_lookup)
+			// a_state: only what a use does in that state; none: in any.
+			Walk(std::string_view a_type, const Lookup& a_lookup, const std::string* a_state = nullptr) :
+				lookup(a_lookup), only(a_state)
 			{
 				Into({}, a_type);
 			}
 
 			std::set<std::string> Held()
+			{
+				Go();
+				std::set<std::string> out;
+				std::ranges::set_intersection(takes, gives, std::inserter(out, out.end()));
+				return out;
+			}
+			[[nodiscard]] bool Takes(const std::set<std::string>& a_of) const { return std::ranges::any_of(a_of, [&](const auto& a_one) { return takes.contains(a_one); }); }
+			[[nodiscard]] bool Gives(const std::set<std::string>& a_of) const { return std::ranges::any_of(a_of, [&](const auto& a_one) { return gives.contains(a_one); }); }
+
+			// The states the thing's own script answers a use in.
+			[[nodiscard]] std::set<std::string> AnswersIn() const
+			{
+				std::set<std::string> out;
+				for (const auto* script : objects.at({})) {
+					for (const auto& function : script->functions) {
+						if (Same(function.name, "onactivate")) {
+							out.insert(Lowered(function.state));
+						}
+					}
+				}
+				return out;
+			}
+
+			void Go()
 			{
 				reached.insert(Key({}, "onactivate"));
 				for (int round = 0; round < MAX_ROUNDS; ++round) {
@@ -66,7 +105,7 @@ namespace HeldScripts
 							for (const auto& function : script->functions) {
 								// one a use never reaches is read too: it may keep the player in a variable (as the script loads)
 								at = prefix;
-								live = reached.contains(Key(prefix, function.name));
+								live = reached.contains(Key(prefix, function.name)) && !(only && prefix.empty() && Same(function.name, "onactivate") && !Same(function.state, *only));
 								Run(function);
 							}
 						}
@@ -75,9 +114,6 @@ namespace HeldScripts
 						break;
 					}
 				}
-				std::set<std::string> out;
-				std::ranges::set_intersection(takes, gives, std::inserter(out, out.end()));
-				return out;
 			}
 
 		private:
@@ -183,8 +219,37 @@ namespace HeldScripts
 				return any;
 			}
 
+			// What the code read now has a variable for: by the declaration of the variable itself, which a cast gives another than the
+			// property it came from has.
+			[[nodiscard]] std::string_view Declared(const PexRead::Function& a_in, std::string_view a_name) const
+			{
+				for (const auto* list : { &a_in.params, &a_in.locals }) {
+					if (const auto one = Among(*list, a_name)) {
+						return one->type;
+					}
+				}
+				for (const auto* script : objects.at(at)) {
+					if (const auto one = Among(script->variables, a_name)) {
+						return one->type;
+					}
+				}
+				return {};
+			}
+			[[nodiscard]] bool Extends(std::string_view a_type, std::string_view a_of) const
+			{
+				for (int d = 0; d < MAX_PARENTS && !a_type.empty(); ++d) {
+					if (Same(a_type, a_of)) {
+						return true;
+					}
+					const auto script = lookup(a_type);
+					a_type = script ? std::string_view{ script->parent } : std::string_view{};
+				}
+				return false;
+			}
+
 			// The object a property of a script holds: where its own variables are, once its script is known. Empty: none to follow.
-			[[nodiscard]] std::string Object(const std::string& a_place)
+			// a_as: what the code has it for there. One it casts to is another script on the same thing, with variables of its own.
+			[[nodiscard]] std::string Object(const std::string& a_place, std::string_view a_as)
 			{
 				if (Special(a_place) || static_cast<std::size_t>(std::ranges::count(a_place, STEP)) >= MAX_STEPS) {
 					return {};
@@ -198,8 +263,9 @@ namespace HeldScripts
 				}
 				for (const auto* script : it->second) {
 					if (const auto variable = Among(script->variables, name)) {
-						const auto out = a_place + STEP;
-						Into(out, variable->type);
+						const bool cast = !a_as.empty() && !Extends(variable->type, a_as) && lookup(a_as);
+						const auto out = cast ? a_place + AS + Lowered(a_as) + STEP : a_place + STEP;
+						Into(out, cast ? a_as : std::string_view{ variable->type });
 						return out;
 					}
 				}
@@ -226,7 +292,7 @@ namespace HeldScripts
 						} else {
 							Holds out;
 							for (const auto& one : Of(a_function, a[1])) {
-								const auto object = Object(one);
+								const auto object = Object(one, Declared(a_function, a[1]));
 								out.insert(object.empty() ? std::string{ FOUND } : object + Lowered("::" + a[0] + "_var"));
 							}
 							Put(a_function, a[2], out.empty() ? Holds{ std::string{ FOUND } } : out);
@@ -280,7 +346,7 @@ namespace HeldScripts
 				} else {
 					bool any = false;
 					for (const auto& one : on) {
-						if (const auto object = Object(one); !object.empty()) {
+						if (const auto object = Object(one, Declared(a_in, a_args[1])); !object.empty()) {
 							any = Own(a_in, object, name, a_args, 3, a_args[2]) || any;
 						}
 					}
@@ -294,6 +360,7 @@ namespace HeldScripts
 			}
 
 			const Lookup&                lookup;
+			const std::string*           only;     // the state whose uses alone are read
 			std::map<std::string, Chain> objects;  // by where their variables are: the thing's own at "", then each a variable names
 			std::string                  at;       // ... of the function read now
 			std::map<std::string, Holds> holds;    // by a variable's place: the properties it may be, THEM, FOUND
@@ -319,6 +386,33 @@ namespace HeldScripts
 			}
 			path.push_back(place.substr(from));
 			out.push_back(std::move(path));
+		}
+		return out;
+	}
+
+	// How a script of this type stands by its state (States), for one that holds something.
+	[[nodiscard]] inline States StandsOf(std::string_view a_type, const Lookup& a_lookup)
+	{
+		detail::Walk whole{ a_type, a_lookup };
+		const auto   held = whole.Held();
+		States       out;
+		if (held.empty()) {
+			return out;
+		}
+		std::vector<std::string> takes;
+		for (const auto& state : whole.AnswersIn()) {
+			detail::Walk one{ a_type, a_lookup, &state };
+			one.Go();
+			if (one.Takes(held)) {
+				takes.push_back(state);
+			} else if (one.Gives(held)) {
+				out[state] = true;
+			}
+		}
+		if (!out.empty()) {
+			for (auto& state : takes) {
+				out[std::move(state)] = false;
+			}
 		}
 		return out;
 	}

@@ -36,7 +36,7 @@ namespace HeldRules
 	// Two players fill (or empty) their own at the same time: a friend's word that says what ours did this long ago is the same news.
 	inline constexpr auto         SAME_TIME = std::chrono::seconds(30);
 	inline constexpr std::uint8_t MOST_TRIES = 4;
-	inline constexpr std::size_t  MAX_THINGS = Protocol::MAX_ALTARS;
+	inline constexpr std::size_t  MAX_THINGS = Protocol::MAX_HELD_THINGS;
 
 	enum class Who : std::uint8_t
 	{
@@ -74,6 +74,39 @@ namespace HeldRules
 			one->base = a_base;
 			one->full = a_took;
 			one->own = a_took && a_own;
+			one->laying = false;
+		}
+
+		// How the thing truly stands, by the state its script is in (HeldScripts::StandsOf), at rest: no use and no run of ours is under
+		// way. A quest's scene may have filled or emptied it with no item moved. It did so in every world, and later than the session's
+		// word: that says no more how it is to stand, until somebody says it anew (the host, by Say).
+		void Found(std::uint32_t a_ref, std::uint32_t a_base, bool a_full)
+		{
+			const auto it = things.find(a_ref);
+			if (it == things.end() || it->second.use || it->second.full == a_full) {
+				return;
+			}
+			auto&      one = it->second;
+			const bool known = one.full.has_value();
+			if (a_full && (known || one.base == 0)) {  // the scene's, or there from the start: whoever takes it has it
+				one.base = a_base;
+				one.own = true;
+			}
+			one.own = one.own && a_full;
+			one.full = a_full;
+			one.laying = false;
+			if (known && one.word && *one.word != a_full) {
+				one.word.reset();
+				one.self = true;
+			}
+		}
+		// A run of ours that is to fill it is under way.
+		void Began(std::uint32_t a_ref, const Run& a_run)
+		{
+			if (const auto it = things.find(a_ref); it != things.end() && a_run.count != 0) {
+				it->second.laying = true;
+				it->second.base = it->second.full ? it->second.base : a_run.base;
+			}
 		}
 
 		// Whether what the thing gives here is our player's to have. a_certain: it holds certain things, not some of a kind.
@@ -90,11 +123,15 @@ namespace HeldRules
 			return it != things.end() && it->second.word == true ? it->second.by : 0;
 		}
 
-		// Our player's uses that are over and changed something, as the session is to hear them.
-		[[nodiscard]] std::vector<Protocol::Altar> Say(Clock::time_point a_now)
+		// Our player's uses that are over and changed something, as the session is to hear them. a_host: and what a scene did.
+		[[nodiscard]] std::vector<Protocol::Altar> Say(Clock::time_point a_now, bool a_host = false)
 		{
 			std::vector<Protocol::Altar> out;
 			for (auto& [ref, one] : things) {
+				if (std::exchange(one.self, false) && a_host && in && !one.use && one.full && one.cell != 0 && (!*one.full || one.base != 0)) {
+					out.push_back(Word(ref, one));
+					continue;
+				}
 				if (!one.use || a_now - one.use->last < SETTLE) {
 					continue;
 				}
@@ -135,6 +172,7 @@ namespace HeldRules
 			one->word = full;
 			one->turn = a_word.turn;
 			one->tries = 0;
+			one->self = false;
 			one->wordBase = base;
 			one->by = full ? a_word.playerId : 0;
 			// It was filled for all, and a friend filled theirs again: something else had emptied it there (a quest's scene), and here
@@ -153,7 +191,7 @@ namespace HeldRules
 				return std::nullopt;
 			}
 			const auto& one = it->second;
-			const bool other = one.word == true && one.full == true && one.base != one.wordBase;  // another gem: out with it first
+			const bool other = one.word == true && one.full == true && one.base != 0 && one.base != one.wordBase;  // another gem: out with it first
 			if (!one.word || one.use || (one.full == one.word && !other) || one.tries >= MOST_TRIES) {
 				return std::nullopt;
 			}
@@ -168,7 +206,12 @@ namespace HeldRules
 		// A run is over. One told of nothing that moved nothing found it empty.
 		void Ran(std::uint32_t a_ref, const Run& a_run, bool a_moved)
 		{
-			if (const auto it = things.find(a_ref); it != things.end() && a_run.count == 0 && !a_moved && !it->second.use) {
+			const auto it = things.find(a_ref);
+			if (it == things.end()) {
+				return;
+			}
+			it->second.laying = false;
+			if (a_run.count == 0 && !a_moved && !it->second.use) {
 				it->second.full = false;
 			}
 		}
@@ -205,6 +248,7 @@ namespace HeldRules
 				one.wordBase = 0;
 				one.by = 0;
 				one.said.reset();
+				one.self = false;
 				one.turn = 0;
 				one.tries = 0;
 			}
@@ -212,14 +256,26 @@ namespace HeldRules
 		void Clear() { things.clear(); }
 
 		[[nodiscard]] std::size_t Size() const { return things.size(); }
+		[[nodiscard]] std::vector<std::uint32_t> All() const
+		{
+			std::vector<std::uint32_t> out;
+			out.reserve(things.size());
+			for (const auto& [ref, one] : things) {
+				out.push_back(ref);
+			}
+			std::ranges::sort(out);
+			return out;
+		}
 
-		// For the save: a count, then each thing whose standing is known: ref, base, cell, 0 empty, 1 full, 2 full of our player's.
+		// For the save: a count, then each thing whose standing is known: ref, base, cell, 0 empty, 1 full, 2 full of our player's. 3: not
+		// known, and a run of ours is about to fill it. The save has that run in it, and it goes on once loaded: what it lays with
+		// nothing out of our player's bag is a friend's still.
 		static constexpr std::size_t MAX_BYTES = 4 + MAX_THINGS * 16;
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
 			std::vector<std::uint32_t> known;
 			for (const auto& [ref, one] : things) {
-				if (one.full) {
+				if (one.full || one.laying) {
 					known.push_back(ref);
 				}
 			}
@@ -236,7 +292,7 @@ namespace HeldRules
 				put(ref);
 				put(one.base);
 				put(one.cell);
-				put(!*one.full ? 0 : one.own ? 2 : 1);
+				put(!one.full ? 3 : !*one.full ? 0 : one.own ? 2 : 1);
 			}
 			return out;
 		}
@@ -268,7 +324,7 @@ namespace HeldRules
 				const auto id = ref != 0 ? a_now(ref) : 0;
 				const auto thing = base != 0 ? a_now(base) : 0;
 				if (id != 0 && thing != 0) {
-					read[id] = One{ .full = full != 0, .own = full == 2, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
+					read[id] = One{ .full = full == 3 ? std::nullopt : std::optional{ full != 0 }, .own = full == 2, .laying = full == 3, .base = thing, .cell = cell != 0 ? a_now(cell) : 0 };
 				}
 			}
 			things = std::move(read);
@@ -286,6 +342,8 @@ namespace HeldRules
 		{
 			std::optional<bool>              full;  // here; none: not known
 			bool                             own = false;  // ... with what our player had
+			bool                             laying = false;  // a run of ours is about to fill it
+			bool                             self = false;    // it changed with no use, against the session's word: the host says so
 			std::uint32_t                    base = 0;     // what lies there, or did last
 			std::uint32_t                    cell = 0;
 			std::optional<Use>               use;   // our player's, not said yet
@@ -317,8 +375,64 @@ namespace HeldRules
 		bool                                   in = false;
 	};
 
-	// What a run that is not our player's use answers a script that asks our player: our own run, told of one or of nothing, and a
-	// friend's (told of nothing: the session's word brings the rest). The script's own call moves what our player has; only where
+	// Whether a use of our player's left the thing other than it was, or its script handed the item straight back (a pedestal that keeps
+	// the cube only while it opens a door). In the first case each world's own script does what follows, once that world's own thing is
+	// brought to the word. In the second there is no word, and what the use did near it is said as any mechanism's is.
+	// Told by the script's own run, by its stack's number: one that both takes and gives hands back.
+	class Kept
+	{
+	public:
+		static constexpr auto FORGET = std::chrono::minutes(2);
+
+		void Moved(std::uint32_t a_ref, std::uint32_t a_stack, bool a_took, Clock::time_point a_now)
+		{
+			std::erase_if(runs, [&](const Moves& a_r) { return a_now - a_r.last > FORGET; });
+			auto it = std::ranges::find_if(runs, [&](const Moves& a_r) { return a_r.ref == a_ref && a_r.stack == a_stack; });
+			if (it == runs.end()) {
+				it = runs.insert(runs.end(), { .ref = a_ref, .stack = a_stack });
+			}
+			(a_took ? it->took : it->gave) = true;
+			it->last = a_now;
+		}
+		// Of the use begun at a_at. None: not known yet.
+		[[nodiscard]] std::optional<bool> Of(std::uint32_t a_ref, Clock::time_point a_at, Clock::time_point a_now) const
+		{
+			bool back = false;
+			bool young = false;
+			bool kept = false;
+			for (const auto& run : runs) {
+				if (run.ref != a_ref || run.last < a_at) {
+					continue;
+				}
+				back = back || (run.took && run.gave);
+				if (run.took != run.gave) {
+					(a_now - run.last < SETTLE ? young : kept) = true;
+				}
+			}
+			if (kept) {
+				return true;
+			}
+			if (young) {
+				return std::nullopt;
+			}
+			return back || a_now - a_at >= SETTLE ? std::optional{ false } : std::nullopt;
+		}
+		void Clear() { runs.clear(); }
+
+	private:
+		struct Moves
+		{
+			std::uint32_t     ref = 0;
+			std::uint32_t     stack = 0;
+			bool              took = false;
+			bool              gave = false;
+			Clock::time_point last{};
+		};
+		std::vector<Moves> runs;
+	};
+
+	// What our own run, told of one or of nothing, answers a script that asks our player. (A friend's use runs none here: the session's
+	// word brings what it did.) The script's own call moves what our player has; only where
 	// they have none is it told of one.
 	class Answers
 	{

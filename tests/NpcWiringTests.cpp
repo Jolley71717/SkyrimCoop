@@ -124,12 +124,19 @@ TEST("held wiring: what a thing that holds an item does near it is no use's effe
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
 	const auto world = read("WorldObjects.cpp");
-	CHECK(Body(world, "void ReadUse(").contains("if(held){Held::OurUse(std::move(*held));}else{a_event.baseline=EnableReads(a_ref);}"));
+	CHECK(Body(world, "void ReadUse(").contains("if(held){Held::OurUse(std::move(*held));}a_event.baseline=EnableReads(a_ref);"));
 	const auto look = Body(world, "void Look(");
-	const auto stops = look.find("if(a_event.holds||held){");
+	CHECK(look.contains("constboolholds=a_event.holds||held;if(!holds){PuzzleStates::Used(a_event.ref);}"));
+	CHECK(look.contains("capture.Begin(use.seq,a_event.ref,at,holds?UseRules::Capture::Tells::kWaits:UseRules::Capture::Tells::kYes);"));
+	CHECK(Body(world, "void DecideHeld(").contains("capture.Decide(use.seq,!*kept)"));
+	// A friend's use reaches none of its scripts that hold: theirs is not run for one who has nothing to lay here.
+	const auto use = Body(world, "void Use(constProtocol::Activation&a_use,std::optional<Clock::time_point>a_heldSince){");
+	const auto stops = use.find("if(constautoheld=HeldAt(ref)){");
 	REQUIRE(stops != std::string::npos);
-	CHECK(stops < look.find("PuzzleStates::Used("));
-	CHECK(stops < look.find("capture.Begin("));
+	CHECK(stops < use.find("ref->ActivateRef(standIn"));
+	// What its item switches by a link (a portal's door) is no kept piece's.
+	CHECK(Body(world, "Protocol::UseMark TryMark(").contains("if(Traps::IsTrap(ref)||QuestHolds(ref)||HeldLink(ref)){cant(a_mark);"));
+	CHECK(Body(world, "void FollowPieces(").contains("if(HeldLink(ref)){"));
 	CHECK(Body(read("PuzzleStates.cpp"), "bool May(").contains("&&!WorldObjects::HeldAt(a_ref);"));
 	CHECK(Body(read("Held.cpp"), "void Begin(").contains("if(!Loaded(ref)||AtItsDoor(ref)){return;}"));
 }

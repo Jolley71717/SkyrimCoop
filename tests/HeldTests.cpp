@@ -39,17 +39,19 @@ namespace
 	}
 	Instruction Player(std::string a_result) { return { .op = PexRead::kCallStatic, .args = { "Game", "GetPlayer", std::move(a_result) } }; }
 	Instruction Set(std::string a_to, std::string a_from) { return { .op = PexRead::kAssign, .args = { std::move(a_to), std::move(a_from) } }; }
+	Instruction Cast(std::string a_to, std::string a_from) { return { .op = PexRead::kCast, .args = { std::move(a_to), std::move(a_from) } }; }
 	Instruction At(std::string a_to, std::string a_array) { return { .op = PexRead::kArrayGet, .args = { std::move(a_to), std::move(a_array), "i" } }; }
 	Instruction Get(std::string a_name, std::string a_on, std::string a_result) { return { .op = PexRead::kPropGet, .args = { std::move(a_name), std::move(a_on), std::move(a_result) } }; }
 	Function    Code(std::string a_name, std::vector<Instruction> a_code, std::string a_state = {})
 	{
 		return { .name = std::move(a_name), .state = std::move(a_state), .params = { { "akActionRef", "ObjectReference" } },
-			.locals = { { "::temp0", "Actor" }, { "::temp1", "Form" }, { "local", "Form" } }, .code = std::move(a_code) };
+			.locals = { { "::temp0", "Actor" }, { "::temp1", "Form" }, { "::temp2", "CubeCounter" }, { "local", "Form" } }, .code = std::move(a_code) };
 	}
 	std::vector<Instruction> TakesFromPlayer(const std::string& a_what) { return { Player("::temp0"), Method("RemoveItem", "::temp0", "::NoneVar", { a_what, "1", "False", "None" }) }; }
 	std::vector<Instruction> GivesToPlayer(const std::string& a_what) { return { Player("::temp0"), Method("AddItem", "::temp0", "::NoneVar", { a_what, "1", "False" }) }; }
 
-	Paths Of(std::vector<Function> a_functions, std::vector<Function> a_counter = {})
+	// Made up after the game's own, their variables declared as those are: the quest that counts the cubes as any quest.
+	std::map<std::string, Script> Scripts(std::vector<Function> a_functions, std::vector<Function> a_counter = {})
 	{
 		std::map<std::string, Script> scripts;
 		const auto                    add = [&](Script a_script) { scripts[PexRead::Lowered(a_script.name)] = std::move(a_script); };
@@ -59,19 +61,29 @@ namespace
 		add({ .name = "Actor", .parent = "ObjectReference" });
 		add({ .name = "CubeCounter", .parent = "Quest", .variables = { { "::Cubes_var", "ObjectReference[]" }, { "::Purse_var", "MiscObject" } }, .functions = std::move(a_counter) });
 		add({ .name = "ModHolder", .parent = "ObjectReference",
-			.variables = { { "::Gem_var", "MiscObject" }, { "::Gold_var", "MiscObject" }, { "::Purse_var", "MiscObject" }, { "::Key_var", "ObjectReference" }, { "::Counter_var", "CubeCounter" }, { "::Lost_var", "NoSuchScript" }, { "placed", "MiscObject" }, { "mine", "Form" } },
+			.variables = { { "::Gem_var", "MiscObject" }, { "::Gold_var", "MiscObject" }, { "::Purse_var", "MiscObject" }, { "::Key_var", "ObjectReference" }, { "::Counter_var", "Quest" }, { "::Typed_var", "CubeCounter" }, { "::Lost_var", "NoSuchScript" }, { "placed", "MiscObject" }, { "mine", "Form" } },
 			.functions = std::move(a_functions) });
-		Paths out;
-		for (auto& path : HeldScripts::Of("MODholder", [&](std::string_view a_name) -> const Script* {
-				 const auto it = scripts.find(PexRead::Lowered(a_name));
-				 return it == scripts.end() ? nullptr : &it->second;
-			 })) {
+		return scripts;
+	}
+	HeldScripts::Lookup In(const std::map<std::string, Script>& a_scripts)
+	{
+		return [&a_scripts](std::string_view a_name) -> const Script* {
+			const auto it = a_scripts.find(PexRead::Lowered(a_name));
+			return it == a_scripts.end() ? nullptr : &it->second;
+		};
+	}
+	Paths Of(std::vector<Function> a_functions, std::vector<Function> a_counter = {})
+	{
+		const auto scripts = Scripts(std::move(a_functions), std::move(a_counter));
+		Paths      out;
+		for (auto& path : HeldScripts::Of("MODholder", In(scripts))) {
 			out.insert(std::move(path));
 		}
 		return out;
 	}
 	const Paths GEM{ { "::gem_var" } };
-	const Paths CUBES{ { "::counter_var", "::cubes_var" } };
+	const Paths CUBES{ { "::counter_var#cubecounter", "::cubes_var" } };  // on the counter's script, of those on that quest
+	const Paths TYPED{ { "::typed_var", "::cubes_var" } };
 }
 
 TEST("held scripts: a thing holds what its use takes from the player and what a use gives them back")
@@ -112,7 +124,8 @@ TEST("held scripts: what was laid is known through the variable it is remembered
 
 TEST("held scripts: a pedestal whose cubes another script counts holds that script's cubes")
 {
-	const std::vector<Function> pedestal{ Code("OnActivate", { Method("Insert", "self") }, "empty"), Code("Insert", { Method("TakeACube", "::Counter_var") }), Code("OnActivate", { Method("GiveACube", "::Counter_var") }, "full") };
+	const std::vector<Function> pedestal{ Code("OnActivate", { Method("Insert", "self") }, "empty"), Code("Insert", { Cast("::temp2", "::Counter_var"), Method("TakeACube", "::temp2") }),
+		Code("OnActivate", { Cast("::temp2", "::Counter_var"), Method("GiveACube", "::temp2") }, "full") };
 	auto                        take = std::vector<Instruction>{ At("::temp1", "::Cubes_var") };
 	auto                        give = take;
 	for (const auto& i : TakesFromPlayer("::temp1")) {
@@ -124,17 +137,43 @@ TEST("held scripts: a pedestal whose cubes another script counts holds that scri
 	CHECK(Of(pedestal, { Code("TakeACube", take), Code("GiveACube", give) }) == CUBES);
 	CHECK(Of(pedestal, { Code("TakeACube", take), Code("GiveACube", GivesToPlayer("::Purse_var")) }).empty());
 	CHECK(Of({ pedestal[0], pedestal[1] }, { Code("TakeACube", take), Code("GiveACube", give) }).empty());  // no use of it gives one
+	// ... declared as what it is; and cast to what it extends, which takes nothing from it
+	const std::vector<Function> typed{ Code("OnActivate", { Method("TakeACube", "::Typed_var") }, "empty"), Code("OnActivate", { Method("GiveACube", "::Typed_var") }, "full") };
+	CHECK(Of(typed, { Code("TakeACube", take), Code("GiveACube", give) }) == TYPED);
+	auto up = Code("OnActivate", { Cast("local", "::Typed_var"), Method("TakeACube", "local"), Method("GiveACube", "local") });
+	CHECK(Of({ up }, { Code("TakeACube", take), Code("GiveACube", give) }) == TYPED);
 	// the array read through the property of the other script, by a use of its own
-	auto far = std::vector<Instruction>{ Get("Cubes", "::Counter_var", "local"), At("::temp1", "local") };
-	auto back = far;
+	auto afar = std::vector<Instruction>{ Cast("::temp2", "::Counter_var"), Get("Cubes", "::temp2", "local"), At("::temp1", "local") };
+	auto back = afar;
 	for (const auto& i : TakesFromPlayer("::temp1")) {
-		far.push_back(i);
+		afar.push_back(i);
 	}
 	for (const auto& i : GivesToPlayer("::temp1")) {
 		back.push_back(i);
 	}
-	CHECK(Of({ Code("OnActivate", far, "empty"), Code("OnActivate", back, "full") }) == CUBES);
+	CHECK(Of({ Code("OnActivate", afar, "empty"), Code("OnActivate", back, "full") }) == CUBES);
 	CHECK(Of({ Code("OnActivate", { Method("TakeACube", "::Lost_var"), Method("GiveACube", "::Lost_var") }) }).empty());  // a script that is not there
+}
+
+TEST("held scripts: the state a script is in says how the thing stands, where one of them only gives")
+{
+	const auto stands = [](std::vector<Function> a_functions) {
+		const auto scripts = Scripts(std::move(a_functions));
+		return HeldScripts::StandsOf("ModHolder", In(scripts));
+	};
+	const HeldScripts::States both{ { "empty", false }, { "full", true } };
+	CHECK(stands({ Code("OnActivate", TakesFromPlayer("::Gem_var"), "Empty"), Code("OnActivate", GivesToPlayer("::Gem_var"), "Full"), Code("OnActivate", {}, "Busy") }) == both);
+	// one that may hand it straight back is empty where it takes
+	auto handsBack = TakesFromPlayer("::Gem_var");
+	for (const auto& i : GivesToPlayer("::Gem_var")) {
+		handsBack.push_back(i);
+	}
+	CHECK(stands({ Code("OnActivate", handsBack, "Empty"), Code("OnActivate", GivesToPlayer("::Gem_var"), "Full") }) == both);
+	// no states of the kind: nothing to go by
+	CHECK(stands({ Code("OnActivate", handsBack) }).empty());
+	CHECK(stands({ Code("OnActivate", TakesFromPlayer("::Gem_var"), "Empty") }).empty());  // it holds nothing
+	CHECK((HeldScripts::StepOf("::a_var#b") == std::pair<std::string, std::string>{ "::a_var", "b" }));
+	CHECK((HeldScripts::StepOf("::a_var") == std::pair<std::string, std::string>{ "::a_var", "" }));
 }
 
 namespace
@@ -292,7 +331,7 @@ namespace
 				if (!games[a_who].in) {
 					continue;
 				}
-				CHECK(server.Report(said, static_cast<std::uint32_t>(a_who + 1), PLACE) == AltarBook::Take::kNews);
+				CHECK(server.Report(said, static_cast<std::uint32_t>(a_who + 1), PLACE, true) == AltarBook::Take::kNews);
 				for (auto& game : games) {
 					if (game.in) {
 						game.down.push_back(*server.Find(said.ref));
@@ -709,9 +748,9 @@ TEST("altar book: a thing every world has its own of is as its last user left it
 		}
 		return out;
 	};
-	CHECK(book.Report(says(false), 1, 0) == AltarBook::Take::kNews);  // emptied, though nobody spoke of it: it was full from the start
-	CHECK(book.Report(says(true), 2, 0) == AltarBook::Take::kNews);
-	CHECK(book.Report(says(true), 1, 0) == AltarBook::Take::kNews);  // filled anew
+	CHECK(book.Report(says(false), 1, 0, true) == AltarBook::Take::kNews);  // emptied, though nobody spoke of it: it was full from the start
+	CHECK(book.Report(says(true), 2, 0, true) == AltarBook::Take::kNews);
+	CHECK(book.Report(says(true), 1, 0, true) == AltarBook::Take::kNews);  // filled anew
 	REQUIRE(book.Find(0x100));
 	CHECK(book.Find(0x100)->turn == 3);
 	CHECK(book.Find(0x100)->playerId == 1);
@@ -720,8 +759,125 @@ TEST("altar book: a thing every world has its own of is as its last user left it
 	CHECK(since.handed.empty());
 	CHECK(since.changed.empty());
 	CHECK(book.Find(0x100)->things.size() == 1);
-	CHECK(book.Report({ .ref = 0x100, .cell = PLACE, .stamp = 1, .took = { { CUBE, 1, 0, 1, 0 } } }, 1, PLACE) == AltarBook::Take::kRefused);
+	CHECK(book.Report({ .ref = 0x100, .cell = PLACE, .stamp = 1, .took = { { CUBE, 1, 0, 1, 0 } } }, 1, PLACE, true) == AltarBook::Take::kRefused);
 	auto two = says(true);
 	two.things.push_back({ CUBE + 1, 1 });
-	CHECK(book.Report(two, 1, PLACE) == AltarBook::Take::kRefused);
+	CHECK(book.Report(two, 1, PLACE, true) == AltarBook::Take::kRefused);
+	auto elsewhere = says(false);
+	elsewhere.cell = PLACE + 1;
+	CHECK(book.Report(elsewhere, 1, PLACE + 1, true) == AltarBook::Take::kRefused);  // it stands where it stood
+}
+
+TEST("altar book: the word on such a thing follows a use of its sayer's, and altars and these each have room of their own")
+{
+	const auto each = [](std::uint32_t a_ref) { return Protocol::Altar{ .ref = a_ref, .things = { { CUBE, 1 } }, .cell = PLACE, .each = true }; };
+	const auto altar = [](std::uint32_t a_ref) { return Protocol::Altar{ .ref = a_ref, .things = { { CUBE, 1 } }, .cell = PLACE, .stamp = 1 }; };
+	AltarBook  book{ 1, 1, 2 };
+	CHECK(book.Report(each(0x100), 1, PLACE) == AltarBook::Take::kRefused);
+	CHECK(book.Size() == 0);
+	CHECK(book.Report(each(0x100), 1, PLACE, true) == AltarBook::Take::kNews);
+	CHECK(book.Report(each(0x101), 1, PLACE, true) == AltarBook::Take::kNews);
+	CHECK(book.Report(each(0x102), 1, PLACE, true) == AltarBook::Take::kFull);
+	CHECK(book.Report(altar(0x200), 1, PLACE) == AltarBook::Take::kNews);
+	CHECK(book.Report(altar(0x201), 1, PLACE) == AltarBook::Take::kFull);
+	CHECK(book.Report(each(0x101), 1, PLACE, true) == AltarBook::Take::kNews);
+	book.Clear();
+	CHECK(book.Report(each(0x103), 1, PLACE, true) == AltarBook::Take::kNews);
+
+	HeldUses uses;
+	uses.Used(0x100, PLACE, T0);
+	CHECK(uses.Follows(each(0x100), PLACE, T0 + 4s));
+	CHECK(uses.Follows(each(0x100), PLACE + 1, T0 + 4s));    // through a door right after
+	CHECK(uses.Follows(each(0x100), PLACE + 1, T0 + 4min));  // a slow script
+	CHECK(!uses.Follows(each(0x100), PLACE, T0 + 6min));
+	CHECK(!uses.Follows(each(0x101), PLACE, T0 + 4s));
+	uses.Used(0x101, PLACE + 1, T0);  // the server had not heard yet that they came in
+	CHECK(uses.Follows(each(0x101), PLACE, T0 + 4s));
+	CHECK(!uses.Follows(each(0x101), PLACE + 1, T0 + 4s));
+	for (std::uint32_t i = 0; i < HeldUses::MOST; ++i) {
+		uses.Used(0x1000 + i, PLACE, T0 + 10s);
+	}
+	CHECK(uses.Follows(each(0x1000 + HeldUses::MOST - 1), PLACE, T0 + 14s));  // the newest are kept
+}
+
+TEST("held: a use that hands the item straight back kept nothing, and one that lays or takes it is over a moment after")
+{
+	HeldRules::Kept kept;
+	CHECK(!kept.Of(0x100, T0, T0 + 1s));  // nothing moved yet
+	CHECK(kept.Of(0x100, T0, T0 + HeldRules::SETTLE) == false);
+	kept.Moved(0x100, 7, true, T0);
+	CHECK(!kept.Of(0x100, T0, T0 + 1s));
+	kept.Moved(0x100, 7, false, T0 + 1500ms);
+	CHECK(kept.Of(0x100, T0, T0 + 1500ms) == false);  // at once: the door opens for the others too
+	kept.Moved(0x101, 8, true, T0);
+	CHECK(!kept.Of(0x101, T0, T0 + 3s));
+	CHECK(kept.Of(0x101, T0, T0 + HeldRules::SETTLE) == true);
+	// Laid and taken again by a second use: the script did both ways' work in this world alone.
+	kept.Moved(0x102, 9, true, T0);
+	kept.Moved(0x102, 10, false, T0 + 2s);
+	CHECK(!kept.Of(0x102, T0, T0 + 3s));
+	CHECK(kept.Of(0x102, T0, T0 + 2s + HeldRules::SETTLE) == true);
+	CHECK(kept.Of(0x101, T0 + 1min, T0 + 2min) == false);  // an older use's move is not this one's
+}
+
+TEST("held: what a quest's scene fills or empties with no item moved is seen, never undone, and said by the host")
+{
+	Each each;
+	each.Session(true);
+	each.Moved(0x100, CUBE, PLACE, false, false, Who::kNobody, T0);
+	each.Heard(Word(0x100, false, 3), false, false, T0);
+	each.Found(0x100, CUBE, true);
+	CHECK(each.Full(0x100) == true);
+	CHECK(each.GivesUs(0x100, false));
+	CHECK(!each.Owes(0x100));  // the session's older word doesn't empty it again
+	Each other = each;
+	const auto said = each.Say(T0 + 1s, true);
+	REQUIRE(said.size() == 1);
+	CHECK(said[0].things.size() == 1);
+	CHECK(each.Say(T0 + 2s, true).empty());
+	CHECK(other.Say(T0 + 1s, false).empty());
+	other.Heard(Word(0x100, true, 4), false, false, T0 + 1s);
+	CHECK(!other.Owes(0x100));
+
+	// How it stands was not known: the word goes, and a friend's gem in it stays the friend's.
+	Each late;
+	late.Session(true);
+	late.Heard(Word(0x100, true, 1), false, true, T0);
+	late.Found(0x100, CUBE, false);
+	CHECK(late.Owes(0x100));
+	late.Moved(0x100, CUBE, PLACE, true, false, Who::kNobody, T0);
+	late.Found(0x100, CUBE, true);
+	CHECK(!late.GivesUs(0x100, false));
+	late.Heard(Word(0x100, true, 2), false, false, T0 + 10min);  // filled anew: it had been empty there
+	CHECK(!late.Full(0x100));
+	late.Found(0x100, CUBE, true);
+	CHECK(!late.GivesUs(0x100, false));
+	CHECK(!late.Owes(0x100));
+	// While our player is at it nothing is read into its state.
+	late.Moved(0x100, CUBE, PLACE, false, false, Who::kOurs, T0 + 11min);
+	late.Found(0x100, CUBE, true);
+	CHECK(late.Full(0x100) == false);
+}
+
+TEST("held: a save made in the middle of a run of ours goes on after its load, and what it lays for a friend stays the friend's")
+{
+	Each each;
+	each.Session(true);
+	each.Heard(Protocol::Altar{ .ref = 0x100, .playerId = 2, .things = { { CUBE, 1 } }, .cell = PLACE, .each = true, .turn = 1 }, false, false, T0);
+	const auto run = each.Owes(0x100);
+	REQUIRE(run);
+	each.Began(0x100, *run);
+	Each       loaded;
+	const auto same = [](std::uint32_t a_id) { return a_id; };
+	REQUIRE(loaded.Load(each.Save(), same));
+	REQUIRE(loaded.Knows(0x100));
+	CHECK(!loaded.Full(0x100));
+	loaded.Moved(0x100, CUBE, PLACE, true, false, Who::kOurs, T0);  // the run in the save, with no gem in our player's bag
+	CHECK(!loaded.GivesUs(0x100, false));
+	// Over, with nothing laid: not known, as before, and not saved.
+	each.Ran(0x100, *run, false);
+	REQUIRE(loaded.Load(each.Save(), same));
+	CHECK(!loaded.Knows(0x100));
+	// One nobody noted (laid before there was a note of it, or there from the start) is this world's own.
+	CHECK(loaded.GivesUs(0x100, false));
 }

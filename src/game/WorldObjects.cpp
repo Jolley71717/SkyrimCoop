@@ -1106,6 +1106,7 @@ namespace WorldObjects
 		// The variables of a script's type that lead to what it holds for the player (HeldScripts), read once.
 		std::mutex                                                    heldLock;
 		std::unordered_map<std::string, std::vector<HeldScripts::Path>> scriptHolds;
+		std::unordered_map<std::string, HeldScripts::States>            scriptStands;
 		std::vector<HeldScripts::Path>                                HoldsOf(const std::string& a_type)
 		{
 			const auto key = PexRead::Lowered(a_type);
@@ -1118,6 +1119,61 @@ namespace WorldObjects
 			auto            holds = HeldScripts::Of(key, [](std::string_view a_name) { return ScriptOf(a_name); });
 			std::lock_guard guard{ heldLock };
 			return scriptHolds.try_emplace(key, std::move(holds)).first->second;
+		}
+
+		// ... and which of its states is a full one's, which an empty one's.
+		HeldScripts::States StandsOf(const std::string& a_type)
+		{
+			const auto key = PexRead::Lowered(a_type);
+			{
+				std::lock_guard guard{ heldLock };
+				if (const auto it = scriptStands.find(key); it != scriptStands.end()) {
+					return it->second;
+				}
+			}
+			auto            stands = HeldScripts::StandsOf(key, [](std::string_view a_name) { return ScriptOf(a_name); });
+			std::lock_guard guard{ heldLock };
+			return scriptStands.try_emplace(key, std::move(stands)).first->second;
+		}
+
+		// The state a script bound to a_ref is in, in small letters.
+		std::optional<std::string> StateOf(RE::TESObjectREFR* a_ref, std::string_view a_type)
+		{
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!a_ref || !policy) {
+				return std::nullopt;
+			}
+			const auto          handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			if (const auto it = vm->attachedScripts.find(handle); it != vm->attachedScripts.end()) {
+				for (const auto& script : it->second) {
+					const auto type = script.get() ? script.get()->GetTypeInfo() : nullptr;
+					if (type && type->GetName() && PexRead::Same(type->GetName(), a_type)) {
+						const auto& state = script.get()->currentState;
+						return PexRead::Lowered(state.c_str() ? state.c_str() : "");
+					}
+				}
+			}
+			return std::nullopt;
+		}
+
+		// Whether a thing that holds an item is linked to a_ref: a portal's door, which its gem opens. The engine keeps with a reference
+		// those that link to it (+167CF0, as they are read in). How such a one stands is nobody's word: each world's own script has it so
+		// with its own item. A word kept of it from before that was so could shut a portal with somebody behind it.
+		bool HeldLink(RE::TESObjectREFR* a_ref)
+		{
+			const auto children = a_ref ? a_ref->extraList.GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+			if (!children) {
+				return false;
+			}
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> from;
+			for (const auto& child : children->linkedChildren) {
+				if (auto ref = child.refr.get()) {
+					from.push_back(std::move(ref));
+				}
+			}
+			return std::ranges::any_of(from, [](const auto& a_one) { return HeldAt(a_one.get()).has_value(); });
 		}
 
 		// What those variables name now, in the scripts bound to a_ref: a kind of item, or one certain thing (a reference, or the one a
@@ -1178,6 +1234,22 @@ namespace WorldObjects
 			if (it == vm->attachedScripts.end()) {
 				return out;
 			}
+			// The script the code takes a variable for: another on the same thing (a quest's own, where the variable is of any quest's type).
+			const auto as = [&](const Object* a_object, std::string_view a_type) -> const Object* {
+				const auto on = a_object ? vm->attachedScripts.find(a_object->GetHandle()) : vm->attachedScripts.end();
+				if (on == vm->attachedScripts.end()) {
+					return nullptr;
+				}
+				for (const auto& script : on->second) {
+					const ObjectTypeInfo* type = script.get() ? script.get()->GetTypeInfo() : nullptr;
+					for (; type; type = type->GetParent()) {
+						if (type->GetName() && PexRead::Same(type->GetName(), a_type)) {
+							return script.get();
+						}
+					}
+				}
+				return nullptr;
+			};
 			for (const auto& script : it->second) {
 				const auto type = script.get() ? script.get()->GetTypeInfo() : nullptr;
 				const auto of = type && type->GetName() ? a_paths.find(PexRead::Lowered(type->GetName())) : a_paths.end();
@@ -1187,9 +1259,13 @@ namespace WorldObjects
 				for (const auto& path : of->second) {
 					const Object*   object = script.get();
 					const Variable* value = nullptr;
+					std::string     cast;
 					for (const auto& step : path) {
 						object = !value ? object : value->IsObject() ? value->GetObject().get() : nullptr;
-						value = object ? object->GetVariable(RE::BSFixedString{ step }) : nullptr;
+						object = cast.empty() ? object : as(object, cast);
+						const auto [name, to] = HeldScripts::StepOf(step);
+						cast = to;
+						value = object ? object->GetVariable(RE::BSFixedString{ name }) : nullptr;
 						if (!value) {
 							break;
 						}
@@ -1454,14 +1530,37 @@ namespace WorldObjects
 			Protocol::UseEffect effect{ .ref = a_ref->GetFormID(), .what = a_what };
 			effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
 			effect.cell = WorldRecord::CellOf(a_ref);
-			effect.quest = QuestHolds(a_ref);
+			effect.quest = QuestHolds(a_ref) || HeldLink(a_ref);
 			if (!capture.Add(a_seq, effect.ref, a_what, a_event, a_at, effect.cell, effect.quest)) {
 				return false;
+			}
+			if (capture.Told(a_seq) != UseRules::Capture::Tells::kYes) {
+				return true;  // remembered once it is known that it is said (DecideHeld), or never
 			}
 			const auto mark = Protocol::MarkOf(effect);
 			ownChanges.Note(mark, Clock::now());
 			Stands(mark, effect.quest);
 			return true;
+		}
+
+		// Our player's uses of things that hold an item: one that kept nothing (a pedestal that hands the cube straight back) did what
+		// any mechanism does, and that is said and remembered. After one that kept or gave something each world's own script does it.
+		void DecideHeld()
+		{
+			for (const auto& use : capture.Waiting()) {
+				const auto kept = Held::Kept(use.mechanism, use.start);
+				if (!kept) {
+					continue;
+				}
+				const auto effects = capture.Decide(use.seq, !*kept);
+				for (const auto& effect : effects) {
+					const auto mark = Protocol::MarkOf(effect);
+					ownChanges.Note(mark, Clock::now());
+					Stands(mark, effect.quest);
+				}
+				logs::info("World: use {} of {:08X} {}", use.seq, use.mechanism,
+					*kept ? "changed what it holds: each game's own script does what follows" : std::format("left it as it was: {} effect(s) near it said", effects.size()));
+			}
 		}
 
 		// An animation a use played in another game, played here: the hook passes it on as no use's of this game. Whether the
@@ -1589,6 +1688,13 @@ namespace WorldObjects
 				if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached() || Traps::IsTrap(ref)) {
 					continue;
 				}
+				if (HeldLink(ref)) {
+					auto all = piece;  // how it is switched too: a friend's record leaves that out of what it hands back
+					all.on = Protocol::UseMark::kEnabled;
+					WorldRecord::Drop(all);
+					waitingMarks.Forget(piece.ref);
+					continue;
+				}
 				here.insert(piece.ref);
 				const auto waits = waitingMarks.Find(piece.ref);
 				const bool disabled = ref->IsDisabled();
@@ -1686,7 +1792,7 @@ namespace WorldObjects
 				due.push_back(std::move(make));
 			}
 			for (const auto& effect : mirror.TakeMatched()) {
-				Stands(Protocol::MarkOf(effect), effect.quest || QuestHolds(Find(effect.ref)));
+				Stands(Protocol::MarkOf(effect), effect.quest || QuestHolds(Find(effect.ref)) || HeldLink(Find(effect.ref)));
 			}
 			for (const auto& make : due) {
 				const auto& effect = make.effect;
@@ -1698,7 +1804,7 @@ namespace WorldObjects
 					continue;
 				}
 				const auto mark = Protocol::MarkOf(effect);
-				const bool quest = effect.quest || QuestHolds(ref);
+				const bool quest = effect.quest || QuestHolds(ref) || HeldLink(ref);
 				if (Traps::IsTrap(ref)) {
 					++useCounts.refusedKind;  // a trap is made by its own word (src/game/Traps.h), never by a use's effect
 					continue;
@@ -1776,7 +1882,7 @@ namespace WorldObjects
 				}
 				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
 			};
-			if (Traps::IsTrap(ref) || QuestHolds(ref)) {
+			if (Traps::IsTrap(ref) || QuestHolds(ref) || HeldLink(ref)) {
 				cant(a_mark);
 				return a_mark;
 			}
@@ -1952,6 +2058,10 @@ namespace WorldObjects
 				keyLocks.Changed(here);
 			}
 			if (!ref || !ref->Is3DLoaded()) {
+				if (a_event.kind == Event::Kind::kUse && a_event.byOurPlayer && a_event.holds) {
+					a_send(Protocol::Encode(Protocol::Activation{ .refId = a_event.ref, .seq = ++useSeq }));  // the server takes the word on it after a use alone
+					++counts.usesSent;
+				}
 				return;
 			}
 			if (Traps::IsTrap(ref)) {
@@ -1972,18 +2082,18 @@ namespace WorldObjects
 					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.Said() };
 					a_send(Protocol::Encode(use));
 					++counts.usesSent;
-					if (a_event.holds || held) {
-						// What it does near it is said by nobody: each world's own script does that as it fills or empties its own, when
-						// nobody is in the way (Held). Said, a gem taken out here would close a friend's portal behind them.
-						logs::info("World: our player used {:08X}, which holds an item, use {}: each game's own script does what follows", a_event.ref, use.seq);
-						return;
+					// What a thing that holds an item does near it is said by nobody: each world's own script does that as it fills or empties
+					// its own, when nobody is in the way (Held). Said, a gem taken out here would close a friend's portal behind them.
+					// Unless it kept nothing: that is known in a moment (DecideHeld).
+					const bool holds = a_event.holds || held;
+					if (!holds) {
+						PuzzleStates::Used(a_event.ref);
 					}
-					PuzzleStates::Used(a_event.ref);
 					for (const auto& item : pick.lent) {
 						useCounts.lentSent += item.count;
 					}
 					useCounts.keptNamed += pick.kept;
-					capture.Begin(use.seq, a_event.ref, at);
+					capture.Begin(use.seq, a_event.ref, at, holds ? UseRules::Capture::Tells::kWaits : UseRules::Capture::Tells::kYes);
 					lastBegunAt = a_now;
 					listening.store(true, std::memory_order_relaxed);
 					for (const auto& [id, disabled] : a_event.baseline) {
@@ -2104,9 +2214,8 @@ namespace WorldObjects
 			Altars::OurUse(std::move(altars));
 			if (held) {
 				Held::OurUse(std::move(*held));
-			} else {
-				a_event.baseline = EnableReads(a_ref);
 			}
+			a_event.baseline = EnableReads(a_ref);
 			a_event.read = true;
 		}
 
@@ -2538,6 +2647,7 @@ namespace WorldObjects
 		for (const auto& batch : pieceSays.Due(mirror.Listening(now), now)) {
 			a_send(Protocol::Encode(batch, Protocol::MessageType::kPieceChanges));
 		}
+		DecideHeld();
 		for (const auto& batch : capture.Due(now)) {
 			a_send(Protocol::Encode(batch));
 			++useCounts.effectBatches;
@@ -2985,10 +3095,29 @@ namespace WorldObjects
 		Keeps::BeforeUse();
 		Lend(standIn, a_use.lent);
 		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
-		if (auto held = HeldAt(ref)) {
-			Held::FriendsUse(std::move(*held));
-		}
 		ActionLog::Did("use", ref);
+		// One that holds an item: its scripts that do are not sent a friend's use. Some heed anybody, and would fill or empty it for one
+		// who has nothing of the kind here. The session's word brings it (Held), and what it did near it if it kept nothing.
+		if (const auto held = HeldAt(ref)) {
+			std::vector<std::string> others;
+			for (const auto& script : ScriptsOf(ref)) {
+				if (!script.alias && std::ranges::none_of(held->scripts, [&](const std::string& a_one) { return PexRead::Same(a_one, script.type); })) {
+					others.push_back(script.type);
+				}
+			}
+			if (!others.empty()) {
+				(void)Altars::SendUse(ref, standIn, others);
+				settle.Used(Clock::now());
+			}
+			if (ref->extraList.HasType(RE::ExtraDataType::kActivateRefChildren)) {  // what a use of it activates in turn, as a pressed lever's
+				childStarts.Pressed(ref->GetFormID());
+				watchesLevers.store(true, std::memory_order_relaxed);
+			}
+			++counts.usesMade;
+			logs::info("World: player {} used {:08X}, which holds an item, use {}: the session's word brings what it did{}", a_use.playerId, a_use.refId, a_use.seq,
+				others.empty() ? "" : std::format("; {} other script(s) of it had the use here", others.size()));
+			return;
+		}
 		// A lever that is furniture: its own activation turns away whoever is not the player (+26F340; SE +21A4B0, ID 17034),
 		// so its scripts are sent the use, once, and what it activates in turn is seen to after (StartChildren).
 		const bool made = facts.pressed ? SendTo(ref, "OnActivate"sv, standIn) : ref->ActivateRef(standIn, 0, nullptr, 0, false);
@@ -3110,6 +3239,12 @@ namespace WorldObjects
 			if (auto of = HoldsOf(script.type); !of.empty()) {
 				paths.try_emplace(PexRead::Lowered(script.type), std::move(of));
 				out.scripts.push_back(script.type);
+				if (const auto stands = StandsOf(script.type); !out.full && !stands.empty()) {
+					if (const auto state = StateOf(a_ref, script.type)) {
+						const auto is = stands.find(*state);
+						out.full = is != stands.end() ? std::optional{ is->second } : std::nullopt;
+					}
+				}
 			}
 		}
 		if (paths.empty()) {
@@ -3117,8 +3252,9 @@ namespace WorldObjects
 		}
 		for (const auto& [base, certain] : HeldForms(a_ref, paths)) {
 			const auto kind = KindOf(base);
-			// Armor and weapons are an altar's (AltarOf); one made as the game ran no other game has.
-			if (kind == UseRules::ItemKind::kNotItem || kind == UseRules::ItemKind::kGear || !RefRules::Shareable(base->GetFormID())) {
+			// Armor and weapons are an altar's (AltarOf); a torch in a wall is each player's own, and its holder is filled anew by itself; one
+			// made as the game ran no other game has.
+			if (kind == UseRules::ItemKind::kNotItem || kind == UseRules::ItemKind::kGear || kind == UseRules::ItemKind::kEquippable || !RefRules::Shareable(base->GetFormID())) {
 				continue;
 			}
 			out.certain = out.certain || certain;

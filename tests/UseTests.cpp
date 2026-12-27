@@ -624,6 +624,37 @@ TEST("use: what happens near a watched use is its effect, sent every SEND_EVERY 
 	CHECK(capture.batches == 2);
 }
 
+TEST("use: what a use of a thing that holds an item did is said once it is known to have kept nothing, and never if it kept something")
+{
+	using Tells = UseRules::Capture::Tells;
+	UseRules::Capture capture;
+	const auto        t0 = Clock::now();
+	capture.Begin(1, CLAW_DOOR, t0, Tells::kWaits);
+	capture.Begin(2, WALL, t0, Tells::kWaits);
+	capture.Begin(3, WALL + 1, t0);
+	CHECK(capture.Told(1) == Tells::kWaits);
+	CHECK(capture.Told(3) == Tells::kYes);
+	REQUIRE(capture.Waiting().size() == 2);
+	CHECK(capture.Add(1, RING, UseEffect::kAnim, "Open", t0 + milliseconds(100)));
+	CHECK(capture.Add(2, RING, UseEffect::kEnable, "", t0 + milliseconds(100)));
+	CHECK(capture.Due(t0 + seconds(3)).empty());
+	CHECK(capture.Due(t0 + seconds(30)).empty());  // held past the watch's end, not lost
+	REQUIRE(capture.Waiting().size() == 2);
+
+	const auto told = capture.Decide(1, true);
+	REQUIRE(told.size() == 1);
+	CHECK(told[0].event == "Open");
+	CHECK(capture.Decide(2, false).empty());
+	CHECK(capture.Told(2) == Tells::kNever);
+	CHECK(capture.Add(2, RING, UseEffect::kEnable, "", t0 + seconds(5)));  // caught still, so no other use's
+	const auto batches = capture.Due(t0 + seconds(31));
+	REQUIRE(batches.size() == 1);
+	CHECK(batches[0].seq == 1);
+	CHECK(batches[0].effects.size() == 1);
+	CHECK(capture.Waiting().empty());
+	CHECK(capture.Decide(1, true).empty());  // once
+}
+
 TEST("use: a use says at most MAX_PER_USE effects, in batches of MAX_USE_EFFECTS; a fifth use ends the oldest's watch")
 {
 	UseRules::Capture capture;

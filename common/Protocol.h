@@ -3295,6 +3295,7 @@ namespace Protocol
 	inline constexpr std::uint32_t NO_ALTAR_STAMP = 0xFFFFFFFF;  // no change's
 	inline constexpr std::size_t MAX_ALTAR_HANDED = 64;
 	inline constexpr std::size_t MAX_ALTARS = 1024;  // the server keeps for a session; past it a new one is not kept (said once)
+	inline constexpr std::size_t MAX_HELD_THINGS = 1024;  // ... and of those every world has its own item for (Altar::each), beside them
 
 	// kAltars (record: the host's world had them so before the session: taken only where it has no word yet) and kRemoteAltars
 	// (all: part of the answer to an ask, by its number there; last: the end of that, which may hold none). session: whose changes the

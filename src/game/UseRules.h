@@ -517,12 +517,55 @@ namespace UseRules
 			std::uint32_t mechanism = 0;
 		};
 
-		void Begin(std::uint32_t a_seq, std::uint32_t a_mechanism, Clock::time_point a_now)
+		// Whether what a use did is to be said. That of a thing that holds an item is known a moment later (HeldRules::Kept).
+		enum class Tells : std::uint8_t
+		{
+			kYes,
+			kWaits,
+			kNever,  // its effects are caught still, so that none passes for another use's, and dropped
+		};
+
+		void Begin(std::uint32_t a_seq, std::uint32_t a_mechanism, Clock::time_point a_now, Tells a_tells = Tells::kYes)
 		{
 			if (watches.size() >= MAX_WATCHED) {
 				watches.front().until = a_now;  // ends now: what it holds still goes
 			}
-			watches.push_back({ .seq = a_seq, .mechanism = a_mechanism, .start = a_now, .until = a_now + WATCH_FOR, .lastSent = a_now });
+			watches.push_back({ .seq = a_seq, .mechanism = a_mechanism, .start = a_now, .until = a_now + WATCH_FOR, .lastSent = a_now, .tells = a_tells });
+		}
+		[[nodiscard]] Tells Told(std::uint32_t a_seq) const
+		{
+			const auto it = std::ranges::find(watches, a_seq, &Watch::seq);
+			return it != watches.end() ? it->tells : Tells::kYes;
+		}
+		// The uses that wait: for each, when it began.
+		struct Waits
+		{
+			std::uint32_t     seq = 0;
+			std::uint32_t     mechanism = 0;
+			Clock::time_point start{};
+		};
+		[[nodiscard]] std::vector<Waits> Waiting() const
+		{
+			std::vector<Waits> out;
+			for (const auto& watch : watches) {
+				if (watch.tells == Tells::kWaits) {
+					out.push_back({ watch.seq, watch.mechanism, watch.start });
+				}
+			}
+			return out;
+		}
+		// What such a use did till now, for this world to remember, where it is to be said; else none, and none after.
+		[[nodiscard]] std::vector<UseEffect> Decide(std::uint32_t a_seq, bool a_says)
+		{
+			const auto it = std::ranges::find(watches, a_seq, &Watch::seq);
+			if (it == watches.end() || it->tells != Tells::kWaits) {
+				return {};
+			}
+			it->tells = a_says ? Tells::kYes : Tells::kNever;
+			if (!a_says) {
+				it->pending.clear();
+			}
+			return it->pending;
 		}
 
 		[[nodiscard]] bool Active(Clock::time_point a_now) const
@@ -552,6 +595,9 @@ namespace UseRules
 			if (it == watches.end() || a_ref == 0 || a_what > Protocol::USE_EFFECT_MAX || (a_what == UseEffect::kAnim) == a_event.empty()) {
 				return false;
 			}
+			if (it->tells == Tells::kNever) {
+				return true;
+			}
 			if (it->said + it->pending.size() >= MAX_PER_USE) {
 				++cut;
 				return false;
@@ -578,7 +624,7 @@ namespace UseRules
 			std::vector<Protocol::UseEffects> out;
 			for (auto& watch : watches) {
 				const bool ended = a_now >= watch.until;
-				if (watch.pending.empty() || (!ended && a_now - watch.lastSent < SEND_EVERY)) {
+				if (watch.pending.empty() || watch.tells == Tells::kWaits || (!ended && a_now - watch.lastSent < SEND_EVERY)) {
 					continue;
 				}
 				for (std::size_t i = 0; i < watch.pending.size(); i += Protocol::MAX_USE_EFFECTS) {
@@ -593,7 +639,7 @@ namespace UseRules
 				watch.pending.clear();
 				watch.lastSent = a_now;
 			}
-			std::erase_if(watches, [&](const Watch& a_watch) { return a_now >= a_watch.until && a_watch.pending.empty(); });
+			std::erase_if(watches, [&](const Watch& a_watch) { return a_now >= a_watch.until && a_watch.pending.empty() && a_watch.tells != Tells::kWaits; });
 			batches += out.size();
 			return out;
 		}
@@ -614,6 +660,7 @@ namespace UseRules
 			Clock::time_point      lastSent{};
 			std::vector<UseEffect> pending;
 			std::size_t            said = 0;
+			Tells                  tells = Tells::kYes;
 		};
 		std::vector<Watch> watches;
 	};
