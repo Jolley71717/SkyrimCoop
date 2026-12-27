@@ -255,7 +255,7 @@ namespace Bring
 			return answer;
 		}
 		Apocrypha::BeforeMove();
-		Crossings::BeforeMove(a_spot.cell, a_spot.world);
+		Crossings::BeforeMove(a_spot.cell, a_spot.world, a_spot.x, a_spot.y);
 		if (standIn) {
 			ActionLog::Did("move to a reference", player);
 			player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>

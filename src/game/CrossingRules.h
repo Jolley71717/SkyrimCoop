@@ -267,7 +267,8 @@ namespace CrossingRules
 	inline constexpr std::array LANDINGS{
 		// Odahviing's flight. The marker 60 puts its rider at. Nothing leads out but the portal at its end
 		Landing{ "MQ303", 60, 40, 300, "Skyrim.esm", 0x0004DE49, 0.0f, true },
-		// The ride to Miraak. The temple's marker, at the foot of his summit: the rest of that world is other books'. His book leads home
+		// The ride to Miraak. The marker by the temple where the game itself puts a player who opens his book again in the middle of
+		// the fight (DLC2MQ06's own property for that): the rest of that world is other books'. His book leads home
 		Landing{ "DLC2MQ06", 350, 300, 600, "Dragonborn.esm", 0x0001FEB5, 9000.0f, false },
 	};
 
@@ -304,6 +305,45 @@ namespace CrossingRules
 	[[nodiscard]] constexpr bool MayLeave(const Landing& a_one, const LandNow& a_now)
 	{
 		return a_one.home && a_now.there && (a_now.brought || !a_now.runs || a_now.over);
+	}
+
+	// Our player's followers who stayed behind as the mod moved them there. One who was not told to wait is never dismissed by the
+	// follower quest for being far (only a waiting one's three days are counted), but nothing of the game brings them from
+	// anywhere either, and no way home but the menu's puts our player back where they stood. So they are kept in the co-save,
+	// and fetched once our player is anywhere with a way out.
+	enum class Left : std::uint8_t
+	{
+		kKeep,    // not now
+		kFetch,
+		kForget,  // here already, or no longer to be fetched
+	};
+	inline constexpr Seconds FETCH_AFTER{ 5.0 };
+
+	struct LeftNow
+	{
+		bool ours = false;      // alive, enabled, and our player's follower still
+		bool friends = false;   // a friend has the same one now: ours waits, and follows again once they let go
+		bool waits = false;     // told to wait since
+		bool here = false;      // loaded, in our player's place
+		bool out = false;       // our player is where a way leads out, and at none of the landings, for FETCH_AFTER
+		bool free = false;      // ... up, on foot, in no fight, talk or menu
+	};
+
+	[[nodiscard]] constexpr Left OfLeft(const LeftNow& a_now)
+	{
+		if (!a_now.out) {
+			return Left::kKeep;
+		}
+		if (!a_now.ours) {
+			return Left::kForget;
+		}
+		if (a_now.friends) {
+			return Left::kKeep;
+		}
+		if (a_now.waits || a_now.here) {
+			return Left::kForget;
+		}
+		return a_now.free ? Left::kFetch : Left::kKeep;
 	}
 
 	// ---- the offer ----
@@ -376,6 +416,7 @@ namespace CrossingRules
 	{
 	public:
 		static constexpr std::size_t MOST = 64;
+		static constexpr std::size_t MOST_LEFT = 32;
 		static constexpr std::size_t MOST_LEGS = 8;
 		static constexpr std::size_t MOST_NAME = 128;
 
@@ -503,10 +544,23 @@ namespace CrossingRules
 			}
 		}
 
+		// Followers of our player's who stayed behind (OfLeft), by the reference's id.
+		void Leave(const std::set<std::uint32_t>& a_who)
+		{
+			for (const auto id : a_who) {
+				if (id != 0 && left.size() < MOST_LEFT) {
+					left.insert(id);
+				}
+			}
+		}
+		void                                         Settled(std::uint32_t a_who) { left.erase(a_who); }
+		[[nodiscard]] const std::set<std::uint32_t>& LeftBehind() const { return left; }
+
 		void Clear()
 		{
 			all.clear();
 			own.clear();
+			left.clear();
 		}
 
 		// ---- the co-save: numbers of four bytes, the lowest first ----
@@ -540,6 +594,12 @@ namespace CrossingRules
 					const auto length = (std::min)(leg.function.size(), MOST_NAME);
 					put(static_cast<std::uint32_t>(length));
 					out.insert(out.end(), leg.function.begin(), leg.function.begin() + static_cast<std::ptrdiff_t>(length));
+				}
+			}
+			if (!left.empty()) {  // after all else, and only when there are any: an older version stops before it
+				put(static_cast<std::uint32_t>(left.size()));
+				for (const auto who : left) {
+					put(who);
 				}
 			}
 			return out;
@@ -604,8 +664,18 @@ namespace CrossingRules
 					read[one.quest] = std::move(one);
 				}
 			}
+			std::set<std::uint32_t> behind;
+			if (whole && at < a_bytes.size()) {
+				const auto many = get();
+				whole = whole && many <= MOST_LEFT;
+				for (std::uint32_t i = 0; whole && i < many; ++i) {
+					behind.insert(id(get()));
+				}
+				behind.erase(0);
+			}
 			if (whole) {
 				all = std::move(read);
+				left = std::move(behind);
 			}
 			return whole;
 		}
@@ -647,6 +717,7 @@ namespace CrossingRules
 			own.erase(runs);
 		}
 
+		std::set<std::uint32_t>                                left;
 		std::map<std::uint32_t, Crossing>                      all;
 		std::map<std::uint32_t, std::map<std::uint16_t, Spot>> own;  // our own player's runs, until the scripts are read
 	};

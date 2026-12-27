@@ -449,6 +449,50 @@ TEST("landing: the way home leads where our player left from, after a save and a
 	CHECK(!none.Find(0x46EF0));
 }
 
+TEST("landing: a follower who stayed behind is fetched once our player is out, whichever way led there, and nobody else is moved")
+{
+	const LeftNow out{ .ours = true, .out = true, .free = true };
+	CHECK(OfLeft(out) == Left::kFetch);
+	const auto with = [&](auto a_change) {
+		auto now = out;
+		a_change(now);
+		return OfLeft(now);
+	};
+	CHECK(with([](LeftNow& a) { a.out = false; }) == Left::kKeep);  // there still, or in Sovngarde
+	CHECK(with([](LeftNow& a) { a.out = a.ours = false; }) == Left::kKeep);
+	CHECK(with([](LeftNow& a) { a.free = false; }) == Left::kKeep);  // a fight first
+	CHECK(with([](LeftNow& a) { a.here = true; }) == Left::kForget);
+	CHECK(with([](LeftNow& a) { a.waits = true; }) == Left::kForget);
+	CHECK(with([](LeftNow& a) { a.ours = false; }) == Left::kForget);  // dismissed or dead
+	CHECK(with([](LeftNow& a) { a.friends = a.waits = true; }) == Left::kKeep);  // waits for the friend's sake
+}
+
+TEST("landing: who stayed behind is kept over a save, and a save of a version without them reads as before")
+{
+	auto       book = Sailed();
+	const auto before = book.Save();
+	book.Leave({ 0, 0xA2C94, 0x1348E });
+	const auto bytes = book.Save();
+	CHECK(bytes.size() == before.size() + 12);
+	Book loaded;
+	REQUIRE(loaded.Load(bytes, Same));
+	CHECK(loaded.LeftBehind() == std::set<std::uint32_t>{ 0xA2C94, 0x1348E });
+	CHECK(loaded.All().size() == book.All().size());
+	loaded.Settled(0x1348E);
+	CHECK(loaded.LeftBehind().size() == 1);
+	REQUIRE(loaded.Load(before, Same));
+	CHECK(loaded.LeftBehind().empty());
+	CHECK(!loaded.Load({ bytes.begin(), bytes.end() - 4 }, Same));
+	REQUIRE(loaded.Load(bytes, [](std::uint32_t a_id) { return a_id == 0xA2C94 ? 0u : a_id; }));  // a mod's, gone
+	CHECK(loaded.LeftBehind() == std::set<std::uint32_t>{ 0x1348E });
+	Book alone;  // nothing else in the book
+	alone.Leave({ 7 });
+	REQUIRE(loaded.Load(alone.Save(), Same));
+	CHECK(loaded.LeftBehind().contains(7));
+	loaded.Clear();
+	CHECK(loaded.LeftBehind().empty());
+}
+
 // ---- the game's side, read from its source ----
 
 TEST("landing wiring: a friend's word is heard before it is judged, and every move of the mod's keeps where from")
@@ -460,7 +504,7 @@ TEST("landing wiring: a friend's word is heard before it is judged, and every mo
 	const auto heard = quests.find("Crossings::Heard(entry.questId, entry.index, a_batch.playerId);");
 	REQUIRE(heard != std::string::npos);
 	CHECK(heard < quests.find("maker.Add(entry, a_batch.playerId, now, nearAtStep);"));
-	CHECK(read("game/Bring.cpp").contains("Crossings::BeforeMove(a_spot.cell, a_spot.world);"));
+	CHECK(read("game/Bring.cpp").contains("Crossings::BeforeMove(a_spot.cell, a_spot.world, a_spot.x, a_spot.y);"));
 	CHECK(read("game/Crossings.cpp").contains("Apocrypha::BeforeMove();"));
 }
 

@@ -3,7 +3,7 @@
 #
 # CLAIM    A friend far away is held by neither the ride to Miraak nor anything else of it, is asked once whether they go too, and gets
 #          there by saying yes. The same for Skuldafn with a quest not begun, and home from there alone, after a load.
-# COVERS   QuestRules::FREES (330), CrossingRules::LANDINGS, Crossings::Heard and Look, the menu's question, WayHome.
+# COVERS   QuestRules::FREES (330), CrossingRules::LANDINGS and OfLeft, Crossings::Heard, Look and FetchLeft, the menu's question, WayHome.
 # ENGINE   Read in the game's data: 330 takes movement and activating, 335 gives them back; 350 has no fragment. MQ303 60 moves the
 #          player itself, and is made only for who stood near. Skuldafn has no way out but its portal.
 # SCENE    The console begins the ride's quest (300). The friend is a bot: it stands in Apocrypha, then in Skuldafn, and says the stages.
@@ -29,6 +29,9 @@ dev console setstage DLC2MQ06 10
 wait 3
 dev console setstage DLC2MQ06 300 -- scene: before the ride
 wait 3
+dev console 00013486.moveto player -- scene: a follower, by the mark and the faction a hire gives
+dev console 00013486.setplayerteammate 1
+dev console 00013486.addfac 5C84E 0
 dev session join 127.0.0.1:$PORT
 wait until game 'Session: in the session as player [0-9]+' 30
 bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2500 --y 17500 --z 10553 --radius 0 --seconds 900
@@ -68,9 +71,16 @@ wait 3
 dev downed
 expect reply 'movement=1 .*controls='
 dev crossings
-expect reply '^go=0 leave=0 ' -- check: his book is the way home, not the menu
+expect reply '^go=0 leave=0 .* left=1' -- check: his book is the way home, not the menu; the follower stayed, and is known to
 step skuldafn
 need game
+dev console coc RiverwoodSleepingGiantInn -- scene: out by a way that does not lead to where our player left from
+wait until game 'Crossings: 00013486, who stayed behind, brought to our player' 60
+expect engine 00013486 3d == 1 20 -- check: he is with our player
+dev crossings
+expect reply ' left=0'
+dev console 00013486.setplayerteammate 0
+dev console 00013486.removefac 5C84E
 dev console coc WarehouseBookshelves -- scene: away again
 wait 6
 expect engine 14 3d == 1 60

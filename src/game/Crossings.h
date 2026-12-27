@@ -17,8 +17,9 @@ namespace Crossings
 
 	// A friend was heard to set a stage, made here or not: the end of a ride, when it is one (CrossingRules::LANDINGS).
 	void Heard(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_reporter);
-	// The mod is about to move our player there: where they stand now is their way home, when no other leads out.
-	void BeforeMove(std::uint32_t a_cell, std::uint32_t a_world);
+	// The mod is about to move our player there: where they stand now is their way home, when no other leads out, and their
+	// followers stay behind.
+	void BeforeMove(std::uint32_t a_cell, std::uint32_t a_world, float a_x, float a_y);
 
 	// Whether a run that began with that function of the quest's script is ours for the world.
 	[[nodiscard]] bool OurRun(std::uint32_t a_quest, std::string_view a_function);

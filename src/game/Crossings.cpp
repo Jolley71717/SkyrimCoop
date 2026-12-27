@@ -105,6 +105,8 @@ namespace Crossings
 		Place                            followTo;
 		Clock::time_point                followUntil{};
 
+		std::optional<Clock::time_point> outSince;  // our player is where followers left behind can come to them
+
 		std::optional<Clock::time_point> fightSince;
 		std::optional<Clock::time_point> heldSince;
 		Clock::time_point                lastLook{};
@@ -486,6 +488,23 @@ namespace Crossings
 			});
 		}
 
+		// Those of our player's followers who are by them now and were not told to wait: a move of the mod's leaves them here.
+		void LeaveBehind()
+		{
+			std::set<std::uint32_t> who;
+			for (const auto& handle : WithUs(GoTo::PlaceOf(RE::PlayerCharacter::GetSingleton()), false)) {
+				if (const auto actor = handle.get(); actor && actor->Is3DLoaded()) {
+					who.insert(actor->GetFormID());
+				}
+			}
+			outSince.reset();
+			if (!who.empty()) {
+				logs::info("Crossings: {} followers of our player's stay behind", who.size());
+				std::lock_guard guard{ lock };
+				book.Leave(who);
+			}
+		}
+
 		void Go(Clock::time_point a_now)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -520,6 +539,9 @@ namespace Crossings
 			}
 			if (open.go) {
 				Apocrypha::BeforeMove();
+			}
+			if (open.landing) {
+				LeaveBehind();
 			}
 			ActionLog::Did("move to a reference", player);
 			Bring::MoveOurs(player, to->place.cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(to->place.cell) : nullptr,
@@ -607,6 +629,44 @@ namespace Crossings
 			}
 		}
 
+		// Followers who stayed behind come to our player, whichever way led out: the book, the portal, a friend, a load.
+		void FetchLeft(RE::PlayerCharacter* a_player, const Spot& a_here, const std::map<std::uint32_t, Ground>& a_grounds, Clock::time_point a_now)
+		{
+			std::set<std::uint32_t> left;
+			{
+				std::lock_guard guard{ lock };
+				left = book.LeftBehind();
+			}
+			if (left.empty() || !a_here.Known() || GoTo::ShutIn(a_here.place) ||
+				std::ranges::any_of(a_grounds, [&](const auto& a_one) { return a_one.second.Holds(a_here); })) {
+				outSince.reset();
+				return;
+			}
+			outSince = outSince.value_or(a_now);
+			const bool out = Seconds{ a_now - *outSince } >= CrossingRules::FETCH_AFTER;
+			const bool free = BringRules::Refuse(Bring::Ours({ a_here.place.cell, a_here.place.world, a_here.x, a_here.y, a_here.z, 0.0f })) == BringRules::Answer::kCame;
+			for (const auto id : left) {
+				const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+				const bool ours = actor && actor->IsPlayerTeammate() && !actor->IsDead() && !actor->IsDisabled() && !actor->IsDeleted();
+				const auto what = CrossingRules::OfLeft({ .ours = ours,
+					.friends = ours && Followers::IsFriends(id),
+					.waits = ours && Waits(actor),
+					.here = ours && actor->Is3DLoaded() && GoTo::PlaceOf(actor) == a_here.place,
+					.out = out,
+					.free = free });
+				if (what == CrossingRules::Left::kKeep) {
+					continue;
+				}
+				if (what == CrossingRules::Left::kFetch) {
+					ActionLog::Did("move to a reference", actor);
+					actor->MoveTo(a_player);
+					logs::info("Crossings: {:08X}, who stayed behind, brought to our player", id);
+				}
+				std::lock_guard guard{ lock };
+				book.Settled(id);
+			}
+		}
+
 		void Look(RE::PlayerCharacter* a_player, Clock::time_point a_now)
 		{
 			const auto here = SpotOf(a_player);
@@ -621,6 +681,7 @@ namespace Crossings
 			}
 			std::map<std::uint32_t, Ground> grounds;
 			LookLandings(here, friends, grounds);
+			FetchLeft(a_player, here, grounds, a_now);
 			std::map<std::uint32_t, Crossing> all;
 			{
 				std::lock_guard guard{ lock };
@@ -757,6 +818,7 @@ namespace Crossings
 			followUntil = {};
 			carrierGone.reset();
 			askedHome.reset();
+			outSince.reset();
 			fightSince.reset();
 			heldSince.reset();
 			olderAt.reset();
@@ -788,6 +850,7 @@ namespace Crossings
 			const auto from = SpotOf(RE::PlayerCharacter::GetSingleton());
 			if (ground && from.Known() && !ground->Holds(from)) {
 				Land(*ground);
+				LeaveBehind();
 				std::lock_guard guard{ lock };
 				book.Went(a_quest, from);
 			}
@@ -817,12 +880,16 @@ namespace Crossings
 		logs::info("Crossings: player {} has landed where {} took them", a_reporter, landing->quest);
 	}
 
-	void BeforeMove(std::uint32_t a_cell, std::uint32_t a_world)
+	void BeforeMove(std::uint32_t a_cell, std::uint32_t a_world, float a_x, float a_y)
 	{
 		const auto from = SpotOf(RE::PlayerCharacter::GetSingleton());
 		for (const auto& landing : LANDINGS) {
-			const auto ground = landing.home ? GroundOf(landing) : std::nullopt;
-			if (ground && from.Known() && !ground->Holds(from) && ground->Holds({ .place = { .cell = a_cell, .world = a_world } })) {
+			const auto ground = GroundOf(landing);
+			if (!ground || !from.Known() || ground->Holds(from) || !ground->Holds({ { .cell = a_cell, .world = a_world }, a_x, a_y, 0.0f, 0.0f })) {
+				continue;
+			}
+			LeaveBehind();
+			if (landing.home) {
 				Land(*ground);
 				std::lock_guard guard{ lock };
 				book.Went(ground->quest, from);
@@ -949,7 +1016,7 @@ namespace Crossings
 		std::vector<std::uint8_t> bytes;
 		{
 			std::lock_guard guard{ lock };
-			if (book.All().empty() && later.empty() && following.empty()) {
+			if (book.All().empty() && book.LeftBehind().empty() && later.empty() && following.empty()) {
 				return;
 			}
 			const auto put = [&](std::uint32_t a_n) {
@@ -1049,7 +1116,7 @@ namespace Crossings
 		}
 		auto out = std::format("go={} leave={} quest={:08X} running={} last={}", open.go ? 1 : 0, open.leave ? 1 : 0, openQuest, running ? 1 : 0, last);
 		std::lock_guard guard{ lock };
-		out += std::format(" later={}", later.size());
+		out += std::format(" later={} left={}", later.size(), book.LeftBehind().size());
 		for (const auto& [id, one] : book.All()) {
 			out += std::format(" | quest={:08X} sailed={} back={:08X}/{:08X}", id, one.sailed ? 1 : 0, one.back.place.cell, one.back.place.world);
 			for (const auto& leg : one.legs) {
