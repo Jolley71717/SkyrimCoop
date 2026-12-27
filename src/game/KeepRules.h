@@ -176,12 +176,18 @@ namespace KeepRules
 
 	// Vyrthur's balcony (DLC1_BF_DunTempleQST, which each game plays for itself): its first stage, its last and a trigger on the way there
 	// turn fast travel off, and what turns it on again is DLC1VQ07 140, after his end. That one is the session's: where a friend was
-	// there first it is done already, and a player who comes to see the balcony later would have no fast travel for good. The fight there
-	// ends by itself without him: a line of somebody dead is over as it begins (+3AB540, +3AB8B0).
+	// there first it is done already, and a player who comes to see the balcony later would have no fast travel for good. The fight would
+	// not end either: a line of somebody dead is over as it begins (+3AB540, +3AB8B0), so its scenes go by, but each wave ends by
+	// counting its enemies as they die, and those a friend killed do not die again. So past that stage it does not begin.
 	inline constexpr std::string_view BALCONY = "DLC1_BF_DunTempleQST";
 	inline constexpr std::uint32_t    BALCONY_TRIGGER = 0x0144EF;  // of Dawnguard.esm, without its place in the load order
 	inline constexpr std::string_view BALCONY_STORY = "DLC1VQ07";
 	inline constexpr std::uint16_t    BALCONY_OVER = 140;
+	inline constexpr std::uint16_t    BALCONY_LAST = 700;  // the fight won: from here on it ends by itself
+	// Whether it may begin (its triggers call Start and SetStage), and whether one that a save holds halfway is to have fast travel
+	// turned on again after a load.
+	[[nodiscard]] constexpr bool MayBeginFight(std::string_view a_quest, bool a_over) { return a_quest != BALCONY || !a_over; }
+	[[nodiscard]] constexpr bool TravelAgain(bool a_over, bool a_runs, bool a_won) { return a_over && a_runs && !a_won; }
 	[[nodiscard]] constexpr bool OfBalcony(std::string_view a_quest, std::uint32_t a_object)
 	{
 		return a_quest == BALCONY || (a_object != 0 && (a_object & 0xFFFFFF) == BALCONY_TRIGGER);

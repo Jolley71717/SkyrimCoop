@@ -2755,6 +2755,12 @@ namespace QuestSync
 		return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, EditorId(a_quest), a_stage, { QuestRules::Classify(FactsOf(a_quest)) == Class::kShared, false, true, Current(a_quest), done });
 	}
 
+	bool DidStage(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		const auto stages = Stages(RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId));
+		return std::ranges::any_of(stages, [&](const StageRead& a_one) { return a_one.index == a_stage && a_one.done; });
+	}
+
 	bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest) { return a_quest && QuestRules::OnlyItsPlayerBegins(FactsOf(a_quest)); }
 
 	bool RunsWithNone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages)

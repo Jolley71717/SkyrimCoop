@@ -412,6 +412,19 @@ TEST("keeps: a guard that waits a minute in the world is told of once and looked
 
 // A real achievement can't be taken back, and a player's own must never be kept from them: the block is a test's alone, sits at
 // the game's one way out, and says it is there only by what is in the game's table.
+TEST("keeps: the balcony's fight does not begin once its story is past it, and one a save holds halfway leaves fast travel on")
+{
+	using KeepRules::MayBeginFight;
+	using KeepRules::TravelAgain;
+	CHECK(MayBeginFight("DLC1_BF_DunTempleQST", false));
+	CHECK(!MayBeginFight("DLC1_BF_DunTempleQST", true));  // its waves were a friend's: they would never be counted
+	CHECK(MayBeginFight("DLC1VQ07", true));
+	CHECK(TravelAgain(true, true, false));
+	CHECK(!TravelAgain(false, true, false));  // our player's own fight, saved in the middle
+	CHECK(!TravelAgain(true, false, false));
+	CHECK(!TravelAgain(true, true, true));    // won: it ends by itself, and the story turns travel on
+}
+
 TEST("keeps: the balcony turns fast travel off for its fight, and never once its story is past it")
 {
 	using KeepRules::MaySetTravel;

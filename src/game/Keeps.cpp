@@ -179,6 +179,8 @@ namespace Keeps
 			return name && *name ? name : std::format("{:08X}", a_quest);
 		}
 
+		bool BalconyOver() { return QuestSync::DidStage(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER); }
+
 		bool OfDawnguard(std::uint32_t a_ref)
 		{
 			const auto data = RE::TESDataHandler::GetSingleton();
@@ -621,8 +623,7 @@ namespace Keeps
 				if (on || !KeepRules::OfBalcony(origin.quest != 0 ? QuestName(origin.quest) : std::string{}, OfDawnguard(origin.giver) ? origin.giver : 0)) {
 					return true;
 				}
-				const auto story = QuestSync::StagesHere(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER, 0);
-				const bool may = KeepRules::MaySetTravel(on, true, story && story->first);
+				const bool may = KeepRules::MaySetTravel(on, true, BalconyOver());
 				if (!may) {
 					logs::info("Keeps: fast travel stays on: {} {} is done, and nothing would turn it on again", KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
 				}
@@ -638,6 +639,10 @@ namespace Keeps
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				if (quest && !quest->IsEnabled()) {  // a stage set on a quest that does not run starts it
+					if (const auto name = QuestName(quest->GetFormID()); name == KeepRules::BALCONY && !KeepRules::MayBeginFight(name, BalconyOver())) {
+						logs::info("Keeps: {} does not begin: {} {} is done", name, KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER);
+						return false;
+					}
 					std::lock_guard guard{ lock };
 					if (WhoseRun(origin, a_stack.stackID) == KeepRules::Whose::kOurs) {
 						marks.OurStart(quest->GetFormID());
@@ -1032,6 +1037,18 @@ namespace Keeps
 		if (installed) {
 			AskAll();
 		}
+	}
+
+	void TravelAfterLoad()
+	{
+		const auto fight = QuestSync::StagesHere(KeepRules::BALCONY, KeepRules::BALCONY_LAST, 0);
+		if (!fight || !KeepRules::TravelAgain(BalconyOver(), fight->running, fight->first)) {
+			return;
+		}
+		const auto vm = VM::GetSingleton();
+		RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+		const bool sent = vm && vm->DispatchStaticCall("Game", "EnableFastTravel", RE::MakeFunctionArguments(true), none);
+		logs::info("Keeps: {} runs though its story is over: fast travel {}", KeepRules::BALCONY, sent ? "turned on again" : "could not be turned on (the script engine took no call)");
 	}
 
 	void BeforeUse()

@@ -36,6 +36,9 @@ namespace Keeps
 	// After a load or a new game: the functions asked about, in a script engine that may have made them anew.
 	void AfterLoad();
 
+	// After a load: fast travel for a player whose save holds the balcony's fight halfway, its story over (KeepRules::BALCONY).
+	void TravelAfterLoad();
+
 	// Before a friend's stand-in uses an object here: the same, as what its script takes is asked about too.
 	void BeforeUse();
 
