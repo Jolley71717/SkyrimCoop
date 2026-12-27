@@ -1017,12 +1017,13 @@ try {
 					$what = Name-Of $line "engine $ref $field $op $want"
 					do {
 						$got = Dev "describe $ref"; $lastReply = $got
-						$have = Field $got $field
-						$ok = $got -notlike 'error*' -and (Test-Value $have $op $want)
+						$have = Field $got $field; $twice = Get-Twice $got $field
+						$ok = -not $twice -and $got -notlike 'error*' -and (Test-Value $have $op $want)
 						$left = ($deadline - (Get-Date)).TotalMilliseconds
-						if (-not $ok -and $left -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(500, [Math]::Ceiling($left))) }
-					} while (-not $ok -and $left -gt 0)
+						if (-not $ok -and -not $twice -and $left -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(500, [Math]::Ceiling($left))) }
+					} while (-not $ok -and -not $twice -and $left -gt 0)
 					if ($ok) { Say 'PASS' $what "$field=$have" }
+					elseif ($twice) { Say 'FAIL' $what "describe names $field twice ($twice): nothing to judge by" }
 					elseif ($got -like 'error*') { Say 'FAIL' $what $got }
 					else { Say 'FAIL' $what "$field=$(if ($have) { $have } else { '(none)' }) in: $(if ($got.Length -gt 200) { $got.Substring(0, 200) } else { $got })" }
 				} elseif ($t[1] -eq 'together') {
