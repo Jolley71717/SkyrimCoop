@@ -1,7 +1,9 @@
 #include "game/Face.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/FaceHook.h"
 #include "game/FaceRules.h"
 #include "game/HeadShape.h"
@@ -348,8 +350,8 @@ namespace Face
 
 			const auto skin = a_face.skin != 0 ? RE::TESForm::LookupByID<RE::TESObjectARMO>(a_face.skin) : nullptr;
 			a_copy->skin = skin ? skin : a_preset->skin;
-			a_copy->height = a_face.height;
-			a_copy->weight = std::isfinite(a_weight) ? std::clamp(a_weight, 0.0f, 100.0f) : a_preset->weight;
+			a_copy->height = Numbers::Or(a_face.height, a_preset->height, "a friend's height");
+			a_copy->weight = std::clamp(Numbers::Or(a_weight, a_preset->weight, "a friend's weight"), 0.0f, 100.0f);
 
 			if (const auto data = RE::calloc<RE::TESNPC::FaceData>(1)) {
 				if (a_preset->faceData) {
@@ -880,6 +882,7 @@ namespace Face
 			return;
 		}
 		++rebuilds;
+		ActionLog::Did("rebuild the 3D of", a_actor);
 		// Built again on the engine's next update of it, head included (a script's QueueNiNodeUpdate).
 		a_actor->DoReset3D(false);
 	}
@@ -897,6 +900,7 @@ namespace Face
 		}
 		++repairs;
 		logs::warn("Face: our own player's head is still gone after the stand-in that seemed to take it went; asked the engine for it again");
+		ActionLog::Did("rebuild the 3D of", player);
 		player->DoReset3D(false);
 		return true;
 	}
@@ -990,6 +994,7 @@ namespace Face
 			nudged = was;
 		}
 		player->UpdateHairColor();
+		ActionLog::Did("rebuild the 3D of", player);
 		player->DoReset3D(false);
 		const auto face = Read();
 		logs::info("Face: our face {} for the rig (dev faces nudge)", nudged ? "changed" : "put back");

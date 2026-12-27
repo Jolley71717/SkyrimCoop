@@ -74,6 +74,58 @@ namespace CallHook
 		return "an unnamed module";
 	}
 
+	// How long the game's function at a_function is, by the image's own table of functions; one laid out in several pieces
+	// that follow each other is taken whole. 0: the table has none that begins there.
+	inline std::size_t SizeOf(std::uintptr_t a_function)
+	{
+		DWORD64    image = 0;
+		const auto first = ::RtlLookupFunctionEntry(a_function, &image, nullptr);
+		if (!first || image + first->BeginAddress != a_function) {
+			return 0;
+		}
+		auto end = first->EndAddress;
+		while (const auto next = ::RtlLookupFunctionEntry(image + end, &image, nullptr)) {
+			const bool chained = (*reinterpret_cast<const std::uint8_t*>(image + next->UnwindData) >> 3 & UNW_FLAG_CHAININFO) != 0;
+			if (next->BeginAddress != end || !chained) {
+				break;
+			}
+			end = next->EndAddress;
+		}
+		return image + end - a_function;
+	}
+
+	// The one call of a_first in the game's function that is followed by one of a_second (HookTarget::FindCallsBefore); 0:
+	// none, or more than one.
+	inline std::uintptr_t OnlyCallBefore(std::uintptr_t a_function, std::uintptr_t a_first, std::uintptr_t a_second, std::size_t a_within)
+	{
+		std::vector<std::uint8_t> code(SizeOf(a_function));
+		std::memcpy(code.data(), reinterpret_cast<const void*>(a_function), code.size());
+		const auto found = HookTarget::FindCallsBefore(a_function, code, a_first, a_second, a_within);
+		return found.size() == 1 ? a_function + found[0] : 0;
+	}
+
+	// Where the game's function calls a_expected: at a_at, where it was read, or, when that place is no call of it nor
+	// another plugin's, at the only call of it the function makes (an older build has it elsewhere). a_at when neither is
+	// so: the caller judges the place as before, and refuses it.
+	inline std::uintptr_t Where(std::uintptr_t a_function, std::size_t a_at, std::uintptr_t a_expected)
+	{
+		std::uint8_t call[5]{};
+		std::memcpy(call, reinterpret_cast<const void*>(a_function + a_at), sizeof(call));
+		const auto           target = HookTarget::CallTarget(a_function + a_at, call);
+		const detail::Memory memory{ target };
+		if (target == a_expected || (memory.Code() && !memory.Game())) {
+			return a_function + a_at;
+		}
+		std::vector<std::uint8_t> code(SizeOf(a_function));
+		std::memcpy(code.data(), reinterpret_cast<const void*>(a_function), code.size());
+		const auto found = HookTarget::FindCalls(a_function, code, [&](std::uintptr_t a_target) { return a_target == a_expected; });
+		if (found.size() != 1) {
+			return a_function + a_at;
+		}
+		logs::info("Hooks: a call read at +{:X} of game+{:X} is at +{:X} in this version", a_at, a_function - REL::Module::get().base(), found[0]);
+		return a_function + found[0];
+	}
+
 	struct Site
 	{
 		std::uintptr_t at = 0;

@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/ChangeRules.h"
 #include "game/Changes.h"
 #include "game/Damage.h"
@@ -190,7 +191,7 @@ namespace Effects
 				return { nullptr, nullptr };
 			}
 			const auto effect = new RE::Effect();
-			effect->effectItem.magnitude = a_effect.magnitude;
+			effect->effectItem.magnitude = Numbers::Or(a_effect.magnitude, 0.0f, "a made spell's size");
 			effect->effectItem.duration = a_effect.seconds;
 			effect->effectItem.area = a_effect.area;
 			effect->baseEffect = base;
@@ -224,8 +225,8 @@ namespace Effects
 			data.resultsCollector = nullptr;
 			// An area's effect pushes from where it went off: the caster here (a cone's, a shout's, from its mouth).
 			data.explosionPoint = a_caster ? a_caster->GetPosition() : a_target->GetPosition();
-			data.magnitude = a_magnitude;
-			data.power = a_power;
+			data.magnitude = Numbers::Or(a_magnitude, 0.0f, "an effect's size");
+			data.power = Numbers::Or(a_power, 1.0f, "an effect's power");
 			data.castingSource = static_cast<RE::MagicSystem::CastingSource>(a_castingSource);
 			data.areaTarget = (a_flags & Protocol::kEffectArea) != 0;
 			data.dualCasted = (a_flags & Protocol::kEffectDual) != 0;
@@ -860,7 +861,7 @@ namespace Effects
 			}
 			RE::BSTArray<RE::Effect> effects;
 			auto&                    effect = effects.emplace_back();
-			effect.effectItem.magnitude = static_cast<float>(*magnitude);
+			effect.effectItem.magnitude = Numbers::Or(static_cast<float>(*magnitude), 0.0f, "a test's effect's size");
 			effect.effectItem.duration = *seconds;
 			effect.effectItem.area = 0;
 			effect.baseEffect = base;

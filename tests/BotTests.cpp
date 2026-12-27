@@ -1,5 +1,12 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <sstream>
+
 #include "../bot/Motion.h"
 #include "../bot/NpcWatch.h"
 #include "../bot/Replay.h"
@@ -341,6 +348,28 @@ TEST("bot script: says what its last ping means, and that it is gone")
 	}
 }
 
+TEST("bot script: whose the houses are, who may use their chests, and which house its moves are in")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 house own 165A3 165A7\n1 house own none\n2 house rule chosen 2 3\n3 house rule owner\n4 house needs E0E51\n5 house chests 165A3 A1 A2\n6 house at 165A3\n7 house at none\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 8);
+	for (const auto& one : p.actions) {
+		CHECK(one.verb == V::kHouse);
+	}
+	CHECK((p.actions[0].event == "own" && p.actions[0].ids == std::vector<std::uint32_t>{ 0x165A3, 0x165A7 }));
+	CHECK((p.actions[1].event == "own" && p.actions[1].ids.empty()));
+	CHECK((p.actions[2].index == static_cast<std::uint8_t>(Protocol::HouseRule::kChosen) && p.actions[2].ids == std::vector<std::uint32_t>{ 2, 3 }));
+	CHECK((p.actions[3].index == static_cast<std::uint8_t>(Protocol::HouseRule::kOwner) && p.actions[3].ids.empty()));
+	CHECK((p.actions[4].event == "needs" && p.actions[4].ids == std::vector<std::uint32_t>{ 0xE0E51 }));
+	CHECK((p.actions[5].ref == 0x165A3 && p.actions[5].ids == std::vector<std::uint32_t>{ 0xA1, 0xA2 }));
+	CHECK((p.actions[6].event == "at" && p.actions[6].ref == 0x165A3));
+	CHECK((p.actions[7].event == "at" && p.actions[7].ref == 0));
+	for (const auto bad : { "0 house\n", "0 house own\n", "0 house own 0\n", "0 house rule mine\n", "0 house rule owner 2\n", "0 house chests 165A3\n", "0 house at 1 2\n" }) {
+		CHECK(BotScript::Parse(bad).error.starts_with("line 1: wants house own"));
+	}
+}
+
 TEST("bot script: points things out, and places and removes its map marker")
 {
 	using V = BotScript::Verb;
@@ -512,6 +541,18 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	REQUIRE(looks.actions.size() == 1);
 	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);
 	CHECK(!BotScript::Parse("5 questlooks FE001801\n").error.empty());
+	const auto side = BotScript::Parse("5 side 0 b was\n6 sideask 0 crown\n");
+	REQUIRE(side.error.empty() && side.actions.size() == 2);
+	CHECK(side.actions[0].flags == Protocol::kSideB && side.actions[0].on && side.actions[0].count == 0);
+	CHECK(side.actions[1].on);
+	const auto rows = BotScript::Parse("5 siderows 0=1=200=D517A 0=2=200=E2D29\n");
+	REQUIRE(rows.error.empty() && rows.actions[0].marks.size() == 2);
+	CHECK((rows.actions[0].marks[1] == Protocol::SideMark{ 0, Protocol::SideMark::kCommitB, 200, 0xE2D29 }));
+	CHECK(!BotScript::Parse("5 siderows 0=9=200=D517A\n").error.empty());
+	CHECK(!BotScript::Parse("5 siderows 0=1=D517A\n").error.empty());
+	CHECK(!BotScript::Parse("5 side 0 c\n").error.empty());
+	CHECK(!BotScript::Parse("5 side 99 a\n").error.empty());
+	CHECK(!BotScript::Parse("5 sideask 0 b\n").error.empty());
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")
@@ -598,6 +639,28 @@ TEST("bot script: a walk into a trigger area")
 	CHECK(p.actions[0].ref == 0x4E421);
 	CHECK(!BotScript::Parse("2 trigger\n").error.empty());
 	CHECK(!BotScript::Parse("2 trigger 4E421 5\n").error.empty());
+}
+
+TEST("bot script: what it laid on an altar and took off it, and asking for it all")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 altar F8486 61CAB:1 F:2\n1 altar F8486 -61CAB:1 -F:2:own\n1 askaltars 5\n2 askaltars\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 4);
+	CHECK(p.actions[0].verb == V::kAltar);
+	CHECK(p.actions[0].ref == 0xF8486);
+	REQUIRE(p.actions[0].lent.size() == 2);
+	CHECK(p.actions[0].lent[1].count == 2);
+	CHECK(p.actions[1].verb == V::kAltar);
+	CHECK(p.actions[1].lent.empty());
+	CHECK((p.actions[1].took == std::vector<Protocol::AltarThing>{ { 0x61CAB, 1 }, { 0xF, 2, 0, 0, Protocol::NO_ALTAR_STAMP } }));
+	CHECK(p.actions[2].verb == V::kAskAltars);
+	CHECK((p.actions[2].on && p.actions[2].count == 5));
+	CHECK(!p.actions[3].on);
+	CHECK(p.actions[3].verb == V::kAskAltars);
+	for (const auto* bad : { "0 altar F8486\n", "0 altar 61CAB:1\n", "0 altar F8486 -\n", "0 altar F8486 -F:1:x\n", "0 askaltars x\n", "0 askaltars now\n" }) {
+		CHECK(!BotScript::Parse(bad).error.empty());
+	}
 }
 
 TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves and a use with what it lends")
@@ -1044,6 +1107,29 @@ TEST("bot script: the waiting room of a new game together, and its own opening")
 	CHECK(flags[0].verb == V::kReady && flags[1].value == 30.0f);
 }
 
+TEST("bot script: horses borrowed and lent, and one its game made to ride")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 mount spawn\n1 horse ask 1 FF000812\n2 horse back\n3 horse mine\n4 horse mine anew\n5 horse none\n6 horse call\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 7);
+	CHECK(p.actions[0].verb == V::kMount);
+	CHECK(p.actions[0].ref == 0);
+	CHECK(p.actions[1].verb == V::kHorse);
+	CHECK(p.actions[1].event == "ask");
+	CHECK(p.actions[1].player == 1);
+	CHECK(p.actions[1].ref == 0xFF000812);
+	CHECK(p.actions[2].event == "back");
+	CHECK(p.actions[3].event == "mine");
+	CHECK(!p.actions[3].on);
+	CHECK(p.actions[4].on);
+	CHECK(p.actions[5].event == "none");
+	CHECK(p.actions[6].event == "call");
+	for (const auto bad : { "mount 0", "mount spawn 1", "horse", "horse ask", "horse ask 0 14", "horse ask 1 0", "horse ask 1", "horse back 1", "horse none anew", "horse mine twice", "horse ride" }) {
+		CHECK(!BotScript::Parse(std::string("0 ") + bad + "\n").error.empty());
+	}
+}
+
 TEST("bot script: a spawn's id given again, said or silent")
 {
 	const auto p = BotScript::Parse("0 respawn 23ABE\n1 respawn 68D6E silent\n");
@@ -1056,4 +1142,70 @@ TEST("bot script: a spawn's id given again, said or silent")
 	CHECK(!p.actions[1].on);
 	CHECK(!BotScript::Parse("0 respawn\n").error.empty());
 	CHECK(!BotScript::Parse("0 respawn 23ABE loud\n").error.empty());
+}
+
+TEST("bot script: a down names the safe spot its game knows, and the rules can have the new start off")
+{
+	const auto p = BotScript::Parse("0 down waiting\n1 down waiting spot 1 2 3\n2 down waiting spot 1 2 3 shut\n3 rules on 45 own norestart\n4 rules on 45 own duels\n5 rules off 45 2\n");
+	REQUIRE(p.error.empty());
+	REQUIRE(p.actions.size() == 6u);
+	CHECK(p.actions[0].points.empty());
+	CHECK((p.actions[1].points == std::vector<BotScript::Point>{ { 1, 2, 3 } }));
+	CHECK(!p.actions[1].on);
+	CHECK(p.actions[2].on);
+	CHECK(p.actions[2].flags == 1);
+	CHECK(p.actions[3].flags == 2);
+	CHECK(p.actions[4].flags == 1);
+	CHECK(p.actions[5].flags == 0);
+	for (const auto bad : { "0 down up spot 1 2 3\n", "0 down waiting spot 1 2\n", "0 down waiting spot 1 2 3 open\n", "0 down waiting here 1 2 3\n", "0 rules on 45 own nothing\n" }) {
+		CHECK(!BotScript::Parse(bad).error.empty());
+	}
+}
+
+// A command the bot refuses stops a lane in the middle of a game: the houses lane's second step did.
+TEST("bot script: every command a lane tells a bot is one the bot reads")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	int         told = 0;
+	std::string refused;
+	for (const auto& file : std::filesystem::directory_iterator(*root / "tools" / "fastlane")) {
+		if (file.path().extension() != ".lane") {
+			continue;
+		}
+		std::istringstream lines{ SourceTree::Read(file.path()) };
+		std::string        line;
+		for (int number = 1; std::getline(lines, line); ++number) {
+			if (!line.starts_with("tell bot:")) {
+				continue;
+			}
+			auto command = line.substr(std::min(line.find(' ', 9), line.size()));
+			command = command.substr(0, command.find(" -- "));
+			// What the lane fills in while it runs: ${X+80} or $X, a number or an id; for goto a whole place.
+			std::string filled;
+			for (std::size_t at = 0; at < command.size();) {
+				if (command[at] != '$') {
+					filled += command[at++];
+					continue;
+				}
+				filled += command.starts_with(" goto ") ? "1 1 1" : "1";
+				if (++at < command.size() && command[at] == '{') {
+					at = std::min(command.find('}', at), command.size() - 1) + 1;
+				} else {
+					while (at < command.size() && (std::isalnum(static_cast<unsigned char>(command[at])) || command[at] == '_')) {
+						++at;
+					}
+				}
+			}
+			++told;
+			if (const auto error = BotScript::Parse("0" + filled).error; !error.empty()) {
+				refused += "\n" + file.path().filename().string() + ":" + std::to_string(number) + filled + ": " + error;
+			}
+		}
+	}
+	if (!refused.empty()) {
+		std::printf("%s\n", refused.c_str());
+	}
+	CHECK(refused.empty());
+	CHECK(told > 100);
 }

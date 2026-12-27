@@ -1,9 +1,12 @@
 #include "game/RemotePlayers.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/Allies.h"
+#include "game/CellLists.h"
 #include "game/Damage.h"
 #include "game/EffectRules.h"
 #include "game/Effects.h"
@@ -480,7 +483,8 @@ namespace RemotePlayers
 			bool                             deleted = false;
 			bool                             toldStuck = false;
 			bool                             toldHeld = false;  // the log said once it waits for its cell or a load
-			bool                             heldNow = false;   // its cell is not attached, or a load: out of sight, left to the game (Retire::MayTouch)
+			bool                             heldNow = false;   // its cell is not attached or only just, or a load: out of sight (Retire::MayTouch)
+			CellRules::Refusal               refusal;           // the cells do not list it right: it is not given to the collector
 			// The copy of a preset it stood on with its friend's face (Face.h), until its 3D is gone and it is deleted: no
 			// other face is written into that copy meanwhile (FaceRules::CopyBook, a_inUse).
 			const RE::TESNPC* copy = nullptr;
@@ -494,11 +498,33 @@ namespace RemotePlayers
 			Clock::time_point            replacedAt{};
 			std::uint32_t                nextTicks = 0;  // ticks in a row that one was to be seen
 			bool                         looks = false;  // it still has its friend's looks from RaceMenu and what they have out (LooksGo)
+			bool                         bare = false;   // placed without its base's scripts (Retire::Lost::Body::bare)
 		};
 		std::vector<Grave> graveyard;
 		// The bodies the game took back with their cell, which it makes again when the cell loads (main thread).
 		Retire::Lost  lost;
 		std::uint64_t lostBack = 0;  // of them, those that came back and were sent out
+		PeaceRules::IdSet<Retire::Lost::MOST> bareIds;  // of them, those to be made again without scripts: the hook on any thread asks
+
+		void NoteBare()
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& body : lost.All()) {
+				if (body.bare) {
+					ids.push_back(body.id);
+				}
+			}
+			bareIds.Assign(ids);
+		}
+
+		void Remember(RE::FormID a_id, RE::FormID a_base = 0, bool a_bare = false)
+		{
+			if (const auto dropped = lost.Add(a_id, a_base, a_bare)) {
+				logs::warn("Players: more than {} bodies put by with their cells: {:08X} (made of {:08X}) is forgotten, and would be taken for this game's own if it came back",
+					Retire::Lost::MOST, dropped->id, dropped->base);
+			}
+			NoteBare();
+		}
 
 		// Actors this game placed (stand-ins, and copies of other games' spawns) taken out of the world for the save being
 		// written, for the co-save: each one's form id and its base's; and those the co-save of a loaded save named,
@@ -983,6 +1009,7 @@ namespace RemotePlayers
 				StartCast(caster);
 				return Played::kTaken;
 			case StandInRules::CastDo::kInterrupt:
+				ActionLog::Did("interrupt a cast", 0u);
 				caster->InterruptCast(false);
 				return Played::kTaken;
 			case StandInRules::CastDo::kShown:
@@ -1052,6 +1079,7 @@ namespace RemotePlayers
 					results.emplace_back(event, jumped);
 					continue;
 				}
+				ActionLog::Often("animation event or action by", a_actor);
 				const bool ok = teller == Gait::Teller::kSneak  ? MoveActions::Sneak(a_actor, event == Gait::SNEAK_START) :
 				                teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_actor, event == Gait::SPRINT_START) :
 				                                                  a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: only the jumps of a stand-in placed each frame (dev: standins move off), which +675110 can't carry
@@ -1537,6 +1565,15 @@ namespace RemotePlayers
 		std::atomic<bool>     characterMagicHooked{ false };
 		std::atomic<bool>     playerMagicHooked{ false };
 
+		// Whether an effect takes hold on a_target by its own conditions, which the engine asks after this (+5D1DA0, by +5D1C10). A
+		// cloak's is tried on everybody near its bearer each second (+5C41B0), and its harm asks whether that one is an enemy
+		// (IsHostileToActor): a friend's flame atronach strikes nobody by walking past. Asked on the engine's own thread for it.
+		bool EffectHolds(const RE::Effect& a_effect, RE::Actor* a_target, RE::Actor* a_caster)
+		{
+			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
+			return (!a_effect.baseEffect || holds(a_effect.baseEffect->conditions)) && holds(a_effect.conditions);
+		}
+
 		// Whether an effect may take hold on a_this (PeaceRules::JudgeMagic): a stand-in's on anyone else is refused (its
 		// friend's game deals it), and so is anyone's on a stand-in (a spell, a shout, a trap's, a hazard's, our player's
 		// heal: its friend is not here; what is meant for them goes to their game, PlayerHits); a stand-in's own on itself, of
@@ -1576,6 +1613,9 @@ namespace RemotePlayers
 			if (harmful && Allies::Between(caster, target)) {
 				alliesSpared.fetch_add(1, std::memory_order_relaxed);
 				return false;
+			}
+			if (harmful && caster && target && Allies::IsFriends(caster->GetFormID()) && EffectHolds(*a_data.effect, target, caster)) {
+				StandInPeace::Struck(caster, target);
 			}
 			// Our player's on a copy of an NPC another game runs: what that game deals (all but an absorb and what makes or moves
 			// something here) is held back, or taken here too, and sent to it (Effects.h). Our player's on themselves: a Slow
@@ -1720,7 +1760,7 @@ namespace RemotePlayers
 			if (Allies::IsFriends(a_attacker->GetFormID()) && Allies::Between(a_attacker, a_target)) {
 				allyBlowsSpared.fetch_add(1, std::memory_order_relaxed);
 				if (const auto values = a_target->AsActorValueOwner(); values && !a_target->IsDead()) {
-					values->RestoreActorValue(RE::ActorValue::kHealth, std::abs(a_damage));
+					values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(std::abs(a_damage), 0.0f, "a friend's blow taken back"));
 				}
 				return;
 			}
@@ -1747,7 +1787,7 @@ namespace RemotePlayers
 			}
 			const auto values = a_target->AsActorValueOwner();
 			if (values && !a_target->IsDead()) {
-				values->RestoreActorValue(RE::ActorValue::kHealth, amount);
+				values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(amount, 0.0f, "a stand-in's blow taken back"));
 				std::scoped_lock l{ lock };
 				if (const auto remote = RemoteOf(a_attacker)) {
 					remote->undone += amount;
@@ -1772,7 +1812,7 @@ namespace RemotePlayers
 			if (lost <= 0.0f) {
 				return 0.0f;
 			}
-			values->RestoreActorValue(RE::ActorValue::kHealth, lost);
+			values->RestoreActorValue(RE::ActorValue::kHealth, Numbers::Or(lost, 0.0f, "a stand-in's health"));
 			return lost;
 		}
 
@@ -1978,9 +2018,10 @@ namespace RemotePlayers
 					ActorEngine::Release(a_this, body);  // so that Move, next, puts it on its path
 				}
 				if (!seated && (!walks || !ActorEngine::Move(a_this, { at, velocity, heading, height }, to.cell ? to.cell : to.worldspace, body))) {
-					a_this->SetPosition({ at.x, at.y, at.z }, true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
-					ActorEngine::NotePlaced(a_this);
-					a_this->SetHeading(heading);
+					ActionLog::Often("move", a_this);
+					a_this->SetPosition(Numbers::Point(RE::NiPoint3{ at.x, at.y, at.z }, a_this->GetPosition(), "a stand-in's place"), true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
+					ActorEngine::NotePlaced(a_this, velocity);
+					a_this->SetHeading(Numbers::Or(heading, a_this->GetAngleZ(), "a stand-in's heading"));
 				}
 				ActorEngine::NoteHeight(a_this, 1);
 				{
@@ -1994,7 +2035,7 @@ namespace RemotePlayers
 				if (!seated) {
 					// Aimed where its friend aims while a weapon or a spell is out (the way its arrows and spells leave), pitched
 					// as its friend swims under water, level otherwise.
-					a_this->data.angle.x = aim;
+					a_this->data.angle.x = Numbers::Or(aim, a_this->data.angle.x, "a stand-in's aim");  // engine-direct: its AI, whose turn (+6740B0) would pitch it, is held
 					ShowMoves(a_this, Gait::Bits(step, to));
 					again = FreeStuck(a_this, playerId, step.speed > 0.0f, Gait::MayCorrect(doing), body);
 				}
@@ -2002,7 +2043,7 @@ namespace RemotePlayers
 				GaitDrive::Values values{ again ? 0.0f : step.speed, step.direction };
 				values.look = true;
 				values.lookPitch = Gait::LookPitch(to);
-				drive.Set(a_this, a_this->GetFormID(), values, Clock::now());
+				DriveLegs(a_this, values);
 			}
 			// Getting in or out of furniture, the engine's own update runs for it (its sit procedure is the AI's), for a few
 			// seconds at most (SitRules::ENTRY_MAX, STAND_WAIT).
@@ -2145,7 +2186,7 @@ namespace RemotePlayers
 
 		// Sent on its way out of the world (Retire.h): disabled at the next tend, deleted once that is done. a_placedAt:
 		// when it was placed (one whose 3D is still loading waits for it); long ago for one this game did not place.
-		void SendOut(RE::Actor* a_actor, Clock::time_point a_placedAt)
+		void SendOut(RE::Actor* a_actor, Clock::time_point a_placedAt, bool a_bare = false)
 		{
 			const auto id = a_actor->GetFormID();
 			if (InGraveyard(id)) {
@@ -2175,7 +2216,8 @@ namespace RemotePlayers
 				.copy = preset ? base->As<RE::TESNPC>() : nullptr,
 				.leave = leave,
 				.rideFree = rideFree,
-				.listed = !leave.OurPlayer() });
+				.listed = !leave.OurPlayer(),
+				.bare = a_bare });
 			if (leave.OurPlayer()) {
 				return;  // listed as retiring once our player is off (Tend)
 			}
@@ -2206,13 +2248,14 @@ namespace RemotePlayers
 			const auto form = RE::TESForm::LookupByID(a_body.id);
 			const auto actor = form ? form->As<RE::Actor>() : nullptr;
 			const auto changes = RE::BGSSaveLoadGame::GetSingleton();
+			const auto cell = actor ? actor->GetParentCell() : nullptr;
 			return Retire::Lost::Judge({
-				.standIn = a_body.base == 0 || IsStandInBase(RE::TESForm::LookupByID<RE::TESNPC>(a_body.base)),
 				.form = form != nullptr,
 				.idInUse = changes && changes->IsFormIDInUse(a_body.id),
 				.ours = actor && IsBodyBase(actor->GetObjectReference(), a_body.base),
 				.held = actor && (IsCurrentStandIn(actor) || actor->IsDeleted() || InGraveyard(a_body.id)),
-				.here = actor && actor->IsHandleValid() && actor->GetParentCell(),
+				.here = actor && actor->IsHandleValid() && cell,
+				.cellLoading = cell && !cell->IsAttached(),
 			});
 		}
 
@@ -2327,7 +2370,7 @@ namespace RemotePlayers
 					LooksGo(a_grave, nullptr);
 					LetGo(a_grave);
 					if (!a_grave.deleted) {
-						lost.Add(a_grave.id, a_grave.base);  // its cell's changes may have it: it would come back with the cell
+						Remember(a_grave.id, a_grave.base, a_grave.bare);  // its cell's changes may have it: it would come back with the cell
 					}
 					return true;
 				}
@@ -2339,6 +2382,7 @@ namespace RemotePlayers
 				}
 				const auto cell = actor->GetParentCell();
 				const bool attached = cell && cell->IsAttached();
+				CellLists::Note(actor.get(), cell);
 				const bool stands = !a_grave.disabledAt && StandsStill(a_grave, a_save, now);
 				if (!stands || !attached) {
 					LooksGo(a_grave, actor.get());
@@ -2376,6 +2420,7 @@ namespace RemotePlayers
 					.ticksSinceDisabled = a_grave.disabledAt ? tick - a_grave.disabledTick : 0,
 					.cellAttached = attached,
 					.inWorld = inWorld,
+					.cellTicks = CellLists::AttachedTicks(cell),
 					.stands = stands,
 					.inOurMenu = a_grave.disabledAt && LootSync::MenuOpenOn(a_grave.id),
 				};
@@ -2383,13 +2428,17 @@ namespace RemotePlayers
 					LootSync::ShutMenuOn(a_grave.id);  // it opened just as the body went
 				}
 				a_grave.heldNow = !Retire::MayTouch(facts);
+				// Its 3D may come in again with the cell, and its friend's next one may stand there already.
+				if (const auto root = Retire::Hides(facts) ? actor->Get3D() : nullptr; root && !root->GetAppCulled()) {
+					root->SetAppCulled(true);
+				}
 				if (a_grave.heldNow && !a_grave.toldHeld) {
 					// Its disable's task would run after the load unloads its cell (Retire.h): the game takes it with the
 					// cell (it is gone, then remembered as lost), or it is disabled once the cell is attached again.
 					a_grave.toldHeld = true;
 					++heldForCell;
 					logs::info("Players: stand-in {:08X} left as it is for now: {} ({} so far)", a_grave.id,
-						!facts.inWorld ? "our player is not in the world (a load)" : cell ? std::format("its cell {:08X} is not attached", cell->GetFormID()) : std::string{ "it has no cell" },
+						!facts.inWorld ? "our player is not in the world (a load)" : cell ? std::format("its cell {:08X} is {}", cell->GetFormID(), attached ? "only just attached" : "not attached") : std::string{ "it has no cell" },
 						heldForCell);
 				}
 				switch (Retire::Next(facts)) {
@@ -2401,7 +2450,21 @@ namespace RemotePlayers
 					break;
 				case Retire::Step::kDelete:
 					{
-						if (!EngineDelete::MayNow(actor.get(), a_save)) {
+						if (!a_grave.refusal.Due(now)) {
+							break;
+						}
+						if (const auto listing = EngineDelete::ListingOf(actor.get()); !CellRules::MayCollect(listing, true)) {
+							const auto say = a_grave.refusal.Refused(now);
+							if (say == CellRules::Refusal::Say::kFirst) {
+								logs::warn("Players: stand-in {:08X} is not given to the game to free yet: {} (its cell: {:08X}); looked at again", a_grave.id,
+									CellRules::Name(listing), cell ? cell->GetFormID() : 0);
+							} else if (say == CellRules::Refusal::Say::kGaveUp) {
+								logs::error("Players: stand-in {:08X} is left disabled and not deleted: {} (its cell: {:08X})", a_grave.id, CellRules::Name(listing),
+									cell ? cell->GetFormID() : 0);
+							}
+							break;
+						}
+						if (!EngineDelete::MayNow(actor.get(), EngineDelete::Kind::kActor, a_save)) {
 							break;  // kept out of this save below, as any other is; deleted at a later tick
 						}
 						PutPresetBack(actor.get());
@@ -2482,7 +2545,7 @@ namespace RemotePlayers
 				}
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			} else {
-				lost.Add(a_remote.standInId);
+				Remember(a_remote.standInId);
 			}
 			if (!stands) {
 				std::scoped_lock held{ drawnLock };
@@ -2577,7 +2640,7 @@ namespace RemotePlayers
 			}
 			for (const auto value : { RE::ActorValue::kHealth, RE::ActorValue::kMagicka, RE::ActorValue::kStamina }) {
 				if (const float lost = -a_actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, value); lost > 0.0f) {
-					values->RestoreActorValue(value, lost);
+					values->RestoreActorValue(value, Numbers::Or(lost, 0.0f, "a stand-in's health, magicka or stamina"));
 				}
 			}
 		}
@@ -2694,8 +2757,9 @@ namespace RemotePlayers
 			if (base != preset && !IsBeast(a_remote)) {
 				HeadShape::Give(base, a_remote.head.value_or(HeadShape::Shape{}));  // for its head from the first; none: a copy used again keeps no other's
 			}
-			const auto placed = player->PlaceObjectAtMe(base, false);
-			const auto actor = placed ? placed->As<RE::Actor>() : nullptr;
+			ActionLog::Did("place a copy of", base);
+			const auto placed = CellLists::PlaceActor(base);
+			const auto actor = placed.get();
 			if (!actor) {
 				logs::warn("Players: the game placed no actor for player {}", a_id);
 				a_remote.placeAfter = Clock::now() + 5s;
@@ -2715,9 +2779,11 @@ namespace RemotePlayers
 				actor->formFlags |= RE::TESForm::RecordFlags::kDisableFade;  // engine-direct: the game sets this bit directly too, +365360
 			}
 			lost.Forget(actor->GetFormID());
-			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
+			NoteBare();
+			ActionLog::Did("move", actor);
+			actor->SetPosition(Numbers::Point(RE::NiPoint3{ a_at.x, a_at.y, a_at.z }, actor->GetPosition(), "a new stand-in's place"), true);  // engine-direct: the game's own placing, +6770A0
 			ActorEngine::NotePlaced(actor);
-			actor->SetHeading(a_at.heading);
+			actor->SetHeading(Numbers::Or(a_at.heading, actor->GetAngleZ(), "a new stand-in's heading"));
 			// Nothing a player does to a stand-in reaches the preset NPC under it: talking, pickpocketing, trading,
 			// follower commands and any other activation are all one activation, blocked here (BlockActivation). It is
 			// a friend, not an NPC with dialogue of its own.
@@ -2754,6 +2820,7 @@ namespace RemotePlayers
 				a_remote.actions.Clear();
 				a_remote.aim = 0.0f;
 			}
+			Allies::LookSoon();  // their companions are judged by it from the next tick on (StandInPeace)
 			logs::info("Players: player {}'s stand-in {:08X} placed (base {:08X}, preset {:08X}, face {}) at ({:.0f},{:.0f},{:.0f}) in {:08X}", a_id, a_remote.standInId,
 				base->GetFormID(), preset->GetFormID(), FaceRules::FitName(fit), a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace);
 		}
@@ -3027,6 +3094,7 @@ namespace RemotePlayers
 				return;
 			}
 			if (const auto add = StandInRules::AmmoToAdd(Gear::CountOf(a_actor, ammo->GetFormID())); add > 0) {
+				ActionLog::Did("give an item to", a_actor);
 				a_actor->AddObjectToContainer(ammo, nullptr, add, nullptr);
 				a_remote.ammoGiven += static_cast<std::uint64_t>(add);
 			}
@@ -3553,17 +3621,29 @@ namespace RemotePlayers
 
 	void SendOutReturned()
 	{
-		for (const auto id : lost.Returned(LookAtLost)) {
+		if (!LocalPlayer::InWorld()) {
+			return;  // a load is under way, which may be making them now: they stay on the list, and the scan passes over them
+		}
+		const auto before = lost.All().size();
+		const auto returned = lost.Returned(LookAtLost);
+		for (const auto id : returned) {
 			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+				if (NpcSync::TakeUp(actor)) {
+					continue;  // it shows its friend's spawn again
+				}
 				++lostBack;
 				logs::info("Players: old {} {:08X} came back with its cell: sent out ({} so far)", IsStandInBase(actor->GetObjectReference()) ? "stand-in" : "copy of an NPC", id, lostBack);
-				SendOut(actor, Clock::now());
+				SendOut(actor, Clock::now(), bareIds.Contains(id));
 			}
+		}
+		if (lost.All().size() != before) {
+			NoteBare();  // last: one sent out is still bare, should it go with its cell once more
 		}
 	}
 
 	void TendGraveyard()
 	{
+		CellLists::Tick();  // first: what is attached now, and since when
 		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
 		RaceMenu::AfterSave();  // ... and has its looks from mods with RaceMenu again
 		RaceMenu::Tend();
@@ -3616,6 +3696,7 @@ namespace RemotePlayers
 		retiring.clear();
 		graveyard.clear();
 		EngineDelete::Forget();
+		CellLists::Forget();
 		{
 			std::scoped_lock h{ heardLock };
 			heardBy.clear();
@@ -3624,6 +3705,7 @@ namespace RemotePlayers
 			std::scoped_lock held{ drawnLock };
 			drawnIds.Clear();
 		}
+		bareIds.Assign({});
 		lost.Clear();  // the loaded save's own are named by its co-save (AfterLoad)
 		CountWatched();
 	}
@@ -3669,6 +3751,18 @@ namespace RemotePlayers
 			TakeAway(id, remote, "a save is written");
 			++taken;
 		}
+		// A friend's horse that our player has (docs/DESIGN.md, "Your own horse") stays under them, kept out of the save: a load that
+		// finds no mount there has them on foot. The last resort asks our player off it, as for any copy.
+		if (const auto horse = NpcSync::Borrowed()) {
+			const auto base = horse->GetObjectReference();
+			if (KeepOutOfSave(horse.get())) {
+				takenForSave.push_back({ horse->GetFormID(), base ? base->GetFormID() : 0 });
+				logs::info("Players: the friend's horse {:08X} our player has stays through the save, kept out of it", horse->GetFormID());
+			} else {
+				SendOut(horse.get(), {});
+				++taken;
+			}
+		}
 		// And any other placed preset actor (one an earlier save brought back that a sweep missed): none is saved.
 		for (const auto actor : SweepWanted() ? PresetActors() : std::vector<RE::Actor*>{}) {
 			if (!actor->IsDisabled() && !InGraveyard(actor->GetFormID()) && !throughSave.Has(actor)) {
@@ -3682,10 +3776,8 @@ namespace RemotePlayers
 		// save, and the co-save names them all, so a load of this save removes any it kept.
 		Tend(true);
 		// And those put by with an unloaded cell: the save keeps them there, and they would come back with it.
-		for (const auto& body : lost.All()) {
-			if (std::ranges::find(takenForSave, body.id, &Taken::id) == takenForSave.end()) {
-				takenForSave.push_back({ body.id, body.base });
-			}
+		if (const auto left = Retire::NameWithLost(takenForSave, lost.All()); left > 0) {
+			logs::warn("Save: {} placed actor(s) too many for the co-save's list of {}: a load of this save may bring them back", left, Retire::SAVED_MOST);
 		}
 		if (taken > 0 || !takenForSave.empty() || !players.empty()) {
 			logs::info("Save: {} stand-in(s) stay in the world through the save, kept out of it; {} taken out (placed again after); {} named in the co-save; {} form(s) with the temporary flag until the next frame",
@@ -3721,7 +3813,7 @@ namespace RemotePlayers
 		const std::uint32_t each = a_version == 1 ? sizeof(RE::FormID) : 2 * sizeof(RE::FormID);
 		std::uint32_t       count = 0;
 		if ((a_version != 1 && a_version != COSAVE_STANDINS_VERSION) || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) ||
-			count > 1024 || a_length != sizeof(count) + count * each) {
+			count > Retire::SAVED_MOST || a_length != sizeof(count) + count * each) {
 			logs::warn("Co-save: a stand-ins record that can't be read (version {}, {} bytes); the load's sweep still runs", a_version, a_length);
 			return;
 		}
@@ -3740,7 +3832,8 @@ namespace RemotePlayers
 	void AfterLoad()
 	{
 		std::size_t named = 0;
-		for (const auto& taken : namedByLoad) {
+		// Backwards: the save names those put by the newest first, and past Lost::MOST the first remembered is the one forgotten.
+		for (const auto& taken : std::views::reverse(namedByLoad)) {
 			// Only an actor of the base it was placed from (a record of version 1: any preset base): the save's form ids
 			// are its own, and one this game placed holds the id it was saved with.
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(taken.id);
@@ -3750,7 +3843,7 @@ namespace RemotePlayers
 				SendOut(actor, {});
 				++named;
 			} else if (!actor) {
-				lost.Add(taken.id, taken.base);  // in no loaded cell, if the save kept it at all: sent out when its cell loads
+				Remember(taken.id, taken.base);  // in no loaded cell, if the save kept it at all: sent out when its cell loads
 			}
 		}
 		std::size_t swept = 0;
@@ -3966,7 +4059,11 @@ namespace RemotePlayers
 
 	void DriveLegs(RE::Actor* a_actor, GaitDrive::Values a_values)
 	{
-		drive.Set(a_actor, a_actor->GetFormID(), a_values, Clock::now());
+		// All a graph is given of ours (the channels' polls) comes by here: one bad value, and it keeps the last good ones, then
+		// the engine's own (GaitDrive::FRESH).
+		if (Numbers::Good("an actor's walk or flight", a_values.speed, a_values.direction, a_values.turnDelta, a_values.pitchDelta, a_values.targetSpeed, a_values.lookPitch)) {
+			drive.Set(a_actor, a_actor->GetFormID(), a_values, Clock::now());
+		}
 	}
 
 	void StopLegs(RE::Actor* a_actor)
@@ -4110,23 +4207,34 @@ namespace RemotePlayers
 		}
 	}
 
-	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt)
+	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt, bool a_bare)
 	{
 		LootSync::ShutMenuOn(a_actor->GetFormID());
 		drive.Erase(a_actor);
-		SendOut(a_actor, a_placedAt);
+		SendOut(a_actor, a_placedAt, a_bare);
 	}
 
-	void PutBy(RE::FormID a_id, RE::FormID a_base)
+	void PutBy(RE::FormID a_id, RE::FormID a_base, bool a_bare)
 	{
 		if (a_base != 0) {
-			lost.Add(a_id, a_base);
+			Remember(a_id, a_base, a_bare);
 		}
 	}
 
 	void NotPutBy(RE::FormID a_id)
 	{
 		lost.Forget(a_id);
+		NoteBare();
+	}
+
+	bool MadeAgainBare(RE::FormID a_id)
+	{
+		return bareIds.Contains(a_id);
+	}
+
+	bool IsPutBy(RE::FormID a_id)
+	{
+		return lost.Has(a_id);
 	}
 
 	std::string DescribeHeads()
@@ -4492,6 +4600,7 @@ namespace RemotePlayers
 		}
 		const auto what = words.size() > 1 ? words[1] : std::string_view{ "vars" };
 		if (what == "event" && words.size() == 3) {
+			ActionLog::Often("animation event to", actor);
 			const bool taken = actor->NotifyAnimationGraph(Name(words[2]));
 			logs::info("Players: graph event {} sent to {:08X}: {}", words[2], actor->GetFormID(), taken ? "taken" : "refused");
 			return std::format("event {} {}", words[2], taken ? "taken" : "refused");

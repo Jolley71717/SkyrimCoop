@@ -134,6 +134,7 @@ namespace RollBook
 		[[nodiscard]] static Protocol::Roll Clean(Protocol::Roll a_roll)
 		{
 			a_roll.flags &= static_cast<std::uint8_t>(~Protocol::kRollDead);
+			a_roll.wait = Protocol::WAIT_UNKNOWN;  // of its game's world, asked as it came (NpcFates::MayEnd)
 			return a_roll;
 		}
 

@@ -411,7 +411,7 @@ TEST("apart: the session's own messages pass, and nothing else of the protocol d
 		const auto type = static_cast<MT>(value);
 		const bool session = type == MT::kHello || type == MT::kWelcome || type == MT::kReject || type == MT::kChallenge || type == MT::kPluginTable || type == MT::kPlayerJoined ||
 		                     type == MT::kPlayerLeft || type == MT::kHeartbeat || type == MT::kHeartbeatAck || type == MT::kRoomWord || type == MT::kRoom ||
-		                     type == MT::kRoomStart || type == MT::kApart || type == MT::kName || type == MT::kPlayerMods || type == MT::kHostCommand ||
+		                     type == MT::kRoomStart || type == MT::kApart || type == MT::kName || type == MT::kPlayerMods || type == MT::kHostCommand || type == MT::kHouseDefault ||
 		                     type == MT::kRemoved || type == MT::kHostInfo || type == MT::kRules || type == MT::kJoinRule || type == MT::kJoinWait ||
 		                     type == MT::kJoinRequests || type == MT::kJoinAnswer || type == MT::kChat || type == MT::kRemoteChat ||
 		                     type == MT::kChatRefused;

@@ -55,11 +55,24 @@ namespace ActorEngine
 	};
 
 	// We put this actor somewhere ourselves (SetPosition): any thread.
-	void NotePlaced(const RE::Actor* a_actor);
+	// a_velocity: how fast its path goes, units a second (none: it stands there, or is put there once). Until the next
+	// placing it is the actor's speed for the engine, in place of its own animation's step.
+	void NotePlaced(const RE::Actor* a_actor, const EngineDrive::Vec& a_velocity = {});
+
+	// The speeds of an actor, units a second, for a test that must miss no frame: its character controller's now (none: no
+	// controller), the highest of that, and the highest the engine's own step had before any of ours took its place, both
+	// since the last call. Infinity: one was no number.
+	struct Speeds
+	{
+		std::optional<float> now;
+		float                most = 0.0f;
+		float                step = 0.0f;
+	};
+	[[nodiscard]] Speeds TakeSpeeds(RE::Actor* a_actor);
 	// Its height now, at a moment of its update (0 to 2, Driven::heights): which of them moves it.
 	void NoteHeight(const RE::Actor* a_actor, std::size_t a_moment);
 	[[nodiscard]] Driven DrivenOf(const RE::Actor* a_actor);
 
-	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.. engLandings=.." (words of `standins`).
+	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.. engLandings=.. engWild=.. engStopped=.. badNumbers=.." (words of `standins`).
 	[[nodiscard]] std::string Describe();
 }

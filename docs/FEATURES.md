@@ -4,7 +4,7 @@ SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one
 
 [ROADMAP.md](ROADMAP.md) says what is released, what comes next and what is wanted. This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
 
-**Where it is today.** The newest version is 0.4.3; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
+**Where it is today.** The newest version is 0.5.0; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
 
 ## How to read this page
 
@@ -105,9 +105,9 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 *How:* the cast events of each hand are replayed and the stand-in casts a harmless copy of the same spell, so the effect shows; what a spell does to an NPC is applied by its runner, from the caster's report. A spell on a friend's stand-in (a heal, a buff) is sent to that friend's game and applied to the real player there; that game says how much a heal restored, and the healer's game gives the experience for it. Runes are hazards placed at a spot: shared as an object, set off once.
 
-**Conjured creatures and weapons.** A friend's summoned atronach or familiar, or a corpse they raise, fights beside them in your game. Bound weapons appear in their hands.
+**Conjured creatures and weapons.** A friend's summoned atronach or familiar, or a corpse they raise, fights beside them in your game, and is no enemy of yours or your followers. Bound weapons appear in their hands.
 
-*How:* a summoned creature is an NPC made at run time, run by its caster's game and shown as a copy elsewhere (the Fallout 4 mod's "spawns"). A raised corpse is an NPC everyone already has: its caster's game runs it for as long as it is up and says so to the others, where the same body stands up, fights and falls again as the body it was, with all it carries. It is never counted as alive, so its second fall is no second death. It takes 0.4.3 or newer in the host's game and in the caster's; an older game sees the body lie. Not yet: the body of somebody another player's game made as it ran (a road encounter) can be raised for its caster only. Bound weapons are gear in a hand, sent as gear is.
+*How:* a summoned creature is an NPC made at run time, run by its caster's game and shown as a copy elsewhere (the Fallout 4 mod's "spawns"). A raised corpse is an NPC everyone already has: its caster's game runs it for as long as it is up and says so to the others, where the same body stands up, fights and falls again as the body it was, with all it carries. It is never counted as alive, so its second fall is no second death. It takes 0.4.3 or newer in the host's game and in the caster's; an older game sees the body lie. Not yet: the body of somebody another player's game made as it ran (a road encounter) can be raised for its caster only. Whose enemy a friend's creature, raised body or follower is, each game answers as for the friend, since 0.6.1 (DESIGN.md, "A friend's companion is no enemy"; seen in one real game with a scripted friend); a creature that an enemy conjurer summons can still be judged wrongly in the other games. Bound weapons are gear in a hand, sent as gear is.
 
 **Shouts.** A friend's shout plays its voice, its effect and its words: Unrelenting Force throws enemies back in every game, Fire Breath burns, Whirlwind Sprint dashes. Shouts that change the world (Clear Skies, the storm shouts, calling a dragon) change it for everyone.
 
@@ -201,7 +201,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Exclusive choices.** Some choices close another path: the Stormcloaks or the Legion, the Dawnguard or the vampires, the Dark Brotherhood or its destruction, some Daedric quests. The group lives with the choice made in the host's world.
 
-*How:* shared stages carry the choice; a stage that turns a faction hostile waits until no player stands among that faction (the Fallout 4 mod's hostile hold). Who may make such a choice is an open question.
+*How:* shared stages carry the choice; a stage that turns a faction hostile waits until no player stands among that faction (the Fallout 4 mod's hostile hold). Of the civil war, Dawnguard and Thirsk the group takes one side, the first a player chooses, and who is on the other keeps that story to themselves (DESIGN.md, "One side for the group"; the choices were seen in one real game each with bots as the friends, the civil war's in one, Dawnguard's and Thirsk's in another). The Dark Brotherhood's fate and Paarthurnax's have no such rule yet.
 
 **What stays each player's own.** The Helgen opening (played alone; join after it), word walls, standing stones and shrine blessings, skill books, diseases, vampirism and lycanthropy as a condition, marriage and adoption, a console quickstart, and quests from mods only one player has. Each is a player's own because it is about that character, not the world.
 
@@ -223,7 +223,7 @@ Lots of people play Skyrim with mods, often hundreds. Asking a group to have exa
 
 *How:* carry the sister mod's `FormTranslate.h` and its session plugin table: every form id on the wire is the session's; each game maps by plugin name at `Session`'s send and receive; a message type without a case in the translator stops the build. Full plugins (`.esm`, `.esp`) and light plugins (`.esl`, and `.esp` or `.esm` flagged light) are mapped apart, a plugin light in one game and full in the other included; ids made at run time (`FF`) pass untouched.
 
-**What must match.** The same SkyrimCoop protocol, and SKSE with the Address Library for each game's version. The mod is made and tested on 1.7.104; older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there, nor two versions in one session. Nothing else is required to join.
+**What must match.** The same SkyrimCoop protocol, and SKSE with the Address Library for each game's version. The mod is made and tested on 1.7.104; the main features were also tried on 1.5.97, 1.6.640 and 1.6.1170, and every other version from 1.6.317 is experimental. Two versions of the game in one session have not been tested. Nothing else is required to join.
 
 *How:* the hello's checks: protocol version, password, room. The load-order hash is needed only for a hello without a list (a test bot).
 
@@ -281,6 +281,8 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Activators, puzzles and traps.** Levers, chains, buttons, rotating puzzle pillars and claw doors turn for everyone. Pressure plates, swinging blades, dart traps, falling rocks and oil set alight go off once, and are set off or disarmed for everyone.
 
+**Altars.** A Dragon Priest mask laid on its bust, or a weapon laid on a pedestal or in a door that asks for it, lies there for everyone; nobody else's own is taken for it, and who takes it back has it. What an altar hands out of its own, as Konahrik, each player gets for themselves. *The masks and Konahrik were seen in one real game with a bot as the friend; weapons on pedestals and doors, and two real games, not yet.*
+
 *How:* activations by a player are sent and replayed on the same reference in the other games (the sister mod's "a friend's press is made in your game by their stand-in"); trap state from its trap rules, rewritten for Skyrim's traps.
 
 **Crafting.** Each player smiths, enchants, makes potions and cooks for themselves, with their own materials and skills; what they make is theirs, and friends see them at the station.
@@ -311,13 +313,13 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's companions: one owner each, the follower runs in the owner's game, a second player's recruiting is refused by the game's own dialogue. Skyrim's followers are a faction and an alias rather than Fallout 4's companion system: the rules carry, the engine side is new.
 
-**Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. Friends can't take it.
+**Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. A friend can borrow it: it is back with you once they get off or leave, and you can both own the same one.
 
-*How:* a horse is a follower-like NPC owned by its player's game.
+*How:* a horse is a follower-like NPC owned by its player's game (docs/DESIGN.md, "Your own horse": each is shown as its owner's, and lent to one friend at a time). Seen both ways in one real game with a bot as the friend; what a friend's game shows was not seen yet.
 
-**Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
+**Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container, unless its owner says otherwise: everyone, the friends they choose, or only themselves (the menu, "Houses' chests"; the host sets what counts for an owner who chose nothing). A chest closed to a friend stays shut and says whose it is, and what only that friend had put there comes back to them. Display shelves, weapon racks and mannequins are not covered. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
 
-*How:* a house purchase is quest stages and doors, shared as such. Mannequins, weapon plaques and display cases are objects with contents: later, with the sister mod's weapon racks as the model. Hearthfire's building menus run scripts that place pieces: a quest-and-object problem for later.
+*How:* a house purchase is quest stages and doors, shared as such. The owner's choice (docs/DESIGN.md, "A house's chests") was seen to open and close a friend's chest and bookshelf in one real game with a bot as the friend, and our player's dagger came back from the closed one; what a friend's game does at our chests was not seen yet. Mannequins, weapon plaques and display cases are objects with contents: later, with the sister mod's weapon racks as the model. Hearthfire's building menus run scripts that place pieces: a quest-and-object problem for later.
 
 **Crime and bounty.** A crime is the criminal's own: their bounty, the guards' reaction to them, and their jail. A friend's crime doesn't put a bounty on you.
 
@@ -403,7 +405,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | --- | --- | --- | --- | --- |
 | **Players: movement and animation** | | | | |
 | Walk, run, sprint | shipped | v0.1 | M | First form built; legs seen in the rig's logs only. |
-| Sneak | shipped | v0.1 | M | Detection by the friend's own sneaking: written, not run in a game yet. |
+| Sneak | shipped | v0.1 | M | Detection by the friend's own sneaking: seen in a game with a scripted friend. |
 | Jump, fall, land | shipped | v0.1 | S | Events written. |
 | Swim | partial | v0.1 | M | The sister mod sends a swim flag; no swim work listed beyond it. |
 | Turning, looking, aiming | shipped | v0.1 | M | Aim pitch matters for bows and spells. |
@@ -536,6 +538,6 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 8. **Warn when two players have different versions of the same mod?** Recommended: yes, a warning in the compare page, never a refusal; it costs a checksum of each plugin at start.
 9. **Whose level do leveled enemies use?** Recommended: the group's average, as the sister mod, with the host able to choose the host's level or the highest.
 10. **Dragon souls: one for whoever is closest, or one each?** Recommended: one each for every player near the dragon when it dies. It is what each game's own death script does anyway, and nobody misses shouts.
-11. **Home chests: shared like any container?** Recommended: yes, so a group can keep its stash in a house; a player's own items are safe in their own inventory.
+11. **Home chests: shared like any container?** Yes, unless the owner closes them, so a group can keep its stash in a house; a player's own items are safe in their own inventory.
 12. **The old game (1.5.97) that many heavily modded setups keep: support it?** Decided after v0.1, when a player asked: yes, in the same DLL (DESIGN.md, "Both game lines"), as an experiment until the whole mod has been tested on it.
 13. **Radiant quests in v0.1: each player's own, or held back until they can be shared?** Recommended: each player's own in v0.1 (they work, just not together), shared in v0.2.

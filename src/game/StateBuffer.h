@@ -182,8 +182,8 @@ namespace StateBuffer
 		}
 
 		// How fast its path goes at a_now, units a second: where it is drawn then less where it was PATH_SPAN before. None standing,
-		// across a door, or faster than anyone runs (a jump).
-		[[nodiscard]] std::array<float, 3> PathVelocity(Clock::time_point a_now) const
+		// across a door, or faster than a_most (a jump): than anyone runs, or for a flyer flies.
+		[[nodiscard]] std::array<float, 3> PathVelocity(Clock::time_point a_now, float a_most = EXTRAPOLATE_SPEED) const
 		{
 			const auto from = Sample(a_now - PATH_SPAN);
 			const auto to = Sample(a_now);
@@ -192,7 +192,7 @@ namespace StateBuffer
 			}
 			const float                span = std::chrono::duration<float>(PATH_SPAN).count();
 			const std::array<float, 3> v{ (to->state.x - from->state.x) / span, (to->state.y - from->state.y) / span, (to->state.z - from->state.z) / span };
-			return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > EXTRAPOLATE_SPEED * EXTRAPOLATE_SPEED ? std::array<float, 3>{} : v;
+			return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > a_most * a_most ? std::array<float, 3>{} : v;
 		}
 
 		// Drops states too old to be drawn again (all but the two either side of the drawn time).

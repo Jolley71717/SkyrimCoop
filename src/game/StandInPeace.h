@@ -27,6 +27,9 @@
 //     here as it fights our player: its asking whether a stand-in is a target or one it may attack is let through, the
 //     sweep leaves its fight alone, and a friend's hit on it turns it on their stand-in (TurnOn). Its blows pass through
 //     the stand-in here; the friend's game lands them on the friend (PlayerHitRules::CopyBlowLands), once.
+//   - a friend's companion (a follower, a summon, a raised body, a mount) is judged as led by that friend, by the engine's own
+//     rule for one that is led: its copy here has no leader (Actor::CanAttackActor and Actor::IsHostileToActor,
+//     PeaceRules::JudgeCompanion). Nothing of the engine's is written.
 // Not run in a game yet; the rig step `peace` (tools/rig/steps/peace.sh) is written for it.
 //
 // Main thread, but AfterUpdate (the actor update hook) and the hooks (the engine's AI and combat jobs).
@@ -47,6 +50,9 @@ namespace StandInPeace
 	// PeaceRules::TurnOf), as it would on our player; the sweep lets the selector go once it steers it no more (KeepTurn).
 	// True when it was told to.
 	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn);
+	// a_attacker strikes a_target here, a blow, a shot or a harmful spell: noted when it is a friend's companion's on anyone but
+	// us, before the engine has the struck one react, so that it and its comrades may fight back (PeaceRules::JudgeCompanion). Any thread, no lock.
+	void Struck(RE::Actor* a_attacker, RE::Actor* a_target);
 	// The session ended: the book of actors told to stop is emptied.
 	void Clear();
 	// Developer channel `peace`: whether each hook is in and how often it was asked and turned away (by kind: target,
@@ -62,6 +68,7 @@ namespace StandInPeace
 	// `peace find <base> [radius]`: the nearest actor of that base to our player (never a stand-in), its distance, whether
 	// it is dead or fighting, and its combat target (the rig finds the creature it placed). `peace line <stand-in> [beyond]
 	// [width]`: the living actors on the line from our player through that stand-in (PeaceRules::OnLine; clear=1: none),
-	// whom a spell passing through it would hit (the rig casts only on a clear line).
+	// whom a spell passing through it would hit (the rig casts only on a clear line). `peace hostile <a> <b>`: whether the one
+	// is the other's enemy by the engine's own question, and may attack it, and what answered (companionNo= and the like count these).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

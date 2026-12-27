@@ -199,10 +199,14 @@ namespace ProtocolSamples
 		add("player mods", Encode(PlayerMods{ 2, hello.plugins }), D(DecodePlayerMods));
 
 		// The host's rules and commands, and who may come in.
-		add("rules", Encode(Rules{ true, true, 60, 3 }), D(DecodeRules));
+		add("rules", Encode(Rules{ .friendlyFire = true, .duels = true, .downSeconds = 60, .groupUp = false, .difficulty = 3 }), D(DecodeRules));
 		add("blow damage", Encode(BlowDamage{ 0, 20.0f, 10.0f }), D(DecodeBlowDamage));
 		add("duel", Encode(DuelSay{ DuelWord::kAsk, 3 }), D(DecodeDuelSay));
 		add("duel news", Encode(DuelNews{ DuelWhat::kBegan, 2, 3 }), D(DecodeDuelNews));
+		add("houses", Encode(HouseClaim{ { 0x000165A3, 0x000165A7 }, HouseRule::kChosen, { 2, 3 }, { 0x000E0E51 } }), D(DecodeHouseClaim));
+		add("house chests", Encode(HouseChestList{ 0x000165A3, { 0x0001A332, 0x0001A333 } }), D(DecodeHouseChestList));
+		add("house rights", Encode(HouseRights{ HouseRule::kOwner, HouseRule::kChosen, { 2 }, { { 0x000165A3, "Ada" }, { 0x000165A7, "" } }, { 0x000E0E51, 0x000DF5A9 } }), D(DecodeHouseRights));
+		add("house default", Encode(HouseDefault{ HouseRule::kOwner }), D(DecodeHouseDefault));
 		add("host command", Encode(HostCommand{ HostAction::kKick, 9, 0 }), D(DecodeHostCommand));
 		add("removed", Encode(Removed{ true }), D(DecodeRemoved));
 		add("host info", Encode(HostInfo{ HostResult::kDone, { { 1, 2, "Nazeem" } } }), D(DecodeHostInfo));
@@ -238,6 +242,11 @@ namespace ProtocolSamples
 		add("remote traps", Encode(traps, MT::kRemoteTraps), D(DecodeTrapBatch));
 		add("host traps", Encode(traps, MT::kHostTraps), D(DecodeTrapBatch));
 		bare("ask traps", MT::kAskTraps);
+		const AltarBatch altars{ false, true, { { REF, REF_B, 2, { { BASE, 1, REF_B, 2, 3 } } }, { REF_B, 0, 0, {} } }, true, 5, 1ull << 40, 6, { { BASE, 2 } } };
+		const AltarBatch changes{ false, false, { { .ref = REF, .via = REF_B, .things = { { BASE, 1, REF_B } }, .cell = CELL, .stamp = 1 }, { .ref = REF_B, .cell = CELL, .stamp = 2, .took = { { BASE, 1, 0, 2, 3 } } } } };
+		add("altars", Encode(changes, MT::kAltars), D(DecodeAltarBatch));
+		add("remote altars", Encode(altars, MT::kRemoteAltars), D(DecodeAltarBatch));
+		add("ask altars", Encode(AltarAsk{ 3, { { 1ull << 40, 7 } } }), D(DecodeAltarAsk));
 		add("triggers done", Encode(TriggersDone{ { REF, REF_B } }), D(DecodeTriggersDone));
 		add("host triggers", Encode(TriggersDone{ { REF, REF_B } }, MT::kHostTriggers), D(DecodeTriggersDone));
 		bare("ask triggers", MT::kAskTriggers);
@@ -253,6 +262,10 @@ namespace ProtocolSamples
 		add("quest reset from the server", Encode(QuestReset{ 1 }, true), [](std::span<const std::uint8_t> a_data) { return DecodeQuestReset(a_data, true).has_value(); });
 		bare("quest reset seen", MT::kQuestResetSeen);
 		add("quest plan", Encode(QuestPlan{ { { QUEST, 0x1234 } } }), D(DecodeQuestPlan));
+		add("side rows", Encode(SideRows{ true, { { 0, SideMark::kCommitA, 200, QUEST } } }), D(DecodeSideRows));
+		add("own sides", Encode(OwnSides{ 1, true, { { 0, kSideA } } }), D(DecodeOwnSides));
+		add("sides", Encode(Sides{ 1, { { 0, kSideA, false, 2 } } }), D(DecodeSides));
+		add("side ask", Encode(SideAsk{ 2, 0, false }), D(DecodeSideAsk));
 		add("quest rules", Encode(QuestRuleSet{ true, { { QUEST, 10, 20, 1, 10, false } } }), D(DecodeQuestRules));
 		const QuestRun run{ 2, QUEST, 1, QuestRun::kFresh | QuestRun::kFilled, { { 1, REF, AliasFill::kRef }, { 2, 0, AliasFill::kEmpty } } };
 		add("quest run", Encode(run, MT::kQuestRun), D(DecodeQuestRun));
@@ -331,6 +344,11 @@ namespace ProtocolSamples
 		add("npc changed", Encode(NpcChanged{ 2, NPC, true }), D(DecodeNpcChanged));
 		add("npc minds", Encode(NpcMinds{ 2, true, { { NPC, { { MAGIC_ITEM, 0, EFFECT, 10.0f, 0, 1, 1, 1, 60.0f, 30.0f, 2 } }, false, false } } }), D(DecodeNpcMinds));
 		add("allies", Encode(Allies{ 2, { NPC, SPAWN } }), D(DecodeAllies));
+		add("horses", Encode(Horses{ { REF, 0xFF001234 }, true }), D(DecodeHorses));
+		add("horse ask", Encode(HorseAsk{ 1, REF }), D(DecodeHorseAsk));
+		add("horse given back", Encode(HorseAsk{}), D(DecodeHorseAsk));
+		add("horse answer", Encode(HorseAnswer{ 1, REF, HorseWord::kTaken }), D(DecodeHorseAnswer));
+		add("horse owners", Encode(HorseOwners{ { { 1, REF, 2 }, { 2, 0xFF001234, 0 } } }), D(DecodeHorseOwners));
 		add("followers", Encode(Followers{ { REF } }), D(DecodeFollowers));
 		add("follower owners", Encode(FollowerOwners{ { { REF, 2 } } }), D(DecodeFollowerOwners));
 		add("my level", Encode(MyLevel{ 12, true }), D(DecodeMyLevel));
@@ -374,6 +392,7 @@ namespace ProtocolSamples
 		add("remote status", Encode(RemoteStatus{ 2, Status() }), D(DecodeRemoteStatus));
 		add("map markers", Encode(MapMarkers{ 2, { { REF, kMarkerAllFlags } } }), D(DecodeMapMarkers));
 		add("trip", Encode(Trip{ 2, REF, 0, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodeTrip));
+		add("group down", Encode(GroupDown{ .kind = GroupDown::kOffer, .cell = 0x000A0359, .lies = { 1.0f, 2.0f, 3.0f }, .spot = true, .shut = true, .at = { 4.0f, 5.0f, 6.0f }, .heading = 1.0f }), D(DecodeGroupDown));
 		add("bring", Encode(Bring{ Bring::kAsk, 2, 0, 0, 0, WORLD, 1000.0f, -2000.0f, 100.0f, 1.0f }), D(DecodeBring));
 		add("ping", Encode(Ping{ 2, PingKind::kThing, REF, 0, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodePing));
 		add("ping word", Encode(PingWord{ 2, 1 }), D(DecodePingWord));

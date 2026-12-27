@@ -3,6 +3,7 @@
 #include "game/AllyRules.h"
 #include "game/NpcSync.h"
 #include "game/PeaceRules.h"
+#include "game/RemotePlayers.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,12 +24,12 @@ namespace Allies
 		std::uint32_t                           ourId = 0;
 		std::atomic<bool>                       active{ false };
 		PeaceRules::IdSet<Protocol::MAX_ALLIES> ours;     // written on the main thread, read on any
-		PeaceRules::IdSet<MAX_FRIENDS>          friends;
+		AllyRules::Companions<MAX_FRIENDS>      friends;  // the same
 		AllyRules::Saying<Key>                  saying;
 		AllyRules::Friends<Key>                 theirs;
 		Clock::time_point                       nextLook{};
 		std::vector<std::uint32_t>              oursNow;
-		std::vector<std::uint32_t>              friendsNow;
+		std::vector<AllyRules::Companion>       friendsNow;
 		std::uint64_t                           said = 0;
 		std::uint64_t                           heard = 0;
 
@@ -98,7 +99,8 @@ namespace Allies
 			// One its player's game lets go of, or that this one came to run, is nobody's companion here.
 			if (friendsNow.size() < MAX_FRIENDS && NpcSync::RunnerOf(key) == friendId) {
 				if (const auto actor = NpcSync::ActorOf(key)) {
-					friendsNow.push_back(actor->GetFormID());
+					const auto standIn = RemotePlayers::StandInOf(friendId);
+					friendsNow.push_back({ .actor = actor->GetFormID(), .player = friendId, .standIn = standIn ? standIn->GetHandle().native_handle() : 0u });
 				}
 			}
 		}
@@ -115,6 +117,11 @@ namespace Allies
 		nextLook = {};  // known at the next tick
 	}
 
+	void LookSoon()
+	{
+		nextLook = {};
+	}
+
 	bool IsOurs(std::uint32_t a_actor)
 	{
 		return ours.Contains(a_actor);
@@ -122,7 +129,22 @@ namespace Allies
 
 	bool IsFriends(std::uint32_t a_actor)
 	{
-		return friends.Contains(a_actor);
+		return friends.Of(a_actor).has_value();
+	}
+
+	std::optional<AllyRules::Companion> FriendsOf(std::uint32_t a_actor)
+	{
+		return friends.Of(a_actor);
+	}
+
+	bool MayBeFriends(std::uint32_t a_one, std::uint32_t a_other)
+	{
+		return friends.MayHold(a_one) || friends.MayHold(a_other);
+	}
+
+	bool AnyFriends()
+	{
+		return friends.Any();
 	}
 
 	bool Between(const RE::Actor* a_dealer, const RE::Actor* a_target)
@@ -147,6 +169,10 @@ namespace Allies
 			}
 			return out.empty() ? std::string{ "none" } : out;
 		};
-		return std::format("ours={} friends={} said={} heard={}", list(oursNow), list(friendsNow), said, heard);
+		std::vector<std::uint32_t> theirIds;
+		for (const auto& one : friendsNow) {
+			theirIds.push_back(one.actor);
+		}
+		return std::format("ours={} friends={} said={} heard={}", list(oursNow), list(theirIds), said, heard);
 	}
 }

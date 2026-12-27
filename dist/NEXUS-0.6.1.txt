@@ -1,0 +1,7 @@
+0.6.1 plays together with 0.6.0, but everybody should update, since both fixes work only in the game that has them. It can't play with 0.5.x or older versions.
+The first dragon fight, at the watchtower near Whiterun, no longer freezes one player's game.
+A friend's summoned creatures, raised dead and followers are no longer taken for enemies in your game. You and your own companions leave them alone.
+Real enemies can still fight them, and whoever they strike can fight back.
+With friendly fire on, or in a duel, they count as your friend does.
+Made and tested on Skyrim Special Edition 1.7.104. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0, and the fix for friends' creatures now. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

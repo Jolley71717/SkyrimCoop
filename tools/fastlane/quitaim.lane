@@ -28,6 +28,8 @@ expect engine 00013486 3d == 1 10 -- he is before our player
 step aimed
 need game
 dev console tgm -- set-up: our player lives through it
+dev console 00013486.setav speedmult 1 -- set-up: he still stays
+dev console 00013486.setrestrained 0 -- set-up: one who is restrained begins no fight
 dev console 00013486.startcombat player
 expect engine 00013486 combat == 1 10 -- they fight (engine state)
 dev lookat 00013486

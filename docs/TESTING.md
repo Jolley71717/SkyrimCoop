@@ -170,7 +170,7 @@ A scene that did not hold is the largest class of test fault. *Planned:* an incl
 | `use`, `pickups take` | the engine's activation | not the crosshair's way: prompts and reach are not tested |
 | `drops count`, `loot inv` | the engine's inventory | what was there before counts too: compare with a number read before |
 | `drops`, `pickups`, `loot`, `record` | the mod's own book | what the mod believes, not what the world shows |
-| `refs is` | open, locked, switched on | the thing has to be loaded |
+| `refs is` | open, locked, switched on, its use blocked by a script; with a faction's id, whether an actor is in it | the thing has to be loaded, but for its lock, the block and the faction |
 | `npcs <id>` | the mod: who runs an NPC | names our own reference when it is loaded, not the copy beside it |
 | `playerhits`, `damage` | the mod: blows counted, refused, let through | not every refusal is counted: a friend's blow that the host's rule refuses shows in no field (`copyBlowsRefused` is for copies of NPCs). Prove place and swing with a blow that is let through |
 | `crime` | engine and mod: bounty, crimes, who sees us | the witness has to react first |

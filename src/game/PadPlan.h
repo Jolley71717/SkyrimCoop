@@ -121,6 +121,7 @@ namespace PadPlan
 
 	constexpr auto BUTTON_TAP = std::chrono::milliseconds(100);  // a button with no time given: a tap
 	constexpr auto MAX_HOLD = std::chrono::milliseconds(600000);
+	constexpr auto UNREAD_FOR = std::chrono::seconds(10);  // how much longer a press waits to be read
 
 	// What the pad holds. Each part is held until it is set again, or until its time is up when one was given (a
 	// stick given for 500 ms is back in the middle after that, read or not).
@@ -142,12 +143,13 @@ namespace PadPlan
 		}
 
 		// A button down until the time given (a press while it is down holds it down until the later time).
+		// It stays down until the game has read it twice as well: a hitch longer than a tap would else swallow the press.
 		void PressButton(std::uint16_t a_mask, Clock::time_point a_until)
 		{
 			for (std::size_t i = 0; i < BUTTONS.size(); ++i) {
 				if ((a_mask & BUTTONS[i].mask) != 0) {
 					auto& held = buttons[i];
-					held = held && *held > a_until ? held : std::optional{ a_until };
+					held = Press{ held ? (std::max)(held->until, a_until) : a_until };
 				}
 			}
 		}
@@ -159,6 +161,21 @@ namespace PadPlan
 			leftTrigger = rightTrigger = {};
 			buttons = {};
 		}
+
+		// What the game reads: State, and a press down counts it.
+		Gamepad Read(Clock::time_point a_now)
+		{
+			const auto out = State(a_now);
+			for (auto& press : buttons) {
+				if (press && press->Down(a_now)) {
+					stretched += a_now >= press->until ? 1 : 0;
+					++press->reads;
+				}
+			}
+			return out;
+		}
+		// Reads that found a button down only because the game had missed it until then.
+		[[nodiscard]] std::uint32_t Stretched() const { return stretched; }
 
 		[[nodiscard]] Gamepad State(Clock::time_point a_now) const
 		{
@@ -177,7 +194,7 @@ namespace PadPlan
 				out.rightTrigger = Trigger(rightTrigger.value);
 			}
 			for (std::size_t i = 0; i < BUTTONS.size(); ++i) {
-				if (buttons[i] && a_now < *buttons[i]) {
+				if (buttons[i] && buttons[i]->Down(a_now)) {
 					out.buttons |= BUTTONS[i].mask;
 				}
 			}
@@ -185,6 +202,13 @@ namespace PadPlan
 		}
 
 	private:
+		struct Press
+		{
+			Clock::time_point until;
+			std::uint32_t     reads = 0;
+
+			[[nodiscard]] bool Down(Clock::time_point a_now) const { return a_now < until || (reads < 2 && a_now < until + UNREAD_FOR); }
+		};
 		struct StickHold
 		{
 			float x = 0.0f, y = 0.0f;
@@ -198,7 +222,8 @@ namespace PadPlan
 
 		StickHold                                         left, right;
 		TriggerHold                                       leftTrigger, rightTrigger;
-		std::array<std::optional<Clock::time_point>, 14> buttons{};
+		std::array<std::optional<Press>, 14>              buttons{};
+		std::uint32_t                                     stretched = 0;
 	};
 
 	// XInput's packet number: a game may read a state as new only when the number moves, so it moves whenever what is

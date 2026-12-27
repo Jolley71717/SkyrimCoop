@@ -2,6 +2,7 @@
 
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
+#include "game/QuestRules.h"
 #include "SourceTree.h"
 
 #include <algorithm>
@@ -166,6 +167,93 @@ TEST("keep past: a story quest finished before us is told from one a friend play
 	CHECK(PastGives(0x000990DF));  // the key to Delphine's secret room
 	CHECK(!PastGives(0x000139BD));
 	CHECK(!PastGives(0));
+}
+
+TEST("keep rules: a friend's stage does not begin a quest that each player plays for themselves")
+{
+	// Harkon's lesson as its record has it: DLC1VQ02 40 sets its stage 10
+	const bool lesson = QuestRules::OnlyItsPlayerBegins({ .type = 6, .editorId = "DLC1VampireTutorial" });
+	CHECK(lesson);
+	CHECK(MayBegin(Whose::kOurs, lesson, false));  // our player was bitten
+	CHECK(!MayBegin(Whose::kSession, lesson, false));
+	CHECK(!MayBegin(Whose::kPast, lesson, false));
+	CHECK(MayBegin(Whose::kSession, lesson, true));  // one that runs here goes on, and ends (MQ102 160 sets MQ102A 200)
+	CHECK(MayBegin(Whose::kPast, lesson, true));
+	// what 180 begins next is the session's, and comes
+	const bool next = QuestRules::OnlyItsPlayerBegins({ .type = 10, .editorId = "DLC1VampireBaseIntro" });
+	CHECK(!next);
+	CHECK(MayBegin(Whose::kSession, next, false));
+	CHECK(MayBegin(Whose::kPast, next, false));
+}
+
+// MQ102's start-up stage 5 sets MQ00 5, which starts HousePurchase: nothing else in the game does.
+TEST("keep rules: the stewards' offer of a house begins with a story made here, and stays each player's own")
+{
+	const QuestRules::Facts offer{ .type = 6, .flags = 0x0008, .editorId = "HousePurchase", .objective = true, .told = true };  // as its record has it
+	CHECK(QuestRules::Classify(offer) == QuestRules::Class::kOwn);
+	const bool own = QuestRules::OnlyItsPlayerBegins(offer);
+	CHECK(MayBegin(Whose::kPast, own, false));
+	CHECK(MayBegin(Whose::kSession, own, false));
+	CHECK(MayBegin(Whose::kOurs, own, false));
+	// it is the only one of the list that does
+	for (const auto& quest : QuestRules::OWN_QUESTS) {
+		CHECK(quest.offers == (quest.editorId == "HousePurchase"));
+		CHECK(quest.offers == !quest.with.empty());  // the stage it is due after (OfferStarter)
+	}
+}
+
+TEST("keep rules: an offer the story begins is begun here once our game is past its stage and did not begin it")
+{
+	using Offers = QuestRules::OfferStarter;
+	const auto at = [](int a_s) { return std::chrono::steady_clock::time_point{} + std::chrono::hours{ 1 } + std::chrono::seconds{ a_s }; };
+	Offers offers;
+	CHECK(!offers.Next("HousePurchase", false, false, at(0)));    // the story is not there yet
+	CHECK(!offers.Next("HousePurchase", false, false, at(100)));
+	CHECK(!offers.Next("HousePurchase", true, false, at(101)));   // the game's own scripts come first
+	CHECK(!offers.Next("HousePurchase", true, false, at(115)));
+	CHECK(offers.Next("HousePurchase", true, false, at(116)));
+	CHECK(!offers.Next("HousePurchase", true, false, at(117)));   // refused: again in a minute, three times in all
+	CHECK(offers.Next("HousePurchase", true, false, at(176)));
+	CHECK(offers.Next("HousePurchase", true, false, at(236)));
+	CHECK(!offers.Next("HousePurchase", true, false, at(1000)));
+	offers.Clear();
+	CHECK(!offers.Next("HousePurchase", true, false, at(1001)));
+	CHECK(!offers.Next("HousePurchase", true, true, at(1005)));   // the game did it, or it ran before
+	CHECK(!offers.Next("HousePurchase", true, true, at(1100)));
+}
+
+// It is a friend's game that needs it, and one whose story ended in an earlier session has the quest's end alone.
+TEST("keep rules: the offer's stage is read from this game, or the end of its quest")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(code.contains("offers.Next(own.editorId, StageDone(with, own.withStage) || with->IsCompleted(), ran, a_now)"));
+	const auto call = code.find("StepOffers(now);");
+	REQUIRE(call != std::string::npos);
+	const auto gate = code.rfind("if (", call);
+	REQUIRE(gate != std::string::npos);
+	CHECK(code.substr(gate).starts_with("if (!host && !busy) {"));
+}
+
+// The rule is asked before the call is noted as the session's and made, for a stage set and for a start.
+TEST("keep rules: the script engine's calls ask whether a quest may begin")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp"));
+	const auto whose = code.find("if (const auto whose = WhoseIs(origin); whose != KeepRules::Whose::kOurs) {");
+	REQUIRE(whose != std::string::npos);
+	const auto asked = code.find("if (!KeepRules::MayBegin(whose, QuestSync::OnlyItsPlayerBegins(quest), quest->IsEnabled())) {", whose);
+	REQUIRE(asked != std::string::npos);
+	const auto refused = code.find("return false;", asked);
+	const auto noted = code.find("marks.Stage(quest->GetFormID()", whose);
+	REQUIRE(noted != std::string::npos);
+	CHECK(asked < refused);
+	CHECK(refused < noted);
+	const auto branch = code.rfind("if (a_asked.act == ", whose);
+	REQUIRE(branch != std::string::npos);
+	CHECK(code.substr(branch).starts_with("if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {"));
 }
 
 TEST("keep calls: the scan's list holds both gifts of vampire blood and the script that makes a vampire")

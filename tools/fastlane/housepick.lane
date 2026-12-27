@@ -1,0 +1,113 @@
+# The friends an owner picks (docs/DESIGN.md, "A house's chests"): sHouses = chosen, from both ends.
+#
+# CLAIM    A friend's house with the rule "friends I choose" opens its chests to our player when the friend chose them, and not
+#          before. In our own house the menu has that rule, and a switch on the friend's page; the friend's game hears of both.
+# COVERS   src/game/Houses.cpp, MenuModel.h (sHouses, housefriend), HouseBook.h on the server.
+# ENGINE   `loot` has the container whose menu is up (`menu=`); `house` counts what was refused (`refused=`).
+# SCENE    Our player in a house nobody lives in, beside a chest, and a friend whose game says what it owns.
+# HAPPENED The refused press counts, and the same press opens the same chest once we are chosen.
+# ELSE     A press that missed opens nothing either: `press` goes only when the crosshair is on the thing.
+# BREAK    Never seen to fail in a game yet; the rules have unit tests with planted faults (tests/HouseTests.cpp).
+# BACK     The rule is set back to the host's, the friend is chosen no more, and the house is nobody's again.
+#
+#   tools\fastlane\fastlane.ps1 housepick
+# Stand anywhere: the lane jumps into the house. About two minutes.
+title a house's chests: only the friends its owner picks
+
+step setup
+need game
+dev console coc WhiterunBreezehome -- scene: a house nobody lives in
+wait 5
+expect engine 14 3d == 1 60 -- scene: our player is in it
+dev house
+expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: this is the one, and not ours in this save
+set US 'session status' 'player=([0-9]+)'
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+bot owner --live 1 --relative 1 --at 0,0,0 --radius 0 --seconds 200 -- scene: a friend
+wait until bot:owner 'welcomed as player ([0-9]+)' 15
+log FRIEND bot:owner 'welcomed as player ([0-9]+)'
+wait until bot:owner 'houses closed=none held=none' 5
+tell bot:owner house at 0001F86F
+tell bot:owner house own 0001F86F -- scene: it is the friend's house
+tell bot:owner house chests 0001F86F 000F3922
+tell bot:owner house rule chosen -- and they chose nobody yet
+wait 2
+dev house
+expect reply ' here=0001F86F .* closed=0001F86F' -- scene: closed to us
+
+# The friend's house: shut to us until they choose us, and again when they take it back.
+step theirs
+need game
+place 14 -241 -166 319 157 -- scene: our player before it
+set BEFORE 'house' ' refused=([0-9]+) '
+aim 000F3922 10
+press 000F3922 pad button a
+wait 3
+dev house
+expect reply ' refused=(?!$BEFORE )[1-9][0-9]* ' -- happened: the press came, and was refused
+dev loot
+expect reply ' menu=00000000 ' -- check: we aren't chosen
+tell bot:owner house rule chosen $US
+wait 2
+dev house
+expect reply ' closed=none ' -- check: open to us
+place 14 -241 -166 319 157 -- scene: our player before it
+aim 000F3922 10
+press 000F3922 pad button a
+wait 2
+dev loot
+expect reply ' menu=000F3922 ' -- check: the same press opens it now
+dev pad button b
+wait 2
+dev loot
+expect reply ' menu=00000000 ' -- scene: shut again
+tell bot:owner house rule chosen
+wait 2
+dev house
+expect reply ' closed=0001F86F' -- check: closed again
+
+# Our own house: the rule and the friend are picked in the menu, and the friend's game hears each time.
+step ours
+need game
+tell bot:owner house own none
+dev console setcellownership WhiterunBreezehome 00000DB1 -- scene: our player bought it: the cell is their faction's, as the purchase has it
+wait 5 -- ours are read every three seconds
+dev house
+expect reply ' mine=[^ ]*0001F86F[^ ]* ' -- scene: ours
+dev menu open
+wait 1
+dev menu press to:settings select
+dev menu press to:set:sHouses select
+dev menu press select -- everyone, then the friends we choose
+wait until bot:owner 'houses closed=0001F86F' 8 -- check: they aren't chosen, so it is closed to them
+dev menu close
+wait 1
+dev menu open
+wait 1
+dev menu press to:players select
+dev menu press to:player:$FRIEND select
+expect reply 'page=player .*housefriend:Off' -- check: the switch is there
+dev menu press to:housefriend select
+expect reply 'housefriend:On'
+wait until bot:owner 'houses closed=none' 8 -- check: chosen, and their game is told it is open to them
+dev house
+expect reply ' chosen=1 ' -- check
+dev menu press to:housefriend select
+expect reply 'housefriend:Off'
+wait until bot:owner 'houses closed=0001F86F' 8 -- check: and closed again
+dev house
+expect reply ' chosen=0 '
+dev menu close
+
+step cleanup
+dev menu close
+wait 1
+dev menu open
+wait 1
+dev menu press to:settings select
+dev menu press to:set:sHouses select
+dev menu press select -- only us, then as the host has it
+dev menu close
+dev console setcellownership WhiterunBreezehome 000267EA -- somebody else's again
+tell bot:owner quit
+expect exit bot:owner 0

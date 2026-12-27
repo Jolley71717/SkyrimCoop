@@ -1,11 +1,14 @@
 #include "game/DropSync.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/DropRules.h"
 #include "game/SaveWatch.h"
+#include "game/CellLists.h"
 #include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -114,6 +117,8 @@ namespace DropSync
 			RE::FormID                       base = 0;
 			std::optional<Clock::time_point> disabledAt;
 			std::uint64_t                    disabledTick = 0;
+			CellRules::Steady                steady;   // its cell, since when it is as it is
+			CellRules::Refusal               refusal;  // the cells do not list it right: it is not given to the collector
 		};
 
 		// One of our items going back to our world after a session (its copy, when one lies here), and the session the
@@ -391,14 +396,14 @@ namespace DropSync
 				extra.SetCount(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_item.count, Protocol::MAX_DROP_COUNT)));
 			}
 			if (a_item.health > 1.0f && !extra.HasType<RE::ExtraHealth>()) {
-				extra.Add(new RE::ExtraHealth(a_item.health));
+				extra.Add(new RE::ExtraHealth(Numbers::Or(a_item.health, 1.0f, "an item's temper")));
 			}
 			if (a_item.enchantment != 0) {
 				if (const auto ench = RE::TESForm::LookupByID<RE::EnchantmentItem>(a_item.enchantment)) {
 					extra.SetEnchantment(ench, a_item.enchantmentMax, false);
 					if (a_item.charge >= 0.0f && !extra.HasType<RE::ExtraCharge>()) {
 						auto charge = new RE::ExtraCharge();
-						charge->charge = a_item.charge;
+						charge->charge = Numbers::Or(a_item.charge, 0.0f, "an item's charge");
 						extra.Add(charge);
 					}
 				}
@@ -462,6 +467,7 @@ namespace DropSync
 			}
 			if (!it->disabledAt) {
 				NoteThread("our dropped item disabled for the session's copy");
+				ActionLog::Did("disable", a_ref);
 				a_ref->Disable();
 				it->disabledAt = a_now;
 				it->disabledTick = GameThread::Ticks();
@@ -497,6 +503,9 @@ namespace DropSync
 			const auto cell = a_item.cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(a_item.cell) : nullptr;
 			const auto world = a_item.worldspace != 0 ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_item.worldspace) : nullptr;
 			if (refuseSpots || DropRules::HomeOf(a_item, cell && cell->IsInteriorCell(), world != nullptr) != DropRules::Home::kSpot) {
+				return nullptr;
+			}
+			if (!Numbers::Good("a dropped item's place", a_item.x, a_item.y, a_item.z, a_item.angle)) {
 				return nullptr;
 			}
 			NoteThread("a dropped item's copy placed");
@@ -566,9 +575,11 @@ namespace DropSync
 				}
 				giving = a_item.base;
 				givingTold = false;
+				ActionLog::Did("give an item to", player);
 				player->AddObjectToContainer(base, list, static_cast<std::int32_t>(a_item.count), nullptr);
 				giving = 0;
 			} else {
+				ActionLog::Did("place a copy of", base);
 				placed = player->PlaceObjectAtMe(base, false);
 				const auto ref = placed.get();
 				if (!ref) {
@@ -584,6 +595,7 @@ namespace DropSync
 				}
 				giving = a_item.base;
 				givingTold = false;
+				ActionLog::Did("pick up", ref);
 				player->PickUpObject(ref, static_cast<std::int32_t>(a_item.count), false, false);
 				giving = 0;
 			}
@@ -765,12 +777,20 @@ namespace DropSync
 				}
 				if (!it->disabledAt) {
 					NoteThread("a copy disabled");
+					ActionLog::Did("disable", ref);
 					ref->Disable();
 					it->disabledAt = a_now;
 					it->disabledTick = ticks;
 					++it;
 					continue;
 				}
+				// Disabled at once, wherever it is (a save must hold it so, and nobody may take it meanwhile), but deleted only
+				// when nothing has been done to its cell for some ticks, and the cells list it as they should (CellRules.h).
+				// Until then it stays here, disabled, and each save names it. Looked at from its disable on, so where nothing
+				// happens to its cell it goes as soon as before.
+				const auto cell = ref->GetParentCell();
+				CellLists::Note(ref, cell);
+				const auto still = it->steady.Look(cell ? cell->GetFormID() : 0, cell ? static_cast<std::uint8_t>(cell->cellState.underlying()) : std::uint8_t{ 0 }, ticks);
 				const Retire::Facts facts{
 					.has3D = ref->Is3DLoaded(),
 					.sincePlaced = Retire::LOAD_WAIT,
@@ -784,7 +804,22 @@ namespace DropSync
 						++it;  // not now; disabled and named by the save as it is
 						continue;
 					}
+					if (still < CellRules::SETTLE_TICKS || !it->refusal.Due(a_now)) {
+						++it;
+						continue;
+					}
 					LetGoOfWorld(ref);
+					if (const auto listing = EngineDelete::ListingOf(ref); !CellRules::MayCollect(listing, false)) {
+						const auto say = it->refusal.Refused(a_now);
+						if (say == CellRules::Refusal::Say::kFirst) {
+							logs::warn("Drops: the copy {:08X} is not given to the game to free yet: {} (its cell: {:08X}); looked at again", it->id, CellRules::Name(listing),
+								cell ? cell->GetFormID() : 0);
+						} else if (say == CellRules::Refusal::Say::kGaveUp) {
+							logs::error("Drops: the copy {:08X} is left disabled and not deleted: {} (its cell: {:08X})", it->id, CellRules::Name(listing), cell ? cell->GetFormID() : 0);
+						}
+						++it;
+						continue;
+					}
 					if (EngineDelete::Delete(ref, EngineDelete::Kind::kItem, a_saving) == EngineDelete::Done::kWait) {
 						++it;  // a save being written, or a load: asked again at a later tick
 						continue;
@@ -1140,6 +1175,7 @@ namespace DropSync
 		{
 			NoteThread("a granted copy picked up");
 			a_copy->SetActivationBlocked(false);
+			ActionLog::Did("use", a_copy);
 			a_copy->ActivateRef(Player(), 0, nullptr, static_cast<std::int32_t>(a_count), true);
 		}
 
@@ -1557,7 +1593,7 @@ namespace DropSync
 		// A staff's, or a game-made enchanted weapon's: its enchantment is the form's own, and the stack has its charge alone.
 		if (a_item.enchantment == 0 && a_item.charge >= 0.0f && !a_list.HasType<RE::ExtraCharge>()) {
 			auto charge = new RE::ExtraCharge();
-			charge->charge = a_item.charge;
+			charge->charge = Numbers::Or(a_item.charge, 0.0f, "an item's charge");
 			a_list.Add(charge);
 		}
 	}
@@ -2310,6 +2346,7 @@ namespace DropSync
 				}
 			}
 			devDropping = true;
+			ActionLog::Did("drop from", player);
 			// ... else the one stack of exactly this many, with all it carries (whose it was, a temper).
 			const auto handle = player->DropObject(item, kept ? kept : StackOf(item, static_cast<std::uint32_t>(*n)), static_cast<std::int32_t>(*n), nullptr, nullptr);
 			devDropping = false;
@@ -2338,6 +2375,7 @@ namespace DropSync
 				return "error: no copy of that drop here";
 			}
 			logs::info("Drops: the developer channel has our player take drop {}", dropId);
+			ActionLog::Did("use", copy);
 			// As Take on it: the activation is blocked, and the event is our claim.
 			copy->ActivateRef(player, 0, nullptr, 0, false);
 			return "asked";

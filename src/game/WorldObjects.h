@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/Altars.h"
 
 #include <cstdint>
 #include <functional>
@@ -8,6 +9,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace PexRead
+{
+	struct Script;
+}
 
 // Doors, locks and mechanisms in a session (docs/DESIGN.md, "Doors, locks and mechanisms"; the rules, free of the game,
 // are src/game/RefRules.h). The game's own events say what changed: a door or gate opened or closed
@@ -69,6 +75,17 @@ namespace WorldObjects
 	// own move, which their game says, and getting it is no reward. Any thread.
 	[[nodiscard]] bool LentToUs(std::uint32_t a_base);
 
+	// Whether a script's run that a friend's stand-in began may take a_form from our player: an item, a reference of one, or a
+	// list of them, none of it of a kind that is never lent (UseRules::MayTakeOurs). Any thread.
+	[[nodiscard]] bool FriendsUseMayTake(const RE::TESForm* a_form);
+
+	// The altars a use of a_ref reaches (docs/DESIGN.md, "Altars that take armor or weapons"): itself, when a script of its own
+	// takes armor, weapons or ammunition from its user, and the references its use passes on to, by the game's own list or by its
+	// link: those are named with none taken too, as a run of theirs names a_ref as its user. Any thread.
+	[[nodiscard]] std::vector<Altars::Place> AltarsOf(RE::TESObjectREFR* a_ref);
+	// ... a_ref alone.
+	[[nodiscard]] Altars::Place AltarOf(RE::TESObjectREFR* a_ref);
+
 	// a_count of a_base left our player's inventory (the container event's sinks, any thread): how many of them were their
 	// own, which the session hears of as it does of any move of our player's, and how many were lent, which it never does
 	// (UseRules::Loans::Left; a_byHand: a menu our player moved it in was open). PutByUs also sees to the lent ones in the
@@ -88,6 +105,11 @@ namespace WorldObjects
 	// SKSE's kSaveGame, before the game writes the save (and before the stand-ins are taken out): the items lent for
 	// friends' uses are taken back.
 	void BeforeSave();
+
+	// Reads compiled scripts from their files on the thread that reads ahead, one behind another and behind what the areas around
+	// our player need: a_each is called there with each one (none: it could not be read), which is not kept,
+	// and the milliseconds it took.
+	void ReadScripts(std::vector<std::string> a_types, std::function<void(const std::string&, const PexRead::Script*, double)> a_each);
 
 	// From the session: a report of ours it did not take (kRefRefused). It is no longer out; a busy one goes again.
 	void Refused(const Protocol::RefRefusal& a_refusal);

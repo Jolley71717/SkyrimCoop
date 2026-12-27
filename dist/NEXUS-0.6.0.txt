@@ -1,0 +1,13 @@
+Everyone in the group needs 0.6.0. It can't play together with 0.5.x or older versions.
+One side for the group. In the civil war, Dawnguard and Thirsk, the first choice counts for everyone. The host can turn this off.
+If you had already sworn to the other side, that story goes on for you alone, and everything else stays shared.
+You choose who may use the chests in your houses. That can be everyone, the friends you pick, or only you.
+What you had put in a friend's chest comes back to you when they close it. Chests that a quest needs stay open for everyone.
+Your horse is your own. A friend can borrow it, and you get it back once they get off or leave. You can also call it back from the menu.
+Gather the dragon priest masks together. A mask on its altar in Labyrinthian lies there for the whole group, and each player gets their own Konahrik.
+A friend's summoned creature no longer stays behind in your world after you were far away.
+One cause of a crash as the game closes is fixed.
+If you join a group that is already on the vampires' side in Dawnguard, Harkon should no longer refuse to talk to you. This doesn't mend a save where that already happened. The console line setstage DLC1VampireTutorial 100 may help there, but we haven't tried it.
+If your character skipped the opening in Helgen, for example with an alternate start mod, and you join a friend whose main story is past that point, the stewards of the cities now offer you their houses. Before, they could stay silent for good.
+Made and tested on Skyrim Special Edition 1.7.104. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

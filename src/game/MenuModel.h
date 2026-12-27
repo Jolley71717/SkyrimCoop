@@ -44,6 +44,7 @@ namespace MenuModel
 		std::string                                name;
 		std::shared_ptr<const ModDiff::Difference> mods;
 		bool                                       muted = false;  // what they type is not shown here
+		bool                                       houseFriend = false;  // chosen for the chests of our player's houses
 	};
 
 	struct Ban
@@ -125,6 +126,7 @@ namespace MenuModel
 		bool                     reportFailed = false;  // the last bug report could not be written
 		Room                     room;             // the waiting room of a new game together
 		Rest                     rest;
+		bool                     horseLent = false;  // a friend rides a horse of our player's
 		std::chrono::steady_clock::time_point now{};  // when this was looked at
 	};
 
@@ -153,11 +155,13 @@ namespace MenuModel
 			kReport,  // write a bug report (BugReport.h)
 			kSay,    // value: a line for the chat; close: the chat was opened for it alone, and is done
 			kMute,   // id: the player; or no longer
+			kHouseFriend,  // id: the player; or no longer
 			kClose,
 			kTogether,       // host from the main menu and open the waiting room of a new game together
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
 			kGoTo,   // id: the player to go to (src/game/GoTo.h), then close
+			kHorseBack,  // call back what friends ride of our player's horses (src/game/Horses.h), then close
 			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
 			kBegin,  // our own new game, in a room that started without us (src/game/NewGame.h)
 			kRestAsk,  // value: hours
@@ -922,6 +926,9 @@ namespace MenuModel
 			if (a_id == "bring") {
 				return Command{ Command::Kind::kBring };
 			}
+			if (a_id == "horse") {
+				return Command{ Command::Kind::kHorseBack };
+			}
 			if (a_id == "friends") {
 				Go(Page::kFriends);
 				return Command{ Command::Kind::kLookForFriends };
@@ -979,6 +986,9 @@ namespace MenuModel
 			}
 			if (a_id == "mute") {
 				return Command{ .kind = Command::Kind::kMute, .id = pages.back().player };
+			}
+			if (a_id == "housefriend") {
+				return Command{ .kind = Command::Kind::kHouseFriend, .id = pages.back().player };
 			}
 			if (a_id == "goto") {
 				const auto who = std::ranges::find(a_world.others, pages.back().player, &Player::id);
@@ -1177,6 +1187,9 @@ namespace MenuModel
 						add("together", "menu.together", "menu.together.what", a_world.welcomed);
 					}
 					add("bring", "menu.bring", "menu.bring.what", a_world.welcomed && a_world.inWorld && !a_world.apart && !a_world.others.empty());
+					if (a_world.horseLent) {
+						add("horse", "menu.horse", "menu.horse.what");
+					}
 					if (a_world.role == Role::kHost) {
 						add("invite", "menu.invite", a_world.steam ? "menu.invite.what" : "menu.no_steam", a_world.lobby);
 						add("leave", "menu.stop", "menu.stop.what");
@@ -1259,6 +1272,9 @@ namespace MenuModel
 			case Page::kPlayer:
 				if (const auto who = std::ranges::find(a_world.others, at.player, &Player::id); who != a_world.others.end()) {
 					add("mute", "players.muted", "players.mute.what").value = Text::Get(who->muted ? "value.on" : "value.off");
+					if (a_world.settings.houses == Protocol::HouseRule::kChosen) {
+						add("housefriend", "players.house", "players.house.what").value = Text::Get(who->houseFriend ? "value.on" : "value.off");
+					}
 					auto& go = add("goto", "menu.goto", "menu.goto.what", a_world.inWorld && !a_world.apart);
 					go.label = Text::Format("menu.goto", { { "name", ChatText::ShownName(who->name, who->id) } });
 					go.personal = true;

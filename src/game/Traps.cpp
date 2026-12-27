@@ -1,6 +1,7 @@
 #include "game/OldWords.h"
 #include "game/Traps.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 
 #include "DevLine.h"
@@ -445,10 +446,12 @@ namespace Traps
 			case Step::kGoto:
 				return vm->DispatchMethodCall2(handle, script, "GotoState", RE::MakeFunctionArguments(std::string{ arg }), none);
 			case Step::kAnim:
+				ActionLog::Often("animation event to", a_ref);
 				return a_ref->NotifyAnimationGraph(RE::BSFixedString{ arg.c_str() });
 			case Step::kTriggerEnter:
 				return vm->DispatchMethodCall2(handle, script, "OnTriggerEnter", RE::MakeFunctionArguments(std::move(a_actor)), none);
 			case Step::kDisable:
+				ActionLog::Did("disable", a_ref);
 				a_ref->Disable();
 				return true;
 			case Step::kOpenPuzzle:
@@ -1078,6 +1081,7 @@ namespace Traps
 				return std::format("error: out of reach (dist={:.0f}, reach {:.0f})", distance, REACH);
 			}
 			logs::info("Traps: the developer channel has our player activate {:08X}", *id);
+			ActionLog::Did("use", ref);
 			ref->ActivateRef(player, 0, nullptr, 0, false);
 			return "activated";
 		}

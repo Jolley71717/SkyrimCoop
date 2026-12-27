@@ -74,11 +74,26 @@ namespace
 		{ "void SendClaims(", "NpcRules::SaysDeath(owner!=owners.end(),npc.aliveUnrun,sessionDead.contains(key),npc.deathOwed)" },
 		{ "void TendCopies(", "autoread=ReadOurs(found);" },
 		{ "void TendCopies(", "ours=NpcRules::OursHere(read);if(scriptsHooked&&othersRun&&!ours.dead&&Followers::Apart(key.id)){" },
-		{ "void TendCopies(", "constautoby=NpcRules::WhoShows(ours,keepBody,othersRun&&Changes::Told(key));" },
+		{ "void TendCopies(", "constautoby=NpcRules::WhoShows(ours,keepBody,othersRun&&(Changes::Told(key)||unseen));" },
+		// A player's own horse, whatever the same reference is in the other worlds (docs/DESIGN.md, "Your own horse").
+		{ "void TendCopies(", "if(unseen||Horses::Named(key.id)){ours={};}" },
+		{ "void TendCopies(", "if(actor&&copy.spawned&&NpcRules::OfLoadOrder(key)){horsesNear.insert(key.id);}" },
+		{ "void TendCopies(", "Horses::KeepUnseen(horsesNear);" },
+		{ "void TendCopies(", "constboolbare=NpcRules::OfLoadOrder(job.key)||job.body;" },
+		{ "void NoteCopyIds(", "constboolplaced=copy.spawned&&(NpcRules::OfLoadOrder(key)||copy.asBody);" },
+		{ "void Scan(", "constboollentToUs=borrowing&&borrowing->id==id;constboolourHorse=Horses::Name(actor.get());if(!ourHorse&&Horses::IsUnseen(id)){continue;}" },
+		{ "void Scan(", "if(FormIds::IsRuntime(id)||ourHorse){" },
+		// Borrowing: ours isn't run here while a friend rides it, one given back is nobody's and said gone, the one lent to us is ours to say.
+		{ "void Scan(", "if(givenBack.contains(id)||Horses::IsLent(id)){continue;}" },
+		{ "void Scan(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
+		{ "void Scan(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
+		{ "void TendCopies(", "constautohorseIs=key.IsSpawn()?HorseRules::CopyWhile(Horses::LentTo(key),ourId):HorseRules::CopyIs::kShown;" },
+		{ "void TendCopies(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
+		{ "void TendCopies(", ".known=!Horses::Friends(key)&&" },
 		{ "void TendCopyHealth(", "if(!one.key.IsSpawn()){copy.ShownBy(one.id);}" },
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
 		{ "void KillPlaced(", "NpcRules::DeadCountKept(before[i],*count)" },
-		{ "RE::BSEventNotifyControl ScriptsHook(", "if(made&&!NpcRules::TakesScripts(placing,placedCopyIds.Contains(made->GetFormID()))){" },
+		{ "RE::BSEventNotifyControl ScriptsHook(", "if(made&&!NpcRules::TakesScripts(placing,placedCopyIds.Contains(made->GetFormID())||RemotePlayers::MadeAgainBare(made->GetFormID()))){" },
 		// A spawn's end, ours and a friend's: what was on its mind is not the next one's under its key.
 		{ "void OurIdGone(", "Minds::SpawnGone({a_id,ourId});" },
 		{ "void EndedSince(", "OurIdGone(a_key.id);" },
@@ -113,7 +128,7 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(friends.contains("handBack=remote.handBack;"));
 	CHECK(friends.contains("player->second.handBack=handBack;"));
 	CHECK(friends.contains("ActorEngine::Move(a_this,{at,velocity,heading,height}"));
-	CHECK(friends.contains("a_this->SetPosition({at.x,at.y,at.z},true);ActorEngine::NotePlaced(a_this);a_this->SetHeading(heading);"));
+	CHECK(friends.contains("a_this->SetPosition(Numbers::Point(RE::NiPoint3{at.x,at.y,at.z},a_this->GetPosition(),\"astand-in'splace\"),true);ActorEngine::NotePlaced(a_this,velocity);a_this->SetHeading(Numbers::Or(heading,"));
 	CHECK(friends.contains("if(constautoleft=handBack.Took()){Pairs::NoteHandBack(a_this,*left);}"));
 	CHECK(friends.contains("if(walks&&handBack.Low(ActorEngine::ToVec(a_this->GetPosition()),at,height==EngineDrive::Height::kGround,Clock::now())){Pairs::NoteLifted(a_this,at.z-a_this->GetPositionZ());ActorEngine::Release(a_this,body);}"));
 	// The way back is one body's: the next stand-in starts without it.
@@ -124,8 +139,94 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(copies.contains("if(left){Pairs::NoteHandBack(a_actor,*left);}"));
 	CHECK(copies.contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
 	CHECK(copies.contains("place=copy.handBack.Next("));
-	CHECK(copies.contains("a_actor->SetPosition({sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},true);"));
-	CHECK(copies.contains("a_actor->SetHeading(heading);"));
+	CHECK(copies.contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},a_actor->GetPosition(),"));
+	CHECK(copies.contains("a_actor->SetHeading(Numbers::Or(heading,"));
+}
+
+TEST("house wiring: whose the houses are is said anew each time our game comes into the session's world")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto enters = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "net" / "Session.cpp")), "void EnterWorld(");
+	CHECK(enters.contains("Houses::Joined();"));
+	CHECK(enters.contains("HouseChests::Joined();"));
+}
+
+TEST("altar wiring: a load, a new world, the host's world and the co-save all reach what lies on altars")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	const auto session = read("net/Session.cpp");
+	CHECK(Body(session, "void EnterWorld(").contains("Altars::Welcomed(playerId,playerId==hostId);"));
+	CHECK(Body(session, "void LeaveWorld(").contains("Altars::Clear();"));
+	CHECK(session.contains("Altars::HostWorldNew();"));
+	const auto main = read("main.cpp");
+	CHECK(Body(main, "void LoadedWorld(").contains("Altars::AfterLoad(a_worked);"));
+	CHECK(Body(main, "void NewWorld(").contains("Altars::RevertCoSave();Altars::AfterLoad(true);"));
+	CHECK(Body(main, "void OnSave(").contains("Altars::WriteCoSave(a_intf);"));
+	CHECK(Body(main, "void OnRevert(").contains("Altars::RevertCoSave();"));
+	CHECK(main.contains("Altars::BeforeLoad();"));
+	CHECK(main.contains("Altars::ReadCoSave(a_intf, version, length);"));
+}
+
+TEST("altar wiring: runs a save caught halfway go on as nobody's, a load is told of, and one thing given in nobody's run is handed over itself")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto altars = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Altars.cpp"));
+	CHECK(Body(altars, "void WriteCoSave(").contains("UnderWay(Clock::now())"));
+	CHECK(Body(altars, "void ReadCoSave(").contains("going=std::move(way);"));
+	const auto after = Body(altars, "void AfterLoad(");
+	const auto caught = after.find("std::exchange(going,{})");
+	const auto forgets = after.find("ForgetRuns();");
+	REQUIRE((caught != std::string::npos && forgets != std::string::npos));
+	CHECK(caught < forgets);
+	const auto begins = after.find("passed.Begin(one.altar,one.user,now);");
+	REQUIRE(begins != std::string::npos);
+	CHECK(forgets < begins);
+	CHECK(after.contains("uses.Begin(one.altar,one.user,named,held,true);"));
+	CHECK(after.contains("laid.LeaveSession(active);"));
+	CHECK(after.contains("laid.Restore(before);"));
+	CHECK(Body(altars, "void Welcomed(").contains("laid.Join(a_host);"));
+	// what is heard and what is said is the rules' to decide, which the unit tests' random orders play
+	const auto heard = Body(altars, "void Heard(");
+	const auto hears = heard.find("if(!laid.Hear(a_batch,ourId)){return;");
+	REQUIRE(hears != std::string::npos);
+	CHECK(hears < heard.find("AltarRules::Given(one.base,gear,one.count);count!=0"));
+	CHECK(heard.contains("toHand.push_back({one.base,count});"));
+	const auto frame = Body(altars, "void Frame(");
+	CHECK(frame.contains("says=laid.Say();"));
+	CHECK(frame.contains("a_send(Protocol::Encode(*says.ask));"));
+	CHECK(Body(altars, "std::optional<Verdict> Judge(").contains("if(nobody&&a_call.act==Act::kGive){for(constautoref:RefsOf(a_call.form)){toHand.push_back({ref,1});"));
+	CHECK(Body(altars, "void Settle(").contains("thing?Keeps::HandOver(thing):Keeps::Hand(base,one.count,nullptr)"));
+}
+
+TEST("altar wiring: a friend's use is told to the altars before the stand-in makes it, and an altar's run is judged before our player's gear is")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto use = Body(read("WorldObjects.cpp"), "void Use(const Protocol::Activation& a_use");
+	const auto told = use.find("Altars::FriendsUse(AltarsOf(ref),standIn->GetFormID(),a_use.lent);");
+	REQUIRE(told != std::string::npos);
+	CHECK(told < use.find("ref->ActivateRef(standIn"));
+	const auto keeps = read("Keeps.cpp");
+	CHECK(keeps.contains("\"GetItemCount\", Act::kCountItem"));
+	CHECK(Body(keeps, "bool FriendsRun(").contains("Altars::NotOurs(a_origin.giver,a_origin.by);"));
+	const auto judge = Body(keeps, "bool Judge(");
+	const auto asks = judge.find("Altars::Judge(call)");
+	REQUIRE(asks != std::string::npos);
+	CHECK(asks < judge.find("!FriendsUseTakes("));
+}
+
+// HouseChests::Frame comes before LootSync::Frame, which tells it of a menu that came up: until then nothing is shut.
+TEST("house wiring: a chest that opens is judged by its own opening, never by the one before")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto chests = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "HouseChests.cpp"));
+	CHECK(chests.contains(".unread = watch.Chest() != a_open || LootSync::MenuUnread()"));
 }
 
 TEST("npc wiring: a player who left takes what was on their spawns' minds along")
@@ -190,7 +291,7 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(Body(code, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
 	const auto place = Body(code, "void Place(");
 	const auto unfaded = place.find("a_grave.standsFor==a_id;})){actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
-	const auto placed = place.find("player->PlaceObjectAtMe(base,false)");
+	const auto placed = place.find("CellLists::PlaceActor(base)");
 	CHECK(placed != std::string::npos);
 	CHECK(unfaded != std::string::npos);
 	CHECK(placed < unfaded);
@@ -207,4 +308,132 @@ TEST("peace wiring: a stand-in's target check lets each of a friend's deeds thro
 	CHECK(Body(read("PlayerHits.cpp"), "void Heard(const Protocol::PlayerHits&").contains("Duels::EffectHarms(caster?caster->GetFormID():0,archetype)"));
 	// PlayerHits says so for as long as the engine puts the friend's spell on our player, and no longer.
 	CHECK(Body(read("PlayerHits.cpp"), "void Heard(const Protocol::PlayerHits&").contains("applying=true;constbooltook=target->AddTarget(data);applying=false;"));
+}
+
+TEST("keeps wiring: every way a script takes from our player asks first whether a friend's use began it")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Keeps.cpp"));
+	for (const auto one : { "\"RemoveItem\", Act::kTakeItem", "\"RemoveAllItems\", Act::kTakeAll", "\"DropObject\", Act::kDrop" }) {
+		CHECK(code.contains(one));
+	}
+	const auto judge = Body(code, "bool Judge(");
+	const auto asks = judge.find("(a_asked.act==Act::kTakeItem||a_asked.act==Act::kTakeAll||a_asked.act==Act::kDrop)&&!FriendsUseTakes(");
+	REQUIRE(asks != std::string::npos);
+	CHECK(asks < judge.find("if(origin.quest==0)"));  // before an object's run is let through as nobody's
+	const auto takes = Body(code, "bool FriendsUseTakes(");
+	CHECK(takes.contains("if(!FriendsRun(a_origin,a_stack)||!ours)"));
+	CHECK(Body(code, "bool FriendsRun(").contains("RemotePlayers::IsStandInId(a_origin.by)"));
+	CHECK(judge.contains("if(!origin.object||!FriendsUseShows(origin,a_stack.stackID,*frame)){returntrue;}a_answer=0;"));  // a box: its one button, never nothing
+	const auto use = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "void Use(const Protocol::Activation& a_use");
+	const auto ready = use.find("Keeps::BeforeUse();");
+	REQUIRE(ready != std::string::npos);
+	CHECK(ready < use.find("ref->ActivateRef(standIn"));
+	CHECK(takes.contains("WorldObjects::FriendsUseMayTake(what)"));
+	const auto may = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "bool FriendsUseMayTake(");
+	CHECK(may.contains("UseRules::MayTakeOurs(true,"));
+	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));
+}
+
+TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ours, taken up again or sent out as it is back")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto npcs = read("NpcSync.cpp");
+	const auto away = Body(npcs, "void TakeAwaySpawn(");
+	// Only one the game says has ended is let go of; the id it asks after is the copy's, by the engine's own two questions.
+	CHECK(away.contains(".held=IdHeld(a_copy.actorId)})==CopyBack::Went::kEnded){"));
+	CHECK(away.contains("}else{RemotePlayers::PutBy(a_copy.actorId,a_copy.placedBase,bare);a_copy.leftId=a_copy.actorId;"));
+	// One placed without scripts is made again without them, whichever way it went with its cell.
+	CHECK(away.contains("constboolbare=NpcRules::OfLoadOrder(a_key)||a_copy.asBody;"));
+	CHECK(away.find("constboolbare=") < away.find("a_copy.asBody=false;"));
+	CHECK(away.contains("RemotePlayers::TakeOut(actor.get(),a_copy.placedAt,bare);"));
+	CHECK(npcs.contains("copy.takenUp = copy.takenUp && !mirror;"));
+	CHECK(npcs.contains("want && !actor && !comes && a_now >= copy.placeAfter"));
+	CHECK(npcs.contains("RemotePlayers::TakeOut(actor, a_now, bare);"));
+	CHECK(!npcs.contains("RemotePlayers::TakeOut(actor, a_now);"));  // one just placed: it says whether with scripts
+	// A far one placed at its runner's is moved into the cell under it as soon as that may be, not asked once.
+	CHECK(npcs.contains("it->second.cellOwed = waits;"));
+	CHECK(npcs.contains("if (copy.cellOwed && a_now >= copy.nextCellCheck) {"));
+	CHECK(npcs.contains("(it->second.mirror || it->second.cellOwed)"));
+	CHECK(npcs.contains("copy.bodyBack, copy.takenUp))"));
+	CHECK(Body(npcs, "void Scan(").contains("||RemotePlayers::IsPutBy(id)){continue;"));
+	CHECK(Body(npcs, "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
+	CHECK(Body(npcs, "void ForgetWorld(").contains("copy.NoBody();"));
+	CHECK(npcs.contains("copy.leftId = 0;"));
+	const auto up = Body(npcs, "bool TakeUp(");
+	const auto judged = up.find("if(then!=CopyBack::Then::kTakeUp){returnfalse;}");
+	REQUIRE(judged != std::string::npos);
+	CHECK(up.find("copy.leftId=0;") < judged);
+	for (const auto done : { "BlockActivation(a_actor);", "copy.actorId=id;", "copy.takenUp=true;" }) {
+		const auto at = up.find(done);
+		CHECK(at != std::string::npos);  // one that is not there is after everything, too
+		CHECK(judged < at);
+	}
+	const auto players = read("RemotePlayers.cpp");
+	const auto back = Body(players, "void SendOutReturned(");
+	CHECK(Body(players, "Retire::Lost::Look LookAtLost(").contains(".cellLoading=cell&&!cell->IsAttached(),"));
+	CHECK(Body(players, "void AfterLoad(").contains(":std::views::reverse(namedByLoad)){"));
+	// Nothing is looked at during a load.
+	CHECK(back.starts_with("{if(!LocalPlayer::InWorld()){return;}"));
+	CHECK(back.contains("NoteBare();"));
+	CHECK(back.find("bareIds.Contains(id)") < back.find("NoteBare();"));
+	CHECK(Body(players, "void Tend(").contains("Remember(a_grave.id,a_grave.base,a_grave.bare);"));
+	CHECK(Body(players, "void SendOut(").contains(".bare=a_bare"));
+	CHECK(Body(players, "void ForgetStandIns(").contains("bareIds.Assign({});lost.Clear();"));
+	CHECK(Body(players, "void Remember(").contains("if(constautodropped=lost.Add(a_id,a_base,a_bare)){logs::warn("));
+	CHECK(Body(players, "void BeforeSave(").contains("Retire::NameWithLost(takenForSave,lost.All())"));
+	const auto recell = Body(read("CellKeep.cpp"), "std::optional<Moved> Recell(");
+	const auto settled = recell.find("if(!CellRules::MayMove(parent->IsAttached(),CellLists::AttachedTicks(parent),CellLists::AttachedTicks(under))){");
+	REQUIRE(settled != std::string::npos);
+	CHECK(recell.contains("MoveInto("));
+	CHECK(recell.contains("*a_waits=true;"));
+	CHECK(settled < recell.find("MoveInto("));
+	const auto asked = back.find("if(NpcSync::TakeUp(actor)){continue;}");
+	REQUIRE(asked != std::string::npos);
+	CHECK(back.contains("SendOut(actor,Clock::now(),bareIds.Contains(id));"));
+	CHECK(asked < back.find("SendOut(actor,Clock::now(),"));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(main.find("RemotePlayers::SendOutReturned();") < main.find("Session::Frame();"));  // before the scan
+}
+
+TEST("peace wiring: both of the engine's questions are answered for a friend's companion, and a blow of one is noted before the struck one reacts")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto peace = read("StandInPeace.cpp");
+	CHECK(Body(peace, "bool CanAttack(").ends_with("returnAnswer(a_this,a_target,false,&CanAttack,originalCanAttack);}"));
+	CHECK(Body(peace, "bool IsHostile(").contains("returnAnswer(a_this,a_target,true,originalIsHostile,originalIsHostile);"));
+	// Two actors neither of whom is one cost the look at the marks, and nothing before it.
+	CHECK(Body(peace, "bool Answer(").starts_with("{if(!a_asker||!a_other||a_asker==a_other||!Allies::MayBeFriends(a_asker->GetFormID(),a_other->GetFormID())){returna_original(a_asker,a_other);}"));
+	CHECK(Body(peace, "Meeting Meet(").contains("(a_groups||a_one!=a_asker)&&a_one->IsCombatTarget(a_foe)"));
+	CHECK(Body(peace, "Meeting Meet(").contains("standIn&&Duels::Harms(standIn->GetFormID()),fighting,foe)"));
+	// The comrades of one struck may attack it, for his group asks each of them; nobody is its enemy for that.
+	CHECK(Body(peace, "Meeting Meet(").contains("||(!a_groups&&!asker&&ComradeStruck(a_asker,theirs.actor,now))||"));
+	CHECK(Body(peace, "bool ComradeStruck(").contains("returnPeaceRules::Comrades(group&&group==victim->GetCombatGroup(),reaction(a_asker,victim.get(),false));"));
+	CHECK(Body(peace, "void Struck(").contains("NpcSync::OthersCopy(a_target)?0u:a_target->GetHandle().native_handle()"));
+	// With no stand-in here nobody is kept as the players' enemy, and a fight between a companion and our side still ends.
+	const auto frame = Body(peace, "void Frame(");
+	const auto alone = frame.find("if(!RemotePlayers::AnyStandIn()){");
+	REQUIRE(alone != std::string::npos);
+	const auto without = frame.substr(alone, frame.find("return;", alone) - alone);
+	CHECK(without.contains("foes.Assign({});foesNow=0;"));
+	CHECK(without.contains("if(Allies::AnyFriends()){") && without.contains("StopApart(apart,now);"));
+	// Its list of targets counts, not its target alone, and every one of ours is asked about, our player too.
+	CHECK(Body(peace, "bool FightsAFriend(").contains("target.get()==a_other,a_actor->IsCombatTarget(a_other));"));
+	const auto seen = Body(peace, "std::vector<Fighter> FightersOfStandIns(");
+	CHECK(seen.contains("std::ranges::copy_if(ours,std::back_inserter(*a_apart),[&](constauto&a_one){returnfightsOne(a_one,theirs);});ours.emplace_back(player);"));
+	CHECK(seen.contains("std::ranges::copy_if(theirs,std::back_inserter(*a_apart),[&](constauto&a_one){returnfightsOne(a_one,ours);});"));
+	// Their friend's stand-in is what they are judged by: looked for as soon as it is placed.
+	CHECK(read("RemotePlayers.cpp").contains("a_remote.aim = 0.0f;\n\t\t\t}\n\t\t\tAllies::LookSoon();"));
+	CHECK(Body(read("PlayerHits.cpp"), "void HitMe(").contains("StandInPeace::Struck(a_attacker,a_target);originalHitMe("));
+	// A cloak is tried on everybody near: it struck one only if its effect's own conditions hold.
+	const auto players = read("RemotePlayers.cpp");
+	CHECK(Body(players, "bool LetMagic(").contains("if(harmful&&caster&&target&&Allies::IsFriends(caster->GetFormID())&&EffectHolds(*a_data.effect,target,caster)){StandInPeace::Struck(caster,target);}"));
+	CHECK(Body(players, "bool EffectHolds(").contains("holds(a_effect.baseEffect->conditions))&&holds(a_effect.conditions);"));
+	CHECK(Body(read("NpcSync.cpp"), "void Raised(").contains("Allies::LookSoon();"));
+	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));
 }

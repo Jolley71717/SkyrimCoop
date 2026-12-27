@@ -1,5 +1,6 @@
 #include "game/LooksTry.h"
 
+#include "ActionLog.h"
 #include "BodyShapes.h"
 #include "game/Face.h"
 #include "game/HeadShape.h"
@@ -261,7 +262,9 @@ namespace LooksTry
 			}
 			for (const auto armour : data->GetFormArray<RE::TESObjectARMO>()) {
 				if (armour && armour->GetFile(0) == file && armour->GetPlayable()) {
+					ActionLog::Did("give an item to", a_player);
 					a_player.AddObjectToContainer(armour, nullptr, 1, nullptr);
+					ActionLog::Did("equip", a_player);
 					manager->EquipObject(&a_player, armour);
 					++on;
 				}
@@ -278,6 +281,7 @@ namespace LooksTry
 				for (const auto part : data->GetFormArray<RE::BGSHeadPart>()) {
 					if (part && part->formEditorID.c_str() && a_name == part->formEditorID.c_str()) {
 						base->ChangeHeadPart(part);
+						ActionLog::Did("rebuild the 3D of", a_player);
 						a_player.DoReset3D(true);
 						return std::format("part={:08X} type={}", part->GetFormID(), part->type.underlying());
 					}

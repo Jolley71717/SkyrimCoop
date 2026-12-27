@@ -455,8 +455,10 @@ try {
 	if (-not $NoGame) { $why = Open-Dev }
 	if (-not $why) {
 		$fault = Get-GuardFault $awardsNone | Select-Object -Last 1
+		if (-not $fault) { $fault = Get-MemoryGuardFault | Select-Object -Last 1 }
 		if ($fault) { Write-Host "fastlane: NOT JUDGED, nothing was played: $fault" -ForegroundColor Yellow; $failedToRun = $true; exit 4 }
 		Write-Host "  this game leaves Steam alone, and $(if ($awardsNone) { 'the lane touches nothing that gives an achievement' } else { 'keeps achievements from the user' })"
+		Write-Host "  $guardSays"
 		$fault = Get-ArchiveFault | Select-Object -Last 1
 		if ($fault) { Write-Host "fastlane: $fault"; $failedToRun = $true; exit 2 }
 	}
@@ -718,7 +720,7 @@ try {
 				if ($text -match "^dc console save ($laneSave)$" -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
 				$lost = Get-LostRef ($t[1..($t.Count - 1)] -join ' ')
 				if ($lost) { $unsafe = "the lane's own fault, nothing after it was judged: '$($t[1..($t.Count - 1)] -join ' ')' moves nobody, the game holds no reference ${lost}: go to its cell first (coc)"; break }
-				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
+				$lastReply = if ($t.Count -eq 2 -and $t[1] -eq 'memguard') { Read-MemoryGuard } else { Dev ($t[1..($t.Count - 1)] -join ' ') }
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
 				$next = $lines[$lines.IndexOf($line) + 1]
@@ -867,7 +869,13 @@ try {
 					if ($got -like 'error*') { break }
 					Start-Sleep -Seconds 1
 					$got = Dev "pickinfo $ref"; $lastReply = $got
-					if ((Field $got 'target') -eq $ref) { break }
+					# On it as the view still turned is not on it: a view that crosses a chest's lid on its way over it was past it by the press.
+					if ((Field $got 'target') -eq $ref) {
+						[void](Dev 'lookat stop')
+						Start-Sleep -Milliseconds 400
+						$got = Dev "pickinfo $ref"; $lastReply = $got
+						if ((Field $got 'target') -eq $ref) { break }
+					}
 				}
 				[void](Dev 'lookat stop')
 				if ((Field $got 'target') -eq $ref) { Say 'PASS' (Name-Of $line "aim $($t[1])") "try $n`: the crosshair is on $ref" }
@@ -1132,10 +1140,11 @@ try {
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	foreach ($f in @($namesFile)) { if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force } }
+	if ($script:dev -and $gameUp) { Close-Menus }  # before the game is told to quit
 	if ($joined) { [void](Dev 'session leave'); [void](Dev 'session here off') }
 	if ($script:dev) { Remove-Marker; Restore-Encounters }
 	if ($gameSaves -and $gameUp) { [void](Dev 'savenow off') }  # whatever stopped the lane
-	if ($gameUp -and @($lines | Where-Object { ($_.Words -join ' ') -eq 'dc godmode on' }).Count) { [void](Dev 'godmode off') }  # no load ends it, and a lane not judged runs no step after it
+	if ($gameUp -and @($lines | Where-Object { ($_.Words -join ' ') -match '^dc (godmode on|console tgm)$' }).Count) { [void](Dev 'godmode off') }  # no load ends it, and a lane not judged runs no step after it
 	$savesKept = $false
 	if ($gameSaves -and $gameUp) { $ownSaves += @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^($gameSaves)" } | ForEach-Object BaseName | Select-Object -Unique) }
 	foreach ($own in $ownSaves) {

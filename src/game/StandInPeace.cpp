@@ -1,6 +1,8 @@
 #include "game/StandInPeace.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
+#include "game/Allies.h"
 #include "game/Crime.h"
 #include "game/Duels.h"
 #include "game/Effects.h"
@@ -13,7 +15,9 @@
 #include "game/VtableHook.h"
 #include "net/FormsCommand.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <optional>
 #include <unordered_map>
 
@@ -51,11 +55,24 @@ namespace StandInPeace
 		// (+6C93B0 -> +560FC0), a group's merging (+8198E0) and our player's (+854300). A member's joining asks it of each
 		// target (+819430), a hit's reaction asks it of the attacker (+6CCC50), the group's detection of the rest
 		// (+6FDE70). Refused here, a stand-in is on no group's list, so no actor of any kind can pick it, nor be made to by
-		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi (1.7.104). SE: mov [rsp+18h], rbx; push rdi.
+		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi, on both game lines (+68C060; SE +5E7500).
 		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57 };
-		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START_SE{ 0x48, 0x89, 0x5C, 0x24, 0x18, 0x57 };
 		using CanAttackFn = bool (*)(RE::Actor*, RE::Actor*);
 		CanAttackFn originalCanAttack = nullptr;
+
+		// Actor::IsHostileToActor (+68C9D0, ID 37537; SE +5E7E40, ID 36537): whether a_this is an enemy of a_target. It asks a_this's
+		// fight, then the engine's judge of the two (+68C170, ID 37534; SE +5E7610, ID 36534), then a creature's aggro radius. The crosshair's
+		// and the aim's pick of a target (+776FC0) and a shot's or an area's (+7EF290) ask it. The entry: mov [rsp+10h], rbx, on
+		// both game lines.
+		constexpr std::array<std::uint8_t, 5> IS_HOSTILE_START{ 0x48, 0x89, 0x5C, 0x24, 0x10 };
+		CanAttackFn originalIsHostile = nullptr;
+		bool        hostileHooked = false;
+
+		// A friend's companion in one of those two questions (PeaceRules::JudgeCompanion), by answer. Any thread.
+		std::array<std::atomic<std::uint64_t>, 4>  companionAsks{};
+		AllyRules::Struck<PeaceRules::MAX_WATCHED> struck;  // whom one of them struck here
+		std::atomic<std::uint64_t>                 strikes{ 0 };          // how often
+		std::uint64_t                              companionsCalmed = 0;  // fights between them and ours ended by the sweep
 
 		// Per kind of asking (PeaceRules::Ask): hooked, asked at all, turned away (any thread).
 		std::array<bool, ASKS>                       hooked{};
@@ -250,12 +267,130 @@ namespace StandInPeace
 			return originalCheckTarget(a_this, a_target);
 		}
 
+		PeaceRules::Side SideOf(const RE::Actor* a_actor, bool a_friends)
+		{
+			using Side = PeaceRules::Side;
+			return a_friends ? Side::kFriends :
+			       a_actor->IsPlayerRef() || Allies::IsOurs(a_actor->GetFormID()) ? Side::kOurs :
+			       IsStandIn(a_actor) ? Side::kStandIn :
+			                            Side::kOther;
+		}
+
+		struct Meeting
+		{
+			PeaceRules::Judged       judged = PeaceRules::Judged::kEngine;
+			bool                     askerIs = false;  // the companion is the asker (kAsStandIn: whose place the stand-in takes)
+			RE::NiPointer<RE::Actor> standIn;
+		};
+
+		// Whether that companion lately struck a comrade of a_asker's that this game runs (PeaceRules::Comrades). Any thread: the
+		// engine's judge asks the same reaction of the same actor in the same question (+68C170), and the group is only told
+		// from another's, never read into.
+		bool ComradeStruck(RE::Actor* a_asker, std::uint32_t a_companion, Clock::time_point a_now)
+		{
+			return struck.LatelyBy(a_companion, a_now, [&](std::uint32_t a_victim, std::uint32_t a_handle) {
+				RE::NiPointer<RE::Actor> victim;
+				if (!RE::LookupReferenceByHandle(a_handle, victim) || !victim || victim->GetFormID() != a_victim) {
+					return false;
+				}
+				using ReactionFn = std::uint32_t (*)(RE::Actor*, RE::Actor*, bool);  // FIGHT_REACTION, by factions and relationship
+				static REL::Relocation<ReactionFn> reaction{ REL::RelocationID(36659, 37667) };  // +69CAD0; SE +5F7200
+				const auto                         group = a_asker->GetCombatGroup();
+				return PeaceRules::Comrades(group && group == victim->GetCombatGroup(), reaction(a_asker, victim.get(), false));
+			});
+		}
+
+		// Two actors the engine asks about, when one may be a friend's companion (Allies::MayBeFriends, asked before this). a_groups:
+		// the asker's own combat group is read too. Not from CanAttack: the engine asks that while it holds that very group
+		// (+818D90, +819430), and reads only the target's there itself (+68C170 asks Actor::IsCombatTarget of the target).
+		// CanAttack's yes to one struck is a yes to his comrades: his group takes the companion as a target only if each of its
+		// members may attack it (+818D90; SE +76A720), and one who joins or brings a group along is asked the same (+818F00,
+		// +8198E0; SE +76A890, +76B160). That begins no fight: whose enemy it is (IsHostile) stays between it and the one struck, and those in that fight.
+		Meeting Meet(RE::Actor* a_asker, RE::Actor* a_other, bool a_groups)
+		{
+			Meeting    out;
+			const auto asker = Allies::FriendsOf(a_asker->GetFormID());
+			const auto other = Allies::FriendsOf(a_other->GetFormID());
+			if (!asker && !other) {
+				return out;
+			}
+			out.askerIs = asker.has_value();
+			const auto& theirs = asker ? *asker : *other;
+			const auto  companion = asker ? a_asker : a_other;
+			const auto  against = asker ? a_other : a_asker;
+			if (theirs.standIn != 0) {
+				RE::NiPointer<RE::Actor> ref;
+				if (RE::LookupReferenceByHandle(theirs.standIn, ref) && IsStandIn(ref.get())) {
+					out.standIn = std::move(ref);
+				}
+			}
+			const auto standIn = out.standIn.get();
+			const auto sideOfAsker = SideOf(a_asker, asker.has_value());
+			const auto sideOfOther = SideOf(a_other, other.has_value());
+			bool       fighting = false;
+			bool       foe = false;
+			if (sideOfAsker == PeaceRules::Side::kOther || sideOfOther == PeaceRules::Side::kOther) {
+				const auto target = against->GetActorRuntimeData().currentCombatTarget.get();
+				const auto inFight = [&](const RE::Actor* a_one, RE::Actor* a_foe) {
+					return a_one && a_foe && (a_groups || a_one != a_asker) && a_one->IsCombatTarget(a_foe);
+				};
+				const auto now = Clock::now();
+				fighting = struck.Lately(against->GetFormID(), theirs.actor, now) || (!a_groups && !asker && ComradeStruck(a_asker, theirs.actor, now)) ||
+				           (target && (target.get() == companion || target.get() == standIn)) ||
+				           inFight(companion, against) || inFight(standIn, against) || inFight(against, companion) || inFight(against, standIn);
+				foe = foes.Contains(against->GetFormID());
+			}
+			out.judged = PeaceRules::JudgeCompanion(sideOfAsker, sideOfOther, standIn && Duels::Harms(standIn->GetFormID()), fighting, foe);
+			if (out.judged == PeaceRules::Judged::kAsStandIn && !standIn) {
+				out.judged = PeaceRules::Judged::kEngine;  // the friend is not here: nobody to judge it by
+			}
+			return out;
+		}
+
+		// The engine's answer (a_original), or the one a friend's companion has by its leader. Any thread.
+		bool Answer(RE::Actor* a_asker, RE::Actor* a_other, bool a_groups, CanAttackFn a_ask, CanAttackFn a_original)
+		{
+			if (!a_asker || !a_other || a_asker == a_other || !Allies::MayBeFriends(a_asker->GetFormID(), a_other->GetFormID())) {
+				return a_original(a_asker, a_other);
+			}
+			const auto met = Meet(a_asker, a_other, a_groups);
+			companionAsks[static_cast<std::size_t>(met.judged)].fetch_add(1, std::memory_order_relaxed);
+			switch (met.judged) {
+			case PeaceRules::Judged::kNo:
+				return false;
+			case PeaceRules::Judged::kYes:
+				return true;
+			case PeaceRules::Judged::kAsStandIn:
+				return met.askerIs ? a_ask(met.standIn.get(), a_other) : a_ask(a_asker, met.standIn.get());
+			default:
+				return a_original(a_asker, a_other);
+			}
+		}
+
 		bool CanAttack(RE::Actor* a_this, RE::Actor* a_target)
 		{
 			if (Turned(Ask::kAttack, a_this, a_target)) {
 				return false;
 			}
-			return originalCanAttack(a_this, a_target);
+			// (asked as the stand-in: this again, which turns a stand-in away as ever)
+			return Answer(a_this, a_target, false, &CanAttack, originalCanAttack);
+		}
+
+		bool IsHostile(RE::Actor* a_this, RE::Actor* a_target)
+		{
+			return Answer(a_this, a_target, true, originalIsHostile, originalIsHostile);
+		}
+
+		// Whether a_actor fights a_other though one is a friend's companion and the other on our side (PeaceRules::Apart): begun
+		// before this game knew whose it is, for nothing here begins one. Main thread, no combat group held.
+		bool FightsAFriend(RE::Actor* a_actor, RE::Actor* a_other)
+		{
+			if (!Allies::MayBeFriends(a_actor->GetFormID(), a_other->GetFormID())) {
+				return false;
+			}
+			const auto met = Meet(a_actor, a_other, false);
+			const auto target = a_actor->GetActorRuntimeData().currentCombatTarget.get();
+			return PeaceRules::Apart(met.judged, SideOf(met.askerIs ? a_other : a_actor, false), target.get() == a_other, a_actor->IsCombatTarget(a_other));
 		}
 
 		void Dialogue(RE::Actor* a_this, RE::Actor* a_target, RE::PackageLocation* a_first, RE::PackageLocation* a_second)
@@ -321,6 +456,20 @@ namespace StandInPeace
 			return PeaceRules::Foe(!a_npc->IsDead(), a_npc->IsGuard(), a_npc->IsPlayerTeammate(), hostile, hostile && Crime::OursAlone(a_npc));
 		}
 
+		// Whom the combat group of a_actor has for targets, for the reader (`peace hostile`): ids, or none. Main thread.
+		std::string Listed(const RE::Actor* a_actor)
+		{
+			std::string out;
+			if (const auto group = a_actor->GetCombatGroup()) {
+				RE::BSReadLockGuard reading{ group->lock };
+				for (const auto& target : group->targets) {
+					const auto actor = target.targetHandle.get();
+					out += std::format("{}{:08X}", out.empty() ? "" : ",", actor ? actor->GetFormID() : 0u);
+				}
+			}
+			return out.empty() ? "none" : out;
+		}
+
 		struct Fighter
 		{
 			RE::NiPointer<RE::Actor> actor;
@@ -328,12 +477,16 @@ namespace StandInPeace
 		};
 
 		// Every actor in high and middle-high process whose combat target is a stand-in, and the stand-ins in combat.
-		std::vector<Fighter> FightersOfStandIns(std::vector<RE::NiPointer<RE::Actor>>* a_standInsFighting)
+		// a_apart: those in a fight between a friend's companion and our side (FightsAFriend).
+		std::vector<Fighter> FightersOfStandIns(std::vector<RE::NiPointer<RE::Actor>>* a_standInsFighting, std::vector<RE::NiPointer<RE::Actor>>* a_apart = nullptr)
 		{
 			std::vector<Fighter>                  out;
 			std::vector<RE::NiPointer<RE::Actor>> fighting;
+			std::vector<RE::NiPointer<RE::Actor>> theirs;  // friends' companions, and those on our side with our player
+			std::vector<RE::NiPointer<RE::Actor>> ours;
 			const auto                            lists = RE::ProcessLists::GetSingleton();
 			const auto           player = RE::PlayerCharacter::GetSingleton();
+			const bool           friends = a_apart && player && Allies::AnyFriends();
 			if (lists) {
 				for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
 					for (const auto& handle : *handles) {
@@ -350,14 +503,42 @@ namespace StandInPeace
 						const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
 						if (target && IsStandIn(target.get())) {
 							out.push_back({ actor, target->GetFormID() });
+						} else if (friends) {
+							if (Allies::FriendsOf(actor->GetFormID())) {
+								theirs.push_back(actor);
+							} else if (Allies::IsOurs(actor->GetFormID())) {
+								ours.push_back(actor);
+							}
 						}
 					}
 				}
+			}
+			if (!theirs.empty()) {
+				const auto fightsOne = [](const RE::NiPointer<RE::Actor>& a_one, const auto& a_others) {
+					return std::ranges::any_of(a_others, [&](const auto& a_other) { return FightsAFriend(a_one.get(), a_other.get()); });
+				};
+				std::ranges::copy_if(ours, std::back_inserter(*a_apart), [&](const auto& a_one) { return fightsOne(a_one, theirs); });
+				ours.emplace_back(player);  // whom they may fight, never told to stop
+				std::ranges::copy_if(theirs, std::back_inserter(*a_apart), [&](const auto& a_one) { return fightsOne(a_one, ours); });
 			}
 			if (a_standInsFighting) {
 				*a_standInsFighting = std::move(fighting);
 			}
 			return out;
+		}
+
+		// Those told to stop, by the same book as those who fight a stand-in.
+		void StopApart(const std::vector<RE::NiPointer<RE::Actor>>& a_apart, Clock::time_point a_now)
+		{
+			for (const auto& actor : a_apart) {
+				if (book.Seen(actor->GetFormID(), a_now) == PeaceRules::Calm::kStop) {
+					ActionLog::Did("stop the combat of", actor);
+					actor->StopCombat();
+					if (++companionsCalmed == 1) {
+						logs::info("Peace: {:08X} was in a fight between a friend's companion and our side: told to stop (the first)", actor->GetFormID());
+					}
+				}
+			}
 		}
 
 		// The actors on the cast line from our player through a stand-in (PeaceRules::OnLine), alive, never our player or a
@@ -404,8 +585,11 @@ namespace StandInPeace
 		hooked[static_cast<std::size_t>(Ask::kWatch)] = HookSlot<SpectatorFn>(address, INITIATE_SPECTATOR_INDEX, &Spectator, originalSpectator, "Character spectator start");
 		hooked[static_cast<std::size_t>(Ask::kFlee)] = HookSlot<FleeFn>(address, INITIATE_FLEE_INDEX, &Flee, originalFlee, "Character flee start");
 		hooked[static_cast<std::size_t>(Ask::kAttack)] = EntryHook::Hook<CanAttackFn>(REL::RelocationID(36532, 37532).address(),  // +68C060; SE +5E7500
-			REL::Module::IsSE() ? CAN_ATTACK_START_SE : CAN_ATTACK_START, &CanAttack,
-			originalCanAttack, "Peace", "actor's may-it-attack check", "a creature may still make a friend's stand-in its combat target; the sweep tells it to stop");
+			CAN_ATTACK_START, &CanAttack,
+			originalCanAttack, "Peace", "actor's may-it-attack check", "a creature may still make a friend's stand-in or companion its combat target; the sweep tells it to stop, a companion's only if it is on our side");
+		hostileHooked = EntryHook::Hook<CanAttackFn>(REL::RelocationID(36537, 37537).address(),  // +68C9D0; SE +5E7E40
+			IS_HOSTILE_START, &IsHostile,
+			originalIsHostile, "Peace", "actor's is-it-an-enemy check", "the aim may still take a friend's summon or raised body for an enemy");
 		if (!hooked[static_cast<std::size_t>(Ask::kTarget)]) {
 			logs::warn("Peace: NPCs here may pick a friend's stand-in as a combat target; the sweep tells them to stop");
 		}
@@ -451,7 +635,15 @@ namespace StandInPeace
 		if (!RemotePlayers::AnyStandIn()) {
 			targeting = 0;
 			standInsFighting = 0;
-			if (book.Size() != 0) {
+			foes.Assign({});  // an enemy of the players is renewed below: none is kept from when a friend was here
+			foesNow = 0;
+			// A friend who is elsewhere can have a companion here all the same.
+			if (Allies::AnyFriends()) {
+				book.Age(now);
+				std::vector<RE::NiPointer<RE::Actor>> apart;
+				(void)FightersOfStandIns(nullptr, &apart);
+				StopApart(apart, now);
+			} else if (book.Size() != 0) {
 				book.Clear();
 			}
 			return;
@@ -481,7 +673,9 @@ namespace StandInPeace
 			++turnsReleased;
 		}
 		std::vector<RE::NiPointer<RE::Actor>> standInsInCombat;
-		const auto                            fighters = FightersOfStandIns(&standInsInCombat);
+		std::vector<RE::NiPointer<RE::Actor>> apart;
+		const auto                            fighters = FightersOfStandIns(&standInsInCombat, &apart);
+		StopApart(apart, now);
 		targeting = fighters.size();
 		standInsFighting = standInsInCombat.size();
 		// A stand-in in combat itself (its engine-run furniture update put it there, or a console's startcombat named it):
@@ -489,6 +683,7 @@ namespace StandInPeace
 		for (const auto& standIn : standInsInCombat) {
 			switch (book.Seen(standIn->GetFormID(), now)) {
 			case PeaceRules::Calm::kStop:
+				ActionLog::Did("stop the combat of", standIn);
 				standIn->StopCombat();
 				++standInsStopped;
 				lastStandInStopped = standIn->GetFormID();
@@ -512,6 +707,7 @@ namespace StandInPeace
 			}
 			switch (book.Seen(fighter.actor->GetFormID(), now)) {
 			case PeaceRules::Calm::kStop:
+				ActionLog::Did("stop the combat of", fighter.actor);
 				fighter.actor->StopCombat();
 				++calmed;
 				lastCalmed = fighter.actor->GetFormID();
@@ -529,6 +725,18 @@ namespace StandInPeace
 			case PeaceRules::Calm::kWait:
 				break;
 			}
+		}
+	}
+
+	void Struck(RE::Actor* a_attacker, RE::Actor* a_target)
+	{
+		if (!a_attacker || !a_target || !Allies::MayBeFriends(a_attacker->GetFormID(), 0) || !Allies::FriendsOf(a_attacker->GetFormID())) {
+			return;
+		}
+		if (SideOf(a_target, Allies::IsFriends(a_target->GetFormID())) == PeaceRules::Side::kOther) {
+			// A copy's fight is its own game's: ours have no part in it for its sake.
+			struck.Note(a_target->GetFormID(), a_attacker->GetFormID(), Clock::now(), NpcSync::OthersCopy(a_target) ? 0u : a_target->GetHandle().native_handle());
+			strikes.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
 
@@ -598,6 +806,7 @@ namespace StandInPeace
 		turns.clear();
 		foes.Assign({});
 		foesNow = 0;
+		struck.Clear();
 		book.Clear();
 		targeting = 0;
 		standInsFighting = 0;
@@ -615,6 +824,23 @@ namespace StandInPeace
 					fighter.actor->IsDead() ? 1 : 0);
 			}
 			return out;
+		}
+		// peace hostile <a> <b>: whether the first is an enemy of the second as the engine is answered, and may attack it, and by
+		// what (PeaceRules::Judged; engine: neither is a friend's companion); aTargets, bTargets: whom their combat groups fight.
+		if (const auto words = DevLine::Words(a_args); !words.empty() && words[0] == "hostile") {
+			const auto one = words.size() == 3 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
+			const auto two = words.size() == 3 ? FormsCommand::ParseHex(words[2]) : std::nullopt;
+			if (!one || !two) {
+				return "usage: peace hostile <actor hex> <actor hex>";
+			}
+			const auto a = RE::TESForm::LookupByID<RE::Actor>(*one);
+			const auto b = RE::TESForm::LookupByID<RE::Actor>(*two);
+			if (!a || !b) {
+				return std::format("hostile none ({:08X} is no actor here)", a ? *two : *one);
+			}
+			const auto judged = Allies::MayBeFriends(*one, *two) ? Meet(a, b, true).judged : PeaceRules::Judged::kEngine;
+			return std::format("hostile={} mayAttack={} by={} a={:08X} b={:08X} aCombat={} bCombat={} aTargets={} bTargets={}", a->IsHostileToActor(b) ? 1 : 0, a->CanAttackActor(b) ? 1 : 0,
+				PeaceRules::Name(judged), *one, *two, a->IsInCombat() ? 1 : 0, b->IsInCombat() ? 1 : 0, Listed(a), Listed(b));
 		}
 		// peace find <base> [radius]: the nearest actor of that base to our player (the rig's creature, placed with the
 		// console), alive or dead, never a stand-in: its id, how far, whether it is dead or in combat, and its target.
@@ -698,7 +924,7 @@ namespace StandInPeace
 				best->IsDead() ? 1 : 0, best->IsInCombat() ? 1 : 0, target ? target->GetFormID() : 0u, target && IsStandIn(target.get()) ? 1 : 0);
 		}
 		if (!a_args.empty()) {
-			return "usage: peace [targeting | find <base hex> [radius] [all | <id hex>] | line <stand-in hex> [beyond] [width]]";
+			return "usage: peace [targeting | hostile <a hex> <b hex> | find <base hex> [radius] [all | <id hex>] | line <stand-in hex> [beyond] [width]]";
 		}
 		std::string hooks;
 		std::string asks;
@@ -710,11 +936,13 @@ namespace StandInPeace
 		const auto last = lastAsk.load(std::memory_order_relaxed);
 		return std::format("peace hooks={}{} sweeps={} calmed={} givenUp={} targeting={} standInsFighting={} standInsStopped={} lastStandInStopped={:08X} book={} bookGivenUp={} "
 						   "foes={} foeAsksLet={} turnedOn={} lastTurnedOn={:08X} turnAsked={} turnNoStandIn={} turnNoFoe={} turnAlready={} turnsHeld={} turnsReplaced={} turnsReleased={} turnsFull={} turnNoFight={} "
-						   "lastAsker={:08X} lastAsk={} lastStandIn={:08X} lastCalmed={:08X} lastCalmedFrom={:08X} ghostSet={} noProcess={} promptHooked={} promptsAsked={} promptsHidden={} bounty={}{}",
+						   "lastAsker={:08X} lastAsk={} lastStandIn={:08X} lastCalmed={:08X} lastCalmedFrom={:08X} hostileHooked={} companionEngine={} companionNo={} companionYes={} companionAsStandIn={} companionStrikes={} companionsCalmed={} ghostSet={} noProcess={} promptHooked={} promptsAsked={} promptsHidden={} bounty={}{}",
 			hooks, asks, sweeps, calmed, givenUp, targeting, standInsFighting, standInsStopped, lastStandInStopped, book.Size(), book.GivenUp(), foesNow,
 			foeAsksLet.load(std::memory_order_relaxed), turnedOn, lastTurnedOn, turnAsked, turnNoStandIn, turnNoFoe, turnAlready, turns.size(), turnsReplaced, turnsReleased, turnsFull, turnNoFight,
 			lastAsker.load(std::memory_order_relaxed),
 			last < ASKS ? PeaceRules::Name(static_cast<Ask>(last)) : std::string_view{ "none" }, lastStandIn.load(std::memory_order_relaxed), lastCalmed, lastCalmedFrom,
+			hostileHooked ? 1 : 0, companionAsks[0].load(std::memory_order_relaxed), companionAsks[1].load(std::memory_order_relaxed),
+			companionAsks[2].load(std::memory_order_relaxed), companionAsks[3].load(std::memory_order_relaxed), strikes.load(std::memory_order_relaxed), companionsCalmed,
 			ghostSet.load(std::memory_order_relaxed), noProcess.load(std::memory_order_relaxed), promptHooked ? 1 : 0,
 			promptsAsked.load(std::memory_order_relaxed), promptsHidden.load(std::memory_order_relaxed), Bounty(), RemotePlayers::Peace());
 	}

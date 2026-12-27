@@ -50,6 +50,8 @@ namespace LootSync
 
 	// A friend's spawn is gone from its world (NpcSync heard it; its copyLock not held): the moves at its body are forgotten.
 	void SpawnGone(const Protocol::NpcKey& a_spawn);
+	// Its cell brought a levelled NPC back in this game, with its first things: what was noted of its last body is over.
+	void NextLife(std::uint32_t a_ref);
 	// Whether a_body, the copy of a_spawn that lies dead here, may be searched: it holds what the spawn's body held as a copy of it
 	// lay here before, or none did (LootRules::SpawnBook). A lock of its own, so NpcSync may ask under copyLock.
 	[[nodiscard]] bool BodyHolds(const Protocol::NpcKey& a_spawn, RE::Actor* a_body);
@@ -71,6 +73,8 @@ namespace LootSync
 	// written into the save (COSAVE_OUT) and remembered by its name (LootRules::SaveBook), as the save holds them.
 	void BeforeSave(std::string_view a_name);
 
+	// Whether the session's moves this world lacks are asked for and not here yet.
+	[[nodiscard]] bool CatchingUp();
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
 	[[nodiscard]] bool MenuShows(RE::FormID a_holder);
@@ -92,6 +96,17 @@ namespace LootSync
 	// mechanism's script put there, which the user's game reports as its own put (src/game/UseRules.h, LentWent).
 	[[nodiscard]] bool SharesPut(std::uint32_t a_holder, std::uint32_t a_item);
 
+	// The holder our player's container menu shows (0: none). Any thread but for the UI asked.
+	[[nodiscard]] RE::FormID MenuHolder();
+	// Whether moves of our player's wait to be read.
+	[[nodiscard]] bool Unread();
+	// Whether that menu came up since the last tick here: HouseChests::Opened is still to be told of it.
+	[[nodiscard]] bool MenuUnread();
+	// Each frame with no session: our player's moves are read all the same, for a house's chests alone (HouseChests).
+	void Alone();
+	// Whom a stack is marked as stolen from (0: nobody another game would know).
+	[[nodiscard]] RE::FormID StolenFrom(RE::ExtraDataList* a_list);
+
 	// The co-save: the ledger (the log's id and the first number this world lacks) and the moves still waiting for their
 	// holder. Read before kPostLoadGame; a load whose save has none starts this world with no ledger.
 	inline constexpr std::uint32_t COSAVE_LOOT = 0x544C4B53;  // "SKLT"
@@ -104,6 +119,10 @@ namespace LootSync
 	// runs): a container is each player's own from then on (LootRules::KeptBook), kept in a co-save record of its own.
 	// Any thread.
 	void TookAll(RE::TESObjectREFR* a_holder);
+	// The house each waiting move's chest is in (LootRules::MoveHouse), written right after COSAVE_LOOT and read after it.
+	inline constexpr std::uint32_t COSAVE_HOUSES = 0x484C4B53;  // "SKLH"
+	inline constexpr std::uint32_t COSAVE_HOUSES_VERSION = 1;
+	void ReadCoSaveHouses(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	inline constexpr std::uint32_t COSAVE_OUT = 0x4F4C4B53;  // "SKLO"; its layout and version: common/LootSaveRecord.h
 	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 

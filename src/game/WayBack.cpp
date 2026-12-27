@@ -1,5 +1,6 @@
 #include "game/WayBack.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 #include "game/LocalPlayer.h"
 #include "game/WayBackRule.h"
@@ -220,6 +221,7 @@ namespace WayBack
 				const auto size = std::format("{:.0f} x {:.0f} x {:.0f}", wall.half.x * 2.0f, wall.half.y * 2.0f, wall.half.z * 2.0f);
 				if (verdict == WayBackRule::Verdict::kOpen) {
 					opened.insert(box->GetFormID());
+					ActionLog::Did("disable", box);
 					box->Disable();
 					logs::info("Quests: the invisible wall {:08X} ({}) between our player and door {:08X}, behind which they have been, was taken away; quest {} names it", box->GetFormID(), size,
 						door->GetFormID(), quest->GetFormEditorID() ? quest->GetFormEditorID() : "?");

@@ -1,5 +1,6 @@
 #include "game/Bring.h"
 
+#include "ActionLog.h"
 #include "Config.h"
 #include "Text.h"
 #include "game/BringRules.h"
@@ -246,6 +247,7 @@ namespace Bring
 			return answer;
 		}
 		if (standIn) {
+			ActionLog::Did("move to a reference", player);
 			player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>
 			a_how = std::format("went to player {} (by their stand-in {:08X})", a_friend, standIn->GetFormID());
 			return Answer::kCame;
@@ -312,6 +314,11 @@ namespace Bring
 			Show(Text::Format("bring.cant_them", { { "player", who }, { "why", Text::Get(BringRules::WhyText(answer)) } }));
 		}
 		logs::info("Bring: player {} answered our ask: {}", a_msg.from, BringRules::AnswerName(answer));
+	}
+
+	void MoveOurs(RE::PlayerCharacter* a_player, RE::TESObjectCELL* a_cell, RE::TESWorldSpace* a_world, const RE::NiPoint3& a_position, float a_heading)
+	{
+		MoveInto(a_player, a_cell, a_world, a_position, RE::NiPoint3{ 0.0f, 0.0f, a_heading });
 	}
 
 	void Clear()

@@ -1,5 +1,7 @@
 #include "game/PathTo.h"
 
+#include "ActionLog.h"
+#include "Numbers.h"
 #include "game/EngineDelete.h"
 #include "game/PathPlan.h"
 #include "net/Session.h"
@@ -231,6 +233,7 @@ namespace PathTo
 		void DropMarker(Walking& a_walk)
 		{
 			if (const auto marker = a_walk.marker.get()) {
+				ActionLog::Did("disable", marker);
 				// It has no 3D, and a plain reference's disable runs at once (+2F2D70), so both steps are taken now. The
 				// walk's package, let go of before this, names it by its handle: that finds nothing from here on.
 				marker->Disable();
@@ -322,12 +325,14 @@ namespace PathTo
 			to = ref->GetPosition();
 		} else {
 			const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(XMARKER);
+			ActionLog::Did("place a copy of", base);
 			const auto placed = base ? player->PlaceObjectAtMe(base, false) : RE::NiPointer<RE::TESObjectREFR>{};
 			if (!placed) {
 				return "error: no marker could be placed for the point";
 			}
 			to = RE::NiPoint3{ command.x, command.y, command.z };
-			placed->SetPosition(to);
+			ActionLog::Did("move", placed);
+			placed->SetPosition(Numbers::Point(to, placed->GetPosition(), "a walk's end"));  // engine-direct: the game's own placing of a reference, +2F0EF0
 			next.marker = placed->CreateRefHandle();
 			next.target = std::format("({:.0f},{:.0f},{:.0f})", command.x, command.y, command.z);
 		}

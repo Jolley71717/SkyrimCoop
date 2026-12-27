@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/CellRules.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -33,6 +35,11 @@
 // The graveyard no longer queues that task: it runs the reference's own disable, +2F2D70, at once (RemotePlayers'
 // DisableNow), so no load can come between the disable and its work.
 //
+// And neither is done while its cell is only just attached: a cell our player comes back to is attached over some frames,
+// and its list is worked on as that goes on (+2D6F80). It waits until the cell has been attached for
+// CellRules::SETTLE_TICKS. That is a mend of a risky order, not of a proven cause (CellRules.h). It is hidden meanwhile,
+// so it is not seen beside its friend's next one.
+//
 // No game here, so it is unit-tested.
 namespace Retire
 {
@@ -61,14 +68,27 @@ namespace Retire
 		std::uint64_t           ticksSinceDisabled = 0;
 		bool                    cellAttached = true;  // its parent cell is attached (no cell: not)
 		bool                    inWorld = true;       // our player is in the world: no load under way
+		std::uint64_t           cellTicks = CellRules::SETTLE_TICKS;  // for how many ticks its cell has been attached
 		bool                    stands = false;       // the next body of its friend is not to be seen yet (Stands)
 		bool                    inOurMenu = false;    // our container menu still shows it: its rows point into its things
 	};
 
+	// Whether its cell has been attached for long enough.
+	[[nodiscard]] constexpr bool Settled(const Facts& a_facts)
+	{
+		return a_facts.cellAttached && a_facts.cellTicks >= CellRules::SETTLE_TICKS;
+	}
+
 	// Whether the world lets a stand-in be disabled or deleted now (see the top).
 	[[nodiscard]] constexpr bool MayTouch(const Facts& a_facts)
 	{
-		return a_facts.cellAttached && a_facts.inWorld;
+		return a_facts.inWorld && Settled(a_facts);
+	}
+
+	// Whether one that waits for its cell to settle is hidden: it would go now, and could be seen where it was left.
+	[[nodiscard]] constexpr bool Hides(const Facts& a_facts)
+	{
+		return a_facts.inWorld && a_facts.cellAttached && !Settled(a_facts) && !a_facts.sinceDisabled && !a_facts.stands;
 	}
 
 	// A friend whose body or face changed gets another stand-in, and the old one stands until the new one is to be seen:
@@ -155,7 +175,7 @@ namespace Retire
 	class Lost
 	{
 	public:
-		static constexpr std::size_t MOST = 256;  // the oldest is forgotten past it (the co-save takes 1024 ids)
+		static constexpr std::size_t MOST = 768;  // the oldest is forgotten past it, and that is said (the co-save takes SAVED_MOST)
 
 		Lost() = default;
 		explicit Lost(std::size_t a_most) :
@@ -166,19 +186,28 @@ namespace Retire
 		{
 			std::uint32_t id = 0;
 			std::uint32_t base = 0;  // the base of the actor as it was placed; 0: a stand-in (any preset)
+			bool          bare = false;  // placed without its base's scripts, and to be made again without them (NpcRules::TakesScripts)
 
 			bool operator==(const Body&) const = default;
 		};
 
-		void Add(std::uint32_t a_id, std::uint32_t a_base = 0)
+		// The one forgotten for it, when there was no room: nobody knows that one for ours any more.
+		std::optional<Body> Add(std::uint32_t a_id, std::uint32_t a_base = 0, bool a_bare = false)
 		{
-			if (a_id == 0 || std::ranges::find(bodies, a_id, &Body::id) != bodies.end()) {
-				return;
+			if (a_id == 0) {
+				return std::nullopt;
 			}
+			if (const auto known = std::ranges::find(bodies, a_id, &Body::id); known != bodies.end()) {
+				known->bare = known->bare || a_bare;
+				return std::nullopt;
+			}
+			std::optional<Body> dropped;
 			if (bodies.size() >= most) {
+				dropped = bodies.front();
 				bodies.erase(bodies.begin());
 			}
-			bodies.push_back({ a_id, a_base });
+			bodies.push_back({ a_id, a_base, a_bare });
+			return dropped;
 		}
 
 		// The id is a new actor's now (this game just placed one with it): it is no lost body's.
@@ -187,36 +216,42 @@ namespace Retire
 			std::erase_if(bodies, [&](const Body& a_body) { return a_body.id == a_id; });
 		}
 
+		// Whether that id is one of theirs still: nothing under it is taken for an NPC of this game's own.
+		[[nodiscard]] bool Has(std::uint32_t a_id) const { return std::ranges::find(bodies, a_id, &Body::id) != bodies.end(); }
+
 		enum class Look
 		{
 			kAway,    // not in the world: kept
 			kBack,    // back, and nobody's: send it out
-			kNotOurs  // the id is another thing's now, or a stand-in that is held: forgotten
+			kNotOurs  // the id is another thing's or nobody's now, or a stand-in that is held: forgotten
 		};
 
 		// What one is now, from what the game says of its id.
 		struct Facts
 		{
-			bool standIn = false;  // it was a stand-in: its base (a preset) is enough to know it by
 			bool form = false;     // the id names something in the game now
 			bool idInUse = false;  // the game keeps the id for something in its changes (+618130)
 			bool ours = false;     // it names an actor of the base ours had
 			bool held = false;     // and it is one we hold, or one already on its way out
 			bool here = false;     // with a handle and a cell: it stands in the world
+			// That cell is not attached: the game may still be making it (its data read +2C5490, its 3D built +2BD4B0, attaching
+			// +2BCEF0, until +1AB080), and goes through its list as it does. Nothing of ours is taken from that list meanwhile.
+			bool cellLoading = false;
 		};
 
 		// A run-time id the game let go of altogether may be given to a new actor (+1BD9F0 lowers the next one to give), but
-		// never while the changes hold it (+1BDA30 skips those). A copy's base is any NPC's, so a copy is waited for only
-		// while its id is kept for it: an NPC the game makes later with a freed id is never taken for ours.
+		// never while the changes hold it (+1BDA30 skips those). So each is waited for only while its id
+		// is kept for it: an NPC the game makes later with a freed id is never taken for ours, and a stand-in whose record is
+		// gone (ThroughSave drops it while its cell is detached) never comes back and takes no room here.
 		[[nodiscard]] static constexpr Look Judge(const Facts& a_facts)
 		{
 			if (!a_facts.form) {
-				return a_facts.standIn || a_facts.idInUse ? Look::kAway : Look::kNotOurs;
+				return a_facts.idInUse ? Look::kAway : Look::kNotOurs;
 			}
 			if (!a_facts.ours || a_facts.held) {
 				return Look::kNotOurs;
 			}
-			return a_facts.here ? Look::kBack : Look::kAway;
+			return a_facts.here && !a_facts.cellLoading ? Look::kBack : Look::kAway;
 		}
 
 		// a_look: what each one is now. Those back are taken off the list and given.
@@ -241,4 +276,30 @@ namespace Retire
 		std::size_t       most = MOST;
 		std::vector<Body> bodies;
 	};
+
+	// The most ids the co-save's record may hold: one with more is refused whole as it is read.
+	inline constexpr std::size_t SAVED_MOST = 1024;
+
+	// a_named, the ids and bases of those standing or on their way out as a save is written, and with them those put by with
+	// their cells, the newest first, no more in all than the record takes. How many found no room.
+	template <class T>
+	[[nodiscard]] std::size_t NameWithLost(std::vector<T>& a_named, const std::vector<Lost::Body>& a_lost)
+	{
+		std::size_t left = 0;
+		if (a_named.size() > SAVED_MOST) {
+			left = a_named.size() - SAVED_MOST;
+			a_named.resize(SAVED_MOST);
+		}
+		for (auto it = a_lost.rbegin(); it != a_lost.rend(); ++it) {
+			if (std::ranges::find(a_named, it->id, &T::id) != a_named.end()) {
+				continue;
+			}
+			if (a_named.size() >= SAVED_MOST) {
+				++left;
+				continue;
+			}
+			a_named.push_back({ it->id, it->base });
+		}
+		return left;
+	}
 }

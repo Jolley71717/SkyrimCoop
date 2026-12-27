@@ -1,0 +1,265 @@
+# One side for the group (docs/DESIGN.md) in Dawnguard and in Thirsk. The civil war is oneside.lane's.
+#
+# CLAIM    A friend whose world chose first brings our player to that side. What our player chooses is told to the friend, and is the
+#          group's side. Who had chosen the other side before keeps their own story: neither world hears or makes the other's.
+#          Harkon's lesson is only for the one he bit: a friend's stage does not begin it here.
+# COVERS   src/game/SideRows.h's rows for DLC1VQ02, DLC2MH01 and DLC2MH02, and what SideBook.h and QuestSync.cpp make of them;
+#          KeepRules::MayBegin.
+# ENGINE   `quest <id>` reads the engine's own quest: enabled, completed, failed and the stages that are done.
+#          `refs is <id> <faction>` reads a reference: its lock, whether a script blocks its use, and whether it is in that faction.
+# SCENE    A world in which nobody chose. Every choice is made by the stage that makes it in the game, read from the scripts first:
+#          DLC1VQ02 40 (the vampires) begins Harkon's lesson and stays open, 30 (the Dawnguard) ends the quest and begins
+#          DLC1HunterBaseIntro, 180 ends it and begins DLC1VampireBaseIntro. DLC2MH01 20 (the Nords) sets 205 in DLC2MH02, and
+#          DLC2MH02 35 (the rieklings) sets 205 in DLC2MH01: 205 fails a quest that was begun. None of them moves our player,
+#          takes the controls, starts a scene or opens a box. DLC1VQ02 0 and 8 would, so nothing here sets those.
+# HAPPENED Each step reads the quests before and after. CW01B, which no row of the bots names, is the control for the words that
+#          must not come through: said the same way right after them, it does, both ways.
+# ELSE     A quest that did not start for want of an alias would look like a word refused. So those that must not begin in one step
+#          are seen to begin in another: DLC1VampireBaseIntro begins in step apart and not in step foe, and the lesson (DLC1VampireTutorial)
+#          in step bitten, by our player's own stage, and not in step first, by the friend's. The door of the shrine room is locked by
+#          its record, so its lock tells nothing between the two: it is read to show that nothing of ours opened it.
+# BREAK    Unit tests with planted faults for the rules (tests/SideTests.cpp). On the build before MayBegin the lesson
+#          was read begun in step apart, after our own 180 too; the checks on it were played after the fix.
+# BACK     Nothing is put back. It writes and loads a save of its own, SkyrimCoopLaneOneSideDlc: load another one after the lane.
+#
+# Not here: Harkon's offer, his bite, the lesson played to its end, a talk with him, and the fight for Thirsk (they need the places and their scenes); a leader's
+# death (oneside.lane has it); a friend's second real game.
+#   tools\fastlane\fastlane.ps1 onesidedlc.lane -GoTo 'coc RiverwoodSleepingGiantInn'
+# From the main menu: a world in which neither add-on's story has begun. Played: 71 of 71, on 1.7.104. The second half hosts for this PC alone.
+title the group takes one side in Dawnguard and in Thirsk, who is on the other keeps their own story, and Harkon's lesson is for the one he bit
+server --host C0FFEE
+
+step setup
+need game
+set HARKON 'quest DLC1VQ02' 'id=([0-9A-F]{8})'
+set INTRO 'quest DLC1VampireBaseIntro' 'id=([0-9A-F]{8})'
+set THIRSK 'quest DLC2MH01' 'id=([0-9A-F]{8})'
+dev quest 02002F65
+need reply 'quest=DLC1VQ02 .* enabled=0 completed=0 failed=0 .*done=- ' -- scene: Harkon made no offer
+dev quest 0200594C
+need reply 'quest=DLC1VampireBaseIntro .* enabled=0 .*done=- '
+dev quest 02004E24
+need reply 'quest=DLC1HunterBaseIntro .* enabled=0 .*done=- '
+dev quest 0201909F
+need reply 'quest=DLC1VampireTutorial .* enabled=0 completed=0 failed=0 .*done=- ' -- scene: nor gave his lesson
+dev refs is 02013871
+need reply 'found=1 .* locked=1 ' -- scene: the shrine room's door is locked by its record
+dev refs is 02003BA8 02012D13
+need reply 'found=1 .* blocked=0 faction=0' -- scene: Harkon can be spoken to, and is not in the lesson's faction
+dev refs is 14 02012D13
+need reply 'found=1 .* faction=0' -- scene: nor is our player
+dev quest 0401A50B
+need reply 'quest=DLC2MH01 .* enabled=0 completed=0 failed=0 .*done=- ' -- scene: nobody in Thirsk was helped
+dev quest 0401A50C
+need reply 'quest=DLC2MH02 .* enabled=0 completed=0 failed=0 .*done=- '
+dev quest 000E2D29
+need reply 'quest=CW01B .* enabled=0 .*done=- ' -- scene: the control's quest is not begun
+dev console coc RiverwoodSleepingGiantInn -- scene: indoors, far from both stories
+wait 6
+expect engine 14 3d == 1 60 -- scene: our player is in it, drawn
+dev session leave
+wait 2
+dev console save SkyrimCoopLaneOneSideDlc -- for step again: a world with no side
+wait until game 'Save: saving .SkyrimCoopLaneOneSideDlc' 15
+wait 4
+
+# The friend chose first, in both stories. Our player is on no side, and has just begun the rieklings' quest.
+step first
+need game
+dev console setstage DLC2MH02 10 -- scene: begun, so that the Nords' side has something to close
+wait 3
+dev quest 0401A50C
+need reply 'quest=DLC2MH02 .* enabled=1 completed=0 failed=0 ' -- scene: it runs
+bot first --identity C0FFEE --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --live 1 --seconds 120
+wait until bot:first 'welcomed as player' 15
+tell bot:first siderows 1=5=15=2002F65 1=1=40=2002F65 1=1=180=2002F65 1=2=30=2002F65 1=0=0=200594C 1=0=0=2004E24 2=5=30=401A50C 2=1=20=401A50B 2=2=35=401A50C 2=7=20=401A50B 2=8=35=401A50C
+tell bot:first side 1 a was
+tell bot:first side 2 a was
+wait until bot:first 'heard story 2 side a with' 10 -- scene: the friend's world is the vampires' and the Nords'
+tell bot:first queststage 2002F65 40
+tell bot:first queststage 401A50B 20
+dev session join 127.0.0.1:$PORT
+wait until bot:first 'player [0-9]+ is here' 30
+wait until game 'our player has come to the group.s side 1 in story [12]' 60 -- happened: told of the one
+wait until game 'our player has come to the group.s side 1 in story [12]' 30 -- happened: and of the other
+expect game has 'Quests: made DLC1VQ02 stage 40 here'
+expect game has 'Quests: made DLC2MH01 stage 20 here'
+wait 6
+dev quests sides
+expect reply '1 .vampires / Dawnguard.: ours=a group=a with.*2 .Nords / rieklings.: ours=a group=a with' -- check: the group's side is ours, in both
+dev quest 02002F65
+expect reply 'quest=DLC1VQ02 .* class=shared enabled=1 completed=0 failed=0 .*done=40 ' -- check: Harkon's blood is taken in our world, and the story is open (engine state)
+dev quest 0401A50B
+expect reply 'quest=DLC2MH01 .* class=shared enabled=1 completed=0 failed=0 .*done=(0,)?20 ' -- check: we fight for the Nords (engine state)
+dev quest 0401A50C
+expect reply 'quest=DLC2MH02 .* enabled=0 .*failed=1 .*done=[0-9,]*205,210 ' -- check: and the rieklings' quest, which ran, is closed (engine state)
+# the friend was bitten, not our player
+expect game has 'Keeps: DLC1VQ02 .* would begin DLC1VampireTutorial' -- happened: our game's own script asked for the lesson
+dev quest 0201909F
+expect reply 'quest=DLC1VampireTutorial .* enabled=0 completed=0 failed=0 .*done=- ' -- check: the lesson did not begin (engine state)
+dev refs is 02003BA8 02012D13
+expect reply 'found=1 .* blocked=0 faction=0' -- check: Harkon can still be spoken to (engine state)
+dev refs is 14 02012D13
+expect reply 'found=1 .* faction=0' -- check: our player is not in the lesson's faction (engine state)
+dev refs is 02013871
+expect reply 'found=1 .* locked=1 ' -- check: the door is as its record has it (engine state)
+tell bot:first quit
+wait 2
+
+# The same world of ours, vampire and Nord, in a group that chose the other side in both before we came.
+step apart
+need game
+dev session leave
+wait 3
+dev quest 0200594C
+need reply 'quest=DLC1VampireBaseIntro .* enabled=0 .*done=- ' -- scene: the vampires' next quest is still to come
+bot second --identity C0FFEE --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --live 1 --seconds 150
+wait until bot:second 'welcomed as player' 15
+tell bot:second siderows 1=5=15=2002F65 1=1=40=2002F65 1=1=180=2002F65 1=2=30=2002F65 1=0=0=200594C 1=0=0=2004E24 2=5=30=401A50C 2=1=20=401A50B 2=2=35=401A50C 2=7=20=401A50B 2=8=35=401A50C
+tell bot:second side 1 b was
+tell bot:second side 2 b was
+wait until bot:second 'heard story 2 side b with' 10 -- scene: the friend's world is the Dawnguard's and the rieklings'
+dev session join 127.0.0.1:$PORT
+wait until bot:second 'player [0-9]+ is here' 30
+wait until game 'the group is on side 2 in story 1 and our player on the other' 30 -- happened
+wait until game 'the group is on side 2 in story 2 and our player on the other' 10 -- happened
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'on the other side' -- check: our player reads it
+dev quests sides
+expect reply '1 .vampires / Dawnguard.: ours=a group=b apart.*2 .Nords / rieklings.: ours=a group=b apart' -- check: each on their own side
+# what the friend's side does. Without the rule 200 would end our open DLC1VQ02, 205 fail DLC2MH01, and 20 begin a quest; 30 is
+# below our 40 and is passed over either way
+tell bot:second queststage 2002F65 30
+tell bot:second queststage 2002F65 200
+tell bot:second queststage 2004E24 20
+tell bot:second queststage 401A50B 205
+tell bot:second queststage E2D29 100 -- the control: a quest of no story here
+wait until game 'Quests: made CW01B stage 100 here' 30 -- happened: a word said after them is made here
+wait 3
+dev quest 02002F65
+expect reply 'quest=DLC1VQ02 .* class=own enabled=1 completed=0 failed=0 .*done=40 ' -- check: our story with Harkon was not ended (engine state)
+dev quest 02004E24
+expect reply 'quest=DLC1HunterBaseIntro .* class=own enabled=0 .*done=- ' -- check: nor does the Dawnguard's quest begin
+dev quest 0401A50B
+expect reply 'quest=DLC2MH01 .* class=own enabled=1 completed=0 failed=0 .*done=(0,)?20 ' -- check: and the Nords' quest runs on (engine state)
+# what our player does in both, alone
+dev console setstage DLC1VQ02 180 -- as Harkon's lesson does at its end
+dev console setstage DLC2MH01 25 -- as the last riekling's death does
+wait 5
+dev quest 02002F65
+expect reply 'quest=DLC1VQ02 .* completed=1 .*done=40,180,200 ' -- check: our own story goes on (engine state)
+dev quest 0200594C
+expect reply 'quest=DLC1VampireBaseIntro .* class=own enabled=1 .*done=(0,)?10 ' -- check: with the vampires' next quest (engine state)
+dev quest 0401A50B
+expect reply 'quest=DLC2MH01 .* class=own enabled=1 .*done=(0,)?20,25 ' -- check: and in Thirsk (engine state)
+dev console setstage CW01B 150 -- the control
+wait until bot:second 'heard quest 000E2D29 stage 150' 20 -- happened: what our player did after them is told
+expect bot:second none 'heard quest $HARKON stage 180' -- check: nobody hears of the lesson's end
+expect bot:second none 'heard quest $INTRO stage' -- check: nor of the vampires' quest
+expect bot:second none 'heard quest $THIRSK stage 25' -- check: nor of Thirsk
+dev quest 0201909F
+expect reply 'quest=DLC1VampireTutorial .* enabled=0 completed=0 failed=0 .*done=- ' -- check: and no lesson is left open (engine state)
+dev refs is 02003BA8 02012D13
+expect reply 'found=1 .* blocked=0 faction=0' -- check: so Harkon can be asked what comes next (engine state)
+tell bot:second quit
+wait 2
+
+# A world with no side again, now the group's: our player is the host and chooses, and a friend on no side hears it.
+step again
+need game
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneOneSideDlc
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 3
+dev quest 02002F65
+need reply 'quest=DLC1VQ02 .* enabled=0 completed=0 failed=0 .*done=- ' -- scene: no choice is made
+dev quest 0401A50C
+need reply 'quest=DLC2MH02 .* enabled=0 completed=0 failed=0 .*done=- '
+dev quest 000E2D29
+need reply 'quest=CW01B .* enabled=0 .*done=- '
+
+# The control: our own player is the one he bit. Then the same world is loaded again, for the steps below.
+step bitten
+need game
+dev console setstage DLC1VQ02 40 -- our player takes Harkon's blood
+wait 5
+dev quest 0201909F
+expect reply 'quest=DLC1VampireTutorial .* enabled=1 .*done=10 ' -- check: the lesson begins for them (engine state)
+dev refs is 02003BA8 02012D13
+expect reply 'found=1 .* blocked=1 faction=1' -- check: nobody speaks to Harkon until it ends, and he is in its faction (engine state)
+dev refs is 14 02012D13
+expect reply 'found=1 .* faction=1' -- check: as is our player (engine state)
+dev console load SkyrimCoopLaneOneSideDlc
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 3
+dev quest 02002F65
+need reply 'quest=DLC1VQ02 .* enabled=0 completed=0 failed=0 .*done=- ' -- scene: no choice is made again
+dev quest 0201909F
+need reply 'quest=DLC1VampireTutorial .* enabled=0 .*done=- '
+
+step ours
+need game
+dev session host
+expect reply '^hosting '
+wait 4
+dev session ask off
+wait until game 'one side for the group is on: [3-9]' 20 -- happened: our game knows the three stories
+bot mate --server 127.0.0.1:7780 --identity B052 --live 1 --seconds 240
+wait until bot:mate 'heard [0-9]+ mark.s. of stories' 15
+tell bot:mate side 1 none was
+wait until bot:mate 'heard sides, 0 of them' 15 -- scene: the group has no side in any
+dev quests sides
+expect reply '1 .vampires / Dawnguard.: ours=none group=none .*2 .Nords / rieklings.: ours=none group=none ' -- scene: nor have we
+dev console setstage DLC1VQ02 7 -- scene: the quest runs before the offer, as in play; this stage does nothing
+wait 4
+dev console setstage DLC1VQ02 15 -- Harkon makes his offer
+wait until bot:mate 'is about to choose in story 1' 20 -- check: the friend is told before the choice
+dev console setstage DLC1VQ02 30 -- and is refused
+wait until bot:mate 'heard story 1 side b with by player [1-9]' 20 -- check: our choice is the group's
+wait until bot:mate 'heard quest 02002F65 stage 30' 10 -- check: and the friend's game hears the stage that makes it
+wait until bot:mate 'heard quest 02004E24 stage 20' 20 -- check: and the quest that comes of it
+dev console setstage DLC2MH02 20 -- scene: this one runs too; only its objective changes
+wait 4
+dev console setstage DLC2MH02 30 -- the chief asks for Thirsk
+wait until bot:mate 'is about to choose in story 2' 20 -- check: told before this one too
+dev console setstage DLC2MH02 35 -- and the attack begins
+wait until bot:mate 'heard story 2 side b with by player [1-9]' 20 -- check
+wait until bot:mate 'heard quest 0401A50C stage 35' 10 -- check
+dev quests sides
+expect reply '1 .vampires / Dawnguard.: ours=b group=b with.*2 .Nords / rieklings.: ours=b group=b with' -- check: ours and the group's are one
+
+# A friend who had chosen the vampires and the Nords before they came.
+step foe
+need game
+dev quest 0200594C
+need reply 'quest=DLC1VampireBaseIntro .* enabled=0 .*done=- ' -- scene: not begun here, as in step apart before it was
+bot foe --server 127.0.0.1:7780 --identity B051 --live 1 --seconds 120
+wait until bot:foe 'heard [0-9]+ mark.s. of stories' 15
+tell bot:foe side 1 a was
+wait until bot:foe 'heard story 1 side b apart' 15 -- check: the friend is told
+tell bot:foe side 2 a was
+wait until bot:foe 'heard story 2 side b apart' 15 -- check
+wait until bot:mate 'heard story 1 side b with by player [0-9]+, somebody apart' 15 -- happened: the other friend is with us still
+tell bot:foe queststage 200594C 10
+wait until bot:foe 'our word on quest 0200594C stage 10 is refused' 10 -- check: their next quest is their own
+tell bot:foe queststage 401A50B 25
+wait until bot:foe 'our word on quest 0401A50B stage 25 is refused' 10 -- check: and Thirsk
+tell bot:mate queststage E2D29 100 -- the control, by the friend who is with us
+wait until game 'Quests: made CW01B stage 100 here' 30 -- happened: a friend's word is made here
+dev quest 0200594C
+expect reply 'quest=DLC1VampireBaseIntro .* enabled=0 .*done=- ' -- check: the vampires' quest did not begin in our world (engine state)
+expect bot:mate none 'heard quest $INTRO stage' -- check: nor was it told to the other friend
+expect bot:mate none 'heard quest $THIRSK stage 25' -- check
+dev quests sides
+expect reply '1 .vampires / Dawnguard.: ours=b group=b with split.*2 .Nords / rieklings.: ours=b group=b with split' -- check: our side did not change
+
+step cleanup
+tell bot:foe quit
+expect exit bot:foe 0
+tell bot:mate quit
+expect exit bot:mate 0

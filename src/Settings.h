@@ -2,6 +2,7 @@
 
 #include "IniFile.h"
 #include "PasswordStore.h"
+#include "PoolRules.h"
 #include "Protocol.h"
 #include "SessionLevel.h"
 
@@ -27,6 +28,9 @@ namespace Settings
 	// sDifficulty's names, in the game's own order (0 to 5).
 	inline constexpr std::array<std::string_view, Protocol::Rules::MAX_DIFFICULTY + 1> DIFFICULTIES{ "novice", "apprentice", "adept", "expert", "master", "legendary" };
 
+	// sHouses's names, in Protocol::HouseRule's order; sHouseDefault has the second and the last.
+	inline constexpr std::array<std::string_view, Protocol::HOUSE_RULES> HOUSE_RULES{ "session", "everyone", "chosen", "owner" };
+
 	struct Values
 	{
 		// Name shown to the other players: "character" (the character's name), empty (the Steam name) or any name.
@@ -44,6 +48,8 @@ namespace Settings
 		bool          passwordLost = false;  // the file has one, protected, that can't be opened here (PasswordStore.h)
 		// When hosting: we are asked before a player is let in (Protocol::JoinRule).
 		bool askBeforeJoin = false;
+		// When hosting: in a story with two sides the group takes one (docs/DESIGN.md, "One side for the group").
+		bool oneSide = true;
 		// When hosting: whose level the session's levelled enemies are rolled at (common/SessionLevel.h): "average",
 		// "highest", "host" or "own".
 		std::string   npcLevel = "average";
@@ -67,6 +73,7 @@ namespace Settings
 		bool          friendlyFire = false;
 		bool          duels = false;
 		std::uint32_t downSeconds = 45;
+		bool          groupUp = true;
 		std::string   difficulty = "own";
 		// The shapes a player gave body and clothes with a tool like BodySlide (src/game/WornShapes.h): ours sent to friends who
 		// have the same meshes, theirs shown. Off: neither.
@@ -93,6 +100,10 @@ namespace Settings
 		// they are behind the players' average (0: off), and percent of the others' combat skill XP each player gets too (0: off).
 		std::uint8_t catchUpXp = Protocol::SessionRules{}.catchUpXp;
 		std::uint8_t shareCombatXp = Protocol::SessionRules{}.shareCombatXp;
+		// When hosting: who may use the chests of a house whose owner set nothing. Everyone, or the owner alone (kOwner).
+		Protocol::HouseRule houseDefault = Protocol::HouseRule::kEveryone;
+		// Who may use the chests of our own houses (common/HouseBook.h).
+		Protocol::HouseRule houses = Protocol::HouseRule::kSession;
 		// The key that asks every other player in the session to come to ours (src/game/BringRules.h): a keyboard scan
 		// code, F8 unless set; 0: none (the menu's row still asks).
 		std::uint32_t bringKey = 0x42;
@@ -118,6 +129,10 @@ namespace Settings
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
+		// The memory guard of test runs (src/game/MemoryGuard.h): nothing without the developer channel. The size is for the
+		// mode that gives the blocks of one size a page each. Both count when the game starts.
+		PoolRules::Mode memoryGuard = PoolRules::Mode::kCopy;
+		std::uint32_t   memoryGuardSize = 176;
 
 		friend bool operator==(const Values&, const Values&) = default;
 	};
@@ -206,6 +221,9 @@ namespace Settings
 		if (const auto ask = IniFile::GetValue(a_text, "bAskBeforeJoin")) {
 			values.askBeforeJoin = detail::ParseBool(*ask, values.askBeforeJoin);
 		}
+		if (const auto one = IniFile::GetValue(a_text, "bOneSide")) {
+			values.oneSide = detail::ParseBool(*one, values.oneSide);
+		}
 		if (const auto level = IniFile::GetValue(a_text, "sNpcLevel")) {
 			if (const auto rule = SessionLevel::Parse(*level)) {
 				values.npcLevel = SessionLevel::Name(*rule);
@@ -238,6 +256,9 @@ namespace Settings
 		}
 		if (const auto duels = IniFile::GetValue(a_text, "bDuels")) {
 			values.duels = detail::ParseBool(*duels, values.duels);
+		}
+		if (const auto group = IniFile::GetValue(a_text, "bGroupRestart")) {
+			values.groupUp = detail::ParseBool(*group, values.groupUp);
 		}
 		if (const auto down = IniFile::GetValue(a_text, "iDownSeconds")) {
 			std::uint32_t number = 0;
@@ -302,6 +323,20 @@ namespace Settings
 				note("iShareCombatXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_SHARE_COMBAT_XP) + "; it is " + std::to_string(values.shareCombatXp));
 			}
 		}
+		if (const auto rule = IniFile::GetValue(a_text, "sHouseDefault")) {
+			if (*rule == "everyone" || *rule == "owner") {
+				values.houseDefault = *rule == "owner" ? Protocol::HouseRule::kOwner : Protocol::HouseRule::kEveryone;
+			} else {
+				note("sHouseDefault = " + *rule + " is not everyone or owner; it is everyone");
+			}
+		}
+		if (const auto rule = IniFile::GetValue(a_text, "sHouses")) {
+			if (const auto it = std::ranges::find(HOUSE_RULES, *rule); it != HOUSE_RULES.end()) {
+				values.houses = static_cast<Protocol::HouseRule>(it - HOUSE_RULES.begin());
+			} else {
+				note("sHouses = " + *rule + " is not session, everyone, chosen or owner; it is session");
+			}
+		}
 
 		if (const auto key = IniFile::GetValue(a_text, "iBringKey")) {
 			std::uint32_t number = 0;
@@ -362,6 +397,21 @@ namespace Settings
 				note("iDevChannelPort = " + *port + " is not a port (1024 to 65535); it is " + std::to_string(values.devChannelPort));
 			}
 		}
+		if (const auto guard = IniFile::GetValue(a_text, "sMemoryGuard")) {
+			if (const auto mode = PoolRules::ModeOf(*guard)) {
+				values.memoryGuard = *mode;
+			} else {
+				note("sMemoryGuard = " + *guard + " is not off, copy, mark or page; it is " + std::string{ PoolRules::Name(values.memoryGuard) });
+			}
+		}
+		if (const auto size = IniFile::GetValue(a_text, "iMemoryGuardSize")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*size, number) && number >= 8 && number <= PoolRules::LARGEST && number % 8 == 0) {
+				values.memoryGuardSize = number;
+			} else {
+				note("iMemoryGuardSize = " + *size + " is not a size of the game's pool (8 to 512, by eights); it is " + std::to_string(values.memoryGuardSize));
+			}
+		}
 		if (const auto level = IniFile::GetValue(a_text, "sLogLevel")) {
 			if (*level == "info" || *level == "debug") {
 				values.logLevel = *level;
@@ -379,6 +429,7 @@ namespace Settings
 		return { .friendlyFire = a_values.friendlyFire,
 			.duels = a_values.duels,
 			.downSeconds = static_cast<std::uint16_t>(a_values.downSeconds),
+			.groupUp = a_values.groupUp,
 			.difficulty = at == DIFFICULTIES.end() ? Protocol::Rules::OWN_DIFFICULTY : static_cast<std::uint8_t>(at - DIFFICULTIES.begin()) };
 	}
 
@@ -391,6 +442,8 @@ namespace Settings
 		values.steam = a_running.steam;
 		values.devChannel = a_running.devChannel;
 		values.devChannelPort = a_running.devChannelPort;
+		values.memoryGuard = a_running.memoryGuard;
+		values.memoryGuardSize = a_running.memoryGuardSize;
 		return values;
 	}
 }

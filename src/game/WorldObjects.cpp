@@ -1,12 +1,15 @@
 #include "game/OldWords.h"
 #include "game/WorldObjects.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 #include "UseMarkBook.h"
 
 #include "DevLine.h"
+#include "game/AltarScripts.h"
 #include "game/ContainerEvent.h"
 #include "game/GameThread.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/QuestSync.h"
@@ -26,6 +29,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -87,6 +91,7 @@ namespace WorldObjects
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
 		bool                askAgain = false;
+		bool                ownLoad = false;  // a friend's game that loaded a save of its world in this session: its own quests may have opened a door too
 		std::uint32_t       listBehind = 0;  // the developer command `refs late`: the list with this area comes right behind our next walk into it
 		std::atomic<bool>   newWorld{ false };  // a save loaded or a new game begun, our player not in it yet (the walk hooks ask)
 		Clock::time_point   nextRetry{};
@@ -652,7 +657,37 @@ namespace WorldObjects
 		std::mutex               aheadLock;
 		std::condition_variable  aheadWake;
 		std::vector<std::string> ahead;               // under aheadLock
+		std::deque<std::function<void()>> aheadJobs;  // ... and what else is to be read, once no type waits
 		bool                     aheadRuns = false;  // ... this too
+
+		// Under aheadLock.
+		void WakeReader()
+		{
+			if (!std::exchange(aheadRuns, true)) {
+				std::thread([] {
+					for (;;) {
+						std::vector<std::string> types;
+						std::function<void()>    job;
+						{
+							std::unique_lock wait{ aheadLock };
+							aheadWake.wait(wait, [] { return !ahead.empty() || !aheadJobs.empty(); });
+							types.swap(ahead);
+							if (types.empty()) {
+								job = std::move(aheadJobs.front());
+								aheadJobs.pop_front();
+							}
+						}
+						for (const auto& type : types) {
+							AnswerOf(type, true);
+						}
+						if (job) {
+							job();
+						}
+					}
+				}).detach();
+			}
+			aheadWake.notify_one();
+		}
 
 		void ReadAhead(std::vector<std::string> a_types)
 		{
@@ -662,22 +697,7 @@ namespace WorldObjects
 			}
 			std::lock_guard guard{ aheadLock };
 			ahead.insert(ahead.end(), std::make_move_iterator(a_types.begin()), std::make_move_iterator(a_types.end()));
-			if (!std::exchange(aheadRuns, true)) {
-				std::thread([] {
-					for (;;) {
-						std::vector<std::string> types;
-						{
-							std::unique_lock wait{ aheadLock };
-							aheadWake.wait(wait, [] { return !ahead.empty(); });
-							types.swap(ahead);
-						}
-						for (const auto& type : types) {
-							AnswerOf(type, true);
-						}
-					}
-				}).detach();
-			}
-			aheadWake.notify_one();
+			WakeReader();
 		}
 
 		// A script bound to a reference, or to a quest alias it is in now.
@@ -924,6 +944,7 @@ namespace WorldObjects
 			case RE::FormType::Weapon:
 			case RE::FormType::Armor:
 			case RE::FormType::Ammo:
+				return Kind::kGear;
 			case RE::FormType::Scroll:
 			case RE::FormType::Light:
 				return Kind::kEquippable;
@@ -946,7 +967,9 @@ namespace WorldObjects
 		// The forms a reference's Papyrus scripts name in their variables (properties' too): each one an item, a list of
 		// forms (each of them), or a reference alias (the base of the reference it holds); arrays of them as well. What a
 		// mechanism's script may check its user for (a claw door's claw, a keyhole's key). At most 64 forms.
-		std::vector<RE::TESForm*> ScriptForms(RE::TESObjectREFR* a_ref)
+		// a_only: of these variables alone, by their script's type, both in small letters.
+		using Variables = std::unordered_map<std::string, std::set<std::string>>;
+		std::vector<RE::TESForm*> ScriptForms(RE::TESObjectREFR* a_ref, const Variables* a_only = nullptr)
 		{
 			using namespace RE::BSScript;
 			std::vector<RE::TESForm*> out;
@@ -1006,7 +1029,18 @@ namespace WorldObjects
 				const auto object = script.get();
 				const auto type = object ? object->GetTypeInfo() : nullptr;
 				const auto vars = type ? type->GetVariableIter() : nullptr;
+				const std::set<std::string>* only = nullptr;
+				if (a_only) {
+					const auto of = type && type->GetName() ? a_only->find(PexRead::Lowered(type->GetName())) : a_only->end();
+					if (of == a_only->end()) {
+						continue;
+					}
+					only = &of->second;
+				}
 				for (std::uint32_t i = 0; vars && i < type->GetNumVariables(); ++i) {
+					if (only && !only->contains(PexRead::Lowered(vars[i].name.c_str()))) {
+						continue;
+					}
 					const auto value = object->GetVariable(vars[i].name);
 					if (!value) {
 						continue;
@@ -1027,10 +1061,33 @@ namespace WorldObjects
 			return out;
 		}
 
+		// The variables of a script's type that name what it takes from whoever uses it (AltarScripts), read once.
+		std::mutex                                             takesLock;
+		std::unordered_map<std::string, std::set<std::string>> scriptTakes;
+		std::set<std::string>                                  TakesOf(const std::string& a_type)
+		{
+			const auto key = PexRead::Lowered(a_type);
+			{
+				std::lock_guard guard{ takesLock };
+				if (const auto it = scriptTakes.find(key); it != scriptTakes.end()) {
+					return it->second;
+				}
+			}
+			auto            takes = AltarScripts::Takes(key, [](std::string_view a_name) { return ScriptOf(a_name); });
+			std::lock_guard guard{ takesLock };
+			return scriptTakes.try_emplace(key, std::move(takes)).first->second;
+		}
+
 		// What our player's use of a_ref lends: the items its scripts name that our player holds (UseRules::PickLent).
-		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref)
+		// ... and says it holds of what the altars it reaches take.
+		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref, const std::vector<Altars::Place>& a_altars)
 		{
 			std::vector<UseRules::Named> named;
+			for (const auto& altar : a_altars) {
+				for (const auto id : altar.named) {
+					named.push_back({ id, UseRules::ItemKind::kGear, Held(Player(), RE::TESForm::LookupByID<RE::TESBoundObject>(id)) });
+				}
+			}
 			for (const auto form : ScriptForms(a_ref)) {
 				const auto kind = KindOf(form);
 				if (kind == UseRules::ItemKind::kNotItem || !RefRules::Shareable(form->GetFormID())) {
@@ -1051,10 +1108,12 @@ namespace WorldObjects
 				if (!base || !UseRules::Lendable(KindOf(base))) {
 					continue;  // checked again here: a session's word never makes a stand-in hold a weapon
 				}
+				ActionLog::Did("give an item to", a_standIn);
 				a_standIn->AddObjectToContainer(base, nullptr, item.count, nullptr);
 				given.push_back(item);
 				if (const auto player = Player()) {
 					loans.LentToUs(item, Held(player, base), Clock::now());
+					ActionLog::Did("give an item to", player);
 					player->AddObjectToContainer(base, nullptr, item.count, nullptr);
 					useCounts.lentHere += item.count;
 				}
@@ -1081,6 +1140,7 @@ namespace WorldObjects
 				if (back > 0) {
 					NoteThread("an item lent for a friend's use taken back");
 					takingBack = true;
+					ActionLog::Did("take an item from", standIn);
 					standIn->RemoveItem(base, back, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 					RE::SendUIMessage::SendInventoryUpdateMessage(standIn, nullptr);  // as Papyrus' RemoveItem: a menu open on it makes its rows anew
 					takingBack = false;
@@ -1114,6 +1174,7 @@ namespace WorldObjects
 			const auto n = static_cast<std::int32_t>(std::clamp<std::int64_t>(Held(holder, base), 0, a_count));
 			if (n > 0) {
 				NoteThread("a lent item taken back out of the holder it went into");
+				ActionLog::Did("take an item from", holder);
 				holder->RemoveItem(base, n, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 				RE::SendUIMessage::SendInventoryUpdateMessage(holder, nullptr);  // as Papyrus' RemoveItem: a menu open on it makes its rows anew
 				useCounts.lentUndone += static_cast<std::uint64_t>(n);
@@ -1274,6 +1335,7 @@ namespace WorldObjects
 		bool PlayHere(RE::TESObjectREFR* ref, const Protocol::UseEffect& effect)
 		{
 			making = true;
+			ActionLog::Often("animation event to", ref);
 			const bool taken = ref->NotifyAnimationGraph(RE::BSFixedString{ effect.event.c_str() });
 			making = false;
 			animRing.Add(effect.ref, effect.event, true, Clock::now());
@@ -1544,6 +1606,7 @@ namespace WorldObjects
 				}
 				NoteThread("a friend's use's enable or disable made");
 				if (wantDisabled) {
+					ActionLog::Did("disable", ref);
 					ref->Disable();
 				} else {
 					ref->Enable(false);
@@ -1597,6 +1660,7 @@ namespace WorldObjects
 				} else {
 					NoteThread("a kept enable or disable made");
 					if (wantDisabled) {
+						ActionLog::Did("disable", ref);
 						ref->Disable();
 					} else {
 						ref->Enable(false);
@@ -1762,9 +1826,9 @@ namespace WorldObjects
 					// effects, said after). Both were read in the activate event's sink, before the mechanism's script ran
 					// (a script that takes the item, plays an animation or disables a wall in that frame is caught); read
 					// now only when the sink did not.
-					const auto pick = a_event.read ? a_event.pick : LendFor(ref);
+					const auto pick = a_event.read ? a_event.pick : LendFor(ref, AltarsOf(ref));
 					const auto at = a_event.read ? a_event.at : a_now;
-					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.lent };
+					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.Said() };
 					a_send(Protocol::Encode(use));
 					++counts.usesSent;
 					for (const auto& item : pick.lent) {
@@ -1885,7 +1949,9 @@ namespace WorldObjects
 			a_event.at = Clock::now();
 			ownUseAt.store(a_event.at.time_since_epoch().count(), std::memory_order_relaxed);
 			mirror.OurUse();
-			a_event.pick = LendFor(a_ref);
+			auto altars = AltarsOf(a_ref);
+			a_event.pick = LendFor(a_ref, altars);
+			Altars::OurUse(std::move(altars));
 			a_event.baseline = EnableReads(a_ref);
 			a_event.read = true;
 		}
@@ -2076,6 +2142,22 @@ namespace WorldObjects
 		}
 	}
 
+	void ReadScripts(std::vector<std::string> a_types, std::function<void(const std::string&, const PexRead::Script*, double)> a_each)
+	{
+		if (a_types.empty()) {
+			return;
+		}
+		std::lock_guard guard{ aheadLock };
+		for (auto& type : a_types) {
+			aheadJobs.push_back([type = std::move(type), a_each] {
+				const auto since = std::chrono::steady_clock::now();
+				const auto script = ReadScript(type);
+				a_each(type, script ? &*script : nullptr, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count());
+			});
+		}
+		WakeReader();
+	}
+
 	bool Install()
 	{
 		if (installed) {
@@ -2187,7 +2269,7 @@ namespace WorldObjects
 		Forget();
 		words.Clear();
 		bookBefore.Clear();
-		askAgain = false;
+		askAgain = ownLoad = false;
 	}
 
 	void Frame(const SendFn& a_send)
@@ -2478,6 +2560,15 @@ namespace WorldObjects
 				pending.Remove(want.refId);
 				return;
 			}
+		} else if (ownLoad) {
+			// Our own load, as a friend: a door our quest opened, with nobody near, was never told, and the session's word from
+			// before the load would shut or lock it again. It only opens and unlocks, as in the host's game; the others are not
+			// told, for the world is the host's.
+			want = sinceLoad.Cut(want);
+			if (!want.Says()) {
+				pending.Remove(want.refId);
+				return;
+			}
 		}
 		const auto whole = std::exchange(want, RefRules::WithoutKeyLock(want, book.Known(a_state.refId).value_or(a_state).lockLevel));  // before it can wait, or be owed
 		if (want.locked != whole.locked) {
@@ -2669,7 +2760,10 @@ namespace WorldObjects
 		// words on what the script moves wait until it has run (RefRules::Settle). The stand-in holds what the user held
 		// that the mechanism's scripts name (a claw, a key) while it does, so a script that checks its user finds it.
 		NoteThread("a stand-in's use of a mechanism");
+		Keeps::BeforeUse();
 		Lend(standIn, a_use.lent);
+		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
+		ActionLog::Did("use", ref);
 		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
 			++counts.usesRefused;
 			lastRefused = "the game refused it";
@@ -2679,8 +2773,9 @@ namespace WorldObjects
 		settle.Used(Clock::now());
 		mirror.MadeHere(a_use.playerId, a_use.seq);  // its own run does what the use did, as a rule: its effects wait longer
 		++counts.usesMade;
+		const auto lent = std::ranges::count_if(a_use.lent, [](const Protocol::LentItem& a_l) { return UseRules::Lendable(KindOf(RE::TESForm::LookupByID(a_l.base))); });
 		logs::info("World: player {} used {:08X} ({}), use {}; their stand-in used it here{}", a_use.playerId, a_use.refId, RefRules::KindName(facts), a_use.seq,
-			a_use.lent.empty() ? "" : std::format(", holding {} lent item(s) while it does", a_use.lent.size()));
+			lent == 0 ? "" : std::format(", holding {} lent item(s) while it does", lent));
 	}
 	}
 
@@ -2717,6 +2812,92 @@ namespace WorldObjects
 				WorldRecord::Owe(mark);
 			}
 		}
+	}
+
+	bool FriendsUseMayTake(const RE::TESForm* a_form)
+	{
+		const auto may = [](const RE::TESForm* a_one) {
+			const auto ref = a_one ? a_one->As<RE::TESObjectREFR>() : nullptr;
+			return UseRules::MayTakeOurs(true, KindOf(ref ? ref->GetBaseObject() : a_one));
+		};
+		const auto list = a_form ? a_form->As<RE::BGSListForm>() : nullptr;
+		if (!list) {
+			return may(a_form);
+		}
+		return std::ranges::all_of(list->forms, may) &&
+		       (!list->scriptAddedTempForms || std::ranges::all_of(*list->scriptAddedTempForms, [&](RE::FormID a_id) { return may(RE::TESForm::LookupByID(a_id)); }));
+	}
+
+	Altars::Place AltarOf(RE::TESObjectREFR* a_ref)
+	{
+		Altars::Place out{ .ref = a_ref ? a_ref->GetFormID() : 0 };
+		if (!a_ref || !RefRules::Shareable(out.ref) || Traps::IsTrap(a_ref)) {
+			return out;  // a trap's use is its own word's (src/game/Traps.h)
+		}
+		Variables takes;
+		for (const auto& script : ScriptsOf(a_ref)) {
+			if (script.alias) {
+				continue;
+			}
+			if (auto of = TakesOf(script.type); !of.empty()) {
+				takes.try_emplace(PexRead::Lowered(script.type), std::move(of));
+				out.scripts.push_back(script.type);
+			}
+		}
+		if (takes.empty()) {
+			return out;
+		}
+		for (const auto form : ScriptForms(a_ref, &takes)) {
+			if (KindOf(form) == UseRules::ItemKind::kGear && RefRules::Shareable(form->GetFormID())) {
+				out.named.push_back(form->GetFormID());
+			}
+		}
+		if (const auto cell = a_ref->GetParentCell()) {  // as LocalPlayer::Read says where our player is
+			const auto world = cell->IsInteriorCell() ? nullptr : a_ref->GetWorldspace();
+			out.cell = world ? world->GetFormID() : cell->GetFormID();
+		}
+		if (out.named.empty()) {
+			out.scripts.clear();  // it takes a gem, a key: lent
+		}
+		return out;
+	}
+
+	std::vector<Altars::Place> AltarsOf(RE::TESObjectREFR* a_ref)
+	{
+		std::vector<Altars::Place> out;
+		if (!a_ref) {
+			return out;
+		}
+		if (auto own = AltarOf(a_ref); !own.named.empty()) {
+			out.push_back(std::move(own));
+		}
+		// Those its use passes on to, one step: the game activates each reference whose record names a_ref as its activate parent,
+		// with a_ref as the user (in ActivateRef, ID 19796, +2F11B0; SE +296C00), and a pedestal's script activates the one it
+		// is linked to so.
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> next;
+		if (const auto kids = a_ref->extraList.GetByType<RE::ExtraActivateRefChildren>()) {
+			for (const auto data : kids->children) {
+				if (auto child = data ? data->activateRef.get() : RE::NiPointer<RE::TESObjectREFR>{}) {
+					next.push_back(std::move(child));
+				}
+			}
+		}
+		if (const auto links = a_ref->extraList.GetByType<RE::ExtraLinkedRef>()) {
+			for (const auto& link : links->linkedRefs) {
+				if (link.refr) {
+					next.emplace_back(link.refr);
+				}
+			}
+		}
+		for (const auto& one : next) {
+			if (one.get() == a_ref || std::ranges::find(out, one->GetFormID(), &Altars::Place::ref) != out.end()) {
+				continue;
+			}
+			auto place = AltarOf(one.get());
+			place.via = a_ref->GetFormID();
+			out.push_back(std::move(place));
+		}
+		return out;
 	}
 
 	bool LentToUs(std::uint32_t a_base)
@@ -2792,6 +2973,7 @@ namespace WorldObjects
 			words.NewWorld();
 		}
 		askAgain = ourId != 0 && !a_other;
+		ownLoad = askAgain;
 	}
 
 	void Clear()
@@ -2802,7 +2984,7 @@ namespace WorldObjects
 		Forget();
 		words.Clear();
 		bookBefore.Clear();
-		askAgain = false;
+		askAgain = ownLoad = false;
 	}
 
 	std::string Command(std::string_view a_args)
@@ -2862,10 +3044,12 @@ namespace WorldObjects
 					   }());
 		}
 		if (words[0] == "is") {
-			// One reference as the engine has it: here (its cell attached), enabled, and what it is as a trigger area.
-			const auto id = words.size() == 2 ? DevLine::Hex(words[1]) : std::nullopt;
-			if (!id) {
-				return "error: usage: refs is <hex form id>";
+			// One reference as the engine has it: here (its cell attached), enabled, what it is as a trigger area, open, locked
+			// and shut to our player's hand (blocked=, a script's BlockActivation); an actor also whether it is in a faction.
+			const auto id = words.size() == 2 || words.size() == 3 ? DevLine::Hex(words[1]) : std::nullopt;
+			const auto factionId = words.size() == 3 ? DevLine::Hex(words[2]) : std::nullopt;
+			if (!id || (words.size() == 3 && !factionId)) {
+				return "error: usage: refs is <hex form id> [<hex id of a faction>]";
 			}
 			const auto ref = Find(*id);
 			if (!ref) {
@@ -2874,10 +3058,13 @@ namespace WorldObjects
 			const auto  cell = ref->GetParentCell();
 			std::string scripts;
 			const auto  does = AnswerOf(ref, &scripts).does;
-			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={} locked={}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
+			const auto actor = factionId ? ref->As<RE::Actor>() : nullptr;
+			const auto faction = factionId ? RE::TESForm::LookupByID<RE::TESFaction>(*factionId) : nullptr;
+			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={} locked={} blocked={}{}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
 				TriggerRules::ClassName(TriggerClassOf(ref)), scripts.empty() ? "-" : scripts,
 				scripts.empty() ? "-" : TriggerScripts::VerdictName(TriggerScripts::Judge(does)),
-				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }), static_cast<int>(Read(ref).locked));
+				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }), static_cast<int>(Read(ref).locked), ref->IsActivationBlocked() ? 1 : 0,
+				factionId ? std::format(" faction={}", !actor || !faction ? "-" : actor->IsInFaction(faction) ? "1" : "0") : "");
 		}
 		if (words[0] == "late") {
 			// The host's game: the session's list, with this area, is heard right behind our player's next walk into it, as when
@@ -2991,6 +3178,7 @@ namespace WorldObjects
 		// all the same: +2F11B0 queues its activate event for the scripts (+2FA990) and returns false, having skipped
 		// only the game's own handling (an ore vein's, a harvest's). The rig counts what the event did (refs: uses=).
 		const bool blocked = ref->IsActivationBlocked();
+		ActionLog::Did("use", ref);
 		if (ref->ActivateRef(player, 0, nullptr, ref->extraList.GetCount(), false)) {
 			return "used";
 		}
@@ -3041,6 +3229,10 @@ namespace WorldObjects
 							out += std::format(" {}={}", vars[i].name.c_str(), value->GetSInt());
 						} else if (value->IsBool()) {
 							out += std::format(" {}={}", vars[i].name.c_str(), value->GetBool() ? 1 : 0);
+						} else if (value->IsObject()) {
+							if (const auto form = value->Unpack<RE::TESForm*>()) {
+								out += std::format(" {}={:08X}", vars[i].name.c_str(), form->GetFormID());
+							}
 						}
 					}
 				}

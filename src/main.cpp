@@ -13,16 +13,22 @@
 #include "RuntimeFeatures.h"
 #include "RuntimeSupport.h"
 #include "Text.h"
+#include "TrampolineRoom.h"
+#include "game/ArrowLandings.h"
 #include "game/DropSync.h"
 #include "game/Beasts.h"
+#include "game/Altars.h"
 #include "game/Bodies.h"
 #include "game/Chat.h"
 #include "game/Damage.h"
 #include "game/FaceHook.h"
 #include "game/Followers.h"
+#include "game/Horses.h"
 #include "game/Furniture.h"
 #include "game/NewGame.h"
 #include "game/HelpBoxes.h"
+#include "game/HouseChests.h"
+#include "game/Houses.h"
 #include "game/Keeps.h"
 #include "game/FriendMarkers.h"
 #include "game/HostWorld.h"
@@ -36,6 +42,7 @@
 #include "game/Menu.h"
 #include "game/TextShow.h"
 #include "game/MapShare.h"
+#include "game/MemoryGuard.h"
 #include "game/Bring.h"
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
@@ -46,6 +53,7 @@
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
 #include "game/QuitCrosshair.h"
+#include "game/QuitFaces.h"
 #include "game/QuitPairs.h"
 #include "game/QuitSearches.h"
 #include "game/QuestSync.h"
@@ -222,11 +230,14 @@ namespace
 		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
 		Followers::BeforeLoad();  // undone in this world first
 		Followers::ForgetWorld();
+		Houses::ForgetWorld();
+		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 		MapShare::AfterLoad();            // no read of our map across the load is news
 		WorldRecord::BeforeLoad();        // a load that fails even so leaves this world's record standing
+		Altars::BeforeLoad();             // ... and what lies on its altars
 		SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
 		LootSync::BeforeLoad(load.Name());  // which of our moves were on their way as it was made is known by its name
 		QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
@@ -239,6 +250,7 @@ namespace
 	{
 		SharedRolls::AfterLoad();
 		RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
+		Horses::Loaded();            // our player saved on a friend's horse is got up, should they sit on nothing
 		const bool other = WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active());  // we host and this is another world: the session's doors and traps are not its
 		NewGame::Loaded(a_worked);  // which world the save says it is: another one, or none said, is not the new game begun together
 		WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
@@ -253,6 +265,7 @@ namespace
 		MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 		Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 		Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
+		Altars::AfterLoad(a_worked);  // ... and its altars
 	}
 
 	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
@@ -285,6 +298,8 @@ namespace
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
 		Followers::ForgetWorld();
+		Houses::ForgetWorld();
+		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -303,6 +318,8 @@ namespace
 		MapShare::AfterLoad();
 		Pickups::NewGame();
 		Traps::AfterLoad(other);
+		Altars::RevertCoSave();  // nothing lies on a new world's altars
+		Altars::AfterLoad(true);
 		CheckSteam();
 	}
 
@@ -339,6 +356,7 @@ namespace
 	// a process whose threads and Steam were gone: the friends heard no goodbye and waited for the connection to time out.
 	void OnQuit()
 	{
+		MemoryGuard::AtQuit();
 		Session::Quit();
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
@@ -350,6 +368,7 @@ namespace
 			logs::error("Quit: the stand-ins' looks were not taken back: {}", e.what());
 		}
 		QuitCrosshair::LetGo();  // while the game still has its data. SKSE tells every plugin that nobody is there
+		QuitFaces::LetGo();  // after the stand-ins and whom the crosshair held: the last to hold a face may be the game's list of them
 		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 
@@ -427,12 +446,24 @@ namespace
 		return true;
 	}
 
+	// Every hook in code is in by now: what they took of the room, and an error while there is still some when it gets short.
+	void CheckHookRoom()
+	{
+		const auto& room = SKSE::GetTrampoline();
+		logs::info("Hooks: {} of {} bytes used, {} left", room.allocated_size(), room.capacity(), room.free_size());
+		if (!TrampolineRoom::Enough(room.free_size())) {
+			logs::error("Hooks: only {} bytes are left for hooks, and {} are to be kept free: one that finds no room ends the game at its start", room.free_size(),
+				TrampolineRoom::RESERVE);
+		}
+	}
+
 	void OnDataLoaded()
 	{
 		Text::Load();  // the game's own sLanguage is known by now
 		CrashWatch::OnDataReady();  // every plugin is in: a crash logger is known, and ours goes back in front of the game's filter
 		HangWatch::Start();
 		BugReport::OnDataReady();
+		MemoryGuard::OnDataReady();
 		const auto plugins = LoadOrder::Read();
 		logs::info("Game data loaded ({} plugins read)", plugins.full.size() + plugins.light.size());
 		if (Config::Get().steam) {
@@ -456,6 +487,7 @@ namespace
 		if (!LootSync::Install()) {
 			logs::warn("Loot: containers and loot are not shared in this game; a session still runs");
 		}
+		HouseChests::Install();
 		if (!DropSync::Install()) {
 			logs::warn("Drops: dropped items are not given in this game; a session still runs");
 		}
@@ -484,6 +516,7 @@ namespace
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
 		SharedRolls::Install();  // levelled NPCs rolled alike in every game of a session (says why if not)
+		Horses::Install();  // a press on a friend's horse asks to borrow it (says why if not)
 		Followers::Install();  // ours of a friend's follower out of sight while a copy shows them (says why if not)
 		Sneaking::Install();  // friends noticed by their own sneaking, and sneak attacks on copies (each part says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
@@ -492,6 +525,7 @@ namespace
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
+		ArrowLandings::Install();  // the game's own fault with many arrows landing at once (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		SkillXp::Install();  // our player's use of skills, for catch-up XP and shared combat XP (says why if not)
@@ -519,6 +553,7 @@ namespace
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");
 		VirtualKeys::Install();  // developer channel only; the game has made its input devices by now
 		GameThread::Install(OnFrame, OnQuit);
+		CheckHookRoom();
 	}
 
 	void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg)
@@ -600,6 +635,7 @@ namespace
 			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
 			OutOfSight::BeforeSave();  // nor on our own followers kept out of sight
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
+			Horses::BeforeSave();  // the last ridden horse in it is our player's own, not a friend's they borrowed
 			Followers::BeforeSave();  // none told to wait or counted as hired for a friend is saved so
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
@@ -623,7 +659,9 @@ namespace
 	// session's runs (QuestSync), so a load stops one no run claims; the levelled NPCs a session rolled
 	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
-	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost. Nothing else of a
+	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
+	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
+	// take armor or weapons, and whose it is (Altars). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -635,6 +673,8 @@ namespace
 		QuestSync::WriteCaughtUp(a_intf);
 		Keeps::WriteCoSave(a_intf);
 		LootSync::WriteKept(a_intf);
+		HouseChests::WriteCoSave(a_intf);
+		Altars::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
 	}
@@ -649,6 +689,8 @@ namespace
 				RemotePlayers::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_LOOT) {
 				LootSync::ReadCoSave(a_intf, version, length);
+			} else if (type == LootSync::COSAVE_HOUSES) {
+				LootSync::ReadCoSaveHouses(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_OUT) {
 				LootSync::ReadCoSaveOut(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {
@@ -669,6 +711,10 @@ namespace
 				Keeps::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_KEPT) {
 				LootSync::ReadKept(a_intf, version, length);
+			} else if (type == HouseChests::COSAVE_CHESTS) {
+				HouseChests::ReadCoSave(a_intf, version, length);
+			} else if (type == Altars::COSAVE_ALTARS) {
+				Altars::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
@@ -700,10 +746,14 @@ namespace
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
 		Followers::ForgetWorld();
+		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
+		HouseChests::RevertCoSave();
+		Altars::RevertCoSave();
+		Houses::ForgetWorld();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
 		SharedRolls::RevertCoSave();
@@ -765,11 +815,11 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 943 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14 + 70 + 28, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
-	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
-	// second one adds nothing and a hook that finds no room ends the game at its start.
-	SKSE::AllocTrampoline(1024);
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 1183 bytes today, by part in
+	// docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables need none. Here and once only: CommonLib heeds the first
+	// call alone (InitTrampoline is under std::call_once), so a second one adds nothing and a hook that finds no room ends
+	// the game at its start.
+	SKSE::AllocTrampoline(TrampolineRoom::SIZE);
 	Log::InstallScrubber();
 	MainThread::NoteMain();
 
@@ -817,6 +867,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	}
 
 	CrashWatch::Install();  // after the ini (bCrashReport) and the log
+	MemoryGuard::Install(Config::Get().devChannel, Config::Get().memoryGuard, Config::Get().memoryGuardSize, REL::Module::get().version() == SKSE::RUNTIME_SSE_1_7_104);
 	{
 		const auto skse = a_skse->SKSEVersion();  // packed as SKSE packs it: major, minor, build in its top 8, 8 and 12 bits
 		BugReport::Install(std::format("{}, SKSE {}.{}.{}", a_skse->RuntimeVersion().string("."), skse >> 24, (skse >> 16) & 0xFF, (skse >> 4) & 0xFFF));

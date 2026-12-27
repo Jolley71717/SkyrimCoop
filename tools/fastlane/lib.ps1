@@ -340,6 +340,28 @@ function Get-GuardFault([bool]$untouched) {
 	return $why
 }
 
+# What the memory guard says. It counts a finding a moment before it has judged whose it is, so anything but found=0 is asked
+# for once more.
+function Read-MemoryGuard {
+	$says = "$(Dev 'memguard' | Select-Object -Last 1)"
+	if ($says -match ' found=0 ' -or $says -like 'error: unknown command*') { return $says }
+	Start-Sleep -Milliseconds 500
+	return "$(Dev 'memguard' | Select-Object -Last 1)"
+}
+
+# The memory guard of a test run (src/game/MemoryGuard.h; docs/DESIGN.md, "The memory guard"): why a run is not to be judged,
+# or ''. The game's ini wanted it and it is not in, or it has seen none of the game's memory: then no fault found says nothing.
+# One that is off by the ini, and a build from before it, wanted none; $script:guardSays is what the run's log says of it, and
+# $script:guardReply the game's own words.
+function Get-MemoryGuardFault {
+	$says = Read-MemoryGuard; $script:guardReply = $says
+	if ($says -like 'error: unknown command*') { $script:guardSays = 'this build has no memory guard'; return '' }
+	$script:guardSays = "the memory guard: $says"
+	if ($says -match '(^| )wanted=off ') { return '' }
+	if ($says -match '(^| )in=1 seen=1 ') { return '' }
+	return "the memory guard was wanted (sMemoryGuard) and is not at work: $says"
+}
+
 # ---- a scene of the lane's own ----------------------------------------------------------------------------------------------------------
 # The game rolls travellers, thieves and dragons onto the player's road: a trigger box there (its script WETriggerScript)
 # sends a story event as the player steps in, and the story manager starts one of the encounter quests (WERJ02's thief asks
@@ -359,6 +381,18 @@ function Stop-Encounters {
 	Write-Host "  the game's random encounters switched off (WEEnabled, WIEventsEnabled): $now"
 	return $now
 }
+# Shuts what a lane left open: the game told to quit with a chest open crashed in its own shutdown (+1193E50, the menus' memory; read in the
+# game's code, seen once). By the pad's B, as a player would; pressed only while such a menu is open, as B in the world opens another.
+$script:shutsByB = '^(ContainerMenu|InventoryMenu|BarterMenu|MagicMenu|MapMenu|StatsMenu|Journal_Menu|TweenMenu|FavoritesMenu|GiftMenu|Crafting_Menu|Book_Menu|Lockpicking_Menu|Sleep/Wait_Menu|Dialogue_Menu|Training_Menu)$'
+function Close-Menus {
+	$had = ''
+	for ($i = 0; $i -lt 12; $i++) {
+		$open = @((Field (Dev 'where') 'menus') -split ',' | Where-Object { $_ -match $script:shutsByB }) -join ','
+		if (-not $open) { break }; if (-not $had) { $had = $open }
+		[void](Dev 'pad button b'); Start-Sleep -Milliseconds 700
+	}
+	if ($had) { Write-Host "  the lane left $had open: $(if ($open) { "STILL OPEN: $open" } else { 'shut' })" }
+}
 # Quits the game (qqq) and says what was wrong with its end, or ''. SKSE's own log is the judge: Windows gives a game that
 # crashed as it ended the exit code 0 as often as not. SKSE writes of a crash only with its minidumps on, so with them off
 # nothing is known and that is said. $status: `session status` before it. A game in a session must have ended it first (the
@@ -374,6 +408,7 @@ function Get-QuitFault([string]$status, [string]$says = '') {
 	[void]$process.Handle  # keeps the exit code readable once it has ended
 	if ((Read-Text $skse) -notmatch 'minidumps enabled') { return 'not quit: SKSE writes of a crash only with WriteMinidumps=1 under [Debug] in Data\SKSE\SKSE.ini, and this game was started without it' }
 	$before = (Read-Text $ours).Length
+	Close-Menus
 	[void](Dev 'console qqq')
 	if (-not $process.WaitForExit(60000)) { return 'it still runs 60 s after qqq' }
 	$script:gameGone = $true

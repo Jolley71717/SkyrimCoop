@@ -174,13 +174,19 @@ namespace RemotePlayers
 	// True for StartIdleAnimationDriven (Gait::KeptFrom) when it is sent to a stand-in, or to a copy of an NPC its runner's
 	// states move: the notify hook turns it away. Any thread.
 	bool KeepsDriven(RE::TESObjectREFR* a_ref, const char* a_event);
-	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt);
+	// a_bare: it was placed without its base's scripts (NpcRules::TakesScripts), and is not to get them should it go with its cell.
+	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt, bool a_bare = false);
 	// An actor this game placed from a_base is gone and was never taken out: the game put it by with its unloaded cell and
 	// makes it again with that cell. Sent out when it is back (Retire::Lost). NotPutBy: the id is an actor's just placed.
-	void PutBy(RE::FormID a_id, RE::FormID a_base);
+	void PutBy(RE::FormID a_id, RE::FormID a_base, bool a_bare = false);
+	// Whether an actor made now under that id is one put by that was placed without scripts. Any thread.
+	[[nodiscard]] bool MadeAgainBare(RE::FormID a_id);
 	void NotPutBy(RE::FormID a_id);
-	// Those put by that are back in the world go on their way out (each tick, session or not, before the session's frame:
-	// its scan would take a copy that is back for an NPC of this game's own).
+	// Whether that id is one put by that has not come back yet, whatever stands under it now: nothing of this game's own.
+	[[nodiscard]] bool IsPutBy(RE::FormID a_id);
+	// Those put by that are back in the world show their friend's spawn again when it still lives (NpcSync::TakeUp), or go on
+	// their way out (each tick our player is in the world, session or not, before the session's frame: its scan would take a
+	// copy that is back for an NPC of this game's own).
 	void SendOutReturned();
 
 	// Developer channel: `standins` (one line each), `strays` (placed actors of a preset base in the loaded game, less our

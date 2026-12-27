@@ -1,8 +1,11 @@
 #include "game/Followers.h"
 
+#include "ActionLog.h"
 #include "FormIds.h"
 #include "MainThread.h"
+#include "Numbers.h"
 #include "Text.h"
+#include "net/FormsCommand.h"
 #include "game/Conversations.h"
 #include "game/FollowerRules.h"
 #include "game/Furniture.h"
@@ -90,6 +93,7 @@ namespace Followers
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kWaitingForPlayer, a_wait ? 1.0f : 0.0f);
+				ActionLog::Did("evaluate the package of", a_actor);
 				a_actor->EvaluatePackage(false, false);
 			}
 		}
@@ -285,7 +289,7 @@ namespace Followers
 				return;
 			}
 			if (const auto value = gates[a_index].Look(a_withFriends, global->value, HiredMeanwhile(a_index))) {
-				global->value = *value;
+				global->value = Numbers::Or(*value, global->value, "the count of followers");
 				logs::info("Followers: the game's count {:08X} of our followers is {:.0f} {}", HIRE_COUNTS[a_index], *value,
 					a_withFriends ? "while our player talks with a friend's" : "again");
 			}
@@ -314,17 +318,6 @@ namespace Followers
 		}
 
 		// ---- ours out of sight ----
-
-		bool Free(RE::Actor* a_actor)
-		{
-			const auto               player = RE::PlayerCharacter::GetSingleton();
-			RE::NiPointer<RE::Actor> mount;
-			if (player && player->IsOnMount() && player->GetMount(mount) && mount.get() == a_actor) {
-				return false;  // our player rides them
-			}
-			return Conversations::TalkTarget() != a_actor->GetFormID() && !Riding::Seated(a_actor) && !a_actor->IsOnMount() && !Furniture::Held(a_actor) &&
-			       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove();
-		}
 
 		// A blow in their fight now: they strike, or they have less health than at the last tick.
 		bool Blow(RE::Actor* a_actor)
@@ -441,6 +434,17 @@ namespace Followers
 			SKSE::GetTrampoline().write_call<5>(site, &TravelSaveCall);
 			logs::info("Followers: hooked a fast travel's own save{}", verdict == HookTarget::CallVerdict::kChained ? ", in front of another plugin's hook of the same call" : "");
 		}
+	}
+
+	bool Free(RE::Actor* a_actor)
+	{
+		const auto               player = RE::PlayerCharacter::GetSingleton();
+		RE::NiPointer<RE::Actor> mount;
+		if (player && player->IsOnMount() && player->GetMount(mount) && mount.get() == a_actor) {
+			return false;  // our player rides them
+		}
+		return Conversations::TalkTarget() != a_actor->GetFormID() && !Riding::Seated(a_actor) && !a_actor->IsOnMount() && !Furniture::Held(a_actor) &&
+		       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove();
 	}
 
 	void Install()
@@ -578,8 +582,24 @@ namespace Followers
 		return active && apart.contains(a_id);
 	}
 
-	std::string Command(std::string_view)
+	std::string Command(std::string_view a_args)
 	{
+		if (a_args.starts_with("hire ")) {
+			// As a talk ends that hires them: the follower quest's own function, which puts them in its alias, whose package walks
+			// them after our player. For the lanes, which can't rely on whose turn a topic is.
+			const auto actor = ActorById(FormsCommand::ParseHex(a_args.substr(5)).value_or(0));
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(FOLLOWER_QUEST);
+			if (!actor || !policy || !quest) {
+				return "error: usage: followers [hire <hex id of an actor>]";
+			}
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+			return vm->DispatchMethodCall2(policy->GetHandleForObject(quest->GetFormType(), quest), "DialogueFollowerScript", "SetFollower",
+					   RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(actor)), none) ?
+			           "asked" :
+			           "error: the script took no call";
+		}
 		const auto list = [](const auto& a_items, const auto& a_text) {
 			std::string out;
 			for (const auto& item : a_items) {

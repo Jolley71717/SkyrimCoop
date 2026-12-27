@@ -1,0 +1,68 @@
+# The memory guard at work (docs/DESIGN.md, "The memory guard"): silent through an ordinary minute, loud at a planted fault.
+#
+# CLAIM    A test run whose game frees a thing twice, or while a cell still lists it, says so in the log; one that does not, says nothing.
+# COVERS   src/game/MemoryGuard: its hooks in the real game (the pool, the heaps, the references), its rules and its report. Not how
+#          much memory the game uses: the guard finds blocks and references let go of wrongly, never one that is kept too long.
+# ENGINE   The planted references are made, listed and freed by the game's own functions (+2DD7D0, +2DC2D0, +2F90E0), in memory of
+#          ours, never in the world. A second free is not handed on, so the game goes on.
+# SCENE    Any save, anywhere outside a fight. Two friends come and go one after the other, so stand-ins are made and freed.
+# HAPPENED heapmade and refsmade go up through the minute: the guard had something to watch.
+# ELSE     A finding in the quiet minute is a real one: its lines name who let go. The steps after it plant theirs on purpose.
+# BREAK    memguard.lane on a build with sMemoryGuard = off is NOT JUDGED by its first step.
+# BACK     Nothing is saved. The game's log is red after it: do not go on with a soak in the same game.
+#   tools\fastlane\fastlane.ps1 memguard
+title the memory guard is silent through an ordinary minute and reports each planted fault
+step setup
+need game
+dev memguard
+need reply 'wanted=copy in=1 seen=1 ' -- scene: the guard is in, as players' test runs have it
+expect reply 'in=1 seen=1 found=0 ' -- scene: and has found nothing since the game began
+step quiet
+need game
+set HEAPS 'memguard' ' heapmade=([0-9]+)'
+set REFS 'memguard' ' refsmade=([0-9]+)'
+dev memguard mark
+bot first --radius 200 --seconds 25
+wait until bot:first 'welcomed as player ([0-9]+)' 15 -- scene: a friend is in
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- scene: their stand-in is made
+expect exit bot:first 0
+wait until game 'Players: player [0-9]+ left' 10 -- scene: and they are gone
+bot second --radius 200 --seconds 25
+wait until bot:second 'welcomed as player ([0-9]+)' 15 -- scene: another one comes
+expect exit bot:second 0
+wait 10
+dev memguard
+expect reply ' heapmade=(?!$HEAPS )[0-9]+ ' -- happened: blocks of the heaps were made
+expect reply ' refsmade=(?!$REFS )[0-9]+ ' -- happened: references were made
+expect reply ' frames=[1-9][0-9]* frame_us=[0-9.]+' -- the cost of each frame, to be read here
+expect reply ' in=1 seen=1 found=0 ' -- check: and it found nothing
+expect game none 'Memory guard: finding [0-9]+' -- check: nor does the log say so
+step listed
+need game
+dev memguard plant listed
+expect reply '^ok: planted, found=1$' -- check: freed while listed
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a reference was freed while a cell.s list still holds it: reference ' 5 -- check: a reference, let go of too early
+wait until game 'Memory guard: what came of a finding, [0-9]+, on thread [0-9]+: a new reference has an address that a cell.s list holds already' 5 -- check: and what comes of it, no finding of its own
+step twice
+need game
+dev memguard plant ended
+expect reply '^ok: planted, found=1$' -- check: a reference freed twice
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a reference was freed twice' 5 -- check: said so
+dev memguard plant heap
+expect reply '^ok: planted, found=1$' -- check: a block of a character's size freed twice
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was freed twice: 696 bytes' 5 -- check: with its size
+dev memguard plant twice
+expect reply '^ok: planted, found=1$' -- check: a small block freed twice
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was freed twice: [0-9]+ bytes at 0x[0-9A-F]+ .asked for 176.' 5 -- check: with its size
+step release
+need game
+dev memguard plant release
+expect reply '^ok: planted, found=1$' -- check: a count released after the free, which is another plugin's own only when that plugin did it to its own
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was written to after it was freed: 64 bytes at 0x[0-9A-F]+ .asked for 64.' 5 -- check: by us it is an error
+expect game none 'Memory guard: another plugin.s own, SkyrimCoop' -- check: and never put down to a plugin
+step after
+need game
+wait 5
+dev memguard
+expect reply ' in=1 seen=1 found=5 followed=1 written=5 ' -- check: the five planted, all written out, and none besides
+expect engine 14 3d == 1 -- the game goes on (engine state)

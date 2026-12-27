@@ -1,6 +1,8 @@
 #include "game/Riding.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
 #include "game/EngineAction.h"
@@ -325,7 +327,8 @@ namespace Riding
 		template <class Fn>
 		void Unblocked(RE::Actor* a_mount, const Key& a_mountKey, Fn&& a_activate)
 		{
-			const bool placed = a_mountKey.spawner != ourId && (a_mount->GetFormID() >> 24) == 0xFF;  // a load-order NPC's too (NpcRules::WhoShows)
+			// A load-order NPC's too (NpcRules::WhoShows). A friend's own horse may be open to our player's press already (Horses).
+			const bool placed = a_mountKey.spawner != ourId && (a_mount->GetFormID() >> 24) == 0xFF && a_mount->IsActivationBlocked();
 			if (placed) {
 				a_mount->extraList.SetExtraFlags(RE::ExtraFlags::Flag::kBlockActivate, false);
 			}
@@ -408,6 +411,7 @@ namespace Riding
 				++counts.activates;
 				logs::info("Riding: {} is seated on {} ({:08X}): the mount activated by its rider ({})", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID(),
 					ActivateReadings(rider.get(), mount.get()));
+				ActionLog::Did("use", mount);
 				Unblocked(mount.get(), a_wanted.mount, [&] { mount->ActivateRef(rider.get(), 0, nullptr, 1, false); });
 				break;
 			case RideRules::Act::kConsole:
@@ -443,7 +447,8 @@ namespace Riding
 					break;
 				case RideRules::Act::kHold:
 					++counts.holds;
-					rider->SetPosition(mountAt, true);
+					ActionLog::Often("move", rider);
+					rider->SetPosition(Numbers::Point(mountAt, rider->GetPosition(), "a rider's place"), true);  // engine-direct: the game's own placing, +6770A0
 					ActorEngine::NotePlaced(rider.get());
 					break;
 				default:
@@ -937,6 +942,12 @@ namespace Riding
 				started ? std::string{ "the engine took it" } : std::format("the engine refused, offBlock={}: asked again", block));
 		}
 		return true;
+	}
+
+	std::optional<Protocol::NpcKey> MountKeyOf(std::uint32_t a_playerId)
+	{
+		const auto it = wanted.find(Rider{ a_playerId, {} });
+		return a_playerId != 0 && it != wanted.end() && it->second.on && it->second.mount.id != 0 ? std::optional{ it->second.mount } : std::nullopt;
 	}
 
 	bool Seated(const RE::Actor* a_actor)

@@ -4,9 +4,11 @@
 
 #include "DropStore.h"
 #include "DuelBook.h"
+#include "GroupBook.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
 #include "GuessPace.h"
+#include "HouseBook.h"
 #include "JoinBook.h"
 #include "JoinProof.h"
 #include "KeyMaker.h"
@@ -15,9 +17,11 @@
 #include "Name.h"
 #include "MadeBook.h"
 #include "FollowerBook.h"
+#include "HorseBook.h"
 #include "DragonBook.h"
 #include "MindBook.h"
 #include "ModLooks.h"
+#include "DeathAge.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "NpcUps.h"
@@ -25,6 +29,7 @@
 #include "GiftBook.h"
 #include "PrintBook.h"
 #include "TrapBook.h"
+#include "AltarBook.h"
 #include "TriggerBook.h"
 #include "UseMarkBook.h"
 #include "QuestBook.h"
@@ -40,6 +45,7 @@
 #include "RollBook.h"
 #include "SessionLevel.h"
 #include "RoomBook.h"
+#include "SideBook.h"
 #include "SitBook.h"
 #include "TalkBook.h"
 #include "Text.h"
@@ -202,6 +208,11 @@ namespace
 		TokenBucket questPlanBudget{ 128.0, 1.0 };
 		bool        toldPlanApart = false;
 		bool        toldRulesNotHost = false;
+		// The side its world is on in the stories with two (kOwnSides): at its welcome, a load, an oath. Past it dropped: the
+		// game says the whole of it again with its next word.
+		TokenBucket sideBudget{ 32.0, 1.0 };
+		bool        toldSidesNotHost = false;
+		TokenBucket sideAskBudget{ 8.0, 0.1 };  // ... and it is about to choose: a few stages of a whole game; past it dropped
 		TokenBucket questAskBudget{ 2.0, 0.2 };
 		bool        questAsksOwed = false;
 		std::uint64_t questsDropped = 0;
@@ -231,6 +242,11 @@ namespace
 		// budget is owed (the newest kept) and answered from the server's loop once the budget has room.
 		TokenBucket                         lootBudget{ 64.0, 16.0 };
 		TokenBucket                         lootAskBudget{ 4.0, 0.5 };
+		TokenBucket                         houseBudget{ 8.0, 2.0 };
+		std::optional<Protocol::HouseClaim> housesOwed;  // its newest word on its houses, past that budget
+		bool                                housesHeard = false;  // it has said its player's houses since it came
+		std::vector<std::uint8_t>           housesSaid;  // the rights last told to it (kHouseRights)
+		bool                                toldClosed = false;
 		std::optional<Protocol::LootAsk>    lootAskOwed;
 		std::uint64_t                       lootDropped = 0;
 		// Dropped items (docs/DESIGN.md, "Dropped items"): reports, a burst of 32 then 4 a second (a player drops by hand);
@@ -295,6 +311,14 @@ namespace
 		TokenBucket   triggerAskBudget{ 2.0, 0.2 };  // as trapAskBudget, for the trigger areas set off
 		bool          triggerAsksOwed = false;
 		std::uint64_t trapsDropped = 0;
+		// What lies on altars (docs/DESIGN.md, "Altars that take armor or weapons"): batches, as the traps'. Past the budget a word
+		// is dropped (said once, counted): the others' altar stays as it was until the next use of it.
+		TokenBucket   altarBudget{ 40.0, 4.0 };  // the host says all its world's at once: up to 32 batches
+		TokenBucket   altarAskBudget{ 2.0, 0.2 };
+		std::optional<Protocol::AltarAsk> altarAskOwed;
+		std::uint64_t altarsDropped = 0;
+		std::uint32_t place = 0;             // the interior cell the player is in, else their worldspace, as last told (0: not yet)
+		bool          toldElsewhere = false;  // a word that takes something off an altar somewhere else (said once)
 		bool        toldNotHost = false;       // a quest reset from a player not the host (said once)
 		bool        toldWorldNotHost = false;  // ... a quest world (said once)
 		// Hits on copies sent on (NpcFates.h): a burst of 64, then 60 a second (a flurry of daggers; a wall of flames and
@@ -351,6 +375,8 @@ namespace
 		bool        hovers = false;
 		// A player's followers (kFollowers), as their companions: past it dropped, said again by their game in a few seconds.
 		TokenBucket followerBudget{ 8.0, 2.0 };
+		TokenBucket horseBudget{ 8.0, 2.0 };  // kHorses, likewise
+		bool        horsesAnew = false;       // one past it said that game loaded a world: the next one taken says so for it
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -367,6 +393,7 @@ namespace
 		// pass a burst of 8, then 2 a second (a change now and then, a wait's seconds every 5 s); helps asked a burst of 4,
 		// then 1 a second (one per downed friend every 3 s). Past either, dropped (the next says it again), said once.
 		std::optional<Protocol::Downed> downed;
+		Clock::time_point               downedAt{};    // when its game last said so
 		TokenBucket                     downBudget{ 8.0, 2.0 };
 		TokenBucket                     helpBudget{ 4.0, 1.0 };
 		bool                            toldDownsDropped = false;
@@ -502,6 +529,7 @@ void Server::Run()
 	BanList                                          bans;
 	Protocol::Rules                                  rules;  // the host's (kRules); the defaults without one
 	DuelBook                                         duels;  // who asked whom, and who fights
+	GroupBook                                        groupDown;  // whether anybody is left to help
 	// Whether the host is asked before a player is let in (kJoinRule); never on a dedicated server, which has none.
 	bool askToJoin = options.askToJoin && options.hostIdentity != 0;
 	using Known = JoinBook::Known;
@@ -574,6 +602,9 @@ void Server::Run()
 	bool      printsFullSaid = false;
 	// ... and the host's co-op rules (docs/COOP-RULES.md), as its game last said them.
 	std::vector<Protocol::QuestRule> coopRules;
+	// ... and the stories with two sides, of which the group takes one (common/SideBook.h): which, as the host's game says,
+	// and the group's side in each, which is the host's world's: started again with each new world of it.
+	SideRules::SideBook sides;
 	// ... and the runs of its quests (common/QuestRuns.h): the host's word on each quest its game started, the
 	// references in its aliases, and the radiant jobs stopped. Kept and cleared with the quests.
 	QuestRuns questRuns;
@@ -583,6 +614,7 @@ void Server::Run()
 	bool     giftsFullSaid = false;
 	// The session's clock: the clock owner's last report, kept for whoever joins (a new session starts with none).
 	std::optional<Protocol::ClockState> sessionClock;
+	DeathAge::SessionDays               sessionDays;  // what the deaths' ages are counted by, whoever keeps the clock
 	// Who asks for hours to pass, who agreed, and whose game moves the clock by them (common/RestBook.h).
 	RestBook rests;
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
@@ -590,6 +622,7 @@ void Server::Run()
 	NpcBook::Book                                  npcs;
 	// Whose follower each NPC is (common/FollowerBook.h), for whoever joins after.
 	FollowerBook::Book followers;
+	HorseBook::Book    horses;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
 	// NPCs a script changed (kNpcRace) and who said so, and those that hover (kHover), for whoever joins after.
 	constexpr std::size_t                     MAX_NPC_FORMS = 256;
@@ -635,6 +668,13 @@ void Server::Run()
 	// The session's moves of loot (common/LootLog.h), numbered in the table's numbering: a new session starts it again
 	// under a new id, so a game's ledger of the old one is caught up from the first move.
 	LootLog loot;
+	Houses::Book houses{ options.houseGrace };  // who owns which house, and whom they let at its chests
+	houses.SetDefault(options.houses, Clock::now());
+	Houses::Chests chests;  // which house each chest moved at is in
+	Houses::Held houseHeld;  // which of them a quest needs
+	bool houseHeldLeft = false;  // one who said some has left: the others are told from the loop
+	// From which move of the log on a player who owned a house does so no more (their save of before they bought it).
+	std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> housesLeft;
 	bool    lootFullSaid = false;
 	loot.Restart((std::uint64_t{ random() } << 32) | random());
 	// The items dropped for the others to take (common/DropStore.h): the server grants each one to a single taker.
@@ -649,6 +689,9 @@ void Server::Run()
 	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
 	TrapBook traps;
 	bool     trapsFullSaid = false;
+	// What lies on the altars that take armor or weapons (common/AltarBook.h), in the table's numbering: cleared with the doors.
+	AltarBook altars{ Protocol::MAX_ALTARS, sessionId };
+	bool      altarsFullSaid = false;
 	// The trigger areas the group set off (common/TriggerBook.h), in the table's numbering: cleared with the doors.
 	TriggerBook triggers;
 	// Which world the host's game last said it is in (kHostWorld): the doors, traps and areas above are that world's.
@@ -739,7 +782,8 @@ void Server::Run()
 	// again. A book kept by NPC keys is cleared here. The ends of its ride, its sit and its other race are the caller's to
 	// send, after its word of who runs what: the games keep a race by key too, and the next one under the key says none.
 	// (Let go of, it only unloaded there: what is kept of it stays.)
-	const auto endNpc = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
+	// Everything but its loot and what made it: a levelled NPC in its next life is another too (nextLives).
+	const auto endLife = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
 		npcGear.erase(a_key);
 		if (npcRaces.erase(a_key) != 0) {
 			a_racesEnded.push_back(a_key);
@@ -749,17 +793,60 @@ void Server::Run()
 		ups.Gone(a_key);
 		minds.Gone(a_key);
 		dragons.Gone(a_key);
-		made.Erase(a_key);
 		bodies.Forget(a_key);
-		loot.Ended(a_key);
 		endChange(a_key);  // something else in its place: not so of the next one
 		std::ranges::move(rides.Gone(a_key), std::back_inserter(a_ridesEnded));
 		std::ranges::move(sits.Gone(a_key), std::back_inserter(a_sitsEnded));
+	};
+	const auto endNpc = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
+		endLife(a_key, a_ridesEnded, a_sitsEnded, a_racesEnded);
+		made.Erase(a_key);
+		loot.Ended(a_key);
 	};
 	const auto sendRacesEnded = [&](const std::vector<Protocol::NpcKey>& a_npcs) {
 		for (const auto& npc : a_npcs) {
 			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = 0 }), true, nullptr);
 		}
+	};
+	// Levelled NPCs whose cell brought them back in a_player's game, after their rolls went out: those the session had dead of
+	// a life before live again, and nothing kept of the dead one is the new one's. A game that still ran the old body runs it no
+	// more (it would hold the living one still), so the next claim takes it. The moves of loot stay in the log: each says its life.
+	const auto nextLives = [&](std::uint32_t a_player, const std::vector<Protocol::Roll>& a_rolls, Clock::time_point a_now) {
+		std::vector<Protocol::Ride>   ridesEnded;
+		std::vector<Protocol::Sit>    sitsEnded;
+		std::vector<Protocol::NpcKey> racesEnded;
+		Protocol::NpcOwners           free;
+		std::size_t                   back = 0;
+		for (const auto& roll : a_rolls) {
+			const Protocol::NpcKey key{ roll.ref, 0 };
+			if (!fates.NextLife(key, roll.life)) {
+				continue;
+			}
+			++back;
+			// A body of the last life that a spell has up is one in its caster's world alone from now: everywhere else it is down.
+			if (const auto caster = ups.Whose(key); caster != 0) {
+				const auto to = peerOf(caster);
+				sendDowns({ key }, caster, Protocol::UpEnd::kLeft, to ? &*to : nullptr);
+				if (to && caster != a_player) {
+					send(*to, Protocol::Encode(Protocol::NpcUp{ .player = a_player, .key = key, .what = Protocol::UpWhat::kLives }), true);
+				}
+			}
+			endLife(key, ridesEnded, sitsEnded, racesEnded);
+			const auto owner = npcs.Owner(key);
+			if (owner != 0 && owner != a_player && npcs.Claim(owner, { key, Protocol::ClaimWhy::kRelease }, a_now) == NpcBook::Outcome::kReleased) {
+				free.owners.push_back({ key, 0 });
+			}
+		}
+		if (back == 0) {
+			return;
+		}
+		log(std::format("server: {} levelled NPC(s) the session had dead came back with their cell in player {}'s game: they live", back, a_player));
+		if (!free.owners.empty()) {
+			broadcast(Protocol::Encode(free), true, nullptr);
+		}
+		sendRides(nullptr, nullptr, std::move(ridesEnded), false);
+		sendSits(nullptr, nullptr, std::move(sitsEnded), false);
+		sendRacesEnded(racesEnded);
 	};
 	// The same for loose objects' rests (as many as one message holds: Protocol::ObjectRestsFit, by count and parts);
 	// sender 0 is the session's word.
@@ -793,6 +880,11 @@ void Server::Run()
 			send(a_to, Protocol::Encode(msg), true);
 		}
 	};
+	// The life a levelled NPC is in (0: any other).
+	const auto lifeOf = [&](const Protocol::NpcKey& a_npc) {
+		const auto* roll = a_npc.IsSpawn() ? nullptr : rolls.Of(a_npc.id);
+		return roll ? roll->life : 0u;
+	};
 	const auto deadBodies = [&]() { return bodies.All([&](const Protocol::NpcKey& a_npc) { return fates.IsDead(a_npc); }); };
 	// A game's bodies within its budget: only from the NPC's runner (or anyone's while nobody runs it, or the game that said
 	// its fall, for its rest) and while the session has it dead, to the others with the sender named; a rest kept.
@@ -800,7 +892,7 @@ void Server::Run()
 		std::erase_if(a_bodies, [&](const Protocol::Body& a_body) {
 			const auto owner = npcs.Owner(a_body.key);
 			const bool mayTell = owner == 0 || owner == a_peer.playerId || (a_body.kind == Protocol::BodyKind::kRest && bodies.FellBy(a_body.key, a_peer.playerId));
-			return bodies.Take(a_peer.playerId, a_body, mayTell, fates.IsDead(a_body.key), a_now) != BodyBook::Verdict::kPass;
+			return bodies.Take(a_peer.playerId, a_body, mayTell, fates.IsDead(a_body.key), a_now, lifeOf(a_body.key)) != BodyBook::Verdict::kPass;
 		});
 		for (std::size_t first = 0; first < a_bodies.size(); first += Protocol::MAX_BODIES) {
 			Protocol::Bodies msg{ .sender = a_peer.playerId };
@@ -865,6 +957,23 @@ void Server::Run()
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, &a_key);
 		}
 	};
+	// Their horses go with them at once, and one they had borrowed goes back.
+	const auto partHorses = [&](const PeerKey& a_key, const Peer& a_peer) {
+		if (horses.Left(a_peer.playerId)) {
+			broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, &a_key);
+		}
+	};
+	// The book of horses to everyone, and to each whose loan ended from outside that it did.
+	const auto tellHorses = [&] {
+		broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+		for (const auto& [horse, by] : horses.TakeEnded()) {
+			for (const auto& [key, peer] : peers) {
+				if (peer.joined && peer.playerId == by) {
+					send(key, Protocol::Encode(Protocol::HorseAnswer{ horse.owner, horse.id, Protocol::HorseWord::kEnded }), true);
+				}
+			}
+		}
+	};
 	// What a player holds of the session's world goes with them: as they leave the session, or their game goes apart.
 	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye = false) {
 		// The NPC they talked with is free for the others.
@@ -922,7 +1031,12 @@ void Server::Run()
 		// What they held or threw is nobody's now (the others' games end a hold that stops coming).
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
+		chests.Left(a_peer.playerId);
+		houseHeldLeft = houseHeld.Left(a_peer.playerId) || houseHeldLeft;
 		partFollowers(a_key, a_peer, a_goodbye);
+		sides.Left(a_peer.playerId);
+		groupDown.Up(a_peer.playerId);
+		partHorses(a_key, a_peer);
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
@@ -969,6 +1083,34 @@ void Server::Run()
 		return longest ? longest->playerId : 0;
 	};
 
+	// Everybody down, and nobody left to help (common/GroupBook.h): each one's own game is told where they start again.
+	const auto startGroupAgain = [&](Clock::time_point a_now) {
+		if (!rules.groupUp || std::ranges::none_of(peers, [](const auto& a_entry) { return a_entry.second.downed.has_value(); })) {
+			return;
+		}
+		std::vector<GroupBook::Seen> seen;
+		for (const auto& [key, peer] : peers) {
+			if (!peer.joined || peer.apart) {
+				continue;  // not of this world: no help from there
+			}
+			constexpr auto  AWAY = Protocol::kStatusTravelling | Protocol::kStatusInMenu;
+			GroupBook::Seen one{ .player = peer.playerId, .inWorld = peer.status.has_value() };
+			one.waiting = peer.downed && peer.downed->state == 1;
+			one.away = !peer.downed && (!peer.status || (peer.status->flags & AWAY) != 0);
+			one.dead = !peer.downed && peer.status && peer.status->health == 0 && (peer.status->flags & Protocol::kStatusTravelling) == 0;
+			if (one.waiting) {
+				one.left = std::chrono::seconds{ peer.downed->secondsLeft } - std::chrono::duration_cast<std::chrono::seconds>(a_now - peer.downedAt);
+			}
+			seen.push_back(one);
+		}
+		for (const auto& start : groupDown.Tick(seen, a_now)) {
+			if (const auto key = peerOf(start.player)) {
+				log(std::format("server: everybody is down: player {} starts again {}", start.player, start.word.spot ? "at a safe spot" : "where they lie"));
+				send(*key, Protocol::Encode(start.word), true);
+			}
+		}
+	};
+
 	// What the rest book has to say: to one player, or to everyone (the asker too). An ask's turns are in the log by number.
 	const auto sendRests = [&](Clock::time_point a_now) {
 		using State = Protocol::RestState;
@@ -998,6 +1140,22 @@ void Server::Run()
 		}
 		for (const auto& packet : Protocol::UseMarkBatches(marks.All(), MT::kUseMarks)) {
 			send(a_to, packet, true);
+		}
+	};
+
+	// The group's sides are others now: every game hears them, and how it stands (common/SideBook.h).
+	const auto saySides = [&]() {
+		for (std::size_t story = 0; story < Protocol::MAX_SIDE_STORIES; ++story) {
+			if (const auto group = sides.Of(story); group.side != Protocol::kNoSide) {
+				log(std::format("server: in story {} the group is on side {}{}{}", story, group.side,
+					group.from != Protocol::kNoSide ? std::format(", it was on {}", group.from) : std::string{},
+					group.by != 0 ? std::format(" (player {} chose)", group.by) : std::string{ " (the host's world)" }));
+			}
+		}
+		for (const auto& [key, peer] : peers) {
+			if (const auto word = peer.joined && !peer.apart ? sides.For(peer.playerId) : std::nullopt) {
+				send(key, Protocol::Encode(*word), true);
+			}
 		}
 	};
 
@@ -1048,15 +1206,107 @@ void Server::Run()
 		}
 	};
 
+	// What lies on every altar, once the game's own changes that its world does not hold (a load took them back) are put right, and
+	// what is its player's by that. The others hear of an altar that is another now.
+	const auto sendAltars = [&](const PeerKey& a_to, std::uint32_t a_player, const Protocol::AltarAsk& a_ask) {
+		auto                         since = altars.Since(a_player, a_ask.known);
+		std::vector<Protocol::Altar> news;
+		for (const auto ref : since.changed) {
+			news.push_back(*altars.Find(ref));
+		}
+		for (const auto& packet : Protocol::AltarBatches(news, MT::kRemoteAltars)) {
+			broadcast(packet, true, &a_to);
+		}
+		if (!since.handed.empty()) {
+			log(std::format("server: player {} has a world from before they took {} thing(s) off its altars: handed to them", a_player, since.handed.size()));
+		}
+		const Protocol::AltarBatch answer{ .ask = a_ask.ask, .session = altars.Session(), .stamp = since.stamp, .handed = std::move(since.handed) };
+		for (const auto& packet : Protocol::AltarBatches(altars.All(), MT::kRemoteAltars, false, &answer)) {
+			send(a_to, packet, true);
+		}
+	};
+
 	// The moves from a game's ledger on (its world holds the ones before), as a catch-up named by its ask, then the log's
 	// id and next number: the game makes the catch-up's moves its world lacks (a load took them from its world, its own
 	// among them), and takes the moves passed on after it as they come.
-	const auto sendLoot = [&](const PeerKey& a_to, const Protocol::LootAsk& a_ask) {
+	const auto sendLoot = [&](const PeerKey& a_to, std::uint32_t a_player, const Protocol::LootAsk& a_ask) {
 		const auto start = loot.StartFor(a_ask.logId, a_ask.from);
-		for (const auto& packet : Protocol::LootBatches(loot.From(start), MT::kRemoteLoot, a_ask.ask)) {
+		for (const auto& packet : Protocol::LootBatches(loot.For(a_player, start), MT::kRemoteLoot, a_ask.ask)) {
 			send(a_to, packet, true);
 		}
 		send(a_to, Protocol::Encode(Protocol::LootCaughtUp{ .ask = a_ask.ask, .logId = loot.Id(), .from = start, .next = loot.Next() }), true);
+		loot.Told(a_player);
+	};
+
+	// To each game what its player may of the houses, when it is news to it (kHouseRights).
+	const auto tellRights = [&](const PeerKey& a_key, Peer& a_peer) {
+		Protocol::HouseRights rights{ .session = houses.Default() };
+		if (const auto own = houses.Of(a_peer.playerId)) {
+			rights.rule = own->rule;
+			rights.chosen.assign(own->chosen.begin(), own->chosen.end());
+		}
+		for (auto& [house, owner] : houses.ClosedTo(a_peer.playerId)) {
+			rights.closed.push_back({ house, std::move(owner) });
+		}
+		rights.held = houseHeld.All();
+		auto packet = Protocol::Encode(rights);
+		if (packet != a_peer.housesSaid) {
+			send(a_key, packet, true);
+			a_peer.housesSaid = std::move(packet);
+		}
+	};
+	const auto tellHouses = [&] {
+		for (auto& [key, peer] : peers) {
+			if (peer.joined && !peer.apart) {
+				tellRights(key, peer);
+			}
+		}
+	};
+	const auto sayHouses = [&](Peer& a_peer, const Protocol::HouseClaim& a_claim) {
+		a_peer.housesHeard = true;
+		const auto own = [&] {
+			const auto owner = houses.Of(a_peer.playerId);
+			return owner ? owner->houses : std::set<std::uint32_t>{};
+		};
+		const auto was = own();
+		const auto refused = houses.Refused();
+		const bool changed = houses.Say(a_peer.playerId, { a_peer.name, { a_claim.houses.begin(), a_claim.houses.end() }, a_claim.rule, { a_claim.chosen.begin(), a_claim.chosen.end() } }, Clock::now());
+		if (refused == 0 && houses.Refused() != 0) {
+			log(std::format("server: {} players own houses in this session, its most; player {}'s chests stay open to all (said once)", Houses::Book::MAX_OWNERS, a_peer.playerId));
+		}
+		const auto now = own();
+		for (const auto house : was) {
+			if (!now.contains(house)) {
+				housesLeft[{ a_peer.playerId, house }] = loot.Next();
+				chests.Lost(a_peer.playerId, house);
+			}
+		}
+		// A house theirs from now on: what was taken from its chests while the session didn't know that is not taken from their own
+		// copy, if their rule shuts its maker out (Houses::BeforeOwner). (Their game asks for the moves it lacks only after this word.)
+		std::size_t withheld = 0;
+		for (const auto house : now) {
+			if (was.contains(house)) {
+				continue;
+			}
+			const auto          left = housesLeft.find({ a_peer.playerId, house });
+			Houses::BeforeOwner before;
+			withheld += loot.Withhold(a_peer.playerId, left != housesLeft.end() ? left->second : 1, [&](const Protocol::LootEntry& a_move) {
+				return a_move.spawner == 0 && (a_move.house != 0 ? a_move.house == house : chests.In(a_move.holderId, house)) && !houses.LetsIn(a_peer.playerId, a_move.playerId) &&
+				       before.Withholds(a_move);
+			});
+			if (left != housesLeft.end()) {
+				housesLeft.erase(left);
+			}
+		}
+		if (withheld != 0) {
+			log(std::format("server: {} move(s) at the chests of player {}'s houses, made by others before their game said the houses are theirs, are kept out of their copies", withheld, a_peer.playerId));
+		}
+		if (changed) {
+			log(std::format("server: player {} owns {} houses, their chests' rule {} with {} chosen", a_peer.playerId, a_claim.houses.size(), static_cast<unsigned>(a_claim.rule), a_claim.chosen.size()));
+		}
+		if (houseHeld.Say(a_peer.playerId, a_claim.held) || changed) {
+			tellHouses();
+		}
 	};
 
 	// A game's record of what its world holds of the drops (a welcome, a load): the book made to agree with it, every
@@ -1147,12 +1397,18 @@ void Server::Run()
 		prints.Clear();        // what they look like
 		printsFullSaid = false;
 		coopRules.clear();     // and how they are judged
+		sides.Clear();         // and which side it was on
 		sessionClock.reset();  // its clock was another world's
+		sessionDays.Clear();
 		dragonWait = {};       // as was its wait for a dragon
 		minds.Clear();         // and what was on its NPCs' minds
 		dragons = {};          // and its dragon attacks
 		loot.Restart((std::uint64_t{ random() } << 32) | random());  // its loot, under a new log id
 		lootFullSaid = false;
+		houses.Clear();        // and who owned a house in it
+		houseHeld.Clear();
+		chests.Clear();
+		housesLeft.clear();
 		drops.Clear();         // what lay about in it (its numbers go on), under a new book's id
 		dropBook = (std::uint64_t{ random() } << 32) | random() | 1;
 		broadcast(Protocol::Encode(Protocol::DropBook{ dropBook }), true, nullptr);
@@ -1172,6 +1428,8 @@ void Server::Run()
 		pickups.Clear();       // nor what was taken from its world
 		pickupsFullSaid = false;
 		traps.Clear();         // nor what became of its traps
+		altars.Clear();        // nor what lay on its altars
+		altarsFullSaid = false;
 		trapsFullSaid = false;
 		triggers.Clear();      // nor the areas walked into
 		triggersFullSaid = false;
@@ -1183,6 +1441,10 @@ void Server::Run()
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{}), true, nullptr);  // the games still in it would keep the old word
 		}
 		followers = {};        // nor whose its followers were
+		if (!horses.Entries().empty()) {
+			broadcast(Protocol::Encode(Protocol::HorseOwners{}), true, nullptr);
+		}
+		horses = {};           // ... and its horses
 		rests.NewWorld(Clock::now());  // nor who would sleep in it: an ask ends for all, and who is in the new one may ask at once
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart) {
@@ -1199,6 +1461,8 @@ void Server::Run()
 	// The session's world, all of it, to one game: a joiner's after its welcome, or one that was apart and is back.
 	const auto sendWorld = [&](const PeerKey& a_key, Peer& a_peer) {
 		send(a_key, Protocol::Encode(Protocol::PingWord{ .word = Protocol::PingWord::kPassedOn }), true);  // so its game says what its pings mean
+		a_peer.housesSaid.clear();
+		tellRights(a_key, a_peer);  // before anything of a chest
 		send(a_key, Protocol::Encode(Protocol::DropBook{ dropBook }), true);  // its game's record of drops is of this book
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart && key != a_key) {
@@ -1247,6 +1511,11 @@ void Server::Run()
 				send(a_key, packet, true);  // ... and how the host's rules files have them judged
 			}
 		}
+		if (!sides.Marks().empty()) {
+			for (const auto& packet : Protocol::SideRowBatches(sides.Marks())) {
+				send(a_key, packet, true);  // ... and which of them have two sides: its game says its own before it makes anything of them
+			}
+		}
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
 		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
 		sendTraps(a_key, a_peer.playerId);    // ... and the traps the others set off or disarmed
@@ -1268,6 +1537,9 @@ void Server::Run()
 		}
 		if (auto all = followers.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::FollowerOwners{ std::move(all) }), true);
+		}
+		if (auto all = horses.Entries(); !all.empty()) {
+			send(a_key, Protocol::Encode(Protocol::HorseOwners{ std::move(all) }), true);
 		}
 		if (auto all = npcs.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = std::move(all) }), true);
@@ -1291,7 +1563,7 @@ void Server::Run()
 		if (auto said = fates.Healths(); !said.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcHealths{ .npcs = std::move(said) }), true);
 		}
-		if (auto dead = fates.Dead(); !dead.empty()) {
+		if (auto dead = fates.Dead(sessionDays.Now()); !dead.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true);
 		}
 		// Of those dead, the ones a spell has up: to one that said so already (it was apart); a joiner's game asks (kReads).
@@ -1376,6 +1648,21 @@ void Server::Run()
 		const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 		return bans.Add(a_account, a_identity, static_cast<std::uint64_t>(now), a_name);
 	};
+	// One the host sent away: the chests of their houses are nobody's again, until they are back and say so.
+	const auto forgetHouses = [&](std::uint32_t a_player) {
+		const auto owner = houses.Of(a_player);
+		if (!owner) {
+			return;
+		}
+		const auto were = owner->houses;
+		(void)houses.Say(a_player, {}, Clock::now());
+		chests.Left(a_player);
+		for (const auto house : were) {
+			housesLeft[{ a_player, house }] = loot.Next();
+		}
+		tellHouses();
+	};
+
 	// The host's own game asks (kHostCommand). Log lines name players by number and bans by alias.
 	const auto hostCommand = [&](const Protocol::HostCommand& a_command) {
 		using Result = Protocol::HostResult;
@@ -1393,16 +1680,19 @@ void Server::Run()
 		const auto key = target->first;
 		if (a_command.action == Protocol::HostAction::kKick) {
 			remove(key, false);
+			forgetHouses(a_command.playerId);
 			return Result::kDone;
 		}
 		const auto entry = addBan(transports[key.first]->Identity(key.second), target->second.identity, target->second.name);
 		if (!entry) {
 			log(std::format("server: player {} can't be banned (nothing to know them by, or the list is full); removed", a_command.playerId));
 			remove(key, false);
+			forgetHouses(a_command.playerId);
 			return Result::kNotBanned;
 		}
 		log(std::format("server: player {} is banned ({}; {} in the list)", a_command.playerId, entry->Alias(), bans.Size()));
 		remove(key, true);
+		forgetHouses(a_command.playerId);
 		return saveBans() ? Result::kDone : Result::kNotSaved;
 	};
 
@@ -1580,6 +1870,7 @@ void Server::Run()
 			newWorld();            // ... and everything kept of the old one was numbered by it
 			rules = {};            // ... and its host's rules
 			duels.Clear();
+			groupDown.Clear();
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -1786,6 +2077,7 @@ void Server::Run()
 				}
 				a_peer.anyState = true;
 				a_peer.lastSequence = state->sequence;
+				a_peer.place = state->cell != 0 ? state->cell : state->worldspace;
 				broadcast(Protocol::Encode(Protocol::RemoteState{ a_peer.playerId, *state }), false, &a_key);
 			}
 			break;
@@ -1985,6 +2277,70 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kAltars:
+			// What lies on each altar is kept, and goes to everyone, the sayer too: what others said at the same time is in it. One
+			// that changed nothing is answered with what lies there. The host's record fills only what has no word yet.
+			if (const auto batch = Protocol::DecodeAltarBatch(a_data)) {
+				if (batch->record && (a_peer.playerId != hostId || hostId == 0)) {
+					if (!std::exchange(a_peer.toldNotRecordHost, true)) {
+						log(std::format("server: player {} is not the host: its world's record is ignored", a_peer.playerId));
+					}
+					break;
+				}
+				if (!a_peer.altarBudget.Take(Clock::now())) {
+					if (a_peer.altarsDropped++ == 0) {
+						log(std::format("server: player {} says what lies on its altars faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::Altar> news;
+				std::vector<Protocol::Altar> back;
+				const auto                   answer = [&](std::uint32_t a_ref) {
+                    if (const auto word = altars.Find(a_ref)) {
+                        back.push_back(*word);
+                    }
+				};
+				for (const auto& altar : batch->altars) {
+					switch (batch->record ? altars.Fill(altar, a_peer.playerId) : altars.Report(altar, a_peer.playerId, a_peer.place)) {
+					case AltarBook::Take::kNews:
+						news.push_back(*altars.Find(altar.ref));
+						break;
+					case AltarBook::Take::kElsewhere:
+						if (!std::exchange(a_peer.toldElsewhere, true)) {
+							log(std::format("server: player {} says they took something off altar {:08X}, which is not where they are; refused", a_peer.playerId, altar.ref));
+						}
+						answer(altar.ref);
+						break;
+					case AltarBook::Take::kSame:
+						answer(altar.ref);
+						break;
+					case AltarBook::Take::kFull:
+						if (!std::exchange(altarsFullSaid, true)) {
+							log(std::format("server: the session keeps {} altars, its most; a new one is not kept or passed on", altars.Size()));
+						}
+						break;
+					case AltarBook::Take::kRefused:
+						break;
+					}
+				}
+				for (const auto& packet : Protocol::AltarBatches(news, MT::kRemoteAltars)) {
+					broadcast(packet, true, nullptr);
+				}
+				for (const auto& packet : Protocol::AltarBatches(back, MT::kRemoteAltars)) {
+					send(a_key, packet, true);
+				}
+			}
+			break;
+		case MT::kAskAltars:
+			if (const auto ask = Protocol::DecodeAltarAsk(a_data)) {
+				if (a_peer.altarAskBudget.Take(Clock::now())) {
+					a_peer.altarAskOwed.reset();
+					sendAltars(a_key, a_peer.playerId, *ask);
+				} else {
+					a_peer.altarAskOwed = ask;  // the newest is answered from the loop, as the traps
+				}
+			}
+			break;
 		case MT::kAskTriggers:
 			if (a_data.size() == 1) {
 				if (a_peer.triggerAskBudget.Take(Clock::now())) {
@@ -2020,6 +2376,8 @@ void Server::Run()
 					refsFullSaid = false;
 					traps.Clear();
 					trapsFullSaid = false;
+					altars.Clear();
+					altarsFullSaid = false;
 					triggers.Clear();
 					triggersFullSaid = false;
 					otherWorld = true;
@@ -2135,6 +2493,11 @@ void Server::Run()
 							a_peer.playerId));
 					}
 					a_peer.questsStale += batch->entries.size();
+					for (const auto& e : batch->entries) {
+						if (e.kind == E::kStage) {
+							sides.Keep(a_peer.playerId, e.questId, e.index);  // but for an oath given while the host loaded (heardSides)
+						}
+					}
 					break;
 				}
 				std::vector<E> news;
@@ -2154,6 +2517,15 @@ void Server::Run()
 						if (questRuns.Stopped(e.questId)) {
 							// a radiant job whose run is over: a word from that run must not start it again anywhere
 							answer.value = E::kRefused;
+							answers.push_back(answer);
+							continue;
+						}
+						if (!world && e.kind == E::kStage && sides.Commit(a_peer.playerId, e.questId, e.index, a_peer.playerId == hostId && hostId != 0)) {
+							saySides();  // ahead of the stage: every game knows how it stands as it hears it
+						}
+						if (const auto word = sides.Judge(a_peer.playerId, e.questId); word != SideRules::SideBook::Word::kTaken) {
+							// a story with two sides: this player's is not the group's, or not known yet
+							answer.value = word == SideRules::SideBook::Word::kWait ? E::kBusy : E::kRefused;
 							answers.push_back(answer);
 							continue;
 						}
@@ -2233,6 +2605,53 @@ void Server::Run()
 				broadcast(Protocol::Encode(*rules), true, &a_key);
 			}
 			break;
+		case MT::kSideRows:
+			// The stories with two sides, as the host's game has them; none: every quest is judged as without.
+			if (auto rows = Protocol::DecodeSideRows(a_data)) {
+				if (a_peer.playerId != hostId || hostId == 0) {
+					if (!std::exchange(a_peer.toldSidesNotHost, true)) {
+						log(std::format("server: player {} is not the host: its stories with two sides are not the session's", a_peer.playerId));
+					}
+					break;
+				}
+				sides.Rows(*rows);
+				broadcast(Protocol::Encode(*rows), true, &a_key);
+			}
+			break;
+		case MT::kOwnSides:
+			if (const auto said = Protocol::DecodeOwnSides(a_data); said && a_peer.sideBudget.Take(Clock::now())) {
+				bool changed = sides.Say(a_peer.playerId, *said, a_peer.playerId == hostId && hostId != 0, a_peer.questResetsOwed != 0,
+					[&](const Protocol::SideMark& a_mark) { return quests.Find({ a_mark.questId, Protocol::QuestEntry::kStage, a_mark.stage, 0 }) != nullptr; });
+				// an oath given while the host was loading, heard now that the host's world has said none
+				std::vector<std::pair<std::uint32_t, Protocol::QuestEntry>> late;
+				for (const auto& oath : sides.Ripe()) {
+					Protocol::QuestEntry out;
+					if (sides.Commit(oath.player, oath.quest, oath.stage, oath.player == hostId)) {
+						changed = true;
+						if (quests.Report({ oath.quest, Protocol::QuestEntry::kStage, oath.stage, 0 }, out) == QuestBook::Take::kNews) {
+							late.emplace_back(oath.player, out);
+						}
+					}
+				}
+				if (changed) {
+					saySides();
+				} else if (const auto word = sides.For(a_peer.playerId)) {
+					send(a_key, Protocol::Encode(*word), true);
+				}
+				for (const auto& [player, entry] : late) {
+					log(std::format("server: player {}'s oath, given while the host was loading, is heard now", player));
+					for (const auto& packet : Protocol::Batches({ entry }, MT::kRemoteQuests, player)) {
+						broadcast(packet, true, nullptr);
+					}
+				}
+			}
+			break;
+		case MT::kSideAsk:
+			if (auto ask = Protocol::DecodeSideAsk(a_data); ask && a_peer.sideAskBudget.Take(Clock::now()) && sides.Ask(a_peer.playerId, *ask)) {
+				ask->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*ask), true, nullptr);
+			}
+			break;
 		case MT::kAskQuests:
 			if (a_data.size() == 1) {
 				if (a_peer.questAskBudget.Take(Clock::now())) {
@@ -2254,6 +2673,7 @@ void Server::Run()
 					break;
 				}
 				quests.Clear();
+				sides.NewWorld();  // its game says next which side this one is on
 				questsFullSaid = false;
 				questRuns.Clear();
 				questRunsFullSaid = false;
@@ -2324,8 +2744,16 @@ void Server::Run()
 			// A friend's game started a quest: the host's is asked to start it with what that one's aliases hold. One sent before
 			// its game heard the host's reset is of the old world, as its quest reports are.
 			if (auto run = Protocol::DecodeQuestRun(a_data); run && a_peer.playerId != hostId && a_peer.questResetsOwed == 0) {
+				// Of a story with two sides, only from one who is with the group in it: an oath starts its side's next quest within its
+				// own stage, so the second of two in a tie would start the other side's in the host's world. What was asked before
+				// may be called back all the same, but not by who stands apart.
+				const auto stands = sides.Judge(a_peer.playerId, run->questId);
+				const bool over = (run->flags & Protocol::QuestRun::kStopped) != 0;
+				if (over && stands == SideRules::SideBook::Word::kRefused) {
+					break;
+				}
 				const auto theHost = std::ranges::find_if(peers, [&](const auto& a_p) { return hostId != 0 && a_p.second.joined && !a_p.second.apart && a_p.second.playerId == hostId; });
-				if (theHost == peers.end() || !a_peer.friendRunBudget.Take(Clock::now())) {
+				if ((!over && stands != SideRules::SideBook::Word::kTaken) || theHost == peers.end() || !a_peer.friendRunBudget.Take(Clock::now())) {
 					send(a_key, Protocol::Encode(Protocol::FriendRunAnswer{ a_peer.playerId, run->questId, run->run, Protocol::FriendRunAnswer::kNotNow }), true);
 					break;
 				}
@@ -2400,6 +2828,7 @@ void Server::Run()
 				}
 				said->playerId = a_peer.playerId;
 				sessionClock = *said;
+				sessionDays.Heard(said->playerId, said->daysPassed);
 				dragonWait.Clock(said->playerId, said->daysPassed);
 				if (a_peer.clockBudget.Take(Clock::now())) {
 					a_peer.clockOwed = false;
@@ -2426,10 +2855,43 @@ void Server::Run()
 						answers.push_back(e);
 					}
 				} else {
-					for (const auto& e : batch->entries) {
+					for (auto e : batch->entries) {
 						E    out;
 						auto answer = e;
-						switch (loot.Report(e, a_peer.playerId, out)) {
+						if (e.spawner == 0 && houses.Owns(a_peer.playerId, e.house)) {
+							chests.Say(a_peer.playerId, e.holderId, e.house);
+						}
+						// At a chest of a house whose owner doesn't let them in: not taken, but for the undoing of a take, which only
+						// brings back what they took there. (Their game closes the chest; this is a move of just then, or a game that doesn't.)
+						const auto now = Clock::now();
+						const bool undoes = e.undo && e.spawner == 0 && (e.kind == E::kPut || e.kind == E::kTake);
+						const auto undone = undoes ? loot.UndoneBy(a_peer.playerId, e) : LootLog::Undoes{};
+						const bool closed = e.house != 0 && !houses.Takes(a_peer.playerId, e.house, now);
+						const bool returns = undoes && e.kind == E::kPut && undone.all > 0;
+						if (closed && returns) {
+							e.count = static_cast<std::uint32_t>((std::min)(std::int64_t{ e.count }, undone.all));
+						} else if (closed) {
+							if (!std::exchange(a_peer.toldClosed, true)) {
+								log(std::format("server: player {} moved something at a house's chest that is closed to them; not taken (said once)", a_peer.playerId));
+							}
+							answer.answer = E::kClosed;
+							answers.push_back(answer);
+							continue;
+						}
+						auto notFor = e.house != 0 ? houses.NotFor(a_peer.playerId, e.house, now, e.undo) : std::vector<std::uint32_t>{};
+						for (const auto& [player, house] : e.spawner == 0 ? chests.Others(e.holderId, e.house) : std::vector<std::pair<std::uint32_t, std::uint32_t>>{}) {
+							const auto theirs = houses.NotFor(a_peer.playerId, house, now, e.undo);
+							if (std::ranges::find(theirs, player) != theirs.end() && std::ranges::find(notFor, player) == notFor.end()) {
+								notFor.push_back(player);
+							}
+						}
+						for (const auto& [player, heard] : undone.heard) {
+							// Their copy never saw what this undoes.
+							if (heard <= 0 && std::ranges::find(notFor, player) == notFor.end()) {
+								notFor.push_back(player);
+							}
+						}
+						switch (loot.Report(e, a_peer.playerId, out, std::move(notFor))) {
 						case LootLog::Take::kNews:
 							news.push_back(out);
 							continue;
@@ -2446,19 +2908,61 @@ void Server::Run()
 						answers.push_back(answer);
 					}
 				}
-				for (const auto& packet : Protocol::LootBatches(news, MT::kRemoteLoot)) {
-					broadcast(packet, true, nullptr);
+				if (!news.empty()) {
+					for (const auto& [key, peer] : peers) {
+						// An owner who doesn't let them in never hears of it. One whose houses aren't known yet hears of it in the catch-up it asks for after it has said them.
+						if (!peer.joined || peer.apart || !peer.housesHeard) {
+							continue;
+						}
+						auto theirs = news;
+						std::erase_if(theirs, [&](const E& a_e) { return !loot.Hears(peer.playerId, a_e.number); });
+						loot.Told(peer.playerId);
+						for (const auto& packet : Protocol::LootBatches(theirs, MT::kRemoteLoot)) {
+							send(key, packet, true);
+						}
+					}
 				}
 				for (const auto& packet : Protocol::LootBatches(answers, MT::kLootAnswer)) {
 					send(a_key, packet, true);
 				}
 			}
 			break;
+		case MT::kHouses:
+			if (const auto claim = Protocol::DecodeHouseClaim(a_data)) {
+				if (a_peer.houseBudget.Take(Clock::now())) {
+					a_peer.housesOwed.reset();
+					sayHouses(a_peer, *claim);
+				} else {
+					a_peer.housesOwed = *claim;  // the newest counts, once the budget allows
+				}
+			}
+			break;
+		case MT::kHouseChests:
+			if (const auto list = Protocol::DecodeHouseChestList(a_data); list && a_peer.houseBudget.Take(Clock::now()) && houses.Owns(a_peer.playerId, list->house)) {
+				for (const auto chest : list->chests) {
+					chests.Say(a_peer.playerId, chest, list->house);
+				}
+			}
+			break;
+		case MT::kHouseDefault:
+			if (hostId == 0 || a_peer.playerId != hostId) {
+				if (!a_peer.toldNoCommand) {
+					a_peer.toldNoCommand = true;
+					log(std::format("server: player {} is not the host, and set a rule of the session; nothing done (said once)", a_peer.playerId));
+				}
+			} else if (const auto rule = Protocol::DecodeHouseDefault(a_data)) {
+				if (houses.SetDefault(rule->rule, Clock::now())) {
+					log(std::format("server: the chests of an owner who set nothing are now {}", rule->rule == Protocol::HouseRule::kOwner ? "their own" : "everyone's"));
+					tellHouses();
+				}
+			}
+			break;
 		case MT::kAskLoot:
 			if (const auto ask = Protocol::DecodeLootAsk(a_data)) {
-				if (a_peer.lootAskBudget.Take(Clock::now())) {
+				// Not before it has said its player's houses: what others did there meanwhile may be none of theirs (sayHouses).
+				if (a_peer.housesHeard && !a_peer.housesOwed && a_peer.lootAskBudget.Take(Clock::now())) {
 					a_peer.lootAskOwed.reset();
-					sendLoot(a_key, *ask);
+					sendLoot(a_key, a_peer.playerId, *ask);
 				} else {
 					// Answered from the loop once the budget has room. A newer ask replaces one owed: the game asked again for
 					// a world since replaced, and goes by the answer to its newest ask alone (LootAsk::ask).
@@ -2729,6 +3233,9 @@ void Server::Run()
 						a_peer.looksOwed = a_peer.faceOwed = a_peer.statusOwed = a_peer.waypointOwed = false;
 						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
 						a_peer.lootAskOwed.reset();
+						a_peer.altarAskOwed.reset();
+						a_peer.housesOwed.reset();
+						a_peer.housesHeard = false;
 						a_peer.dropRecordOwed.reset();
 						a_peer.dropsSavedOwed.reset();
 						a_peer.questResetsOwed = a_peer.worldResetsOwed = 0;
@@ -3180,16 +3687,24 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeNpcDeaths(a_data); msg && !msg->full) {
 				const auto                  now = Clock::now();
 				Protocol::NpcDeaths         late;
+				const auto                  day = sessionDays.Now();
+				const bool                  host = hostId != 0 && a_peer.playerId == hostId;
 				std::vector<Protocol::Roll> over;  // levelled ones: their rolls marked dead, so their next is another life
 				for (auto& death : msg->deaths) {
 					const bool follower = !death.key.IsSpawn() && followers.Owner(death.key.id) != 0;
 					death.flags = static_cast<std::uint8_t>((death.flags & ~Protocol::kDeathFollower) | (follower ? Protocol::kDeathFollower : 0));
+					death.life = (std::min)(death.life, lifeOf(death.key));  // no life the session has not heard begin
+					death.ago = host ? death.ago : 0;  // the host's world is the session's; any other death is as old as the session's word of it
 				}
 				std::erase_if(msg->deaths, [&](const Protocol::NpcDeath& a_death) {
 					if (ups.Has(a_death.key)) {
 						return true;  // it died before it was raised: its fall is no death
 					}
-					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now);
+					const auto died = day ? std::optional{ *day - a_death.ago / 24.0 } : std::nullopt;
+					if (a_death.ago != 0 && died && fates.DiedBefore(a_death, *died)) {
+						return true;  // the host's save had that body before a friend's game said the death
+					}
+					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now, lifeOf(a_death.key), died);
 					if (taken == NpcFates::Death::kLate) {
 						late.deaths.push_back(a_death);
 					}
@@ -3197,6 +3712,9 @@ void Server::Run()
 						if (const auto roll = a_death.key.IsSpawn() ? std::nullopt : rolls.Died(a_death.key.id)) {
 							over.push_back(*roll);
 						}
+					}
+					if (taken == NpcFates::Death::kOld) {
+						return true;  // the one that lives now keeps what is its own
 					}
 					if (taken != NpcFates::Death::kRefused && a_death.key.IsSpawn()) {
 						made.Erase(a_death.key);  // a dead one is no twin of a later one made of the same
@@ -3289,7 +3807,19 @@ void Server::Run()
 				std::vector<Protocol::Roll> fresh;
 				std::vector<Protocol::Roll> answers;
 				std::size_t                 others = 0;  // of the answers, those that tell it of another
+				Protocol::NpcDeaths         stand{ .full = true };
+				const auto                  day = sessionDays.Of(a_peer.playerId, msg->day);
 				for (const auto& roll : msg->rolls) {
+					// A next life ends a death only once it is as old as the engine's wait (DeathAge.h). A younger one stands: nobody hears
+					// of that life, and the game that rolled it hears which one the session has, and that it is dead.
+					if (const auto* was = rolls.Of(roll.ref); was && (was->flags & Protocol::kRollDead) != 0 && roll.life == was->life + 1 &&
+						!fates.MayEnd({ roll.ref, 0 }, roll.life, day, roll.wait)) {
+						answers.push_back(*was);
+						if (const auto death = fates.DeathOf({ roll.ref, 0 }, day)) {
+							stand.deaths.push_back(*death);
+						}
+						continue;
+					}
 					switch (rolls.Take(roll, hostId != 0 && a_peer.playerId == hostId, now)) {
 					case RollBook::Taken::kReplaced:
 						answers.push_back(*rolls.Of(roll.ref));  // its sender may have heard the one it replaces, and holds that
@@ -3314,11 +3844,16 @@ void Server::Run()
 				for (const auto& packet : Protocol::RollBatches(fresh, MT::kSessionRolls)) {
 					broadcast(packet, true, &a_key);
 				}
+				nextLives(a_peer.playerId, fresh, now);
 				if (others != 0) {
 					log(std::format("server: {} levelled NPC(s) of player {} rolled otherwise than the session has them: told", others, a_peer.playerId));
 				}
 				for (const auto& packet : Protocol::RollBatches(answers, MT::kSessionRolls)) {
 					send(a_key, packet, true);
+				}
+				if (!stand.deaths.empty()) {
+					log(std::format("server: {} levelled NPC(s) came back with their cell in player {}'s game, and died too lately in the session: they stay dead", stand.deaths.size(), a_peer.playerId));
+					send(a_key, Protocol::Encode(stand), true);
 				}
 			}
 			break;
@@ -3352,6 +3887,12 @@ void Server::Run()
 				}
 				if (!pass.empty()) {
 					sendRides(nullptr, &a_key, std::move(pass), false, a_peer.playerId);
+				}
+				// An owner who was on it before a friend's asking came has it.
+				for (const auto& ride : msg->rides) {
+					if (ride.on && ride.player == a_peer.playerId && ride.mount.spawner == a_peer.playerId && horses.Recall({ a_peer.playerId, ride.mount.id })) {
+						tellHorses();
+					}
 				}
 			}
 			break;
@@ -3544,6 +4085,13 @@ void Server::Run()
 				if (npcsChanged.contains(msg->key)) {
 					break;
 				}
+				msg->life = msg->key.IsSpawn() ? 0 : msg->life;
+				if (msg->life < lifeOf(msg->key)) {
+					// The body of a life that is over, whatever became of the next one: up in its caster's world alone.
+					send(a_key, Protocol::Encode(Protocol::NpcUp{ .player = was, .key = msg->key, .what = What::kLives }), true);
+					break;
+				}
+				msg->life = lifeOf(msg->key);
 				switch (ups.Up(a_peer.playerId, *msg, was, fates.IsDead(msg->key))) {
 				case NpcUps::Took::kUp:
 					if (was != a_peer.playerId) {
@@ -3739,6 +4287,39 @@ void Server::Run()
 				broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
 			}
 			break;
+		case MT::kHorses:
+			if (const auto msg = Protocol::DecodeHorses(a_data)) {
+				a_peer.horsesAnew = a_peer.horsesAnew || msg->anew;
+				if (!a_peer.horseBudget.Take(Clock::now()) || !horses.Say(a_peer.playerId, msg->ids, std::exchange(a_peer.horsesAnew, false), msg->keeps)) {
+					break;
+				}
+				tellHorses();
+			}
+			break;
+		// The book first, then the answer: a borrower who hears yes knows it as theirs. Giving back waits for no budget.
+		case MT::kHorseAsk:
+			if (const auto msg = Protocol::DecodeHorseAsk(a_data); msg && (msg->GivesBack() || a_peer.horseBudget.Take(Clock::now()))) {
+				if (msg->GivesBack()) {
+					if (horses.Back(a_peer.playerId)) {
+						broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+					}
+					break;
+				}
+				if (msg->owner == a_peer.playerId && horses.CallBack({ msg->owner, msg->id }, Clock::now() + options.horseCalledWait)) {
+					tellHorses();
+				}
+				const auto all = rides.All();
+				const bool ownerOn = std::ranges::any_of(all, [&](const Protocol::Ride& a_ride) {
+					return a_ride.player == msg->owner && a_ride.mount == Protocol::NpcKey{ .id = msg->id, .spawner = msg->owner };
+				});
+				const auto before = horses.Entries();
+				const auto word = horses.Ask(a_peer.playerId, { msg->owner, msg->id }, ownerOn, Clock::now());
+				if (auto now = horses.Entries(); now != before) {
+					broadcast(Protocol::Encode(Protocol::HorseOwners{ std::move(now) }), true, nullptr);
+				}
+				send(a_key, Protocol::Encode(Protocol::HorseAnswer{ msg->owner, msg->id, word }), true);
+			}
+			break;
 		case MT::kPlayerHits:
 			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book) or by
 			// the sender itself (a heal: the friend's game takes only what helps), on another player who is here. Each within the sender's budget (past it dropped, said once).
@@ -3847,6 +4428,9 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeDowned(a_data)) {
 				msg->player = a_peer.playerId;
 				const bool up = msg->state == static_cast<std::uint8_t>(0);
+				if (msg->state != 1) {
+					groupDown.Up(a_peer.playerId);  // whatever becomes of the word below
+				}
 				if (up && !a_peer.downed) {
 					break;
 				}
@@ -3859,6 +4443,7 @@ void Server::Run()
 				}
 				const bool was = a_peer.downed.has_value();
 				a_peer.downed = up ? std::nullopt : std::optional{ *msg };
+				a_peer.downedAt = Clock::now();
 				if (was != a_peer.downed.has_value()) {
 					log(std::format("server: player {} is {}", a_peer.playerId, up ? "up again" : msg->state == 1 ? "down, waiting for help" : "down, getting up"));
 				}
@@ -3867,6 +4452,14 @@ void Server::Run()
 				if (!up) {
 					tellDuels(duels.Down(a_peer.playerId));
 				}
+			}
+			break;
+		case MT::kGroupDown:
+			// Where a downed player lies and the safe spot their game knows: for the book, which counts it while they wait for
+			// help. With no budget: it is one entry written over and passed on to nobody, and one dropped would be the newest,
+			// the one that counts (several may come at once after a stall).
+			if (const auto msg = Protocol::DecodeGroupDown(a_data); msg && msg->kind == Protocol::GroupDown::kOffer) {
+				groupDown.Offer(a_peer.playerId, *msg);
 			}
 			break;
 		case MT::kHelpUp:
@@ -4100,7 +4693,7 @@ void Server::Run()
 				}
 			} else if (const auto said = Protocol::DecodeRules(a_data); said && *said != rules) {
 				rules = *said;
-				log(std::format("server: the host's rules: friendly fire {}, duels {}, {} s to be helped up, difficulty {}", rules.friendlyFire ? "on" : "off", rules.duels ? "allowed" : "off", rules.downSeconds,
+				log(std::format("server: the host's rules: friendly fire {}, duels {}, {} s to be helped up, a new start with everybody down {}, difficulty {}", rules.friendlyFire ? "on" : "off", rules.duels ? "allowed" : "off", rules.downSeconds, rules.groupUp ? "on" : "off",
 					rules.difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "each player's own" } : std::to_string(rules.difficulty)));
 				broadcast(Protocol::Encode(rules), true, nullptr);
 				if (!rules.duels) {
@@ -4172,10 +4765,10 @@ void Server::Run()
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;
 			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "
-							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} triggers={} map={} made={} rolls={} zones={} sits={}",
+							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} altars={} triggers={} map={} made={} rolls={} zones={} sits={}",
 				countPlayers(), peers.size(), knownIds.size(), refs.Size(), npcs.Size(), npcGear.size(), fates.Size(), rides.Count(), talks.Size(), loot.Size(),
 				drops.LyingCount(), drops.OfferCount(), drops.TakenCount(), quests.Quests(), quests.Entries(), questRuns.Quests(), objects.Places(), objects.Moves(),
-				bodies.Size(), pickups.Size(), traps.Size(), triggers.Size(), mapBook.Size(), made.Size(), rolls.Size(), zoneLevels.Size(), sits.Count()));
+				bodies.Size(), pickups.Size(), traps.Size(), altars.Size(), triggers.Size(), mapBook.Size(), made.Size(), rolls.Size(), zoneLevels.Size(), sits.Count()));
 		}
 		for (std::size_t index = 0; index < transports.size(); ++index) {
 			events.clear();
@@ -4245,9 +4838,21 @@ void Server::Run()
 		rests.Tick(clockOwner(), now);
 		sendRests(now);
 		tellDuels(duels.Tick(Clock::now()));
+		startGroupAgain(now);
+		if (horses.AnyLent()) {
+			const auto all = rides.All();
+			if (horses.Tick(now, options.horseWait, [&](std::uint32_t a_by) {
+					return std::ranges::any_of(all, [&](const Protocol::Ride& a_ride) { return a_ride.player == a_by && a_ride.mount.spawner == a_by; });
+				})) {
+				tellHorses();
+			}
+		}
 		// The rides and sits of NPCs let go of that nobody said anew (RideBook.h).
 		sendRides(nullptr, nullptr, rides.Overdue(now, options.rideWait), false);
 		sendSits(nullptr, nullptr, sits.Overdue(now, options.rideWait), false);
+		if (std::exchange(houseHeldLeft, false)) {
+			tellHouses();
+		}
 		for (auto& [key, peer] : peers) {
 			if (peer.joined && peer.looksOwed && peer.looks && peer.looksBudget.Take(now)) {
 				peer.looksOwed = false;
@@ -4265,6 +4870,10 @@ void Server::Run()
 				peer.triggerAsksOwed = false;
 				sendTriggers(key);
 			}
+			if (peer.joined && peer.altarAskOwed && peer.altarAskBudget.Take(now)) {
+				const auto ask = *std::exchange(peer.altarAskOwed, std::nullopt);
+				sendAltars(key, peer.playerId, ask);
+			}
 			if (peer.joined && peer.trapAsksOwed && peer.trapAskBudget.Take(now)) {
 				peer.trapAsksOwed = false;
 				sendTraps(key, peer.playerId);
@@ -4277,9 +4886,12 @@ void Server::Run()
 				peer.questAsksOwed = false;
 				sendQuests(key);
 			}
-			if (peer.joined && peer.lootAskOwed && peer.lootAskBudget.Take(now)) {
+			if (peer.joined && peer.lootAskOwed && peer.housesHeard && !peer.housesOwed && peer.lootAskBudget.Take(now)) {
 				const auto ask = *std::exchange(peer.lootAskOwed, std::nullopt);
-				sendLoot(key, ask);
+				sendLoot(key, peer.playerId, ask);
+			}
+			if (peer.joined && !peer.apart && peer.housesOwed && peer.houseBudget.Take(now)) {
+				sayHouses(peer, *std::exchange(peer.housesOwed, std::nullopt));
 			}
 			if (peer.joined && peer.dropRecordOwed && peer.dropRecordBudget.Take(now)) {
 				const auto record = *std::exchange(peer.dropRecordOwed, std::nullopt);

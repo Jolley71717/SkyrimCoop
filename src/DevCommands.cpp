@@ -26,6 +26,7 @@
 #include "game/FaceRules.h"
 #include "game/FriendMarkers.h"
 #include "game/Beasts.h"
+#include "game/Altars.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
 #include "game/LooksTry.h"
@@ -33,11 +34,14 @@
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/HelpBoxes.h"
+#include "game/HouseChests.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/Conversations.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
+#include "game/MemoryGuard.h"
+#include "game/MetBody.h"
 #include "game/Bring.h"
 #include "game/GoTo.h"
 #include "game/TextureRelease.h"
@@ -56,6 +60,7 @@
 #include "game/Riding.h"
 #include "game/Allies.h"
 #include "game/Followers.h"
+#include "game/Horses.h"
 #include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
@@ -424,12 +429,17 @@ namespace DevCommands
 				pick.rayInput.from = RE::hkVector4{ ray.from.x * scale, ray.from.y * scale, ray.from.z * scale, 0.0f };
 				pick.rayInput.to = RE::hkVector4{ ray.to.x * scale, ray.to.y * scale, ray.to.z * scale, 0.0f };
 				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
-				world->PickObject(pick);
-				if (pick.pickFailed) {
-					return "error: the engine turned a pick away (too many this frame)";
-				}
-				if (!pick.rayOutput.HasHit()) {
-					continue;
+				MetBody::Owner owner;
+				{
+					RE::BSReadLockGuard guard{ world->worldLock };  // a pick within it gets in (SafeSpots' Ray)
+					world->PickObject(pick);
+					if (pick.pickFailed) {
+						return "error: the engine turned a pick away (too many this frame)";
+					}
+					if (!pick.rayOutput.HasHit()) {
+						continue;
+					}
+					owner = MetBody::OwnerOf(*pick.rayOutput.rootCollidable);
 				}
 				float along = 0.0f;
 				for (std::size_t i = 1; i <= ray.leg; ++i) {
@@ -438,7 +448,7 @@ namespace DevCommands
 				const float share = pick.rayOutput.hitFraction;
 				const auto  at = RE::NiPoint3{ ray.from.x + (ray.to.x - ray.from.x) * share, ray.from.y + (ray.to.y - ray.from.y) * share,
                     ray.from.z + (ray.to.z - ray.from.z) * share };
-				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+				const auto  ref = MetBody::RefOf(owner);
 				const auto  base = ref ? ref->GetBaseObject() : nullptr;
 				return std::format("clear=0 along={:.0f} at={:.0f},{:.0f},{:.0f} over={:.0f} actor={} ref={} base={}", along, at.x, at.y, at.z, at.z - a_points[ray.leg].z,
 					ref && ref->As<RE::Actor>() ? 1 : 0, ref ? std::format("{:08X}", ref->GetFormID()) : "none", base ? std::format("{:08X}", base->GetFormID()) : "none");
@@ -481,14 +491,19 @@ namespace DevCommands
 				pick.rayInput.from = RE::hkVector4{ ray.from.x * scale, ray.from.y * scale, ray.from.z * scale, 0.0f };
 				pick.rayInput.to = RE::hkVector4{ ray.to.x * scale, ray.to.y * scale, ray.to.z * scale, 0.0f };
 				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
-				world->PickObject(pick);
-				if (pick.pickFailed) {
-					return "error: the engine turned a pick away (too many this frame)";
+				MetBody::Owner owner;
+				{
+					RE::BSReadLockGuard guard{ world->worldLock };  // a pick within it gets in (SafeSpots' Ray)
+					world->PickObject(pick);
+					if (pick.pickFailed) {
+						return "error: the engine turned a pick away (too many this frame)";
+					}
+					if (!pick.rayOutput.HasHit()) {
+						continue;
+					}
+					owner = MetBody::OwnerOf(*pick.rayOutput.rootCollidable);
 				}
-				if (!pick.rayOutput.HasHit()) {
-					continue;
-				}
-				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+				const auto  ref = MetBody::RefOf(owner);
 				const auto  base = ref ? ref->GetBaseObject() : nullptr;
 				const Met   one{ pick.rayOutput.hitFraction * GroundRules::AROUND, ray.from.z - at[2], ray.leg, ref && ref->As<RE::Actor>(), base ? base->GetFormID() : 0 };
 				const auto [it, fresh] = met.try_emplace(ref ? ref->GetFormID() : 0, one);
@@ -742,6 +757,12 @@ namespace DevCommands
 			return Followers::Command(a_args);
 		}
 
+		// horses: which are our player's and by which mark, and whose each is in the session (Horses::Command).
+		std::string HorsesCommand(std::string_view a_args)
+		{
+			return Horses::Command(a_args);
+		}
+
 		// allies: the NPCs that follow our player and friends', spared by friendly fire (Allies::Command).
 		std::string AlliesCommand(std::string_view a_args)
 		{
@@ -991,7 +1012,7 @@ namespace DevCommands
 			return WorldObjects::Enables(a_args);
 		}
 
-		// quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex>: shared quests (QuestSync)
+		// quests [pick [n] | sides [on | off | setting] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex>: shared quests (QuestSync)
 		std::string Quests(std::string_view a_args)
 		{
 			return QuestSync::Command(a_args);
@@ -1038,6 +1059,12 @@ namespace DevCommands
 			return LootSync::Command(a_args);
 		}
 
+		// house: whose houses are whose, and what of our player's is remembered in the chests of others' (HouseChests)
+		std::string HouseCommand(std::string_view)
+		{
+			return HouseChests::Describe();
+		}
+
 		// drops [list | drop <item> <n> | take <drop id> | count <item> | ref <ref> | made [<item>] | menu [open | close | <item>]]: items given by dropping them (DropSync)
 		std::string DropsCommand(std::string_view a_args)
 		{
@@ -1060,6 +1087,12 @@ namespace DevCommands
 		std::string TrapsCommand(std::string_view a_args)
 		{
 			return Traps::Command(a_args);
+		}
+
+		// altars [<ref> | of <ref>]: what lies on the altars that take armor or weapons (Altars)
+		std::string AltarsCommand(std::string_view a_args)
+		{
+			return Altars::Command(a_args);
 		}
 
 		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
@@ -1685,6 +1718,13 @@ namespace DevCommands
 					add(key, "none");
 				}
 			}
+			// How fast the engine has it go, units a second (ActorEngine::TakeSpeeds): its controller's speed now and the highest
+			// since it was last asked, and the highest of the engine's own steps. "bad": no number.
+			const auto speeds = ActorEngine::TakeSpeeds(a_actor);
+			const auto speed = [](float a_speed) { return std::isfinite(a_speed) ? std::format("{:.0f}", a_speed) : std::string{ "bad" }; };
+			add("ccSpeed", speeds.now ? speed(*speeds.now) : "none");
+			add("ccSpeedMax", speeds.now ? speed(speeds.most) : "none");
+			add("stepSpeedMax", speeds.now ? speed(speeds.step) : "none");
 			add("airborne", flag(charState == 1 || charState == 2));
 			bool inJump = false;
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");
@@ -2159,6 +2199,13 @@ namespace DevCommands
 			return "error: crashtest <read|write|cpp|stack|abort|terminate> [thread]";
 		}
 
+		// memguard [plant twice | wrong | write | release | heap | ended | listed] [mark] [dump]: the memory guard's state and cost (game/MemoryGuard.h), or a fault
+		// planted to see it found: the log is red after it, and with sMemoryGuard = page the planted write crashes the game.
+		std::string MemoryGuardCommand(std::string_view a_args)
+		{
+			return MemoryGuard::Command(a_args);
+		}
+
 		// textures: whether the game's texture leak is fixed here, what the fix has done, and the graphics memory used, since the last `textures mark` too (game/TextureRelease.h)
 		std::string TexturesCommand(std::string_view a_args)
 		{
@@ -2180,6 +2227,7 @@ namespace DevCommands
 			{ "savenow", SaveNow },
 			{ "where", Where },
 			{ "textures", TexturesCommand },
+			{ "memguard", MemoryGuardCommand },
 			{ "menu", MenuCommand },
 			{ "texts", TextShow::Command },
 			{ "chat", ChatCommand },
@@ -2217,6 +2265,7 @@ namespace DevCommands
 			{ "duel", Duels::Command },
 			{ "beasts", BeastsCommand },
 			{ "followers", FollowersCommand },
+			{ "horses", HorsesCommand },
 			{ "playerhits", PlayerHitsCommand },
 			{ "xp", XpCommand },
 			{ "downed", DownedCommand },
@@ -2251,9 +2300,11 @@ namespace DevCommands
 			{ "clock", ClockCommand },
 			{ "crime", CrimeCommand },
 			{ "loot", LootCommand },
+			{ "house", HouseCommand },
 			{ "drops", DropsCommand },
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
+			{ "altars", AltarsCommand },
 			{ "record", RecordCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
@@ -2277,7 +2328,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | pings [press | mark <x> <y> <z> | unmark] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo] | distinct [1 | 2 | undo] | picture | rebuild [first]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | xp [mark <skill> | gained [xp]] | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | rolls [list | ref <hex>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | crime [hex id of an NPC | assault <hex id> [<attacker>]] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | chat [open | say <characters> | mute <player id> <on|off>] | talk [pick [n] | subs] | keeps [strip <container hex>] | describe <player | standin [player id] | hex form id> | hudtext | report | newgame [together | ready [off] | start | begin | racemenu close] | bring";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | pings [press | mark <x> <y> <z> | unmark] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo] | distinct [1 | 2 | undo] | picture | rebuild [first]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | xp [mark <skill> | gained [xp]] | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | rolls [list | ref <hex>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | sides [on | off | setting] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | crime [hex id of an NPC | assault <hex id> [<attacker>]] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | altars [<ref hex> | of <ref hex>] | chat [open | say <characters> | mute <player id> <on|off>] | talk [pick [n] | subs] | keeps [strip <container hex>] | describe <player | standin [player id] | hex form id> | hudtext | report | memguard [plant <twice | wrong | write | release | heap | ended | listed> | mark | dump] | newgame [together | ready [off] | start | begin | racemenu close] | bring";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

@@ -21,6 +21,7 @@ namespace CellKeep
 	};
 
 	// Moves a_actor (or the mount it is seated on) into the loaded exterior cell under it when that is another: what was
-	// moved, or none.
-	std::optional<Moved> Keep(RE::Actor* a_actor);
+	// moved, or none. a_waits: whether another cell is under it that it could not be moved into yet (not attached, or a cell
+	// concerned only just): to be asked again in a moment.
+	std::optional<Moved> Keep(RE::Actor* a_actor, bool* a_waits = nullptr);
 }

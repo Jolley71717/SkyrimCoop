@@ -2,6 +2,7 @@
 
 #include "SourceTree.h"
 #include "Text.h"
+#include "game/DownRules.h"
 
 #include <algorithm>
 #include <cctype>
@@ -320,6 +321,13 @@ TEST("text: every language file holds every key and only the mod's, with the pla
 				}
 				// The game's own names for its difficulties, which these languages write as English does.
 				const std::string own = name + " " + std::string{ key };
+				// ... and names of its two sides' people, which are the same word there (Brazilian Portuguese has no game of its own).
+				static const std::set<std::string> SAME_NAMES{ "de.txt side.legion", "pl.txt side.legion", "fr.txt side.vampires", "fr.txt side.rieklings", "es.txt side.rieklings",
+					"es-mx.txt side.rieklings", "pt-br.txt side.rieklings", "pt-br.txt side.dawnguard", "pt-br.txt side.stormcloaks" };
+				if (SAME_NAMES.contains(own)) {
+					CHECK(translated == english);
+					continue;
+				}
 				if (own == "de.txt value.adept" || own == "pl.txt value.adept" || own == "fr.txt value.novice" || own == "fr.txt value.expert") {
 					CHECK(translated == english);
 					continue;
@@ -382,7 +390,7 @@ TEST("text: every message fits the HUD's one line in every language")
 		{ "hours", "24" }, { "seconds", "30" }, { "you", "100" }, { "host", "100" }, { "key", "K" }, { "port", "10578" }, { "n", "16" }, { "count", "15" }, { "health", "100" },
 		{ "mods", "Unofficial Skyrim Special Edition Patch.esp +2" }, { "plugin", "Unofficial Skyrim Special Edition Patch.esp" }, { "place", "Shrine of Talos: Sea Shore Foothills" },
 		{ "item", "Dragonplate Armor of Eminent Conjuration" }, { "name", "Whiterun Guard" }, { "names", "Friend 2, Friend 3, Friend 4" }, { "players", "Friend 2, Friend 3, Friend 4" },
-		{ "speaker", "Whiterun Guard" }, { "line", "What do you need?" } };
+		{ "speaker", "Whiterun Guard" }, { "line", "What do you need?" }, { "side", "Capas de la Tormenta" }, { "sides", "Legion / Capas de la Tormenta" } };
 	const English back;
 	const auto width = [](std::string_view a_text) {
 		int signs = 0;
@@ -427,6 +435,21 @@ TEST("text: every message fits the HUD's one line in every language")
 		}
 	}
 	CHECK(messages > 100 * std::size(LANGUAGES));
+}
+
+TEST("text: the group's start is two sentences in every language, so the second can be shown alone")
+{
+	const English back;
+	const auto    root = SourceTree::Root();
+	REQUIRE(root);
+	for (const auto language : LANGUAGES) {
+		Text::Use(std::string{ language }, Text::Parse(SourceTree::Read(*root / "dist" / "lang" / (std::string{ language } + ".txt"))));
+		for (const auto key : { "down.group", "down.group_here" }) {
+			if (DownRules::Sentences(Text::Get(key)).size() != 2) {
+				Test::Fail(__FILE__, __LINE__, std::format("dist/lang/{}.txt: {} is not two sentences", language, key));
+			}
+		}
+	}
 }
 
 TEST("text: the messages about a report and about a new game name the menu's own words, in every language")

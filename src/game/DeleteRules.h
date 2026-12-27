@@ -34,6 +34,7 @@ namespace DeleteRules
 		bool inWorld = true;      // our player is in the world: no load under way
 		bool saving = false;      // a save is being written in this very call
 		bool mayWait = true;      // the caller asks again at a later tick
+		bool listed = true;       // the cells list it as they should (CellRules::MayCollect)
 	};
 
 	// The steps, in the engine's own order (the script Delete, +A45360, and what it queues, +A42DA0; SE +993860); none: not
@@ -46,7 +47,8 @@ namespace DeleteRules
 	//   the engine does not give it one either.
 	// - With the temporary bit on, Add would send no event and leave the id in the forms' map (+1E5D60) over freed memory.
 	//   The bit comes off at the next frame. While a load is under way Add lists nothing, and during a save nothing more is
-	//   taken out of the world than was asked. All three wait; for a caller that cannot, it is only marked, and its cell's
+	//   taken out of the world than was asked. One the cells do not list right would stay in a list once it is freed
+	//   (CellRules.h). All four wait; for a caller that cannot, it is only marked, and its cell's
 	//   unload frees it.
 	[[nodiscard]] inline std::vector<Step> Plan(const Facts& a_facts)
 	{
@@ -54,7 +56,7 @@ namespace DeleteRules
 			return { Step::kFlagDeleted };
 		}
 		const bool collect = !a_facts.persistent;
-		const bool notNow = a_facts.temporary || !a_facts.inWorld || a_facts.saving;
+		const bool notNow = a_facts.temporary || !a_facts.inWorld || a_facts.saving || !a_facts.listed;
 		if (collect && notNow && a_facts.mayWait) {
 			return {};
 		}

@@ -1,12 +1,15 @@
 #include "game/Bodies.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
+#include "Numbers.h"
 #include "game/ActorEngine.h"
 #include "game/BodyRules.h"
 #include "game/CameraView.h"
 #include "game/MarkerRules.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
+#include "game/SharedRolls.h"
 #include "game/Water.h"
 #include "net/FormsCommand.h"
 
@@ -81,6 +84,9 @@ namespace Bodies
 			std::uint64_t restored = 0, badPoses = 0, waitedSeen = 0, laidSeen = 0, movedSince = 0, outOfReach = 0;
 		};
 		Counts counts;
+
+		// Of which life of a levelled NPC a body of ours is (Protocol::Body::life).
+		std::uint32_t LifeOfBody(const Key& a_key) { return a_key.IsSpawn() ? 0 : SharedRolls::LifeHere(a_key.id, true); }
 
 		// ---- the engine ----
 
@@ -374,7 +380,8 @@ namespace Bodies
 					++counts.fallsEarly;  // no ragdoll yet: what its pelvis has now
 				}
 				const auto [cell, worldspace] = SpaceOf(actor.get());
-				const auto fall = BodyRules::FallOf(key, cell, worldspace, At(actor.get()), pelvis ? VelocityOf(pelvis->body) : Vec{});
+				auto fall = BodyRules::FallOf(key, cell, worldspace, At(actor.get()), pelvis ? VelocityOf(pelvis->body) : Vec{});
+				fall.life = LifeOfBody(key);
 				if (Protocol::BodyHolds(fall)) {
 					outbox.push_back(fall);
 					++counts.fallsSent;
@@ -414,7 +421,8 @@ namespace Bodies
 					++counts.gaveUp;
 				}
 				const auto [cell, worldspace] = SpaceOf(actor.get());
-				if (const auto rest = BodyRules::RestOf(key, cell, worldspace, At(actor.get()), JustBones(BonesOf(actor.get(), Take::kSaid)))) {
+				if (auto rest = BodyRules::RestOf(key, cell, worldspace, At(actor.get()), JustBones(BonesOf(actor.get(), Take::kSaid)))) {
+					rest->life = LifeOfBody(key);
 					outbox.push_back(*rest);
 					++counts.restsSent;
 				} else {
@@ -433,8 +441,8 @@ namespace Bodies
 				return true;
 			}
 			const auto actor = NpcSync::ActorOf(a_fall.key);
-			if (!actor || !actor->Is3DLoaded() || !actor->IsDead()) {
-				return false;
+			if (!actor || !actor->Is3DLoaded() || !actor->IsDead() || LifeOfBody(a_fall.key) != a_fall.life) {
+				return false;  // (a body of an older life here is another's: it stays as it lies)
 			}
 			const auto [bones, carried] = PartedOf(actor.get());
 			const auto pelvis = Pelvis(actor.get(), bones);
@@ -445,6 +453,9 @@ namespace Bodies
 			if (BodyRules::AnyBroken(JustBones(bones))) {
 				logs::info("Bodies: {:08X} is not pushed as it falls: a bone here has a broken pose", a_fall.key.id);
 				return true;  // no push without the broken bone, nor of it
+			}
+			if (!Numbers::Good("a falling body's speed", a_fall.vx, a_fall.vy, a_fall.vz)) {
+				return true;
 			}
 			const auto velocity = ToHavok(BodyRules::Capped({ a_fall.vx, a_fall.vy, a_fall.vz }));
 			Locked(actor.get(), [&] {
@@ -466,7 +477,7 @@ namespace Bodies
 				return true;  // ours now: our own body is the truth
 			}
 			const auto actor = NpcSync::ActorOf(a_rest.key);
-			if (!actor || !actor->Is3DLoaded() || !actor->IsDead()) {
+			if (!actor || !actor->Is3DLoaded() || !actor->IsDead() || LifeOfBody(a_rest.key) != a_rest.life) {
 				down.erase(a_rest.key);
 				inView.erase(a_rest.key);
 				return false;
@@ -474,7 +485,7 @@ namespace Bodies
 			const auto [cell, worldspace] = SpaceOf(actor.get());
 			const bool sameSpace = (cell != 0 && cell == a_rest.cell) || (worldspace != 0 && worldspace == a_rest.worldspace);
 			const Vec  there{ a_rest.x, a_rest.y, a_rest.z };
-			if (!sameSpace || ObjectRules::Distance(At(actor.get()), there) > BodyRules::APPLY_RANGE ||
+			if (!sameSpace || !BodyRules::MayLay(At(actor.get()), there) ||
 				ObjectRules::Distance(At(a_player), there) > ObjectRules::APPLY_RANGE) {
 				return false;
 			}
@@ -505,7 +516,7 @@ namespace Bodies
 			}
 			for (const auto& one : bones) {
 				const auto to = Named(a_rest.bones, one.bone.name);
-				if (ObjectRules::Distance(BodyRules::At(*to), BodyRules::At(one.bone)) > ObjectRules::WRITE_JUMP) {
+				if (!BodyRules::MayLay(BodyRules::At(one.bone), BodyRules::At(*to))) {
 					++counts.tooFar;
 					return true;  // a report never pulls a body across the map
 				}
@@ -543,7 +554,8 @@ namespace Bodies
 			// its bones.
 			const auto from = At(actor.get());
 			if (ObjectRules::Distance(from, there) > BodyRules::REF_SLACK) {
-				actor->SetPosition(RE::NiPoint3{ there.x, there.y, there.z }, true);
+				ActionLog::Often("move", actor);
+				actor->SetPosition(Numbers::Point(RE::NiPoint3{ there.x, there.y, there.z }, actor->GetPosition(), "a body's place"), true);  // engine-direct: the game's own placing, +6770A0
 				ActorEngine::NotePlaced(actor.get());
 				++counts.moved;
 			}
@@ -552,7 +564,8 @@ namespace Bodies
 			const auto [fresh, carried] = PartedOf(actor.get());
 			if (const auto fitting = BodyRules::FitOf(JustBones(fresh), a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				if (ObjectRules::Distance(At(actor.get()), from) > BodyRules::REF_SLACK) {
-					actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
+					ActionLog::Often("move", actor);
+					actor->SetPosition(Numbers::Point(RE::NiPoint3{ from.x, from.y, from.z }, actor->GetPosition(), "a body's place before"), true);  // engine-direct: the game's own placing, +6770A0
 					ActorEngine::NotePlaced(actor.get());
 				}
 				++counts.partial;
@@ -563,7 +576,11 @@ namespace Bodies
 			// is), written with no velocity under the world's lock. Nothing between this write and the read-back below rebuilds
 			// the 3D, so the bodies hold.
 			const auto put = [](RE::bhkRigidBody* a_body, const Protocol::Bone& a_to) {
-				auto             at = ToHavok(BodyRules::At(a_to));
+				const auto place = BodyRules::At(a_to);
+				if (!Numbers::Good("a bone's pose", place.x, place.y, place.z, a_to.rot.x, a_to.rot.y, a_to.rot.z, a_to.rot.w)) {
+					return;
+				}
+				auto             at = ToHavok(place);
 				RE::hkQuaternion rot;
 				rot.vec = RE::hkVector4{ a_to.rot.x, a_to.rot.y, a_to.rot.z, a_to.rot.w };
 				a_body->SetPositionAndRotation(at, rot);
@@ -589,7 +606,8 @@ namespace Bodies
 			// Read back: a bone that came out broken, or a body that is gone, puts every bone, and the reference, back where they lay.
 			if (const auto after = PartedOf(actor.get()); !BodyRules::ReadsBack(JustBones(after.ragdoll), after.carried.size(), fresh.size(), carried.size())) {
 				write(here, BodyRules::BackOf(JustBones(carried), JustBones(carriedBefore)));
-				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
+				ActionLog::Often("move", actor);
+				actor->SetPosition(Numbers::Point(RE::NiPoint3{ from.x, from.y, from.z }, actor->GetPosition(), "a body's place before"), true);  // engine-direct: the game's own placing, +6770A0
 				ActorEngine::NotePlaced(actor.get());
 				++counts.restored;
 				logs::warn("Bodies: {:08X} laid where its runner's lies read back wrong: every bone put back where it lay", a_rest.key.id);
@@ -741,6 +759,9 @@ namespace Bodies
 			++counts.catchUps;
 		}
 		for (const auto& body : a_msg.bodies) {
+			if (!body.key.IsSpawn() && body.life < SharedRolls::SessionLife(body.key.id)) {
+				continue;  // of a life that is over
+			}
 			inView.erase(body.key);  // news of it: where it lay is judged anew
 			if (body.kind == Protocol::BodyKind::kFall) {
 				++counts.fallsHeard;
@@ -750,6 +771,13 @@ namespace Bodies
 				waiting.Rest(body);
 			}
 		}
+	}
+
+	void NextLife(const Protocol::NpcKey& a_key)
+	{
+		waiting.Forget(a_key);
+		down.erase(a_key);
+		inView.erase(a_key);
 	}
 
 	void Clear()

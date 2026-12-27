@@ -65,7 +65,7 @@ namespace VirtualPad
 				const auto now = Clock::now();
 				{
 					std::scoped_lock l{ lock };
-					a_state->pad = pad.State(now);
+					a_state->pad = pad.Read(now);
 					a_state->packet = packets.Number(a_state->pad);
 				}
 				++answered;
@@ -350,13 +350,15 @@ namespace VirtualPad
 			const auto ago = last == 0 ? std::string{ "never" } :
 			                             std::format("{} ms ago", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - Clock::time_point{ Clock::duration{ last } }).count());
 			PadPlan::Gamepad state;
+			std::uint32_t    stretched = 0;
 			{
 				std::scoped_lock l{ lock };
 				state = pad.State(Clock::now());
+				stretched = pad.Stretched();
 			}
-			return std::format("plugged={} hooks=[{}] reads=[{},{},{},{}] answered={} lastRead={} caps={} gameSeesPad={} front={} {} walk={}",
+			return std::format("plugged={} hooks=[{}] reads=[{},{},{},{}] answered={} lastRead={} caps={} stretched={} gameSeesPad={} front={} {} walk={}",
 				plugged.load(), hooked.empty() ? "none" : hooked, reads[0].load(), reads[1].load(), reads[2].load(), reads[3].load(), answered.load(), ago,
-				capabilityReads.load(), input && input->IsGamepadConnected(), GameInFront(), PadPlan::Describe(state), walking ? "on" : lastWalk);
+				capabilityReads.load(), stretched, input && input->IsGamepadConnected(), GameInFront(), PadPlan::Describe(state), walking ? "on" : lastWalk);
 		}
 	}
 
@@ -494,6 +496,11 @@ namespace VirtualPad
 		}
 		if (command.kind == Kind::kStop) {
 			looking.reset();
+			{
+				// the stick too, now: held on for STEER_HOLD it would turn the view past what was aimed at as the next press comes
+				std::scoped_lock l{ lock };
+				pad.SetStick(true, 0.0f, 0.0f, std::nullopt);
+			}
 			lookAim = PadPlan::kAimNone;
 			return "stopped looking";
 		}
@@ -618,6 +625,15 @@ namespace VirtualPad
 		} else {
 			out += " pick: none";
 		}
+		// What a press goes through before anything is activated (+7B2660, ActivateHandler's ProcessButton): the handler's own
+		// state, whether handlers are told at all, and the controls that are on.
+		if (const auto controls = RE::PlayerControls::GetSingleton(); controls && controls->GetActivateHandler()) {
+			const auto handler = controls->GetActivateHandler();
+			const auto map = RE::ControlMap::GetSingleton();
+			out += std::format(" press: down={} held={} heldDone={} disabled={} told={} activate={} looking={}", handler->unk18, handler->unk19, handler->heldButtonActionSuccess ? 1 : 0,
+				handler->disabled ? 1 : 0, handler->IsInputEventHandlingEnabled() ? 1 : 0, map && map->IsActivateControlsEnabled() ? 1 : 0, map && map->IsLookingControlsEnabled() ? 1 : 0);
+		}
+		logs::info("Pick: {}", out);  // whole: a lane's own lines are cut short
 		return out;
 	}
 }

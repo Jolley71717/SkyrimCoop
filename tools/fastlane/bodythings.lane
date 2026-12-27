@@ -1,0 +1,417 @@
+# What a dead body or a chest holds, and our player's own things in it.
+# A friend's made one who died: its things are kept (Loot: '... holds ...: kept for its next copy') and are on the next copy of it, after a walk away and after a save.
+# Our own tempered, enchanted, named dagger, which no friend's game can be told of: put into such a body it is back in the bag when the menu shuts; in a chest a friend's take is
+# never of ours; it is there whole when the friend leaves or the session ends with the menu open.
+# 'loot marks <ref> <item>' says each stack's temper, enchantment, charge and name; 'marked' takes or puts the one that has any.
+# A used enchanted dagger (0008970B, 500 charge): the engine writes the hand's charge onto the stack as it is taken off (+6B2E50).
+title a friend's dead spawn holds the same things after a walk away and a save, and our own tempered dagger comes back from a dead horse
+
+step gift
+need game
+dev godmode on
+need reply '^godmode=1 '
+dev console player.removeitem 0001397E 9999 -- set-up: the save's player has a plain one (drops.lane's own line)
+wait 1
+bot giver --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift --do 6:drop:8970B:1:1.6:1397E:500:Keep -- an iron dagger, tempered, enchanted and named; and a game-enchanted one, tempered (1397E is no enchantment, so it gets none of its own)
+wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
+wait until bot:giver 'drop [0-9]+ of 0008970B lies' 10
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+set KEEP 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0008970B count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
+dev drops take $GIFT
+wait 3
+dev drops take $KEEP
+wait 3
+stop bot:giver
+dev loot marks 14 1397E
+need reply '^count=1 marked=1 \| health=1\.60 ench=00045D58 .* name=Gift' -- our player's own, whole
+set MARKS 'loot marks 14 1397E' 'marked=1 \| (.*)$'
+dev loot marks 14 8970B
+need reply '^count=1 marked=1 \| health=1\.60 ench=00000000 .* name=Keep' -- tempered, its enchantment the form's own
+set KEPT 'loot marks 14 8970B' 'marked=1 \| (.*)$'
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+
+step bandit
+need game
+bot friend --relative 1 --at 0,200,0 --speed 0 --seconds 320 --do 2:spawn:39CF6;8:died:spawn -- a bandit its game made: what he wears and carries is another roll each time
+wait until game 'NPCs: player [0-9]+.s spawn [0-9A-F]{8} shown by a copy' 15
+log SPAWN game 'NPCs: player [0-9]+.s spawn ([0-9A-F]{8}) shown by a copy'
+log COPY game 'spawn $SPAWN shown by a copy ([0-9A-F]{8})'
+expect engine $COPY dead == 0 5 -- alive first (engine state)
+wait until game 'the copy $COPY of player [0-9]+.s spawn $SPAWN lies dead here' 25
+expect engine $COPY dead == 1 5
+wait until game 'the body $COPY of player [0-9]+.s spawn $SPAWN holds .*: kept for its next copy' 15
+dev loot inv $COPY
+need reply 'items=([3-9]|[1-9][0-9]) ' -- his own rolled things
+set OWN 'loot inv $COPY' ' (?!0001397E)([0-9A-F]{8}):1:(armor|weapon|misc|potion|ingredient|ammo):shared( |$)'
+dev loot take $COPY $OWN 1 -- one of his own things out
+need reply '^took 1'
+dev console player.additem 5ACE4 2
+wait 1
+dev loot put $COPY 5ACE4 2 -- and two of ours in
+need reply '^put 2'
+wait 5 -- it is read again every two seconds
+dev loot inv $COPY
+need reply ' 0005ACE4:2:'
+set HOLDS 'loot inv $COPY' 'items=[0-9]+ \| (.*)$'
+dev session status -- for the reader
+
+step walk
+need game
+dev 'console cow Tamriel 10 0'
+wait until game 'the copy $COPY of player .* (taken away|left with its cell|was gone from our world already)' 40
+wait 3
+dev 'console cow Tamriel -4 -6'
+wait until game 'the body of player [0-9]+.s spawn $SPAWN placed again where it lay' 40
+log AGAIN game 'spawn $SPAWN shown by a copy ([0-9A-F]{8})'
+expect engine $AGAIN 3d == 1 10
+expect engine $AGAIN dead == 1 10
+wait until game 'the body $AGAIN of player [0-9]+.s spawn $SPAWN holds .* as before' 10
+log ROLL1 game 'the body $AGAIN of player .* as before \(its own roll was (.*)\)' -- for the reader: this copy's own roll was another
+wait 3
+dev loot inv $AGAIN
+expect reply ' 0005ACE4:2:' -- what was put in, once
+dev loot inv $AGAIN
+expect reply 'items=[0-9]+ \| $HOLDS$' -- the whole list is the same (engine inventory)
+
+step save
+need game
+dev console save SkyrimCoopLaneThings
+wait until game 'Save: saving .SkyrimCoopLaneThings' 10
+wait until game 'the body of player [0-9]+.s spawn $SPAWN placed again where it lay' 20
+log SAVED game 'spawn $SPAWN shown by a copy ([0-9A-F]{8})'
+expect engine $SAVED 3d == 1 10
+expect engine $SAVED dead == 1 10
+wait until game 'the body $SAVED of player [0-9]+.s spawn $SPAWN holds .* as before' 10
+log ROLL2 game 'the body $SAVED of player .* as before \(its own roll was (.*)\)'
+wait 3
+dev loot inv $SAVED
+expect reply ' 0005ACE4:2:'
+dev loot inv $SAVED
+expect reply 'items=[0-9]+ \| $HOLDS$' -- the same after a save
+
+step bandit-back
+need game
+dev use $SAVED -- the container menu, as a player opens it
+wait 3
+dev where
+need reply 'menus=[^ ]*ContainerMenu'
+dev loot put $SAVED 1397E 1 marked -- put in while the menu is open
+need reply '^put 1 marked health=1\.60 ench=00045D58 '
+wait 1
+dev loot marks $SAVED 1397E
+need reply 'marked=1 [|] $MARKS$' -- it is in the bandit
+dev pad button b -- shuts the menu
+wait until game 'Loot: 1 thing.s. that are our player.s alone are back in the bag from the body $SAVED' 5
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'Your own things are back in your bag[.] This body won.t last[.]' -- the line our player reads
+wait 1
+dev where
+expect reply 'menus=(?![^ ]*ContainerMenu)' -- shut
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 \| $MARKS$' -- back in the bag, once, with the same temper, enchantment and name (engine inventory)
+dev loot marks $SAVED 1397E
+expect reply 'marked=0$' -- and not in the bandit
+dev loot inv $SAVED
+expect reply 'items=[0-9]+ \| $HOLDS$' -- and his own things are as they were
+stop bot:friend
+wait until game 'Players: player [0-9]+ left' 20
+
+step dagger
+need game
+bot rider --relative 1 --at 0,150,0 --speed 0 --seconds 120 --do 2:spawn:68D6E;8:died:spawn
+wait until game 'NPCs: player [0-9]+.s spawn [0-9A-F]{8} shown by a copy' 15
+log HORSE game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+wait until game 'the copy $HORSE of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 25
+expect engine $HORSE dead == 1 5
+wait 8 -- it has to be dead, not dying: a body still dying can't be searched, by any player (+690B60)
+dev loot marks 14 1397E
+need reply '^count=1 marked=1 \| $MARKS$'
+dev use $HORSE -- the container menu, as a player opens it
+wait 3
+dev where
+need reply 'menus=[^ ]*ContainerMenu'
+dev loot put $HORSE 1397E 1 marked -- put in while the menu is open
+need reply '^put 1 marked health=1\.60 ench=00045D58 '
+wait 1
+dev loot marks $HORSE 1397E
+need reply 'marked=1 [|] $MARKS$' -- it is in the horse
+dev pad button b -- shuts the menu
+wait until game 'Loot: 1 thing.s. that are our player.s alone are back in the bag from the body $HORSE' 5
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'Your own things are back in your bag[.] This body won.t last[.]' -- the line our player reads
+wait 1
+dev where
+expect reply 'menus=(?![^ ]*ContainerMenu)' -- shut
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 \| $MARKS$' -- back in the bag, once, with the same temper, enchantment and name (engine inventory)
+dev loot marks $HORSE 1397E
+expect reply 'marked=0$' -- and not in the horse
+stop bot:rider
+
+# An ordinary chest, nobody's: our tempered dagger and a plain one of the same kind. The friend hears of the plain one alone, and takes that one.
+step chest-place
+need game
+dev console coc BleakFallsBarrow01 -- the lane lent's place
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+dev console player.moveto 000AA8CB
+wait 4
+dev console player.moveto 000AA8CB -- again: right after a load the first may be undone
+wait 4
+set CHEST 'refs near 20000 container' 'ref=([0-9A-F]{8}) kind=container (?![^|]*locked=1)[^|]*loaded=1' -- the nearest container that is not locked
+dev console $CHEST.removeallitems -- set-up: known contents
+dev console player.moveto $CHEST
+wait 4
+dev console player.additem 1397E 1 -- a plain one beside ours
+wait 1
+dev loot marks 14 1397E
+need reply '^count=2 marked=1 [|] $MARKS$'
+bot looter --live 1 --relative 1 --at 0,150,0 --speed 0 --seconds 300
+wait until bot:looter 'welcomed as player ([0-9]+)' 15
+set ME 'session status' ' player=([0-9]+)'
+wait 3
+
+step chest-put
+need game
+dev console player.additem 5ACE4 1
+wait 1
+dev loot put $CHEST 5ACE4 1 -- an ingot: they hear what our player puts in
+need reply '^put 1$'
+wait until bot:looter 'loot $CHEST put 0005ACE4 x1 player $ME' 10
+dev loot put $CHEST 1397E 1 marked -- ours first
+need reply '^put 1 marked health=1[.]60 '
+wait 4 -- time for a word of it to come
+expect bot:looter none 'loot $CHEST (put) (0001397E)' -- the friend hears nothing of it
+dev loot put $CHEST 1397E 1 -- then the plain one
+need reply '^put 1$'
+wait until bot:looter 'loot $CHEST put 0001397E x1 player $ME' 10 -- of that they hear
+dev loot marks $CHEST 1397E
+need reply '^count=2 marked=1 [|] $MARKS$'
+tell bot:looter take $CHEST 1397E 1 -- and take it
+wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10
+wait 1
+dev loot marks $CHEST 1397E
+expect reply '^count=1 marked=1 [|] $MARKS$' -- the plain one is gone, ours lies there as it was (engine inventory)
+
+step chest-take
+need game
+dev loot take $CHEST 1397E 1 marked
+need reply '^took 1 marked '
+wait 1
+dev loot take $CHEST 5ACE4 1 -- and the ingot, of which they hear
+need reply '^took 1$'
+wait until bot:looter 'loot $CHEST take 0005ACE4 x1 player $ME' 10
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 [|] $MARKS$' -- back in the bag, once, whole
+dev loot marks $CHEST 1397E
+expect reply '^count=0 marked=0$'
+expect bot:looter none 'loot $CHEST (take) (0001397E) .* $ME' -- and the friend hears nothing of that
+
+step chest-again
+need game
+dev console player.additem 1397E 1
+dev loot put $CHEST 1397E 1 marked
+need reply '^put 1 marked '
+dev loot put $CHEST 1397E 1
+need reply '^put 1$'
+wait until bot:looter 'loot $CHEST put 0001397E x1 player $ME' 10
+tell bot:looter take $CHEST 1397E 1
+wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10
+wait 1
+dev loot marks $CHEST 1397E
+need reply '^count=1 marked=1 [|] $MARKS$'
+
+# A used enchanted dagger the game made beside our tempered one of the same kind: the friend's take is of the used one.
+step chest-used
+need game
+dev loot put $CHEST 5ACE4 1 -- the ingot: they hear what our player puts in
+need reply '^put 1$'
+wait until bot:looter 'loot $CHEST put 0005ACE4 x1 player $ME' 10
+dev loot put $CHEST 8970B 1 marked -- ours, tempered
+need reply '^put 1 marked health=1[.]60 '
+wait 4
+expect bot:looter none 'loot $CHEST (put) (0008970B)' -- the friend hears nothing of it
+dev console player.additem 8970B 1
+dev godmode off -- so the charge can be used
+dev console player.equipitem 8970B
+wait 3
+dev console player.damageav rightitemcharge 200
+wait 1
+dev console player.unequipitem 8970B
+wait 2
+dev godmode on
+dev loot marks 14 8970B
+need reply '^count=1 marked=1 [|] health=0[.]00 ench=00000000 .* charge=300 name=-$' -- used: 300 of 500
+dev loot put $CHEST 8970B 1
+need reply '^put 1$'
+wait until bot:looter 'loot $CHEST put 0008970B x1 player $ME' 10
+dev loot marks $CHEST 8970B
+need reply '^count=2 marked=2 ' -- both lie there
+tell bot:looter take $CHEST 8970B 1
+wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10
+wait 1
+dev loot marks $CHEST 8970B
+expect reply '^count=1 marked=1 [|] $KEPT$' -- the used one went, ours stays with its temper (engine inventory)
+dev loot take $CHEST 8970B 1 marked
+need reply '^took 1 marked '
+wait 1
+dev loot marks 14 8970B
+expect reply '^count=1 marked=1 [|] $KEPT$' -- and comes back to the bag as it was
+dev loot take $CHEST 5ACE4 1 -- the ingot too, for the next step
+need reply '^took 1$'
+wait until bot:looter 'loot $CHEST take 0005ACE4 x1 player $ME' 10
+
+step chest-take-all
+need game
+dev console player.additem 5ACE4 1 -- set-up: something plain to take with it
+wait 1
+dev loot put $CHEST 5ACE4 1
+need reply '^put 1$'
+wait 1
+dev use $CHEST -- the container menu
+wait 3
+dev where
+need reply 'menus=[^ ]*ContainerMenu'
+dev pad unplug -- the game takes no key while it sees a pad
+wait 2
+dev 'keys press r' -- Take All
+wait until bot:looter 'loot $CHEST take 0005ACE4 x1 player $ME' 10 -- the friend hears of the ingot, so the key took all
+wait 2
+dev loot marks $CHEST 1397E
+expect reply '^count=0 marked=0$'
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 [|] $MARKS$' -- ours is in the bag, once, whole
+expect bot:looter none 'loot $CHEST (take) (0001397E)' -- and of it they hear nothing
+dev where
+expect reply 'menus=(?![^ ]*ContainerMenu)' -- and the menu is shut
+tell bot:looter quit
+expect exit bot:looter 0
+
+# The friend leaves the session while our player has the friend's dead made man open, our own dagger in him. By design a body stays (NpcRules::KeepsSpawnBody):
+# the menu stays open, and the dagger comes out by hand. Should the body go instead, the log says 'our container menu is shut' and the dagger is back by itself.
+step friend-leaves
+need game
+dev 'console cow Tamriel 10 0'
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+dev pad stick l 0 0 100 -- the pad again
+wait 3
+dev console player.removeitem 0001397E 9999 -- set-up: this step brings its own, whatever became of the last step's
+wait 1
+dev loot marks 14 1397E
+need reply '^count=0 '
+bot giver3 --relative 1 --seconds 25 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift
+wait until bot:giver3 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set FRESH 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+dev drops take $FRESH
+wait 3
+stop bot:giver3
+wait until game 'Players: player [0-9]+ left' 20
+bot heir --live 1 --relative 1 --at 0,200,0 --speed 0 --seconds 200 --do 2:spawn:39CF6;8:died:spawn
+wait until game 'NPCs: player [0-9]+.s spawn [0-9A-F]{8} shown by a copy' 15
+log LEFT game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+wait until game 'the copy $LEFT of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 25
+wait 8 -- dead, not dying
+dev loot marks 14 1397E
+need reply '^count=1 marked=1 [|] $MARKS$'
+dev console $LEFT.removeitem 0001397E 99 -- set-up: should he carry an iron dagger of his own
+wait 1
+dev use $LEFT
+wait 3
+dev where
+need reply 'menus=[^ ]*ContainerMenu'
+dev loot put $LEFT 1397E 1 marked -- put in while the menu is open
+need reply '^put 1 marked health=1[.]60 ench=00045D58 '
+wait 1
+dev loot marks $LEFT 1397E
+need reply 'marked=1 [|] $MARKS$' -- it is in him
+tell bot:heir quit
+wait until game 'Players: player [0-9]+ left' 15
+wait 14 -- longer than anything of a friend who has gone is kept for
+dev describe $LEFT -- for the reader
+dev loot marks $LEFT 1397E -- for the reader
+dev loot marks 14 1397E -- for the reader
+dev where -- for the reader
+dev pad unplug
+wait 2
+dev 'keys press r' -- Take All, by hand; with the menu shut already it only draws or lights nothing (R readies the weapon)
+wait 3
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 [|] $MARKS$' -- ours is in the bag, once, whole
+dev where
+expect reply 'menus=(?![^ ]*ContainerMenu)' -- and the menu is shut
+wait 3
+expect engine 14 3d == 1 -- the game goes on
+
+# The session ends while our player has a friend's dead made man open, our own dagger in him, a plain and an equal one in the bag: the three may merge there, which frees the row's list.
+# Last: nothing of the lane needs the session after it. The menu shuts by itself.
+step session-ends
+need game
+dev where
+need reply 'menus=(?![^ ]*ContainerMenu)' -- nothing left open by the step before
+dev pad stick l 0 0 100 -- the pad again
+wait 3
+dev console player.removeitem 0001397E 9999 -- set-up: this step brings its own, whatever became of the last step's
+wait 1
+dev loot marks 14 1397E
+need reply '^count=0 '
+bot giver2 --relative 1 --seconds 35 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift --do 6:drop:1397E:1:1.6:45D58:800:Gift -- ours and one equal to it
+wait until bot:giver2 'drop [0-9]+ of 0001397E lies' 20
+wait until bot:giver2 'drop [0-9]+ of 0001397E lies' 10
+wait 3
+set OURS 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+dev drops take $OURS
+wait 3
+set EQUAL 'drops list' 'id=((?!$OURS )[0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+dev drops take $EQUAL
+wait 3
+dev console player.additem 1397E 1 -- and a plain one
+wait 1
+dev loot marks 14 1397E
+need reply '^count=3 marked=(1 [|] $MARKS|2 [|] $MARKS [|] $MARKS)$' -- ours, its equal and a plain one
+set STACKS 'loot marks 14 1397E' '^count=3 marked=([12]) '
+bot maker --relative 1 --at 0,200,0 --speed 0 --seconds 120 --do 2:spawn:39CF6;8:died:spawn
+wait until game 'NPCs: player [0-9]+.s spawn [0-9A-F]{8} shown by a copy' 15
+log MAN game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+wait until game 'the copy $MAN of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 25
+wait 8 -- dead, not dying
+dev console $MAN.removeitem 0001397E 99 -- set-up: should he carry an iron dagger of his own
+wait 1
+dev use $MAN
+wait 3
+dev where
+need reply 'menus=[^ ]*ContainerMenu'
+dev loot put $MAN 1397E 1 marked -- put in while the menu is open
+need reply '^put 1 marked health=1[.]60 ench=00045D58 '
+wait 1
+dev loot marks $MAN 1397E
+need reply '^count=1 marked=1 [|] $MARKS$' -- it is in him
+dev loot marks 14 1397E
+need reply '^count=2 '
+dev session leave
+dev pad stick l 0 -1 150 -- hover and click at once
+dev pad button a
+wait until game 'Session: left' 5
+wait 2
+dev where
+expect reply 'menus=(?![^ ]*ContainerMenu)' -- the menu shut by itself
+dev loot marks 14 1397E
+expect reply '^count=3 marked=$STACKS [|] ' -- the three are back in the bag, none lost, none doubled
+expect reply 'marked=(1 [|] $MARKS|2 [|] $MARKS [|] $MARKS)$' -- and ours is whole
+wait 5
+expect engine 14 3d == 1 -- the game goes on
+dev loot marks 14 1397E
+expect reply '^count=3 marked=$STACKS [|] ' -- still once
+
+step cleanup
+need game
+dev godmode off

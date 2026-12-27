@@ -17,6 +17,7 @@
 #include <deque>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -100,6 +101,12 @@ namespace QuestRules
 		std::string_view editorId;
 		std::string_view why;
 		bool             extra = false;  // a Creation's, not the base game's: not in the audit
+		// It only offers: begun, it does nothing until its own player takes it up, and the story begins it for everyone once. So a
+		// friend's stage may begin it here too (OnlyItsPlayerBegins).
+		bool             offers = false;
+		// ... and the story's quest and stage that begins it, by whatever way: once that is done here it is due (OfferStarter).
+		std::string_view with{};
+		std::uint16_t    withStage = 0;
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
@@ -117,7 +124,9 @@ namespace QuestRules
 		OwnQuest{ "DialogueCidhnaMine", "a term in Cidhna Mine is the prisoner's own" },
 		OwnQuest{ "FreeformCidhnaMineA", "a term in Cidhna Mine is the prisoner's own" },
 		OwnQuest{ "DialogueFollower", "who follows a player is that player's own" },
-		OwnQuest{ "HousePurchase", "a house is bought and furnished by its owner" },
+		// The stewards' offers. MQ102's start-up stage 5 sets MQ00 5, which starts it, and nothing else does: not begun once a
+		// story made here is past that, no steward ever sells our player a house. Buying one is its stage 10, set by their own talk.
+		OwnQuest{ "HousePurchase", "a house is bought and furnished by its owner", false, true, "MQ102", 5 },
 		OwnQuest{ "BYOHHouseBuilding", "a homestead is built by its owner" },
 		OwnQuest{ "BYOHHouseFalkreath", "a homestead is built by its owner" },
 		OwnQuest{ "BYOHHouseHjaalmarch", "a homestead is built by its owner" },
@@ -928,6 +937,12 @@ namespace QuestRules
 		return nullptr;
 	}
 
+	// Whether only its own player's doing begins a quest: one each player plays for themselves, but for those that only offer.
+	[[nodiscard]] inline bool OnlyItsPlayerBegins(const Facts& a_facts)
+	{
+		return Classify(a_facts) == Class::kOwn && !OwnQuestOf(a_facts.editorId)->offers;
+	}
+
 	// What this game reads of a quest a script is about to set a stage of, for SetsOffAgain.
 	struct EndedQuest
 	{
@@ -986,6 +1001,9 @@ namespace QuestRules
 		bool                        sessionEnded = false;
 		// ... and this game brings our player's story through it now (StoryStarter): its past is made, not put aside.
 		bool                        caughtUp = false;
+		// It is a stage from before the oath of a side our player is brought to (SideRules::SideWatch::Brings): the oath alone
+		// is made, as they never walked the way there.
+		bool                        beforeOath = false;
 
 		// This game ran the quest: it runs, has ended, or was stopped part way (it has a current stage). The one notion of
 		// "started here" the rules use (kParked, PAST_SETTLE, kPassed, kStopped).
@@ -1107,6 +1125,9 @@ namespace QuestRules
 		// stage or end said live, are made as ever.
 		if (!a_here.Ran() && a_reporter == 0 && a_here.sessionEnded && !a_here.caughtUp) {
 			return Verdict::kParked;
+		}
+		if (a_here.beforeOath) {
+			return Verdict::kPassed;
 		}
 		// Stopped here part way (ran, not running, not ended): the session's word does not start it again. Its stages below
 		// where it stopped are passed (below), the rest dropped.
@@ -1674,6 +1695,42 @@ namespace QuestRules
 	private:
 		std::optional<Clock::time_point>  quietSince;
 		std::unordered_set<std::uint32_t> begun;
+	};
+
+	// Begins an offer (OwnQuest::offers) the game itself did not, though the stage that begins it is done here: seen with MQ102
+	// brought to its end within seconds, where MQ102 5 was set and HousePurchase did not run after (where its scripts ended is
+	// not known; the lane story-start reads it). The game has SETTLE to do it; then the engine's own start is asked, and again a few times, as an alias may not fill yet.
+	class OfferStarter
+	{
+	public:
+		static constexpr auto SETTLE = std::chrono::seconds{ 15 };
+		static constexpr auto AGAIN = std::chrono::minutes{ 1 };
+		static constexpr int  TRIES = 3;
+
+		// Whether to start it now. a_passed: the stage that begins it is done here. a_ran: it runs, has ended or ran once.
+		[[nodiscard]] bool Next(std::string_view a_offer, bool a_passed, bool a_ran, Clock::time_point a_now)
+		{
+			if (!a_passed || a_ran) {
+				asked.erase(a_offer);
+				return false;
+			}
+			const auto [it, first] = asked.try_emplace(a_offer, Asked{ a_now + SETTLE, 0 });
+			if (first || it->second.tries >= TRIES || a_now < it->second.due) {
+				return false;
+			}
+			it->second = { a_now + AGAIN, it->second.tries + 1 };
+			return true;
+		}
+
+		void Clear() { asked.clear(); }
+
+	private:
+		struct Asked
+		{
+			Clock::time_point due;
+			int               tries = 0;
+		};
+		std::map<std::string_view, Asked> asked;  // by the names in OWN_QUESTS
 	};
 
 	// The quests the session had finished before our player ever began them, caught up here since: what the session's past

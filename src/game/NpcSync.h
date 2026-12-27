@@ -60,6 +60,9 @@ namespace NpcSync
 	void HitAnswers(const Protocol::NpcHitAnswers& a_msg);
 	void Healths(const Protocol::NpcHealths& a_msg);
 	void Deaths(const Protocol::NpcDeaths& a_msg);
+	// Levelled NPCs whose cell brought them back, here or in a friend's game (SharedRolls::TakeBegun): their death is over, and
+	// what was kept of the old one is not the next one's. A body here whose cell has not come back stays as it lies.
+	void NextLives();
 	// Raised dead (docs/DESIGN.md, "Raised dead"): a body a friend's spell has up again, its health, that it fell; or what the
 	// server says of one of ours.
 	void Raised(const Protocol::NpcUp& a_msg);
@@ -101,11 +104,19 @@ namespace NpcSync
 	// game has it loaded; none: neither), the NPC an actor shows (none: no NPC this game shares or copies), who runs an
 	// NPC as the server said (0: nobody), and the NPCs this game runs with their actors.
 	[[nodiscard]] RE::NiPointer<RE::Actor>                                         ActorOf(const Protocol::NpcKey& a_key);
+	// A copy that left with its cell and is back in the world: true when it shows its friend's spawn again (CopyBack::WhatThen).
+	// False: the caller sends it out (main thread).
+	[[nodiscard]] bool TakeUp(RE::Actor* a_actor);
 	// Our copies of friends' spawns that lie dead here (main thread).
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> SpawnBodies();
 	// Whether a_actor, made as the game ran, is in a save of ours: BeforeSave leaves it there (main thread; LootRules::Waiting::StaysInSave).
 	[[nodiscard]] bool                                                             StaysInSave(const RE::Actor* a_actor);
 	[[nodiscard]] std::optional<Protocol::NpcKey>                                  KeyOf(RE::Actor* a_actor);
+	// A friend's horse lent to our player (Horses), main thread. Borrow: the copy of a_key we placed is run and said by this game from now,
+	// as a mount of ours made as the game ran; its form id (0: no copy of it stands here). EndBorrowed: it goes, our player off it first.
+	[[nodiscard]] std::uint32_t                                                    Borrow(const Protocol::NpcKey& a_key);
+	[[nodiscard]] RE::NiPointer<RE::Actor>                                         Borrowed();
+	void                                                                           EndBorrowed();
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
 	// One we run is not let go of while it is out of our world (Changes.h). Main thread.
 	void Hold(const Protocol::NpcKey& a_key, bool a_on);

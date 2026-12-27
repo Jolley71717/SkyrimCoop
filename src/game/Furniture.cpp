@@ -1,5 +1,6 @@
 #include "game/Furniture.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/Console.h"
@@ -438,6 +439,7 @@ namespace Furniture
 				++counts.activates;
 				logs::info("Furniture: {} is put in {:08X} ({}): the furniture activated by it ({})", RiderText(a_rider), furniture->GetFormID(), SitRules::KindName(a_wanted.sit.kind),
 					ActivateReadings(actor.get(), furniture.get()));
+				ActionLog::Did("use", furniture);
 				furniture->ActivateRef(actor.get(), 0, nullptr, 1, false);
 				break;
 			case SitRules::Act::kConsole:
@@ -513,6 +515,7 @@ namespace Furniture
 				freesForced.fetch_add(1, std::memory_order_relaxed);
 			}
 			static const RE::BSFixedString defaultState{ "IdleForceDefaultState" };
+			ActionLog::Often("animation event to", a_actor);
 			a_actor->NotifyAnimationGraph(defaultState);
 			freesWritten.fetch_add(1, std::memory_order_relaxed);
 		}

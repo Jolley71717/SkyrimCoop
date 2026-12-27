@@ -1,6 +1,7 @@
 #include "game/Knocks.h"
 
 #include "DevLine.h"
+#include "Numbers.h"
 #include "game/Allies.h"
 #include "game/Furniture.h"
 #include "game/KnockRules.h"
@@ -196,7 +197,7 @@ namespace Knocks
 		void ChangeParalysis(RE::Actor* a_actor, float a_by)
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
-				values->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kParalysis, a_by);
+				values->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kParalysis, Numbers::Or(a_by, 0.0f, "a paralysis"));
 			}
 		}
 
@@ -236,6 +237,9 @@ namespace Knocks
 		{
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			if (!process) {
+				return false;
+			}
+			if (!Numbers::Good("a knock's", a_push.from.x, a_push.from.y, a_push.from.z, a_push.magnitude)) {
 				return false;
 			}
 			process->KnockExplosion(a_actor, RE::NiPoint3{ a_push.from.x, a_push.from.y, a_push.from.z }, a_push.magnitude);
