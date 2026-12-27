@@ -1302,6 +1302,7 @@ What a stage does not take from our player, its quest does not miss, and what a 
 - **The embassy after it** (230): the gate takes a pick and fast travel is on again, but the hall's front door is locked again. To a friend anywhere else; alone, outside the front door. It needs no record of who made the stage: what sets it finds the player somewhere else, and every way back into the hall is locked.
 - **The Emperor's tower** ("To Kill an Empire", 70 until 200): the killer is out on the bridge, and both doors are locked until the quest's end in the Sanctuary. To a friend outdoors in Solitude, the bridge too; else before the tower's main door. Before 70 the doors are locked as the quest wants it, and its stage 60 opens the bridge.
 - **The abandoned house in Markarth** ("The House of Horrors", 500): the quest failed as the priest was attacked outside, and locks the only door as it ends. To a friend outdoors in Markarth; else before the door.
+- **Astrid's shack** (`DB02`, from 40, or 220): its key comes with one talk of hers, which she has at 30 alone and which sets 40; a key is no shared reward, so only the talker gets it. Once a friend had that talk, or killed her and took the key, our player is set before the door after 20 s. Not while the key lies in there or on a body, as the game played alone leaves it, and not before 40, where the quest holds a player there on purpose. In a session or not. Read, not tested in a game; the lane is `held071`.
 
 Whoever has a door's key is not shut in.
 

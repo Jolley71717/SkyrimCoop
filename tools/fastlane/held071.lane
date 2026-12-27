@@ -2,19 +2,19 @@
 # back"): the yard behind the Companions' hall, and Astrid's shack.
 #
 # CLAIM    Our player walks into the yard after a friend's ceremony, and later sleeps after a friend had Astrid's talk: both times they
-#          can walk again.
-# COVERS   ControlsRule::ROWS, the rows C02 and DB02; ControlsBack's AtSpot.
+#          can walk again. And once the friend has the shack's key, they are set before its door.
+# COVERS   ControlsRule::ROWS, the rows C02 and DB02; ControlsBack's AtSpot; ShutInRules::ROWS, DB02 40.
 # ENGINE   Read in the game's scripts: the box 000734BE takes the controls while C02 runs, whatever its stage, and only the ceremony's
 #          end gives them back; C02 200 stops the ceremony. DBEntranceQuest 20 has the next sleep bring our player to the shack without
-#          controls; Astrid begins her talk only before DB02 10.
-# SCENE    The console begins the quests here; the friend's words make C02 20 and 200, and DB02 10. Our player walks by the virtual pad
+#          controls; Astrid begins her talk only before DB02 10, and gives the key of the door in one at 30, which sets 40.
+# SCENE    The console begins the quests here; the friend's words make C02 20 and 200, and DB02 10 and 40. Our player walks by the virtual pad
 #          and uses a bed. 200 is said once they are held: it stops our own copy of the ceremony, which could free them by itself.
 # HAPPENED movement=0 is read in the yard and in the shack: the game's own scripts took it.
 # ELSE     Something of the game could give them back: the log's line says that we did, for which quest, and once.
 # BREAK    Without the two rows nothing gives them back: the unit tests are red without each. This lane was not played on an old build.
 # BACK     Load a save after it: quests of the Companions and of the Dark Brotherhood were begun.
 #
-# About five minutes, in a world where neither quest began (a new character will do).
+# About six minutes, in a world where neither quest began (a new character will do).
 #   tools\fastlane\fastlane.ps1 held071 -GoTo 'coc RiverwoodSleepingGiantInn'
 title a friend's ceremony and a friend's talk with Astrid leave our player no place without controls
 
@@ -25,7 +25,7 @@ dev 'quest C02'
 need reply 'quest=C02 .*enabled=0 ' -- scene: not begun
 dev 'quest DB02'
 need reply 'quest=DB02 .*enabled=0 '
-bot friend --live 1 --radius 0 --seconds 500
+bot friend --live 1 --radius 0 --do 1:restall:yes --seconds 600
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend is in
 dev console startquest C02
 wait 3
@@ -74,18 +74,19 @@ dev console setstage DBEntranceQuest 20 -- scene: the note has come, and the nex
 wait 3
 tell bot:friend queststage 1EA51 10
 wait until game 'Quests: made DB02 stage 10 here' 45 -- the friend had her talk
-tell bot:friend quit
-dev session leave
-wait 4
 dev console 000539DB.setownership -- set-up: a bed our player may use
 dev console player.moveto 000539DB
 wait 3
-dev use 000539DB
-wait 3
-dev where
-expect reply 'menus=.*Sleep/Wait' -- the game asks how long
 dev pad stick l 0 0 100
 wait 1
+dev use 000539DB
+wait until game 'Rest: our Sleep/Wait menu is shut again' 15 -- a session's sleep is asked for first
+wait 3
+dev menu press select
+wait until bot:friend 'rest ask [0-9]+ by player [0-9]+ hours 8 phase 1 ' 15 -- and agreed to
+dev menu close
+wait until game 'Rest: our Sleep/Wait menu may stay: ask' 15
+wait 2
 dev pad button a 100
 expect engine 14 cell ~ 50F1E$ 60 -- happened: our player is in the shack
 wait 5
@@ -95,8 +96,30 @@ wait until game 'Quests: our player could not move for 30 s: DB02 its stage 10, 
 wait 1
 dev downed
 expect reply 'movement=1 .*controls=' -- back (engine state)
+expect reply 'shutin: .*DB02:40 shut=0 over=0 inside=1 locked=1 ' -- and still shut in on purpose: the quest goes on here
 dev pad stick l 0 0 100
 wait 1
 dev walkto 1850 960 1 50 10
 wait until game 'Pad: walkto arrived to .1850,960. ' 15 -- and they walk about it
 expect game count 'Quests: our player could not move for 30 s: DB02 ' == 1
+expect game count 'ShutIn: our player was shut in at ' == 0 -- nobody was put out before the friend had the key
+
+step door
+need game
+tell bot:friend queststage 1EA51 40 -- the friend had the talk that gives the key
+wait until game 'Quests: made DB02 stage 40 here' 45
+wait until game 'ShutIn: our player was shut in at Astrid.s shack .DB02 40.: put past its doors' 60 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x > -35000 -- check: where the door leads (engine state)
+expect engine 14 x < -33600
+expect engine 14 y > 93300
+expect engine 14 y < 94600
+dev pad stick l 0 0 100
+wait 1
+dev pad stick l 0 100 1500 -- and our player walks away from it
+wait 3
+dev downed
+expect reply 'movement=1 .*controls='
+expect game count 'ShutIn: our player was shut in at ' == 1
+tell bot:friend quit
