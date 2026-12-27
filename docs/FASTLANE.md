@@ -117,7 +117,7 @@ bot's flag left out, before it counts.
 | `placed <ref\|'standin N'> <x> <y> <z> <angle>` | the same two looks for up to 10 s, and nobody is moved: for a friend's stand-in, which the bot places |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
 | `fight <ref>[,<ref>...] <seconds> [reach <units>] until <command> <regex>` | our player fights the nearest of them that is there and alive, by the pad: `walkto` (`pathto` when that got stuck), `lookat <ref> aim`, `pad trigger r`, every fifth blow a held one, until the command's answer matches ([below](#a-fight-of-the-lanes-own)) |
-| `shoot <ref> <arrows> until <command> <regex>` | `lookat <ref> aim` until the view is within 3 degrees, the trigger held 1.4 s and let go, then the command for 3 s; the drawn bow is the lane's to give |
+| `shoot <ref> <arrows> [within <seconds>] until <command> <regex>` | `lookat <ref> aim` until the view is within 3 degrees, the trigger held 1.4 s and let go, then the command for 3 s; the drawn bow is the lane's to give |
 | the game's log | `log path` once, `log flush` before each read |
 
 `ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
@@ -265,9 +265,14 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 ## A fight of the lane's own
 
 `fight` and `shoot` play a fight by real input, so a lane need not kill its boss by the console. Each ends, and its line says how:
-the answer matches (PASS, with the blows and seconds); or it FAILS and stops the step: the time or the arrows are over, our player
+the answer matches after a blow or an arrow of ours (PASS, with the blows and seconds); or it FAILS and stops the step: the time or the arrows are over, our player
 died or is down, nobody of them was there and alive for 20 s, one could not be reached for 40 s, the view did not come onto it, the
-question was refused, or the answer matched before the first blow. The stick, the view and the trigger are let go at every end.
+question was refused, or the answer matched with nothing of ours before it. The stick, the view and the trigger are let go at every end.
+
+What is ours: a blow counts when the one struck has less `health` than before the press, or is dead, in a look within the blow's time; an
+arrow when the game counted one more launched (`shots`, which counts in a session only) and the answer was still no after that press
+and before the count. A boss who moves on by himself is a FAIL so. A friend's blow in the same half second would count for ours. What
+can also end by its own clock (Harkon's shield) wants `within`, and a check of something only the arrow does.
 
 The question goes to the game that fights; `game ` or `game2 ` before it asks the other one: `game2 shoot <ref> 3 until 'game ref
 <shield>' ' enabled=0 '`. The lane arms our player, draws the weapon and plugs the pad in first (see `harkon`). It takes a moderate

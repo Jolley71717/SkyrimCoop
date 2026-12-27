@@ -1,18 +1,19 @@
 # The lane words `fight` and `shoot` (docs/FASTLANE.md, "A fight of the lane's own"): our player fights by real input, the virtual pad,
-# until something the game itself says is so. Every way out is named, and none is waited for without end. Read by fastlane.ps1 after
-# lib.ps1; Dev, Field and Use-Game are the runner's.
+# until something the game itself says is so. It passes only when the game had shown a blow or an arrow of ours before that: a boss who
+# moves on by himself, or a thing that ends by its own clock, is no pass. Every way out is named, and none is waited for without end.
+# Read by fastlane.ps1 after lib.ps1; Dev, Field and Use-Game are the runner's.
 
 $FIGHT_REFS_RE = '^([0-9A-Fa-f]{1,8}|\$\{?[A-Z][A-Z0-9_]*\}?)(,([0-9A-Fa-f]{1,8}|\$\{?[A-Z][A-Z0-9_]*\}?))*$'
 $FIGHT_FAR = 40   # seconds without getting nearer to somebody out of reach
 $FIGHT_GONE = 20  # ... and with nobody of them there
 
 # fight <ref>[,<ref>...] <seconds> [reach <units>] until <dev command> <regex>
-# shoot <ref> <arrows> until <dev command> <regex>
+# shoot <ref> <arrows> [within <seconds>] until <dev command> <regex>
 # @{ Why; Refs; Most; Reach; Ask; Of; Until }: Why '' when well formed. The question goes to the game that fights unless it begins with
 # `game ` or `game2 `.
 function Read-FightLine([string[]]$t) {
-	$usage = if ($t[0] -eq 'fight') { 'fight wants <ref>[,<ref>...] <seconds, 1 to 600> [reach <units>] until <dev command> <regex>' } else { 'shoot wants <ref> <arrows, 1 to 20> until <dev command> <regex>' }
-	$f = @{ Why = $usage; Refs = @(); Most = 0; Reach = 130.0; Ask = ''; Of = ''; Until = '' }
+	$usage = if ($t[0] -eq 'fight') { 'fight wants <ref>[,<ref>...] <seconds, 1 to 600> [reach <units>] until <dev command> <regex>' } else { 'shoot wants <ref> <arrows, 1 to 20> [within <seconds, 2 to 60>] until <dev command> <regex>' }
+	$f = @{ Why = $usage; Refs = @(); Most = 0; Within = 0; Reach = 130.0; Ask = ''; Of = ''; Until = '' }
 	if ($t.Count -lt 6 -or $t[1] -notmatch $FIGHT_REFS_RE -or $t[2] -notmatch '^[1-9][0-9]{0,2}$') { return $f }
 	$f.Refs = @($t[1] -split ','); $f.Most = [int]$t[2]
 	if ($f.Most -gt $(if ($t[0] -eq 'fight') { 600 } else { 20 }) -or ($t[0] -eq 'shoot' -and $f.Refs.Count -ne 1)) { return $f }
@@ -20,6 +21,10 @@ function Read-FightLine([string[]]$t) {
 	if ($t[0] -eq 'fight' -and $t[3] -eq 'reach') {
 		if ($t[4] -notmatch '^[1-9][0-9]{1,3}$') { return $f }
 		$f.Reach = [double]$t[4]; $i = 5
+	}
+	if ($t[0] -eq 'shoot' -and $t[3] -eq 'within') {
+		if ($t[4] -notmatch '^[1-9][0-9]?$' -or [int]$t[4] -lt 2 -or [int]$t[4] -gt 60) { return $f }
+		$f.Within = [int]$t[4]; $i = 5
 	}
 	if ($t.Count -ne $i + 3 -or $t[$i] -ne 'until' -or -not $t[$i + 1].Trim()) { return $f }
 	$f.Ask = $t[$i + 1]; $f.Until = $t[$i + 2]
@@ -39,6 +44,12 @@ function Get-Between([string]$one, [string]$two) {
 	$d = @(foreach ($k in 'x', 'y', 'z') { $a = Read-Number $one $k; $b = Read-Number $two $k; if ($null -eq $a -or $null -eq $b) { return $null }; $a - $b })
 	return @{ Flat = [Math]::Sqrt($d[0] * $d[0] + $d[1] * $d[1]); Up = [Math]::Abs($d[2]) }
 }
+# A field an answer names twice with two values, as "a, b", or ''. Field takes the first, so a check of it would judge by chance.
+function Get-Twice([string]$text, [string]$name) {
+	$all = @([regex]::Matches($text, "(?:^|\s)$([regex]::Escape($name))=([^\s]+)") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+	if ($all.Count -gt 1) { return $all -join ', ' }
+	return ''
+}
 # What is asked, of the game it is about.
 function Ask-Until($f) {
 	$back = $script:onGame
@@ -53,7 +64,36 @@ function Get-OurEnd([string]$me) {
 	if ($me -like 'error*' -or (Field $me 'found') -ne '1') { return "our player is not there ($me)" }
 	return ''
 }
-function Stop-Fighting { foreach ($c in 'walkto stop', 'pathto stop', 'lookat stop', 'pad off') { [void](Dev $c) } }
+function Stop-Fighting {
+	foreach ($c in 'walkto stop', 'pathto stop', 'lookat stop', 'pad off') {
+		$said = Dev $c
+		if ($said -like 'error*') { Write-Host "        $c`: $said" -ForegroundColor Yellow }
+	}
+}
+# Presses the attack and looks at the one struck for as long as the blow lasts: whether their health fell, or they did. Several looks, as
+# one with no health left may be deleted a second later. $before: their describe from before the press.
+function Test-Blow([string]$ref, [string]$before, [int]$hold, [int]$lasts) {
+	$had = Read-Number $before 'health'; $hit = $false
+	$clock = [Diagnostics.Stopwatch]::StartNew()
+	[void](Dev "pad trigger r 1 $hold")
+	while ($clock.ElapsedMilliseconds -lt $lasts) {
+		if (-not $hit) {
+			$now = Dev "describe $ref"; $has = Read-Number $now 'health'
+			$hit = (Field $now 'dead') -eq '1' -or ($null -ne $had -and $null -ne $has -and $has -lt $had)
+		}
+		Start-Sleep -Milliseconds 100
+	}
+	return $hit
+}
+# How many shots of our own player's the game has launched (`shots`, less those of the NPCs run here); $null outside a session, where
+# the mod does not look for them.
+function Get-OurShots {
+	$said = Dev 'shots'
+	if ((Field $said 'active') -ne '1') { return $null }
+	$n = @(foreach ($k in 'seen', 'npc', 'coalesced', 'dropped') { Read-Number $said $k })
+	if ($n.Count -ne 4 -or $n -contains $null) { return $null }
+	return $n[0] - $n[1] - $n[2] - $n[3]
+}
 
 # Fights until it is so. @{ Ok; Why; Reply }: Why names how it ended.
 function Invoke-Fight($f) {
@@ -61,24 +101,27 @@ function Invoke-Fight($f) {
 	if ($reply -match $f.Until) { return @{ Ok = $false; Why = "it was so before the first blow: $reply"; Reply = $reply } }
 	$refs = @($f.Refs | ForEach-Object { ([Convert]::ToUInt32($_, 16)).ToString('X8') })
 	$clock = [Diagnostics.Stopwatch]::StartNew(); $seen = 0.0; $near = 0.0; $best = [double]::MaxValue; $target = ''
-	$blows = 0; $moving = ''; $moves = 0; $why = ''
+	$blows = 0; $hits = 0; $moving = ''; $moves = 0; $why = ''
 	$log = { param($s) Write-Host ("        {0,5:0.0} s  {1}" -f $clock.Elapsed.TotalSeconds, $s) }
 	try {
 		while ($true) {
 			$now = $clock.Elapsed.TotalSeconds
 			$reply = Ask-Until $f
-			if ($reply -match $f.Until) { return @{ Ok = $true; Why = "after $blows blows and $([Math]::Round($now)) s"; Reply = $reply } }
+			if ($reply -match $f.Until) {
+				if ($hits) { return @{ Ok = $true; Why = "after $blows blows, $hits of them seen to hurt, and $([Math]::Round($now)) s"; Reply = $reply } }
+				$why = "it was so with no blow of ours that hurt anybody (of $blows)"; break
+			}
 			if ($reply -like 'error*') { $why = "it can't be asked: $reply"; break }
 			if ($now -ge $f.Most) { $why = "$($f.Most) s are over after $blows blows"; break }
 			$me = Dev 'describe 14'
 			$why = Get-OurEnd $me; if ($why) { break }
 			# the nearest of them that is there and alive
-			$pick = ''; $is = $null
+			$pick = ''; $is = $null; $picked = ''
 			foreach ($ref in $refs) {
 				$it = Dev "describe $ref"
 				if ((Field $it 'found') -ne '1' -or (Field $it '3d') -ne '1' -or (Field $it 'dead') -eq '1' -or (Field $it 'disabled') -eq '1') { continue }
 				$far = Get-Between $me $it
-				if ($far -and ($null -eq $is -or $far.Flat + $far.Up -lt $is.Flat + $is.Up)) { $pick = $ref; $is = $far }
+				if ($far -and ($null -eq $is -or $far.Flat + $far.Up -lt $is.Flat + $is.Up)) { $pick = $ref; $is = $far; $picked = $it }
 			}
 			if (-not $pick) {
 				if ($moving) { Stop-Fighting; $moving = '' }
@@ -93,8 +136,8 @@ function Invoke-Fight($f) {
 				[void](Dev "lookat $pick aim")
 				$blows++
 				# a press, and every fifth time held: a power blow
-				[void](Dev "pad trigger r 1 $(if ($blows % 5) { 130 } else { 900 })")
-				Start-Sleep -Milliseconds $(if ($blows % 5) { 650 } else { 1500 })
+				$hurt = if ($blows % 5) { Test-Blow $pick $picked 130 650 } else { Test-Blow $pick $picked 900 1500 }
+				if ($hurt) { $hits++ }
 				continue
 			}
 			# out of reach: straight at them, and by the game's own path when that gets stuck
@@ -113,11 +156,14 @@ function Invoke-Fight($f) {
 	return @{ Ok = $false; Why = $why; Reply = $reply }
 }
 
-# Shoots arrows until it is so: each is drawn to the full as the view is on it (3 degrees), then looked for up to 3 s.
+# Shoots arrows until it is so: each is drawn to the full as the view is on it (3 degrees), then looked for up to 3 s. It must still have
+# been not so as the game counted the arrow gone: asked all through the draw, and the count is read between two questions.
 function Invoke-Shoot($f) {
 	$reply = Ask-Until $f
 	if ($reply -match $f.Until) { return @{ Ok = $false; Why = "it was so before the first arrow: $reply"; Reply = $reply } }
-	$ref = ([Convert]::ToUInt32($f.Refs[0], 16)).ToString('X8'); $clock = [Diagnostics.Stopwatch]::StartNew(); $why = ''
+	$ref = ([Convert]::ToUInt32($f.Refs[0], 16)).ToString('X8'); $left = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $why = ''
+	if ($null -eq (Get-OurShots)) { return @{ Ok = $false; Why = 'the game counts arrows in a session only'; Reply = $reply } }
+	$over = { $f.Within -and $clock.Elapsed.TotalSeconds -ge $f.Within }
 	try {
 		for ($n = 1; $n -le $f.Most; $n++) {
 			$why = Get-OurEnd (Dev 'describe 14'); if ($why) { break }
@@ -131,16 +177,25 @@ function Invoke-Shoot($f) {
 				if (-not $on) { Start-Sleep -Milliseconds 100 }
 			}
 			if (-not $on) { $why = "the view never came onto it in 5 s: $look"; break }
+			if (& $over) { break }
+			$had = Get-OurShots; $gone = $false
 			[void](Dev 'pad trigger r 1 1400')
 			$flies = [Diagnostics.Stopwatch]::StartNew()
 			do {
-				Start-Sleep -Milliseconds 200
 				$reply = Ask-Until $f
-				if ($reply -match $f.Until) { return @{ Ok = $true; Why = "with arrow $n, $([Math]::Round($clock.Elapsed.TotalSeconds, 1)) s after the first was aimed"; Reply = $reply } }
-			} while ($flies.Elapsed.TotalSeconds -lt 4.4)
+				if ($reply -match $f.Until) {
+					$at = [Math]::Round($clock.Elapsed.TotalSeconds, 1)
+					if ($gone -or $left) { return @{ Ok = $true; Why = "with arrow $(if ($gone) { $n } else { $n - 1 }), $at s after the first was aimed"; Reply = $reply } }
+					$why = "it was so before an arrow of ours had left, $at s after the first was aimed"; break
+				}
+				if (-not $gone) { $now = Get-OurShots; $gone = $null -ne $now -and $null -ne $had -and $now -gt $had }
+				Start-Sleep -Milliseconds 80
+			} while ($flies.Elapsed.TotalSeconds -lt 4.4 -and -not (& $over))
+			if ($why) { break }
 			if ($reply -like 'error*') { $why = "it can't be asked: $reply"; break }
+			if ($gone) { $left++ }
 		}
-		if (-not $why) { $why = "$($f.Most) arrows changed nothing" }
+		if (-not $why) { $why = if (& $over) { "$($f.Within) s are over, $left arrows had left" } else { "$($f.Most) draws, $left arrows that left, changed nothing" } }
 	} finally { Stop-Fighting }
 	return @{ Ok = $false; Why = $why; Reply = $reply }
 }

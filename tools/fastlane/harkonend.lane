@@ -12,9 +12,11 @@
 # SCENE    The console starts the quest, sets 10 and 60 (no scene plays), arms both players and keeps them from dying. All blows and
 #          arrows are the pad's.
 # HAPPENED fights says who runs him and that his script heard of the fight; the shield is seen up before each arrow.
-# ELSE     The shield could go by itself: two arrows are over about 10 s after it was seen to come, sooner than that. He could die with no
-#          visit to the shrine under too strong a blow: each of the three is waited for.
-# BREAK    A friend's arrow that does not reach the shield in his runner's game leaves enabled=1 after both arrows.
+# ELSE     The shield could go by itself, 12 s and more after it came: the friend has 9, and the step wants an arrow the game counted
+#          before the end. And only the hit of a blessed arrow takes 50 of his health, by his script, as he can be hurt again: nobody
+#          strikes him then. He could die with no visit to the shrine under too strong a blow: each of the three is waited for.
+# BREAK    A friend's arrow that does not reach the shield in his runner's game leaves him invulnerable. One that reaches it and is not
+#          taken for Auriel's, or whose shooter is not seen with blessed arrows there, leaves his health as it was.
 # BACK     Both games' worlds are their own (games.ps1): the user's saves are neither read nor written.
 title Harkon is fought to his end by two players, and the friend's bow brings his shield down
 step setup
@@ -72,22 +74,40 @@ game2 expect reply 'led=02007C25 copy=1 .*heard=0 combat=1' -- check: a copy the
 step first
 need game
 need game2
+game2 dev lookat 0200D1BD aim -- the friend aims at the shrine beforehand
 dev ref 0200F6A0
 expect reply ' enabled=0 ' -- no shield yet
 fight 0200EC8B,0200EC1B 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: he is at the shrine behind his shield
-game2 shoot 0200EC8B 2 until 'game ref 0200F6A0' ' enabled=0 ' -- check: the friend's arrow brings it down in his runner's game
+expect engine 0200EC8B invulnerable == 1 5 -- happened: nothing can hurt him
+set HP 'describe 0200EC8B' ' health=(-?[0-9]+) .* invulnerable=1 '
+game2 shoot 0200D1BD 2 within 9 until 'game describe 0200EC8B' ' invulnerable=0 ' -- check: the friend's arrow ends it in his runner's game
+expect engine 0200EC8B health <= ${HP-25} 2 -- check: and was taken for a blessed one of Auriel's Bow
+watch 15 'enabled=0' 'ref 0200F6A0' 'enabled=[01]'
+expect reply 'enabled=0' -- check: the shield is gone
 step second
 need game
 need game2
+game2 dev lookat 0200D1BD aim
 fight 0200EC8B,0200EC1B 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: at the shrine again
+expect engine 0200EC8B invulnerable == 1 5 -- happened: nothing can hurt him
+set HP 'describe 0200EC8B' ' health=(-?[0-9]+) .* invulnerable=1 '
 game2 dev ref 0200F6A0
 game2 expect reply ' enabled=1 ' -- check: the friend sees the shield they are to shoot
-game2 shoot 0200EC8B 2 until 'game ref 0200F6A0' ' enabled=0 ' -- check
+game2 shoot 0200D1BD 2 within 9 until 'game describe 0200EC8B' ' invulnerable=0 ' -- check: the friend's arrow ends it in his runner's game
+expect engine 0200EC8B health <= ${HP-25} 2 -- check: and was taken for a blessed one of Auriel's Bow
+watch 15 'enabled=0' 'ref 0200F6A0' 'enabled=[01]'
+expect reply 'enabled=0' -- check: the shield is gone
 step third
 need game
 need game2
+game2 dev lookat 0200D1BD aim
 fight 0200EC8B,0200EC1B 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: for the last time
-game2 shoot 0200EC8B 2 until 'game ref 0200F6A0' ' enabled=0 ' -- check
+expect engine 0200EC8B invulnerable == 1 5 -- happened: nothing can hurt him
+set HP 'describe 0200EC8B' ' health=(-?[0-9]+) .* invulnerable=1 '
+game2 shoot 0200D1BD 2 within 9 until 'game describe 0200EC8B' ' invulnerable=0 ' -- check: the friend's arrow ends it in his runner's game
+expect engine 0200EC8B health <= ${HP-25} 2 -- check: and was taken for a blessed one of Auriel's Bow
+watch 15 'enabled=0' 'ref 0200F6A0' 'enabled=[01]'
+expect reply 'enabled=0' -- check: the shield is gone
 step end
 need game
 need game2

@@ -41,6 +41,12 @@ public class FakeSkyrimGame
 	bool joined, aim = true;
 	public bool menu;
 	int blows, fallsAt, steps;  // presses of the attack trigger; how many of them the foe (0001348A) takes (fake foe <n>); walks begun
+	int quick, alone;  // presses that were no draw of a bow; after so many questions (fake blows) it falls by itself (fake alone <n>)
+	bool misses, deletes, lying, deaf, early;  // nothing hurts it; it is gone right after its death was seen; no session counts arrows; it falls as the bow is drawn
+	List<System.Diagnostics.Stopwatch> drawn = new List<System.Diagnostics.Stopwatch>();
+	int Arrows() { int n = 0; foreach (var d in drawn) { if (d.ElapsedMilliseconds >= 1400) { n++; } } return n; }
+	int Struck() { int n = quick; foreach (var d in drawn) { if (d.ElapsedMilliseconds >= 1900) { n++; } } return misses ? 0 : n; }  // an arrow flies for half a second
+	bool Fell() { return (fallsAt > 0 && Struck() >= fallsAt) || (alone < 0) || (early && drawn.Count > 0); }
 	int looks, onces;  // onces: how often `fake once` came
 	string smooth = "good";
 	int reads, goneIn;
@@ -206,7 +212,7 @@ public class FakeSkyrimGame
 			if (w.Length == 2 && w[1] == "flush") { return "flushed"; }
 			return "error: usage: log [path | flush]";
 		case "fake":
-			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3]; return "set"; }
+			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3].Replace('_', ' '); return "set"; }
 			if (w.Length == 3 && w[1] == "reused") { reused = w[2] == "on"; return "reused " + w[2]; }
 			if (w.Length == 3 && w[1] == "body") { body = w[2] == "off" ? null : w[2].Split(';'); played = null; standIn.Remove("gone"); return "body"; }
 			if (w.Length == 3 && w[1] == "pace") { pace = int.Parse(w[2]); return "pace " + pace; }
@@ -216,8 +222,13 @@ public class FakeSkyrimGame
 			if (w.Length == 3 && w[1] == "jump") { jump = w[2] == "off" ? null : w[2].Split(','); jumpAt = 0; return "jump"; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "awards") { awards = c.Substring(c.IndexOf("awards ") + 7); return "awards"; }
-			if (w.Length == 3 && w[1] == "foe") { fallsAt = int.Parse(w[2]); blows = steps = 0; hx = 5000; hy = 5000; hz = 0; return "foe"; }
-			if (w.Length == 2 && w[1] == "blows") { return "blows=" + blows + " steps=" + steps + " fell=" + (fallsAt > 0 && blows >= fallsAt ? 1 : 0); }
+			if (w.Length == 3 && w[1] == "foe") { fallsAt = int.Parse(w[2]); blows = steps = quick = alone = 0; misses = deletes = lying = deaf = early = false; drawn.Clear(); hx = 5000; hy = 5000; hz = 0; return "foe"; }
+			if (w.Length == 2 && w[1] == "blows") { if (alone > 0 && --alone == 0) { alone = -1; } return "blows=" + blows + " steps=" + steps + " fell=" + (Fell() ? 1 : 0); }
+			if (w.Length == 3 && w[1] == "alone") { alone = int.Parse(w[2]); return "alone"; }
+			if (w.Length == 2 && w[1] == "misses") { misses = true; return "misses"; }
+			if (w.Length == 2 && w[1] == "deletes") { deletes = true; return "deletes"; }
+			if (w.Length == 2 && w[1] == "deaf") { deaf = true; return "deaf"; }
+			if (w.Length == 2 && w[1] == "early") { early = true; return "early"; }
 			if (w.Length == 3 && w[1] == "life") { life = w[2]; return "ok"; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
@@ -234,7 +245,8 @@ public class FakeSkyrimGame
 			if (w.Length < 2) { return "error: usage"; }
 			var what = c.Substring(9).Trim().ToLowerInvariant();
 			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine life=" + life; }
-			if (what == "0001348a") { if (strolls) { hx -= 84; } return "what=ref found=1 id=0001348A x=" + F(hx) + " y=" + F(hy) + " z=" + F(hz) + " rz=" + F(ha) + " 3d=1 dead=" + (fallsAt > 0 && blows >= fallsAt ? 1 : 0); }
+			if (what == "0001348a" && lying) { return "what=" + what + " found=0"; }
+			if (what == "0001348a") { if (deletes && Fell()) { lying = true; } if (strolls) { hx -= 84; } return "what=ref found=1 id=0001348A x=" + F(hx) + " y=" + F(hy) + " z=" + F(hz) + " rz=" + F(ha) + " 3d=1 dead=" + (Fell() ? 1 : 0) + " health=" + (100 - Struck()); }
 			if (what == "ff000801" && reused) { return "what=base found=1 id=FF000801 face=58E81D07 charState=0"; }
 			if (what == "standin" || what == "standin 2" || what == "ff000801") { return StandIn(); }
 			if (what == "name:horse" || what == "1abcd" || what == "0001abcd") { return "what=name found=1 id=0001ABCD 3d=1 rider=none mounted=0"; }
@@ -244,6 +256,7 @@ public class FakeSkyrimGame
 			if (w[1] == "0001348A") { steps++; hx = 1060; hy = 2000; hz = -50; return "walking"; }  // it is the foe that comes here
 			return w[1] == "stop" ? "stopped; last: arrived" : "error: no such reference";
 		case "pathto": return "stopped";
+		case "shots": return "shots active=" + (deaf ? 0 : 1) + " hooked=1/1 | ours seen=" + (7 + Arrows()) + " sent=7 byKind=- npc=3 dual=0 coalesced=2 dropped=1 notOurs=0";
 		case "lookat":
 			if (w.Length == 1) { return "looking off=" + (aim ? "0.4" : "40.0") + " pitchOff=-0.2 on=" + (aim ? 1 : 0); }
 			if (w[1] == "0001348A") { return "looking at " + w[1]; }
@@ -255,7 +268,7 @@ public class FakeSkyrimGame
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
 		case "godmode": File.AppendAllText(Path.Combine(saves, "..", "godmode"), c + "\n"); return "godmode=" + (c == "godmode on" ? "1 was=0" : "0 was=1");
 		case "use": menus = "ContainerMenu,HUD_Menu"; return "used";
-		case "pad": if (c.StartsWith("pad trigger r ")) { blows++; } if (c == "pad button b" && menus != "HUD_Menu") { menus = "HUD_Menu"; File.AppendAllText(Path.Combine(saves, "..", "shut"), c + "\n"); } return "ok";
+		case "pad": if (c.StartsWith("pad trigger r ")) { blows++; if (w.Length > 4 && int.Parse(w[4]) >= 1400) { drawn.Add(System.Diagnostics.Stopwatch.StartNew()); } else { quick++; } } if (c == "pad button b" && menus != "HUD_Menu") { menus = "HUD_Menu"; File.AppendAllText(Path.Combine(saves, "..", "shut"), c + "\n"); } return "ok";
 		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" || c == "savenow script" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } if (quitLine != "") { Log(quitLine); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
@@ -369,7 +382,7 @@ frobnicate the game
 	Test-Case '$LINE in a lane with no line directive is refused' @($noline, '-Check') 2 @('\$LINE is set by no line before it')
 
 	# fight and shoot: what does not read, and every end there is.
-	foreach ($no in "fight 1348A until 'fake blows' 'fell=1'", "fight 1348A 601 until 'fake blows' 'fell=1'", "fight 1348A 30 until 'fake blows' 'x*'", "shoot 1348A,14 3 until 'fake blows' 'fell=1'", "shoot 1348A 0 until 'fake blows' 'fell=1'") {
+	foreach ($no in "fight 1348A until 'fake blows' 'fell=1'", "fight 1348A 601 until 'fake blows' 'fell=1'", "fight 1348A 30 until 'fake blows' 'x*'", "shoot 1348A,14 3 until 'fake blows' 'fell=1'", "shoot 1348A 0 until 'fake blows' 'fell=1'", "shoot 1348A 2 within 1 until 'fake blows' 'fell=1'") {
 		Test-Case "a line that does not read: $no" @((Write-Lane 'nofight' "title t`nstep one`nneed game`n$no"), '-Check') 2 @(' wants <ref>')
 	}
 	$fight = Write-Lane 'fight' @"
@@ -410,7 +423,50 @@ need game
 dev fake aim on
 dev fake foe 0
 "@
-	Test-Case 'fight and shoot: each ends, and says how' @($fight) 1 @('PASS +it falls: after 6 blows', 'PASS +by six blows', 'FAIL +it lies there: it was so before the first blow', 'FAIL +it never falls: 3 s are over after [1-9]', 'FAIL +we fall: our player is down', 'PASS +the second arrow: with arrow 2', 'FAIL +one is too few: 1 arrows changed nothing', 'FAIL +it is never aimed at: the view never came onto it in 5 s') @('> fake foe 1:')
+	# Each of these passed once with nothing of ours in it.
+	$alone = Write-Lane 'alone' @"
+title what falls by itself is no fight won
+step walks
+need game
+dev fake foe 0
+dev fake alone 2
+fight 1348A 30 until 'fake blows' 'fell=1' -- it fell as we came
+step misses
+need game
+dev fake foe 0
+dev fake misses
+dev fake alone 5
+fight 1348A 30 until 'fake blows' 'fell=1' -- no blow hurt it
+step early
+need game
+dev fake foe 0
+dev fake early
+shoot 1348A 2 until 'fake blows' 'fell=1' -- the bow was still drawn
+step deaf
+need game
+dev fake foe 1
+dev fake deaf
+shoot 1348A 2 until 'fake blows' 'fell=1' -- nobody counts the arrow
+step slow
+need game
+dev fake foe 9
+shoot 1348A 5 within 3 until 'fake blows' 'fell=1' -- too late
+step twice
+need game
+dev fake set swimming 0_swimming=told
+expect engine standin swimming == 0 -- it is said twice
+step deleted
+need game
+dev fake set swimming 0
+dev fake foe 1
+dev fake deletes
+fight 1348A 30 until 'fake blows' 'fell=1' -- one blow, and it is gone
+step last
+need game
+dev fake foe 0
+"@
+	Test-Case 'fight and shoot: nothing of ours in it is a FAIL' @($alone) 1 @('FAIL +it fell as we came: it was so with no blow of ours that hurt anybody \(of 0\)', 'FAIL +no blow hurt it: it was so with no blow of ours that hurt anybody \(of [1-9]', 'FAIL +the bow was still drawn: it was so before an arrow of ours had left', 'FAIL +nobody counts the arrow: the game counts arrows in a session only', 'FAIL +too late: 3 s are over', 'FAIL +it is said twice: describe names swimming twice', 'PASS +one blow, and it is gone: after 1 blows, 1 of them')
+	Test-Case 'fight and shoot: each ends, and says how' @($fight) 1 @('PASS +it falls: after 6 blows, 6 of them', 'PASS +by six blows', 'FAIL +it lies there: it was so before the first blow', 'FAIL +it never falls: 3 s are over after [1-9]', 'FAIL +we fall: our player is down', 'PASS +the second arrow: with arrow 2', 'FAIL +one is too few: 1 draws, 1 arrows that left, changed nothing', 'FAIL +it is never aimed at: the view never came onto it in 5 s') @('> fake foe 1:')
 
 	# No game (nothing on the dev channel's port): the bot and server checks run, the game's are SKIP, exit 0.
 	$free = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $free.Start(); $nothing = $free.LocalEndpoint.Port; $free.Stop()
