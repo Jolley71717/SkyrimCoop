@@ -144,7 +144,7 @@ namespace Scenes
 				const auto ref = a_scene->parentQuest->GetAliasedRef(alias).get();
 				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
 				const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;  // none: a player, or nobody the session has
-				if (key && SceneRules::AsksFor({ .player = actor->IsPlayerRef(), .here = actor->Is3DLoaded() && !actor->IsDisabled(), .dead = actor->IsDead(),
+				if (key && SceneRules::AsksFor({ .player = actor->IsPlayerRef(), .here = NpcSync::DrawnHere(actor), .dead = actor->IsDead(),
 							   .friendsSpawn = key->IsSpawn() && key->spawner != ourId })) {
 					out.push_back(*key);
 				}
@@ -176,7 +176,7 @@ namespace Scenes
 				}
 				const auto key = NpcSync::KeyOf(actor).value_or(Key{ actor->GetFormID(), 0 });
 				const auto runner = NpcSync::RunnerOf(key);
-				here.copy = runner != 0 && runner != ourId;
+				SceneRules::RunBy(here, runner, ourId, NpcSync::DrawnHere(actor));
 				if (!SceneRules::Completes(here, a_playing.at.phase, a_playing.play)) {
 					continue;
 				}
@@ -242,7 +242,7 @@ namespace Scenes
 				return;
 			}
 			one.play.Answered(SceneBook::Answer::kFollows);
-			one.play.Heard({ a_msg.round, a_msg.phase });
+			one.play.Heard({ a_msg.round, a_msg.phase }, a_msg.player);
 			one.leader = a_msg.player;
 			break;
 		case What::kWaits:

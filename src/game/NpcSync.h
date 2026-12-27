@@ -119,6 +119,9 @@ namespace NpcSync
 	[[nodiscard]] RE::NiPointer<RE::Actor>                                         Borrowed();
 	void                                                                           EndBorrowed();
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
+	// It stands in our world, in a place that is there now: not in a room our player left, which the engine keeps for a while with
+	// all in it. Main thread.
+	[[nodiscard]] bool DrawnHere(RE::Actor* a_actor);
 	// One we run is not let go of while it is out of our world (Changes.h). Main thread.
 	void Hold(const Protocol::NpcKey& a_key, bool a_on);
 	// The cast of the scenes our game leads, all of them (Scenes): not let go of for our player's distance from them. Main thread.
