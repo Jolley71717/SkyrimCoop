@@ -447,3 +447,4 @@ loot.own_back = Tus propios objetos vuelven a tu inventario. Este cuerpo no dura
 putby.chest = Lo que le diste a Malborn está en el cofre de la cocina de la embajada.
 putby.home = Lo que le diste a Malborn está en tu cofre, con Delphine.
 putby.bag = Lo que guardaste para la embajada volvió a tu inventario.
+shutin.brought = Las puertas quedaron cerradas detrás de {player}. Ahora estás a su lado.

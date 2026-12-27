@@ -491,6 +491,7 @@ namespace Text
 		{ "putby.chest", "What you gave Malborn is in the chest in the embassy's kitchen." },
 		{ "putby.home", "What you gave Malborn is in your chest at Delphine's." },
 		{ "putby.bag", "What you put by for the embassy is back in your bag." },
+		{ "shutin.brought", "The doors behind {player} are locked for good. You are with them now." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a

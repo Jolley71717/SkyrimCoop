@@ -72,6 +72,7 @@
 #include "game/PlayerHits.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
+#include "game/ShutIn.h"
 #include "game/SkillXp.h"
 #include "game/Sneaking.h"
 #include "game/StandInPeace.h"
@@ -509,6 +510,7 @@ namespace Session
 		{
 			Bring::Clear();  // a press of the key while apart is no ask now
 			GoTo::Clear();
+			ShutIn::Clear();
 			sentLooks.reset();
 			sentBlows.reset();
 			sentFace.reset();
@@ -635,6 +637,7 @@ namespace Session
 			Pings::Clear();
 			Bring::Clear();
 			GoTo::Clear();
+			ShutIn::Clear();
 			if (a_lost) {  // what was taken out of this world stays out: this world's now
 				Pickups::LinkLost();
 			} else {
@@ -2054,6 +2057,8 @@ namespace Session
 			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("GoTo::Frame");
 			GoTo::Frame();
+			GameThread::Stage("ShutIn::Frame");
+			ShutIn::Frame();
 			GameThread::Stage("Pings::Frame");
 			Pings::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LooseObjects::Frame");

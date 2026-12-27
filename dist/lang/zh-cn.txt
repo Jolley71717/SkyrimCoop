@@ -447,3 +447,4 @@ loot.own_back = 你自己的物品已回到你的物品栏。这具尸体不会�
 putby.chest = 你交给 Malborn 的物品在大使馆厨房的箱子里。
 putby.home = 你交给 Malborn 的物品在 Delphine 那里你的箱子里。
 putby.bag = 你为大使馆之行存放的物品已回到你的物品栏。
+shutin.brought = {player} 身后的门已被锁死。你现在来到了对方身边。

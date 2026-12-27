@@ -86,6 +86,7 @@
 #include "game/SaveCheck.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
+#include "game/ShutIn.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
 #include "game/PathTo.h"
@@ -700,7 +701,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | wayback: " + WayBack::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run

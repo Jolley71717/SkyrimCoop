@@ -447,3 +447,4 @@ loot.own_back = Deine eigenen Sachen sind wieder in deinem Gepäck. Dieser Leich
 putby.chest = Was du Malborn gegeben hast, liegt in der Truhe in der Küche der Botschaft.
 putby.home = Was du Malborn gegeben hast, liegt in deiner Truhe bei Delphine.
 putby.bag = Was du für die Botschaft weggelegt hattest, ist wieder in deinem Gepäck.
+shutin.brought = Die Türen hinter {player} sind endgültig verschlossen. Du bist jetzt dort.
