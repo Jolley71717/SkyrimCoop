@@ -68,9 +68,15 @@ namespace GuardRules
 			return a_here.on == it->second.on ? std::nullopt : std::optional{ it->second.on };
 		}
 
-		// A load: this world has what its save had.
-		void NewWorld()
+		// A load: this world has what its save had. a_sessions: it is the host's, and so the session's world now: the words were
+		// of the one before, and a script that took a protection off there may not have run in this one. A friend's own load makes
+		// the session's words again in the older world.
+		void NewWorld(bool a_sessions)
 		{
+			if (a_sessions) {
+				words.clear();
+				return;
+			}
 			for (auto& [of, word] : words) {
 				word.made = false;
 			}

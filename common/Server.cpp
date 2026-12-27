@@ -4283,8 +4283,9 @@ void Server::Run()
 			}
 			break;
 		case MT::kNpcGuard:
-			// A script in a game took an NPC's protection off, or put it on (common/GuardBook.h).
-			if (auto msg = Protocol::DecodeNpcGuard(a_data); msg && !msg->key.IsSpawn() && !FormIds::IsRuntime(msg->key.id) && a_peer.guardBudget.Take(Clock::now())) {
+			// A script in a game took an NPC's protection off, or put it on (common/GuardBook.h). Not one said before its game heard
+			// of the host's new world: it was of the last one, as its quest reports.
+			if (auto msg = Protocol::DecodeNpcGuard(a_data); msg && !msg->key.IsSpawn() && !FormIds::IsRuntime(msg->key.id) && a_peer.questResetsOwed == 0 && a_peer.guardBudget.Take(Clock::now())) {
 				const auto took = guards.Say(a_peer.playerId, *msg, npcs.Runs(a_peer.playerId, msg->key));
 				if (took == GuardBook::Took::kNews) {
 					msg->player = a_peer.playerId;

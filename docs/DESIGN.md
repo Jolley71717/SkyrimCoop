@@ -1344,6 +1344,8 @@ A quest keeps an NPC safe until a script takes that off: a ghost (`SetGhost`), a
 - one never taken off is the runner's to put on;
 - whoever joins hears every word. An NPC's next life, the host's reset of the quests and a new world end them.
 
+**A load.** A friend's own load makes the session's words again in the older world. The host's world is the session's: once the host has loaded, its game and the others forget the words with the server, so an older world keeps the protection its scripts have not taken off yet. What a friend's game had taken off by then stays off in that friend's world, as their quests stay where they were. The book keeps the newest 256 words, at most 64 of one player's.
+
 **In a game.** The calls are seen where the script engine makes them, so what the mod does itself is never said again. Only an NPC of the load order that a running, shared quest holds in an alias is judged, and alive: any other's protection is each game's own. What a script did is told wherever that NPC is: its own script may do it as it loads, before the session's list has it, and a quest's from afar. A word is made once as its NPC is there, and again after a load.
 
 **What it does not cover.** An NPC a quest made at run time, a protection a quest's alias itself gives (it goes with the alias), and one a magic effect gives. The changed base record goes into the save, as a script's own change does.
