@@ -1043,6 +1043,7 @@ namespace Keeps
 	{
 		static std::chrono::steady_clock::time_point next{};
 		static std::chrono::steady_clock::time_point asked{};
+		static int                                   refused = 0;
 		const auto                                   now = std::chrono::steady_clock::now();
 		const auto                                   player = RE::PlayerCharacter::GetSingleton();
 		if (now < next || !player || !player->Is3DLoaded()) {
@@ -1084,8 +1085,17 @@ namespace Keeps
 		}
 		asked = now;
 		if (!remains->NotifyAnimationGraph(RE::BSFixedString{ "Stage2" })) {  // engine-direct: all that a script's PlayAnimation does with a thing that is no actor, +A47370, and it says whether the graph took it
-			return;  // asked again: without it the way stays shut, so the roof stays too, as the sign of that
+			// Asked again: without it the way stays shut, and the roof is the sign of that. Drawn and refused three times it is most
+			// likely in that position already, and the roof would stay for good.
+			if (++refused == 1) {
+				logs::info("Keeps: the hall before the balcony: what remains of its roof did not take its animation, asked again");
+			}
+			if (refused < 3) {
+				return;
+			}
+			logs::warn("Keeps: the hall before the balcony is opened without that animation, refused {} times", refused);
 		}
+		refused = 0;
 		for (const auto id : KeepRules::BALCONY_OFF) {
 			if (const auto ref = data->LookupForm<RE::TESObjectREFR>(id, PLUGIN); ref && !ref->IsDisabled()) {
 				Disable(ref);

@@ -442,7 +442,7 @@ TEST("keeps: the hall before the balcony is opened where its fight was not won h
 	const auto keeps = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp"));
 	const auto plays = keeps.find("if (!remains->NotifyAnimationGraph(RE::BSFixedString{ \"Stage2\" })) {");
 	REQUIRE(plays != std::string::npos);
-	CHECK(plays < keeps.find("Disable(roof);"));  // not taken yet: the roof stays, and it is asked again
+	CHECK(plays < keeps.find("Disable(roof);"));  // asked before the roof goes
 }
 
 TEST("keeps: the balcony turns fast travel off for its fight, and never once its story is past it")

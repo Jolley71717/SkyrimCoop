@@ -33,6 +33,7 @@ dev console player.moveto 020144EF -- set-up: before the hall
 expect engine 14 world ~ ':000BB5$' 60
 expect engine 14 3d == 1 60
 wait until game 'Keeps: the hall before the balcony is opened: DLC1VQ07 140 is done' 60
+expect game none 'the hall before the balcony is opened without that animation' -- its graph took it
 expect engine 0200D093 disabled == 1 -- the roof is gone (engine state)
 expect engine 020144F0 disabled == 1 -- and what the fight's own end switches off
 wait 5
