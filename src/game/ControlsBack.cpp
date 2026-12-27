@@ -86,7 +86,7 @@ namespace ControlsBack
 		}
 
 		// The game moves our player itself, or fades the screen. The fader menu is always open: it says itself whether a fade goes on
-		// (its byte 0x38, asked at +92BF20, SE).
+		// (its byte 0x38, asked at +92BF20).
 		bool Moved(RE::PlayerCharacter* a_player, RE::UI* a_ui)
 		{
 			const auto fader = a_ui ? a_ui->GetMenu<RE::FaderMenu>() : nullptr;
