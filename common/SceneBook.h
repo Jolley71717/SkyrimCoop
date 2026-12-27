@@ -104,6 +104,9 @@ namespace SceneBook
 		{
 			const auto it = rows.find(a_scene);
 			if (it == rows.end() || it->second.leader != a_player) {
+				if (it != rows.end() && it->second.ahead.player == a_player) {
+					it->second.ahead = {};
+				}
 				return false;
 			}
 			rows.erase(it);
@@ -113,6 +116,11 @@ namespace SceneBook
 		// A player left: the scenes that have no leader now, for the others to hear.
 		std::vector<std::uint32_t> Leave(std::uint32_t a_player)
 		{
+			for (auto& [scene, row] : rows) {
+				if (row.ahead.player == a_player) {
+					row.ahead = {};
+				}
+			}
 			return Drop([&](const Row& a_row) { return a_row.leader == a_player; });
 		}
 
@@ -153,6 +161,7 @@ namespace SceneBook
 			std::uint32_t     player = 0;  // 0: nobody
 			Place             at;
 			Clock::time_point since{};
+			Clock::time_point heard{};
 		};
 		struct Row
 		{
@@ -173,8 +182,12 @@ namespace SceneBook
 				}
 				return false;
 			}
-			if (ahead.player == 0 || (ahead.player == a_player && ahead.at != a_at)) {
-				ahead = { a_player, a_at, a_now };
+			// One who is not heard any more waits for nothing: the next one further on is in their place, and waits as long.
+			if (ahead.player == 0 || a_now - ahead.heard >= LAPSE || (ahead.player == a_player && ahead.at != a_at)) {
+				ahead = { a_player, a_at, a_now, a_now };
+			}
+			if (ahead.player == a_player) {
+				ahead.heard = a_now;
 			}
 			return ahead.player == a_player && a_now - ahead.since >= AHEAD_WAITS;
 		}

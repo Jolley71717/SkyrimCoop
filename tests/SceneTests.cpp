@@ -114,6 +114,41 @@ TEST("scenes: the lead passes to a game further on whose walks wait for a leader
 	CHECK(say(ANN, { 3, 2 }, 63s, TOGETHER) == Answer::kFollows);
 }
 
+TEST("scenes: one further on who left, fell silent or is done with the scene keeps the lead from nobody else who is further on")
+{
+	constexpr std::uint32_t CEDRIC = 3;
+	enum class Goes
+	{
+		kLeaves,
+		kFallsSilent,
+		kIsDone,
+	};
+	for (const auto goes : { Goes::kLeaves, Goes::kFallsSilent, Goes::kIsDone }) {
+		SceneBook::Book book;
+		const auto say = [&](std::uint32_t a_player, Place a_at, SceneBook::Clock::duration a_when) {
+			return book.Say(a_player, AUDIENCE, a_at, { GUEST }, ANYONE, TOGETHER, T0 + a_when).answer;
+		};
+		for (auto when = 0s; when < 10s; when += 2s) {
+			CHECK(say(ANN, { 1, 2 }, when) == Answer::kLeads);
+			CHECK(say(BOB, { 1, 3 }, when) == Answer::kFollows);  // the first one further on
+			CHECK(say(CEDRIC, { 1, 3 }, when) == Answer::kFollows);
+		}
+		if (goes == Goes::kLeaves) {
+			CHECK(book.Leave(BOB).empty());
+		} else if (goes == Goes::kIsDone) {
+			CHECK(!book.End(BOB, AUDIENCE));
+		}
+		auto led = Answer::kFollows;
+		for (auto when = 10s; when < 60s && led == Answer::kFollows; when += 2s) {
+			CHECK(say(ANN, { 1, 2 }, when) == Answer::kLeads);
+			led = say(CEDRIC, { 1, 3 }, when);
+			CHECK((led == Answer::kFollows || when >= 40s));  // his own half minute, from when he is the first
+		}
+		CHECK(led == Answer::kLeads);
+		CHECK(book.Leader(AUDIENCE) == CEDRIC);
+	}
+}
+
 TEST("scenes: a leader who gets on keeps the lead, and one on another way is passed by nobody")
 {
 	SceneBook::Book book;
