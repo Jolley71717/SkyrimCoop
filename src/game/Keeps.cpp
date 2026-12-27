@@ -1134,7 +1134,6 @@ namespace Keeps
 		}
 		ActionLog::Did("give back all of", a_from);
 		return vm->DispatchMethodCall1(from, "RemoveAllItems", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to), false, false), none) &&  // as the story's script does
-		      
 		       vm->DispatchMethodCall1(to, "SetOutfit", RE::MakeFunctionArguments(static_cast<RE::BGSOutfit*>(a_outfit), false), none);
 	}
 
