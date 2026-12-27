@@ -11,6 +11,7 @@
 #include "game/Minds.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
+#include "game/VtableHook.h"
 
 #include <array>
 #include <atomic>
@@ -69,7 +70,6 @@ namespace Effects
 			std::uint8_t  type = 0;
 			std::uint8_t  casting = 0;
 			std::uint32_t base = 0;        // its magic effect, for the copy's scripts (Tell)
-			bool          fails = false;   // its conditions are not met: put on nowhere, only told
 		};
 		std::vector<std::pair<Noted, Clock::time_point>> taking;  // main thread: until when
 
@@ -85,6 +85,15 @@ namespace Effects
 		std::vector<Noted>               noted;
 		std::optional<Protocol::SlowTime> slowNoted;
 		constexpr std::size_t            MAX_NOTED = 128;
+		// Held back with its conditions not met: put on nowhere, only told. A list of its own (under notedLock), so that a flood of
+		// them leaves the others their room.
+		struct NotedFail
+		{
+			RE::FormID    target = 0;
+			std::uint32_t base = 0;
+		};
+		std::vector<NotedFail>           fails;
+		constexpr std::size_t            MAX_FAILS = 32;
 		std::vector<NotedLook>           looksNoted;  // under notedLock, as the book of them
 		EffectRules::LookBook            lookBook;
 
@@ -96,6 +105,7 @@ namespace Effects
 
 		EffectRules::Repeats<RE::FormID> repeats;  // main thread
 		MindRules::Levels                levels;   // main thread
+		EffectRules::ToldBook<Protocol::NpcKey> toldOf;  // main thread
 
 		struct Counts
 		{
@@ -105,7 +115,7 @@ namespace Effects
 			// Ours whose conditions ask of our player: met here, and not; put on here, the NPC ours by the time they went.
 			std::uint64_t met = 0, notMet = 0, crossed = 0;
 			// Ours held back from a copy whose scripts were told of it here.
-			std::uint64_t told = 0;
+			std::uint64_t told = 0, toldBefore = 0;  // ... and told once more, had it not been left out
 			// Theirs: put on, refused by the game, and why not put on.
 			std::uint64_t heard = 0, applied = 0, refusedByGame = 0, notOurs = 0, noActor = 0, dead = 0, noItem = 0, noStandIn = 0;
 			// What players made: ours sent, theirs put on, and no more room for another kind of it.
@@ -213,6 +223,32 @@ namespace Effects
 		}
 
 		// Puts an effect on a_target as the game would have, the hook letting it through (Applying).
+		// The script engine's sink of an effect put on (+9DD260; SE +927620), which AddTarget reaches inside Apply: nothing is handed
+		// on for an effect whose scripts have been told already (EffectRules::ToldBook).
+		using ToldFn = RE::BSEventNotifyControl (*)(void*, const RE::TESMagicEffectApplyEvent*, RE::BSTEventSource<RE::TESMagicEffectApplyEvent>*);
+		constexpr std::size_t   EFFECT_SINK = 21;  // which of SkyrimVM's vtables: 19917B0 (SE 16CDFD0)
+		ToldFn                  originalTold = nullptr;
+		thread_local RE::FormID toldBase = 0;  // while Apply puts one on: its magic effect, told already
+
+		RE::BSEventNotifyControl ToldHook(void* a_this, const RE::TESMagicEffectApplyEvent* a_event, RE::BSTEventSource<RE::TESMagicEffectApplyEvent>* a_source)
+		{
+			if (toldBase != 0 && a_event && a_event->magicEffect == toldBase && a_event->caster && a_event->caster->IsPlayerRef()) {
+				toldBase = 0;
+				++counts.toldBefore;
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			return originalTold(a_this, a_event, a_source);
+		}
+
+		class ToldAlready
+		{
+		public:
+			explicit ToldAlready(RE::FormID a_base) { toldBase = a_base; }
+			~ToldAlready() { toldBase = 0; }
+			ToldAlready(const ToldAlready&) = delete;
+			ToldAlready& operator=(const ToldAlready&) = delete;
+		};
+
 		bool Apply(RE::Actor* a_target, RE::Actor* a_caster, RE::MagicItem* a_item, RE::Effect* a_effect, std::uint32_t a_source, float a_magnitude, float a_power,
 			std::uint8_t a_castingSource, std::uint8_t a_flags)
 		{
@@ -309,6 +345,13 @@ namespace Effects
 		}
 	}
 
+	void Install()
+	{
+		if (!VtableHook::Slot<ToldFn>(RE::VTABLE_SkyrimVM[EFFECT_SINK].address(), 1, &ToldHook, originalTold, "Effects", "script machine's word of an effect")) {
+			logs::warn("Effects: an effect of ours whose NPC became ours on the way is told to its scripts twice");
+		}
+	}
+
 	void Started(std::uint32_t a_ourId)
 	{
 		ourId = a_ourId;
@@ -322,6 +365,7 @@ namespace Effects
 		{
 			std::scoped_lock l{ notedLock };
 			noted.clear();
+			fails.clear();
 			slowNoted.reset();
 			looksNoted.clear();
 			taking.clear();
@@ -329,6 +373,7 @@ namespace Effects
 		}
 		repeats.Clear();
 		levels.Clear();
+		toldOf.Clear();
 	}
 
 	bool Applying()
@@ -361,9 +406,9 @@ namespace Effects
 		std::scoped_lock l{ notedLock };
 		if (judged == Judged::kNotMet) {
 			++counts.notMet;  // nowhere: here the game's own check says the same
-			if (route == EffectRules::Route::kRunner && noted.size() < MAX_NOTED) {
+			if (route == EffectRules::Route::kRunner && fails.size() < MAX_FAILS) {
 				// The engine tells the scripts before it asks the conditions (+5D1DA0).
-				noted.push_back({ .target = a_target->GetFormID(), .route = route, .base = base->GetFormID(), .fails = true });
+				fails.push_back({ .target = a_target->GetFormID(), .base = base->GetFormID() });
 			}
 			return route != EffectRules::Route::kBoth;
 		}
@@ -518,11 +563,13 @@ namespace Effects
 			return;
 		}
 		std::vector<Noted>               ours;
+		std::vector<NotedFail>            onlyTold;
 		std::optional<Protocol::SlowTime> slow;
 		std::vector<NotedLook>            looks;
 		{
 			std::scoped_lock l{ notedLock };
 			ours.swap(noted);
+			onlyTold.swap(fails);
 			looks.swap(looksNoted);
 			slow.swap(slowNoted);
 		}
@@ -584,6 +631,13 @@ namespace Effects
 			}
 			return false;
 		});
+		for (const auto& one : onlyTold) {
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(one.target);
+			const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
+			if (key && EffectRules::TellsScripts(EffectRules::Route::kRunner, NpcSync::RunnerOf(*key), ourId, actor->IsDead())) {
+				Tell(actor, one.base);
+			}
+		}
 		for (const auto& one : ours) {
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(one.target);
 			const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
@@ -594,9 +648,7 @@ namespace Effects
 			const auto runner = NpcSync::RunnerOf(*key);
 			if (EffectRules::TellsScripts(one.route, runner, ourId, actor->IsDead())) {
 				Tell(actor, one.base);
-			}
-			if (one.fails) {
-				continue;
+				toldOf.Told(*key, one.base, now);
 			}
 			if (one.route == EffectRules::Route::kTake && runner != ourId) {
 				if (taking.size() < MAX_NOTED) {
@@ -732,6 +784,7 @@ namespace Effects
 				continue;
 			}
 			const auto plain = a_msg.caster == ourId ? levels.Plain(effect.key, effect.base, MindRules::Levels::MADE, Clock::now()) : std::nullopt;
+			const ToldAlready told{ a_msg.caster == ourId && toldOf.Back(effect.key, effect.base, Clock::now()) ? effect.base : 0 };
 			if (Apply(actor.get(), standIn.get(), item, one, effect.source, plain.value_or(effect.magnitude), effect.power, effect.castingSource, effect.flags)) {
 				++counts.applied;
 				++counts.madeApplied;
@@ -801,6 +854,8 @@ namespace Effects
 			}
 			// Our own come back: the engine asks our player's perks itself.
 			const auto plain = a_msg.caster == ourId ? levels.Plain(effect.key, effect.item, effect.index, Clock::now()) : std::nullopt;
+			const auto        base = one->baseEffect->GetFormID();
+			const ToldAlready told{ a_msg.caster == ourId && toldOf.Back(effect.key, base, Clock::now()) ? base : 0 };
 			if (Apply(actor.get(), standIn.get(), item, one, effect.source, plain.value_or(effect.magnitude), effect.power, effect.castingSource, effect.flags)) {
 				++counts.applied;
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
@@ -941,9 +996,9 @@ namespace Effects
 		return std::format(
 			"active={} ours: heldBack={} both={} sent={} noKey={} notOthers={} repeats={} overflow={} noIndex={} waiting={} byKind={} | theirs: heard={} applied={} refusedByGame={} "
 			"notOurs={} noActor={} dead={} noItem={} noStandIn={} byKind={} | slowTime: sent={} heard={} shared={} far={} elsewhere={} refused={} | made: sent={} applied={} full={} | "
-			"looks: sent={} heard={} shown={} notHere={} ours={} none={} | conditions: met={} notMet={} | crossed={} | told={}",
+			"looks: sent={} heard={} shown={} notHere={} ours={} none={} | conditions: met={} notMet={} | crossed={} | told={} toldBefore={}",
 			active ? 1 : 0, c.heldBack, c.both, c.sent, c.noKey, c.notOthers, c.repeats, c.overflow, c.noIndex, waiting, held.empty() ? "none" : held, c.heard, c.applied,
 			c.refusedByGame, c.notOurs, c.noActor, c.dead, c.noItem, c.noStandIn, applied.empty() ? "none" : applied, c.slowSent, c.slowHeard, c.slowShared, c.slowFar, c.slowElsewhere,
-			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone, c.met, c.notMet, c.crossed, c.told);
+			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone, c.met, c.notMet, c.crossed, c.told, c.toldBefore);
 	}
 }

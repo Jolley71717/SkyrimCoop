@@ -6,7 +6,8 @@
 # ENGINE   Read in its code: AddTarget tells the scripts (OnMagicEffectApply) before it asks conditions (+5D1DA0; SE +553750), and an
 #          effect refused before it tells nobody. Read in the game's data: who waits is the alias of MQ105's teacher (stage 25), the
 #          phantoms' own script (stage 90 after three) and MQ206's Alduin alias (stage 180), each asking for the player as the caster.
-#          Dragonrend's own effect script takes the mark off Alduin's record that lets nothing hurt him, and puts it back.
+#          While the Dragonrend value isn't 0 the engine lets nobody fly (+6C6F80, +673BB0); Alduin's ability that asks for that ends,
+#          and its script takes the mark off his record that lets nothing hurt him. He gets both back when he may fly again.
 # SCENE    The quests are only started, by the console: nobody's scene plays. The bot runs each NPC and holds it beside itself, in front
 #          of our player. The shout is played by the pad.
 # HAPPENED The bot hears the shout's effect on the NPC it runs.

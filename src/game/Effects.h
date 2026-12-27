@@ -23,6 +23,8 @@ namespace Effects
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
 
+	// At kDataLoaded: hooks the script engine's word of an effect put on, so that one told already is not told again.
+	void Install();
 	// Welcomed into a session as a_ourId.
 	void Started(std::uint32_t a_ourId);
 	// Once a tick in a session after the welcome: what the hook noted, sent.

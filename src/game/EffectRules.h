@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -7,6 +8,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 // What becomes of our player's magic on a copy of an NPC another game runs (docs/DESIGN.md, "Magic on NPCs"), and of our
 // player's Slow Time. The game's side is src/game/Effects.cpp; no game here: tests/EffectTests.cpp.
@@ -155,6 +157,47 @@ namespace EffectRules
 	{
 		return a_route == Route::kRunner && a_runner != a_ourId && !a_dead;
 	}
+
+	// What the scripts were told of and is on its way to the NPC's runner. If the NPC becomes ours meanwhile the effect comes back
+	// to be put on here, where the engine would tell of it again: that one time is left out (Back).
+	template <class Key>
+	class ToldBook
+	{
+	public:
+		// How long one may take to come back: a hand-over's few messages, with room.
+		static constexpr auto        KEPT_FOR = std::chrono::seconds{ 5 };
+		static constexpr std::size_t MOST = 256;
+
+		void Told(const Key& a_npc, std::uint32_t a_base, Clock::time_point a_now)
+		{
+			std::erase_if(told, [&](const One& a_one) { return a_now - a_one.at >= KEPT_FOR; });
+			if (told.size() < MOST) {
+				told.push_back({ a_npc, a_base, a_now });
+			}
+		}
+
+		// One of ours came back for a_npc: whether its scripts have been told of it. Each telling answers for one.
+		[[nodiscard]] bool Back(const Key& a_npc, std::uint32_t a_base, Clock::time_point a_now)
+		{
+			const auto it = std::ranges::find_if(told, [&](const One& a_one) { return a_one.npc == a_npc && a_one.base == a_base && a_now - a_one.at < KEPT_FOR; });
+			if (it == told.end()) {
+				return false;
+			}
+			told.erase(it);
+			return true;
+		}
+
+		void Clear() { told.clear(); }
+
+	private:
+		struct One
+		{
+			Key               npc;
+			std::uint32_t     base = 0;
+			Clock::time_point at;
+		};
+		std::vector<One> told;
+	};
 
 	// Whether a change an effect makes here is held back because the same effect took it in its caster's game, whence it
 	// comes as a hit: a friend's effect (a stand-in its caster) taking health of an NPC we run, for good.

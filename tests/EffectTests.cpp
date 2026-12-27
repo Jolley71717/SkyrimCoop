@@ -1,5 +1,7 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+
 #include "FormTranslate.h"
 #include "Protocol.h"
 #include "ServerFixture.h"
@@ -541,6 +543,48 @@ TEST("effect rules: the scripts of a copy are told of an effect held back from i
 	CHECK(!TellsScripts(Route::kRunner, OURS, OURS, false));
 	CHECK(!TellsScripts(Route::kTake, FRIENDS, OURS, false));
 	CHECK(!TellsScripts(Route::kRunner, FRIENDS, OURS, true));  // a phantom struck down by the word before
+}
+
+TEST("effect rules: an effect told and come back, its NPC ours on the way, is not told again; each telling answers for one")
+{
+	using namespace EffectRules;
+	const Clock::time_point  t0{ 100s };
+	ToldBook<std::uint32_t> book;
+	CHECK(!book.Back(1, 0x100, t0));  // never told: the engine tells
+	book.Told(1, 0x100, t0);
+	CHECK(!book.Back(2, 0x100, t0));
+	CHECK(!book.Back(1, 0x200, t0));
+	CHECK(book.Back(1, 0x100, t0 + 1s));
+	CHECK(!book.Back(1, 0x100, t0 + 1s));
+	book.Told(1, 0x100, t0);  // two shouts on their way
+	book.Told(1, 0x100, t0 + 1s);
+	CHECK(book.Back(1, 0x100, t0 + 2s));
+	CHECK(book.Back(1, 0x100, t0 + 2s));
+	book.Told(1, 0x100, t0);
+	CHECK(!book.Back(1, 0x100, t0 + ToldBook<std::uint32_t>::KEPT_FOR));  // its runner had it: this is another one
+	book.Clear();
+	CHECK(!book.Back(1, 0x100, t0));
+}
+
+TEST("effect rules: the game's side keeps what is only told apart, and leaves out the second telling")
+{
+	const auto root = SourceTree::Root();
+	if (!root) {
+		return;
+	}
+	auto source = SourceTree::Read(*root / "src/game/Effects.cpp");
+	std::erase_if(source, [](unsigned char a_c) { return a_c == ' ' || a_c == '\t' || a_c == '\n' || a_c == '\r'; });
+	const auto count = [&](std::string_view a_what) {
+		std::size_t n = 0;
+		for (auto at = source.find(a_what); at != std::string::npos; at = source.find(a_what, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	CHECK(count("fails.size()<MAX_FAILS){") == 1u);  // a flood of effects that hold on nobody takes no real one's room
+	CHECK(count("noted.push_back(") == 1u);
+	CHECK(count("toldOf.Told(*key,one.base,now);") == 1u);
+	CHECK(count("a_msg.caster==ourId&&toldOf.Back(effect.key,") == 2u);  // a spell's, and what the player made
 }
 
 TEST("effect rules: a friend's effect put on here takes no health for good: it comes as their hit; everything else it does stands")

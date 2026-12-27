@@ -70,6 +70,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Dragons.h"
+#include "game/Effects.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/Pings.h"
@@ -521,6 +522,7 @@ namespace
 		Sneaking::Install();  // friends noticed by their own sneaking, and sneak attacks on copies (each part says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
+		Effects::Install();  // the scripts' word of an effect told already (says why if not)
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
