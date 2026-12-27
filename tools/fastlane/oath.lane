@@ -28,6 +28,8 @@ dev console setstage TG08A 50 -- set-up: and its own moving of the two about is 
 wait 3
 dev console player.moveto 00047CD7 -- set-up: our player on their circle, the two on theirs
 wait 3
+dev console 00058F1A.enable -- set-up: she is off until the stage 0 of a quest that began in its own way
+wait 1
 dev console 00058F1A.moveto 00039E4D
 dev console 00020545.moveto 00039E4C
 expect engine 00058F1A 3d == 1 20
