@@ -42,6 +42,7 @@
 #include "game/Pickups.h"
 #include "game/RaceMenu.h"
 #include "game/Traps.h"
+#include "game/PuzzleStates.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -961,6 +962,11 @@ namespace Session
 			case Protocol::MessageType::kUseMarks:
 				if (const auto msg = Protocol::DecodeUseMarks(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
 					WorldObjects::HeardMarks(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPuzzleWords:
+				if (const auto msg = Protocol::DecodePuzzles(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
+					PuzzleStates::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kPieceMarks:
@@ -1901,6 +1907,7 @@ namespace Session
 		const bool opening = NewGame::Look();  // in a session or not
 		if (!client) {
 			GameThread::Stage("Downed::Frame");
+			PuzzleStates::Alone();
 			WorldObjects::Alone();  // the world's record is kept outside a session too
 			Traps::Alone();
 			Altars::Alone();
@@ -1935,6 +1942,7 @@ namespace Session
 		}
 		AnswerChallenge();
 		if (!welcomed || door.Shut()) {
+			PuzzleStates::Alone();
 			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
 			Traps::Alone();
 			Altars::Alone();
@@ -1960,6 +1968,8 @@ namespace Session
 			WorldRecord::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("WorldObjects::Frame");
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("PuzzleStates::Frame");
+			PuzzleStates::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestSync::Frame");
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestGifts::Frame");

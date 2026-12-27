@@ -443,6 +443,69 @@ namespace UseRules
 	inline constexpr std::size_t MAX_PER_USE = 64;  // effects one use says (past it, counted, not said)
 	inline constexpr std::size_t MAX_WATCHED = 4;   // uses watched at once (a fifth ends the oldest's watch)
 
+	// A friend's press of a lever goes to its scripts alone (a lever that is furniture), and what the lever activates in turn (its
+	// record's activate children) is started by the lever's own animation as a rule, which its script plays here or the friend's
+	// effects do. A lever whose children nothing started within WATCH has them started by us, once: never twice.
+	class ChildStarts
+	{
+	public:
+		using Span = std::chrono::duration<double>;
+		static constexpr Span        WATCH{ 4.0 };       // of time the game runs: a menu that pauses it stops the children too
+		static constexpr Span        KEEP{ 15.0 };       // ... watched on, for the log
+		static constexpr std::size_t MAX_WATCHED = 32;
+
+		void Pressed(std::uint32_t a_lever)
+		{
+			std::erase_if(levers, [&](const Lever& a_one) { return a_one.ref == a_lever; });
+			if (a_lever != 0 && levers.size() < MAX_WATCHED) {
+				levers.push_back({ .ref = a_lever });
+			}
+		}
+
+		// One of its children was activated by it. Whether it is watched.
+		bool Started(std::uint32_t a_lever)
+		{
+			const auto it = std::ranges::find(levers, a_lever, &Lever::ref);
+			if (it == levers.end()) {
+				return false;
+			}
+			it->started = true;
+			return true;
+		}
+
+		// The levers whose children are to be started now. a_ran: how long the game ran since the last look. a_running(lever): its
+		// children's timer is past 0 (once seen is enough: it goes back to 0 after the last). a_awaits(lever): an effect of the
+		// friend's use of it is still to be played here, which may start them.
+		template <class Running, class Awaits>
+		[[nodiscard]] std::vector<std::uint32_t> Look(Span a_ran, Running a_running, Awaits a_awaits)
+		{
+			std::vector<std::uint32_t> out;
+			for (auto& lever : levers) {
+				lever.watched += a_ran;
+				if (!lever.started && a_running(lever.ref)) {
+					lever.started = true;
+				}
+				if (!lever.started && lever.watched >= WATCH && !a_awaits(lever.ref)) {
+					lever.started = true;
+					out.push_back(lever.ref);
+				}
+			}
+			std::erase_if(levers, [](const Lever& a_one) { return a_one.started && a_one.watched >= KEEP; });
+			return out;
+		}
+		[[nodiscard]] std::size_t Size() const { return levers.size(); }
+		void                      Clear() { levers.clear(); }
+
+	private:
+		struct Lever
+		{
+			std::uint32_t ref = 0;
+			Span          watched{};
+			bool          started = false;
+		};
+		std::vector<Lever> levers;
+	};
+
 	// The uses our player made, each watched WATCH_FOR: what happens near its mechanism is its effect (the newest use's,
 	// when two are watched; the game decides by reach). Said in batches every SEND_EVERY, the rest when the watch ends.
 	class Capture

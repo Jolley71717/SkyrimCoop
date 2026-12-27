@@ -319,7 +319,7 @@ TEST("world record: moved pieces are saved and loaded; a record from before them
 	CHECK(!Record::Load(bad, Same));
 }
 
-TEST("world record: versions 1, 2 and 3 are read; the trigger areas of a save are carried through as they are")
+TEST("world record: versions 1 to 4 are read; the trigger areas of a save are carried through as they are")
 {
 	Record record;
 	record.world = 7;
@@ -330,15 +330,18 @@ TEST("world record: versions 1, 2 and 3 are read; the trigger areas of a save ar
 		}
 	};
 	auto one = record.Save();
-	one.resize(one.size() - 8);  // version 1 ends with the traps
+	one.resize(one.size() - 12);  // version 1 ends with the traps
 	auto two = one;
 	for (const auto value : { 2u, 0x01000030u, CELL, 0x31u, 0x02000099u }) {
 		number(two, value);  // version 2: two areas set off
 	}
 	auto three = two;
 	number(three, 0);  // version 3: and the pieces
+	auto four = three;
+	number(four, 0);  // version 4: and how puzzles stand
 	CHECK(!Record::Load(one, Same, 0));
-	CHECK(!Record::Load(three, Same, 4));
+	CHECK(!Record::Load(four, Same, 5));
+	CHECK(!Record::Load(three, Same));
 	CHECK(!Record::Load(one, Same));
 	CHECK(!Record::Load(two, Same));
 	CHECK(!Record::Load(three, Same, 2));
@@ -349,21 +352,24 @@ TEST("world record: versions 1, 2 and 3 are read; the trigger areas of a save ar
 	const auto second = Record::Load(two, Same, 2);
 	REQUIRE(second);
 	CHECK(second->Doors() == 1u);
-	CHECK(second->Save() == three);
-	const auto third = Record::Load(three, Same);
+	CHECK(second->Save() == four);
+	const auto third = Record::Load(three, Same, 3);
 	REQUIRE(third);
-	CHECK(third->Save() == three);
+	CHECK(third->Save() == four);
+	const auto fourth = Record::Load(four, Same);
+	REQUIRE(fourth);
+	CHECK(fourth->Save() == four);
 	// By the load order as it is now: an area whose plugin is gone is left out, one whose cell's is keeps no cell.
-	const auto moved = Record::Load(three, [](std::uint32_t a_id) { return a_id >> 24 == 2 ? std::nullopt : std::optional{ a_id >> 24 == 1 ? a_id + 0x04000000 : a_id }; });
+	const auto moved = Record::Load(four, [](std::uint32_t a_id) { return a_id >> 24 == 2 ? std::nullopt : std::optional{ a_id >> 24 == 1 ? a_id + 0x04000000 : a_id }; });
 	REQUIRE(moved);
 	auto want = one;
-	for (const auto value : { 2u, 0x05000030u, CELL, 0x31u, 0u, 0u }) {
+	for (const auto value : { 2u, 0x05000030u, CELL, 0x31u, 0u, 0u, 0u }) {
 		number(want, value);
 	}
 	CHECK(moved->Save() == want);
-	const auto gone = Record::Load(three, [](std::uint32_t a_id) { return a_id >> 24 == 1 ? std::nullopt : std::optional{ a_id }; });
+	const auto gone = Record::Load(four, [](std::uint32_t a_id) { return a_id >> 24 == 1 ? std::nullopt : std::optional{ a_id }; });
 	REQUIRE(gone);
-	CHECK(gone->Save().size() == three.size() - Record::AREA_BYTES);
+	CHECK(gone->Save().size() == four.size() - Record::AREA_BYTES);
 	auto many = one;
 	number(many, static_cast<std::uint32_t>(Record::MAX_AREAS) + 1);
 	many.resize(many.size() + (Record::MAX_AREAS + 1) * Record::AREA_BYTES + 4);
@@ -774,6 +780,7 @@ TEST("world record: one that says more pieces than are ever kept is not read")
 	Record record;
 	record.world = 7;
 	auto bytes = record.Save();
+	bytes.resize(bytes.size() - 4);  // the puzzles' count, after the pieces
 	const auto count = [&](std::uint32_t a_count) {
 		auto out = bytes;
 		for (std::size_t i = 0; i < 4; ++i) {
@@ -788,6 +795,7 @@ TEST("world record: one that says more pieces than are ever kept is not read")
 			}
 			out.insert(out.end(), { UseMark::kDisabled, 0, 0 });
 		}
+		out.insert(out.end(), 4, 0);
 		return out;
 	};
 	const auto most = Record::Load(count(Record::MAX), Same);

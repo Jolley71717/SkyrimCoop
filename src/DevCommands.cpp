@@ -51,6 +51,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/PuzzleStates.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -1095,6 +1096,12 @@ namespace DevCommands
 		std::string RecordCommand(std::string_view a_args)
 		{
 			return WorldRecord::Command(a_args);
+		}
+
+		// puzzle | puzzle write <on | off> | puzzle ref <ref> | puzzle type <script>: how puzzles stand (PuzzleStates)
+		std::string PuzzleCommand(std::string_view a_args)
+		{
+			return PuzzleStates::Command(a_args);
 		}
 
 		// traps [near [radius] | pick <kind> [armed|spent] [radius] | ref <ref> | use <ref>]: world traps (Traps)
@@ -2322,6 +2329,7 @@ namespace DevCommands
 			{ "traps", TrapsCommand },
 			{ "altars", AltarsCommand },
 			{ "record", RecordCommand },
+			{ "puzzle", PuzzleCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
 			{ "encounters", EncountersCommand },

@@ -38,10 +38,11 @@ namespace RefRules
 	// What the game knows of a reference, read by WorldObjects.
 	enum class Base : std::uint8_t
 	{
-		kOther,      // an actor, an item, furniture, a light, a talking activator, flora...: none of this class
+		kOther,      // an actor, an item, a light, a talking activator, flora...: none of this class
 		kDoor,       // TESObjectDOOR
 		kActivator,  // TESObjectACTI (not a talking activator, not flora)
 		kContainer,  // TESObjectCONT
+		kFurniture,  // TESFurniture: a seat, a bed, a station... or a lever that is pressed
 	};
 
 	struct Facts
@@ -51,6 +52,7 @@ namespace RefRules
 		bool automatic = false;  // a door that opens by itself as someone comes near (TESObjectDOOR::Flag::kAutomatic)
 		bool named = false;      // its base has a name the game shows (an activator the player can use)
 		bool marker = false;     // an editor marker: nothing anyone sees
+		bool pressed = false;    // furniture the player presses and never gets into (its keyword): a lever or a pull chain
 	};
 
 	// Which of a reference's states are shared.
@@ -77,6 +79,8 @@ namespace RefRules
 			// its open state where it has one (a reference that reads none says none: Shared), its use where a player
 			// can use it
 			return { .open = true, .use = a_facts.named };
+		case Base::kFurniture:
+			return { .use = a_facts.pressed };
 		case Base::kOther:
 			break;
 		}
@@ -96,6 +100,8 @@ namespace RefRules
 			return "container";
 		case Base::kActivator:
 			return a_facts.named ? "mechanism" : "activator";
+		case Base::kFurniture:
+			return a_facts.pressed ? "lever" : "furniture";
 		case Base::kOther:
 			break;
 		}

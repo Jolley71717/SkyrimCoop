@@ -2380,6 +2380,18 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kPuzzleWords:
+						if (const auto msg = Protocol::DecodePuzzles(data)) {
+							std::string line = std::format("puzzle {} thing(s){}", msg->group.parts.size(), msg->moved ? " moved on" : "");
+							for (const auto& part : msg->group.parts) {
+								line += std::format(" {:08X}", part.ref);
+								for (const auto& script : part.scripts) {
+									line += std::format(" {}:{}", script.type, script.state.empty() ? "-" : script.state);
+								}
+							}
+							std::cout << line << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kRemoteLoot:
 						if (const auto msg = Protocol::DecodeLootBatch(data)) {
 							for (const auto& e : msg->entries) {

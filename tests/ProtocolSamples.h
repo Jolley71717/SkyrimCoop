@@ -237,6 +237,13 @@ namespace ProtocolSamples
 		add("host marks", Encode(marks, MT::kHostMarks), D(DecodeUseMarks));
 		add("use marks", Encode(marks, MT::kUseMarks), D(DecodeUseMarks));
 		add("piece marks", Encode(marks, MT::kPieceMarks), D(DecodeUseMarks));
+		Puzzles puzzle{ 2, false, false, { { { REF, CELL, { { "Lever", "ready", { PuzzleValue::Of("solved", true), PuzzleValue::Of("count", std::int32_t{ 3 }) } } } },
+			{ REF_B, CELL, { { "Pillar", "", { PuzzleValue::Of("turn", 1.5f) } } } } } } };
+		add("puzzles", Encode(puzzle, MT::kPuzzles), D(DecodePuzzles));
+		add("puzzle words", Encode(puzzle, MT::kPuzzleWords), D(DecodePuzzles));
+		puzzle.moved = true;
+		add("puzzles moved on", Encode(puzzle, MT::kPuzzles), D(DecodePuzzles));
+		add("puzzle words moved on", Encode(puzzle, MT::kPuzzleWords), D(DecodePuzzles));
 		const TrapBatch traps{ false, { { REF, BASE, TrapKind::kBearTrap, Trap::kFired, 2, CELL }, { REF_B, BASE, TrapKind::kPuzzleRing, Trap::kArmed, 2, 0 } } };
 		add("traps", Encode(traps, MT::kTraps), D(DecodeTrapBatch));
 		add("remote traps", Encode(traps, MT::kRemoteTraps), D(DecodeTrapBatch));

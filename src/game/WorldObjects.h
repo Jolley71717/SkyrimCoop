@@ -31,6 +31,11 @@ namespace WorldObjects
 	// At kDataLoaded: the event sinks. False when the game's event source is not there (said in the log).
 	bool Install();
 
+	// A script's compiled code by its type (none: it can't be read), read once and kept: what it hands out stays. Any thread, but
+	// it may read a file: OnReader has a_do run on the thread that reads them.
+	[[nodiscard]] const PexRead::Script* ScriptFile(std::string_view a_type);
+	void                                 OnReader(std::function<void()> a_do);
+
 	// The session let us in as a_playerId: what this game knew of the last session's doors is forgotten.
 	void Welcomed(std::uint32_t a_playerId);
 
