@@ -850,6 +850,16 @@ TEST("controls net: movement off with nothing to be seen that holds our player i
 	held.now.canMove = false;
 	held.now.held = true;
 	CHECK(held.Run(5000) == LONG);
+	// BREAK: a script's wait between two scenes, after a long one
+	Caught gap;
+	gap.now.canMove = false;
+	for (int k = 0; k < 3; ++k) {
+		gap.now.held = true;
+		CHECK(gap.Run(200) == -1);
+		gap.now.held = false;
+		CHECK(gap.Run(5) == -1);
+	}
+	CHECK(gap.Run(1000) == FREE - 5);
 	// a stall is no play
 	Caught stall;
 	stall.now.canMove = false;

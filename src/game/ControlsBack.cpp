@@ -27,7 +27,7 @@ namespace ControlsBack
 		constexpr auto  LOOK_EVERY = std::chrono::seconds{ 1 };
 		constexpr float AT_TRIGGER = 2000.0f;  // units from the trigger box's middle: a big box, and a step or two past it
 
-		std::mutex          lock;  // watch
+		std::mutex          lock;  // watch, net
 		ControlsRule::Watch watch;
 		ControlsRule::Net   net;
 		Clock::time_point   nextLook{};
@@ -219,7 +219,11 @@ namespace ControlsBack
 					all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);
 				}
 			}
-			if (net.Look(all, now)) {
+			const bool free = [&] {
+				std::lock_guard guard{ lock };
+				return net.Look(all, now);
+			}();
+			if (free) {
 				GiveAll();
 				++given;
 				last = "-";
@@ -228,7 +232,10 @@ namespace ControlsBack
 			}
 			return;
 		}
-		net.Given();
+		{
+			std::lock_guard guard{ lock };
+			net.Given();
+		}
 		const auto& row = ROWS[back->row];
 		if (back->why == ControlsRule::Why::kGivenUp) {
 			logs::warn("Quests: our player still cannot move: the controls {} took were given back {} times for nothing; left alone until they have been on for {} s",

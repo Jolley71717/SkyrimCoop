@@ -841,9 +841,7 @@ namespace Crossings
 		if (!quest || !QuestSync::SharesQuest(a_quest)) {
 			return;
 		}
-		if (const auto it = known.find(a_quest); it != known.end() && it->second.empty()) {
-			return;
-		}
+		// Before what the scripts say: a landing's own move is in a stage's fragment, which the search leaves out.
 		if (const auto landing = LandingOf(EditorId(quest))) {
 			// Near our player: the fragment that runs next takes them along. They did not fly there of themselves, and may go home.
 			const auto ground = landing->home && landing->stage == a_stage && a_reporter != 0 ? GroundOf(*landing) : std::nullopt;
@@ -854,6 +852,9 @@ namespace Crossings
 				std::lock_guard guard{ lock };
 				book.Went(a_quest, from);
 			}
+			return;
+		}
+		if (const auto it = known.find(a_quest); it != known.end() && it->second.empty()) {
 			return;
 		}
 		{

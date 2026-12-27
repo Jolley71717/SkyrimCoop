@@ -373,26 +373,28 @@ namespace ControlsRule
 				tries = 0;
 			}
 			if (on || a_now.busy) {
-				since = {};
+				since = alone = {};
 				return false;
 			}
 			since += step;
-			const auto wait = a_now.held ? Clock::duration{ LONG } : late && a_now.gives ? Clock::duration{ LATE } : a_now.canMove ? Clock::duration{ LONG } : Clock::duration{ FREE };
-			if (since < wait || tries >= MOST_TRIES) {
+			alone = a_now.held ? Clock::duration{ 0 } : alone + step;  // a script may wait between two scenes: that is no end of what holds them
+			const bool soon = (late && a_now.gives && alone >= LATE) || (!a_now.canMove && alone >= FREE);
+			if ((!soon && since < LONG) || tries >= MOST_TRIES) {
 				return false;
 			}
-			since = {};
+			since = alone = {};
 			++tries;
 			return true;
 		}
 		// A row gave them back: this one begins anew.
-		void Given() { since = {}; }
+		void Given() { since = alone = {}; }
 		void Forget() { *this = {}; }
 
 	private:
 		std::optional<Clock::time_point> last;
 		std::optional<Clock::time_point> tookAt;
 		Clock::duration                  since{};
+		Clock::duration                  alone{};  // ... with nothing to be seen that holds them
 		Clock::duration                  lasts{};
 		std::uint32_t                    tries = 0;
 		bool                             off = false;

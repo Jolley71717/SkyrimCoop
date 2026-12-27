@@ -500,6 +500,13 @@ TEST("landing wiring: a friend's word is heard before it is judged, and every mo
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	{
+		// BREAK: MQ303's scripts have no move the search finds, so the stage that lands a friend was dropped before it was looked at
+		const auto all = read("game/Crossings.cpp");
+		const auto made = all.find("void Made(");
+		REQUIRE(made != std::string::npos);
+		CHECK(all.find("LandingOf(EditorId(quest))", made) < all.find("it->second.empty()", made));
+	}
 	const auto quests = read("game/QuestSync.cpp");
 	const auto heard = quests.find("Crossings::Heard(entry.questId, entry.index, a_batch.playerId);");
 	REQUIRE(heard != std::string::npos);
