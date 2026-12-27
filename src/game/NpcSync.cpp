@@ -1257,8 +1257,15 @@ namespace NpcSync
 			return state ? state->GetFlyState() : RE::FLY_STATE::kNone;
 		}
 
-		// NPCs let go of as they landed, and since when (NpcRules::AfterTakeOver). Main thread.
-		std::unordered_map<RE::FormID, std::pair<RE::ActorHandle, Clock::time_point>> takenLandings;
+		// NPCs let go of as they landed (NpcRules::AfterTakeOver). Main thread.
+		struct TakenLanding
+		{
+			RE::ActorHandle   actor;
+			Clock::time_point since{};
+			float             height = 0.0f;  // as last looked at ...
+			Clock::time_point moved{};        // ... and when it last changed
+		};
+		std::unordered_map<RE::FormID, TakenLanding> takenLandings;
 
 		// Main thread, outside copyLock (it calls the game: a graph's notify, which the graph event hook hears).
 		// a_ending: the session is over: no pair is waited for, nobody would look again.
@@ -1319,7 +1326,7 @@ namespace NpcSync
 						continue;
 					}
 					if (!a_ending) {
-						takenLandings.insert_or_assign(actor->GetFormID(), std::pair{ handle, now });
+						takenLandings.insert_or_assign(actor->GetFormID(), TakenLanding{ handle, now, actor->GetPositionZ(), now });
 						continue;
 					}
 					EndFlight(actor.get());  // nobody would look again
@@ -1336,16 +1343,21 @@ namespace NpcSync
 		void TendTakenLandings(Clock::time_point a_now)
 		{
 			for (auto it = takenLandings.begin(); it != takenLandings.end();) {
-				const auto actor = it->second.first.get();
+				auto&      taken = it->second;
+				const auto actor = taken.actor.get();
 				const bool here = actor && actor->GetFormID() == it->first && !actor->IsDeleted() && !actor->IsDead() && actor->Is3DLoaded();
 				bool       copyAgain = false;
 				if (here) {
+					if (const auto height = actor->GetPositionZ(); std::abs(height - taken.height) > 1.0f) {
+						taken.height = height;
+						taken.moved = a_now;
+					}
 					std::scoped_lock l{ copyLock };
 					const auto byActor = copyByActor.find(actor.get());
 					const auto copy = byActor == copyByActor.end() ? copies.end() : copies.find(byActor->second);
 					copyAgain = copy != copies.end() && copy->second.mirror;
 				}
-				const auto what = NpcRules::AfterTakeOver(here && FlyStateOf(actor.get()) == RE::FLY_STATE::kLanding, copyAgain, a_now - it->second.second);
+				const auto what = NpcRules::AfterTakeOver(here && FlyStateOf(actor.get()) == RE::FLY_STATE::kLanding, copyAgain, a_now - taken.since, a_now - taken.moved);
 				if (what == NpcRules::Landing::kWait) {
 					++it;
 					continue;
@@ -5238,7 +5250,7 @@ namespace NpcSync
 		madeToSay.clear();
 		ResetLetGo(true);
 		for (const auto& [id, taken] : takenLandings) {  // nobody would look again
-			if (const auto actor = taken.first.get(); actor && actor->GetFormID() == id && !actor->IsDeleted() && !actor->IsDead() && FlyStateOf(actor.get()) == RE::FLY_STATE::kLanding) {
+			if (const auto actor = taken.actor.get(); actor && actor->GetFormID() == id && !actor->IsDeleted() && !actor->IsDead() && FlyStateOf(actor.get()) == RE::FLY_STATE::kLanding) {
 				EndFlight(actor.get());
 			}
 		}
