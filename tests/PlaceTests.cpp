@@ -146,6 +146,20 @@ TEST("npc place: one a running quest holds here is moved in no game, and the hos
 	CHECK(left.Judge(unrun, T0 + 1s, 10.0f) == Do::kFollow);
 }
 
+TEST("npc place: the host asks for nobody out of a scene another game leads")
+{
+	auto facts = Seen(Inside(HOUSE));  // still in the old room here; in the leader's game it went out by the door
+	facts.host = true;
+	facts.ledElsewhere = true;
+	Word word;
+	word.Said(Outside(0.0f), 2, T0, 10.0f);
+	CHECK(word.Judge(facts, T0, 10.0f) == Do::kNothing);  // one the host never saw go
+	facts.sent = true;
+	CHECK(word.Judge(facts, T0, 10.0f) == Do::kNothing);  // the host's own scene holds it there
+	facts.ledElsewhere = false;                           // it is over, or its leader left
+	CHECK(word.Judge(facts, T0, 10.0f) == Do::kAsk);
+}
+
 TEST("npc place: the host follows only an NPC it saw go")
 {
 	const auto host = [](Facts a_facts) { a_facts.host = true; return a_facts; };

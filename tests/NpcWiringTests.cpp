@@ -89,6 +89,7 @@ namespace
 		{ "void SetRest(", "||(a_rest&&!mayRest)){return;}" },
 		{ "void TendPlaces(", "if(own&&facts.owner==PlaceRules::Owner::kOther&&MovedAsCopy(key)){std::scoped_lockl{homesLock};homes.Stands(key.id,*facts.ours);}" },
 		{ "void TendPlaces(", "if(word.StoryMoved(facts.owner,facts.ours,stage,a_now)){" },
+		{ "void TendPlaces(", "facts.ledElsewhere=facts.host&&Scenes::LedElsewhere(own);" },
 		{ "void TendHomes(", "facts.directed=QuestSends(own);" },
 		{ "void TendHomes(", "facts.free=!talk&&FreeToGo(Key{id,0},own,now);" },
 		{ "void WriteCoSave(", "PlaceRules::WriteHomes(homes.homes)" },
@@ -151,6 +152,9 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 			Test::Fail(__FILE__, __LINE__, std::string{ call.in } + " has no " + std::string{ call.what });
 		}
 	}
+	const auto scenes = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Scenes.cpp"));
+	CHECK(Body(scenes, "void Heard(").contains("if(active){elsewhere.Heard(a_msg.scene,a_msg.what);}"));
+	CHECK(Body(scenes, "void Clear(").contains("elsewhere.Clear();"));
 }
 
 TEST("pair wiring: a stand-in and a copy a kill move had are handed back where it left them, not put in place")

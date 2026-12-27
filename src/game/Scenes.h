@@ -21,6 +21,8 @@ namespace Scenes
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::Scene& a_msg);
 	void Clear();
+	// Another game leads a scene this NPC is in, as our own quest fills its cast, wherever the NPC is.
+	[[nodiscard]] bool LedElsewhere(const RE::Actor* a_actor);
 	// A load or a new game: what plays in it begins anew.
 	void ForgetWorld();
 

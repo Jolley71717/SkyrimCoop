@@ -43,6 +43,7 @@
 #include "game/RaisedRules.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/Scenes.h"
 #include "game/SharedRolls.h"
 #include "game/SpaceRules.h"
 #include "game/SpellRules.h"
@@ -2313,6 +2314,7 @@ namespace NpcSync
 					if (facts.drawn || facts.theirsFromUs) {  // else it stays where it is, whatever these say
 						facts.host = ourId == hostId;
 						facts.sent = QuestSends(own);
+						facts.ledElsewhere = facts.host && Scenes::LedElsewhere(own);
 						facts.free = FreeToGo(key, own, a_now);
 					}
 				}

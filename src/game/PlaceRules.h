@@ -106,6 +106,7 @@ namespace PlaceRules
 		bool                                 host = false;    // this is the host's game: its world is everyone's
 		bool                                 sent = false;    // a quest or scene running here directs it: never moved from where that has it, in any game
 		bool                                 free = false;    // nothing here holds it: alive, on, no talk, fight, scene, pair or player's follower
+		bool                                 ledElsewhere = false;  // another game leads a scene it is in (Scenes::LedElsewhere)
 		std::optional<float>                 theirsFromUs;    // how far the runner's place is from our player, where that is loaded
 	};
 
@@ -157,7 +158,9 @@ namespace PlaceRules
 					return Do::kNothing;
 				}
 				if (a_facts.host && (a_facts.sent || !SawItGo())) {
-					return Do::kAsk;  // the host's own place stands: its game takes the NPC over
+					// The host's own place stands: its game takes the NPC over. Not out of a scene another game leads, whose cast the
+					// NPC may have left by going through a door: that scene would wait for it.
+					return a_facts.ledElsewhere ? Do::kNothing : Do::kAsk;
 				}
 				return a_facts.sent ? Do::kNothing : Follow(a_facts, a_now);
 			}
