@@ -1572,3 +1572,35 @@ TEST("server: a word that takes something off an altar counts only from a player
 	CHECK(left(2) == 0);
 	CHECK(left(1) == 0);
 }
+
+TEST("server: how a thing stands that every world has its own item for is taken after a use of it, wherever its user is by then")
+{
+	const auto stands = [](std::uint32_t a_ref) {
+		return Protocol::AltarBatches({ { .ref = a_ref, .things = { { MASK, 1 } }, .cell = CELL, .each = true } }, Protocol::MessageType::kAltars).front();
+	};
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	const auto heard = [&] {
+		REQUIRE(f.fake->Settle());
+		return Heard(f.fake->Take(1)).size();
+	};
+	(void)heard();
+	f.fake->Deliver(2, StandsIn(CELL, 1));
+	f.fake->Deliver(2, stands(ALTAR));
+	CHECK(heard() == 0);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ .refId = ALTAR, .seq = 1 }));
+	f.fake->Deliver(2, StandsIn(CELL + 1, 2));  // away right after
+	f.fake->Deliver(2, stands(ALTAR + 1));      // not the one used
+	CHECK(heard() == 0);
+	f.fake->Deliver(2, stands(ALTAR));
+	CHECK(heard() == 1);
+	// However many of these are said, a word on an altar has its own allowance.
+	for (std::uint32_t i = 0; i < 200; ++i) {
+		f.fake->Deliver(2, stands(ALTAR + 100 + i));
+	}
+	CHECK(heard() == 0);
+	f.fake->Deliver(2, Say(ALTAR + 2, { { MASK, 1 } }));
+	CHECK(heard() == 1);
+}

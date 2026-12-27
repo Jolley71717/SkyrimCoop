@@ -3,6 +3,8 @@
 #include "Numbers.h"
 
 #include <algorithm>
+#include <iterator>
+#include <functional>
 #include <array>
 #include <cctype>
 #include <chrono>
@@ -304,7 +306,13 @@ namespace Protocol
 	//    opening"; message type 112), so each shows the other's player as a figure that touches nothing.
 	//    An item its player enchanted themself (docs/DESIGN.md "Dropped items"): its enchantment is a form no other game has, so a
 	//    drop says what it does, effect by effect (DroppedItem::made, at the end of each drop).
-	inline constexpr std::uint16_t VERSION = 52;
+	// 53: how puzzles stand (docs/DESIGN.md "Puzzles"; message types 198 and 199): after a use a game says the state and the plain
+	//    values of the scripts it moved, a group of things at a time (kPuzzles), and the server keeps each group whole, for the
+	//    others and for who joins or loads (kPuzzleWords). A puzzle's thing that has moved on with no use since the last word on
+	//    it is said too, and that word is out of force (Puzzles::moved).
+	//    And things that hold an item (docs/DESIGN.md "Things that hold an item"): an altar's word may be of one every world has its
+	//    own of (Altar::each), and an altar may hold a gem or a key.
+	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -527,6 +535,8 @@ namespace Protocol
 		kUseMarks = 195,     // server -> client, reliable: the pieces uses switched or moved, to one who joins or loads
 		kPieceChanges = 196, // client -> server, reliable: kept pieces that changed here since a use moved them (UseEffects of no use)
 		kPieceMarks = 197,   // server -> the others, reliable: ... the last words that changed so (UseMarks)
+		kPuzzles = 198,      // client -> server, reliable: how a puzzle's things stand after a use, or in the host's world (Puzzles)
+		kPuzzleWords = 199,  // server -> client, reliable: a group of them as the session has it, at each change and to one who joins or loads
 		kRestAsk = 200,     // client -> server, reliable: our player would sleep or wait this many hours: ask the others
 		kRestAnswer = 201,  // client -> server, reliable: our player's yes or no to the ask that stands (the asker's no gives it up)
 		kRestSelf = 202,    // client -> server, reliable: what keeps our player from it now (a fight, a talk...), while an ask stands
@@ -1263,6 +1273,133 @@ namespace Protocol
 	};
 	inline constexpr std::size_t MAX_USE_MARKS = 4096;     // kept, in a session and in a world's record
 	inline constexpr std::size_t MAX_USE_MARK_BATCH = 32;  // in one message (kHostMarks, kUseMarks)
+	// How a puzzle stands (docs/DESIGN.md, "Puzzles"): the state and the plain values of the scripts of the things a use moved, kept
+	// whole (common/PuzzleBook.h). Never a form: what a script holds of the game's own things stays each game's.
+	struct PuzzleValue
+	{
+		enum Kind : std::uint8_t
+		{
+			kBool = 0,
+			kInt = 1,
+			kFloat = 2,
+		};
+		std::string   name;
+		std::uint8_t  kind = kBool;
+		std::int32_t  whole = 0;    // kBool: 0 or 1; kInt
+		float         real = 0.0f;  // kFloat
+
+		[[nodiscard]] static PuzzleValue Of(std::string a_name, bool a_value) { return { std::move(a_name), kBool, a_value ? 1 : 0 }; }
+		[[nodiscard]] static PuzzleValue Of(std::string a_name, std::int32_t a_value) { return { std::move(a_name), kInt, a_value }; }
+		[[nodiscard]] static PuzzleValue Of(std::string a_name, float a_value) { return { std::move(a_name), kFloat, 0, a_value }; }
+		bool                             operator==(const PuzzleValue&) const = default;
+	};
+	struct PuzzleScript
+	{
+		std::string              type;
+		std::string              state;  // "" for the empty state
+		std::vector<PuzzleValue> values;
+		bool                     operator==(const PuzzleScript&) const = default;
+	};
+	struct PuzzlePart
+	{
+		std::uint32_t             ref = 0;
+		std::uint32_t             cell = 0;
+		std::vector<PuzzleScript> scripts;
+		bool                      operator==(const PuzzlePart&) const = default;
+	};
+	struct PuzzleGroup
+	{
+		std::vector<PuzzlePart> parts;
+
+		[[nodiscard]] const PuzzlePart* Find(std::uint32_t a_ref) const
+		{
+			const auto it = std::ranges::find(parts, a_ref, &PuzzlePart::ref);
+			return it != parts.end() ? &*it : nullptr;
+		}
+		bool operator==(const PuzzleGroup&) const = default;
+	};
+	struct Puzzles
+	{
+		std::uint32_t playerId = 0;    // kPuzzleWords: whose use it was; 0: kept from before
+		bool          record = false;  // kPuzzles: of the host's world's record, not a use's
+		bool          moved = false;   // the things of it stood so, and have moved on since with no use: that word is out of force
+		PuzzleGroup   group;
+		bool          operator==(const Puzzles&) const = default;
+	};
+	inline constexpr std::size_t MAX_PUZZLES = 1024;         // groups kept, in a session and in a world's record
+	inline constexpr std::size_t MAX_PUZZLE_PARTS = 16;      // things in a group
+	inline constexpr std::size_t MAX_PUZZLE_SCRIPTS = 4;     // of a thing
+	inline constexpr std::size_t MAX_PUZZLE_VALUES = 16;     // of a script
+	inline constexpr std::size_t MAX_PUZZLE_NAME = 64;       // bytes of a script's, a state's or a variable's name
+	inline constexpr std::size_t MAX_PUZZLE_BYTES = 8192;    // of a group in a message
+
+	// A name in small letters. The script machine takes no notice of case and gives whichever spelling it met first (doOnce, DoOnce,
+	// DOONCE), so another game, or this one started anew, may spell it otherwise: said, kept and compared in small letters alone.
+	[[nodiscard]] inline std::string PuzzleName(std::string_view a_name)
+	{
+		std::string out{ a_name };
+		std::ranges::transform(out, out.begin(), [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; });
+		return out;
+	}
+
+	// A name as the script machine has them: letters, digits, _ and : alone; small letters (PuzzleName).
+	[[nodiscard]] inline bool PuzzleNameFits(std::string_view a_name)
+	{
+		return a_name.size() <= MAX_PUZZLE_NAME && std::ranges::all_of(a_name, [](char a_c) {
+			return (a_c >= 'a' && a_c <= 'z') || (a_c >= '0' && a_c <= '9') || a_c == '_' || a_c == ':';
+		});
+	}
+
+	// The most bytes a group takes in a message.
+	[[nodiscard]] inline std::size_t PuzzleBytes(const PuzzleGroup& a_group)
+	{
+		std::size_t bytes = 16;
+		for (const auto& part : a_group.parts) {
+			bytes += 9;
+			for (const auto& script : part.scripts) {
+				bytes += 3 + script.type.size() + script.state.size();
+				for (const auto& value : script.values) {
+					bytes += 6 + value.name.size();
+				}
+			}
+		}
+		return bytes;
+	}
+
+	// Whether a group is one a message holds: each thing, script and value named once and in bounds, and nothing in it unsaid.
+	[[nodiscard]] inline bool PuzzleFits(const PuzzleGroup& a_group)
+	{
+		const auto once = [](const auto& a_list, auto a_of) {
+			for (auto it = a_list.begin(); it != a_list.end(); ++it) {
+				if (std::ranges::find(std::next(it), a_list.end(), std::invoke(a_of, *it), a_of) != a_list.end()) {
+					return false;
+				}
+			}
+			return true;
+		};
+		if (a_group.parts.empty() || a_group.parts.size() > MAX_PUZZLE_PARTS || !once(a_group.parts, &PuzzlePart::ref)) {
+			return false;
+		}
+		for (const auto& part : a_group.parts) {
+			if (part.ref == 0 || part.scripts.empty() || part.scripts.size() > MAX_PUZZLE_SCRIPTS || !once(part.scripts, &PuzzleScript::type)) {
+				return false;
+			}
+			for (const auto& script : part.scripts) {
+				if (script.type.empty() || !PuzzleNameFits(script.type) || !PuzzleNameFits(script.state) || script.values.size() > MAX_PUZZLE_VALUES ||
+					!once(script.values, &PuzzleValue::name)) {
+					return false;
+				}
+				for (const auto& value : script.values) {
+					if (value.name.empty() || !PuzzleNameFits(value.name) || value.kind > PuzzleValue::kFloat || (value.kind == PuzzleValue::kBool && value.whole != 0 && value.whole != 1) ||
+						(value.kind == PuzzleValue::kFloat && !std::isfinite(value.real))) {
+						return false;
+					}
+				}
+			}
+		}
+		return PuzzleBytes(a_group) <= MAX_PUZZLE_BYTES;
+	}
+
 	struct UseMarks
 	{
 		std::vector<UseMark> marks;
@@ -3191,6 +3328,10 @@ namespace Protocol
 		std::uint32_t           cell = 0;   // kAltars
 		std::uint32_t           stamp = 0;  // kAltars
 		std::vector<AltarThing> took;       // kAltars
+		// Every world has its own of what it holds (docs/DESIGN.md "Things that hold an item"): the word is only whether it is full,
+		// whoever said so last, and nothing is anybody's. No stamp and nothing taken. turn (kRemoteAltars): the words on it, counted.
+		bool          each = false;
+		std::uint32_t turn = 0;
 
 		bool operator==(const Altar&) const = default;
 	};
@@ -3198,6 +3339,7 @@ namespace Protocol
 	inline constexpr std::uint32_t NO_ALTAR_STAMP = 0xFFFFFFFF;  // no change's
 	inline constexpr std::size_t MAX_ALTAR_HANDED = 64;
 	inline constexpr std::size_t MAX_ALTARS = 1024;  // the server keeps for a session; past it a new one is not kept (said once)
+	inline constexpr std::size_t MAX_HELD_THINGS = 1024;  // ... and of those every world has its own item for (Altar::each), beside them
 
 	// kAltars (record: the host's world had them so before the session: taken only where it has no word yet) and kRemoteAltars
 	// (all: part of the answer to an ask, by its number there; last: the end of that, which may hold none). session: whose changes the
@@ -4795,6 +4937,119 @@ namespace Protocol
 			out.push_back(Encode(UseMarks{ { a_marks.begin() + static_cast<std::ptrdiff_t>(at), a_marks.begin() + static_cast<std::ptrdiff_t>(end) } }, a_type));
 		}
 		return out;
+	}
+
+	// kPuzzles, kPuzzleWords: playerId and whether they moved on (kPuzzleWords; 4 bytes and 1) or a byte (kPuzzles: 0 after a use, 1 the
+	// host's record's, 2 they moved on), then the group: a count
+	// (1 to MAX_PUZZLE_PARTS) of things, each its ref, its cell and a count (1 to MAX_PUZZLE_SCRIPTS) of scripts, each its type, its
+	// state and a count (to MAX_PUZZLE_VALUES) of values: name, kind, and 4 bytes. None for a group that does not fit (PuzzleFits).
+	inline void WriteGroup(Writer& a_w, const PuzzleGroup& a_group)
+	{
+		a_w.U8(static_cast<std::uint8_t>(a_group.parts.size()));
+		for (const auto& part : a_group.parts) {
+			a_w.U32(part.ref);
+			a_w.U32(part.cell);
+			a_w.U8(static_cast<std::uint8_t>(part.scripts.size()));
+			for (const auto& script : part.scripts) {
+				a_w.Str(script.type, MAX_PUZZLE_NAME);
+				a_w.Str(script.state, MAX_PUZZLE_NAME);
+				a_w.U8(static_cast<std::uint8_t>(script.values.size()));
+				for (const auto& value : script.values) {
+					a_w.Str(value.name, MAX_PUZZLE_NAME);
+					a_w.U8(value.kind);
+					if (value.kind == PuzzleValue::kFloat) {
+						a_w.F32(value.real);
+					} else {
+						a_w.U32(static_cast<std::uint32_t>(value.whole));
+					}
+				}
+			}
+		}
+	}
+	inline std::optional<PuzzleGroup> ReadGroup(Reader& a_r)
+	{
+		PuzzleGroup group;
+		const auto  parts = a_r.U8();
+		if (!a_r.Ok() || parts > MAX_PUZZLE_PARTS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t p = 0; p < parts && a_r.Ok(); ++p) {
+			PuzzlePart part;
+			part.ref = a_r.U32();
+			part.cell = a_r.U32();
+			const auto scripts = a_r.U8();
+			if (scripts > MAX_PUZZLE_SCRIPTS) {
+				return std::nullopt;
+			}
+			for (std::uint8_t s = 0; s < scripts && a_r.Ok(); ++s) {
+				PuzzleScript script;
+				script.type = PuzzleName(a_r.Str(MAX_PUZZLE_NAME));
+				script.state = PuzzleName(a_r.Str(MAX_PUZZLE_NAME));
+				const auto values = a_r.U8();
+				if (values > MAX_PUZZLE_VALUES) {
+					return std::nullopt;
+				}
+				for (std::uint8_t v = 0; v < values && a_r.Ok(); ++v) {
+					PuzzleValue value;
+					value.name = PuzzleName(a_r.Str(MAX_PUZZLE_NAME));
+					value.kind = a_r.U8();
+					if (value.kind == PuzzleValue::kFloat) {
+						value.real = a_r.F32();
+					} else {
+						value.whole = static_cast<std::int32_t>(a_r.U32());
+					}
+					script.values.push_back(std::move(value));
+				}
+				part.scripts.push_back(std::move(script));
+			}
+			group.parts.push_back(std::move(part));
+		}
+		return a_r.Ok() && PuzzleFits(group) ? std::optional{ std::move(group) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Puzzles& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kPuzzleWords) {
+			w.U32(a_msg.playerId);
+			w.U8(a_msg.moved ? 1 : 0);
+		} else {
+			w.U8(a_msg.moved ? 2 : a_msg.record ? 1 : 0);
+		}
+		WriteGroup(w, a_msg.group);
+		return w.Data();
+	}
+
+	inline std::optional<Puzzles> DecodePuzzles(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if ((type != MessageType::kPuzzles && type != MessageType::kPuzzleWords) || a_data.size() > MAX_PUZZLE_BYTES) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		Puzzles msg;
+		if (type == MessageType::kPuzzleWords) {
+			msg.playerId = r.U32();
+			const auto moved = r.U8();
+			if (moved > 1) {
+				return std::nullopt;
+			}
+			msg.moved = moved == 1;
+		} else {
+			const auto kind = r.U8();
+			if (kind > 2) {
+				return std::nullopt;
+			}
+			msg.record = kind == 1;
+			msg.moved = kind == 2;
+		}
+		auto group = ReadGroup(r);
+		if (!group || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.group = std::move(*group);
+		return msg;
 	}
 
 	// kQuests, kQuestWorld, kRemoteQuests, kQuestAnswer: playerId (kRemoteQuests only), a count (1 to MAX_QUEST_BATCH), then each
@@ -9911,6 +10166,8 @@ namespace Protocol
 	// count, via, playerId, stamp. kAltars: cell, stamp, a count of things laid and one of things taken, each: base, count, via, and of
 	// one taken playerId, stamp. The last ends with stamp, a count of what is handed (0 to MAX_ALTAR_HANDED), each: base, count. None
 	// for an altar of no reference, a thing of no form or no count, a form twice (laid and taken included), or a change that is none.
+	// After ref and via a byte: 1 for a thing every world has its own of (Altar::each), then of a kRemoteAltars its turn. Such a one
+	// has at most one thing, no stamp and none taken, and says so when it holds nothing.
 	inline std::vector<std::uint8_t> Encode(const AltarBatch& a_msg, MessageType a_type)
 	{
 		Writer     w{ a_type };
@@ -9939,6 +10196,10 @@ namespace Protocol
 			const auto& altar = a_msg.altars[i];
 			w.U32(altar.ref);
 			w.U32(altar.via);
+			w.U8(altar.each ? 1 : 0);
+			if (remote && altar.each) {
+				w.U32(altar.turn);
+			}
 			if (remote) {
 				w.U32(altar.playerId);
 				list(altar.things, true);
@@ -10009,6 +10270,14 @@ namespace Protocol
 			Altar altar;
 			altar.ref = r.U32();
 			altar.via = r.U32();
+			const auto each = r.U8();
+			altar.each = each == 1;
+			if (each > 1) {
+				return std::nullopt;
+			}
+			if (remote && altar.each) {
+				altar.turn = r.U32();
+			}
 			if (remote) {
 				altar.playerId = r.U32();
 			} else {
@@ -10017,6 +10286,13 @@ namespace Protocol
 			}
 			if (!r.Ok() || altar.ref == 0 || !list(altar.things, {}, remote) || (!remote && !list(altar.took, altar.things, true))) {
 				return std::nullopt;
+			}
+			if (altar.each) {
+				if (altar.things.size() > 1 || !altar.took.empty() || altar.stamp != 0) {
+					return std::nullopt;
+				}
+				msg.altars.push_back(std::move(altar));
+				continue;
 			}
 			if (!remote && altar.things.empty() && altar.took.empty()) {
 				return std::nullopt;

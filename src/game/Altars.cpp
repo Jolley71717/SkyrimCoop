@@ -4,6 +4,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/AltarRules.h"
+#include "game/Held.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
@@ -318,6 +319,11 @@ namespace Altars
 		return passed.Friends(a_object, a_user, Clock::now());
 	}
 
+	bool SendUse(RE::TESObjectREFR* a_thing, RE::TESObjectREFR* a_user, const std::vector<std::string>& a_scripts)
+	{
+		return a_thing && a_user && Send(a_thing, a_user, a_scripts);
+	}
+
 	bool Answers() { return Clock::now().time_since_epoch().count() < listens.load(std::memory_order_relaxed); }
 
 	bool Nobodys(std::uint32_t a_stack, std::uint32_t a_object, std::uint32_t a_user)
@@ -432,8 +438,12 @@ namespace Altars
 		if (!laid.Hear(a_batch, ourId)) {
 			return;
 		}
+		::Held::Heard(a_batch);  // the things every world has its own item for
 		const auto now = Clock::now();
 		for (const auto& altar : a_batch.altars) {
+			if (altar.each) {
+				continue;
+			}
 			++counts.heard;
 			logs::info("Altars: the session has {} on {:08X}", Listed(altar.things), altar.ref);
 			if (!a_batch.all) {

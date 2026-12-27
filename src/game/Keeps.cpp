@@ -5,6 +5,7 @@
 #include "game/BeastBlood.h"
 #include "game/Crossings.h"
 #include "game/BeastBloodRules.h"
+#include "game/Held.h"
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
@@ -260,6 +261,7 @@ namespace Keeps
 			kDisable,     // ObjectReference.Disable, DisableNoWait
 			kTravel,      // Game.EnableFastTravel
 			kSetGlobal,   // GlobalVariable.SetValue, which SetValueInt, Mod and the Value property come to
+			kRumble,      // Game.ShakeController, which ObjectReference.RampRumble, a script, calls too
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -311,6 +313,7 @@ namespace Keeps
 				add("ObjectReference", "DisableNoWait", Act::kDisable);
 				// the native: +A39EC0, ID 55923 (SE +988450, ID 55352), put there by +A39F10 (SE +9884A0)
 				add("GlobalVariable", "SetValue", Act::kSetGlobal);
+				add("Game", "ShakeController", Act::kRumble);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -458,16 +461,20 @@ namespace Keeps
 					++buttons;
 				}
 			}
+			const bool box = message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox);
+			if (Held::Own(a_stack, a_origin.giver, a_origin.by) && !Held::Shows(a_stack, box)) {
+				return 0;  // our own run for the session's word: our player used nothing
+			}
 			std::lock_guard guard{ lock };
 			const bool friends = FriendsRun(a_origin, a_stack);
 			if (friends && Altars::Nobodys(a_stack, a_origin.giver, a_origin.by)) {
 				return 0;  // nobody used it: a line in the corner is for nobody too
 			}
-			const auto box = UseRules::BoxOf(friends, message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox), buttons, objectRuns.Open(a_stack, a_origin.giver));
-			if (box == UseRules::Box::kShown) {
+			const auto what = UseRules::BoxOf(friends, box, buttons, objectRuns.Open(a_stack, a_origin.giver));
+			if (what == UseRules::Box::kShown) {
 				return std::nullopt;
 			}
-			const bool open = box == UseRules::Box::kLeftOpen;
+			const bool open = what == UseRules::Box::kLeftOpen;
 			if (open) {
 				objectRuns.LeaveOpen(a_stack, a_origin.giver);
 				anyOpen = true;
@@ -563,12 +570,15 @@ namespace Keeps
 				logs::info("Keeps: {} would bar our player's form of a vampire lord: not done here", Told(from));
 				return false;
 			}
-			if (a_asked.act == Act::kCountItem && !Altars::Answers()) {  // many scripts count: only a friend's run is told otherwise
+			if (a_asked.act == Act::kCountItem && !Altars::Answers() && !Held::Answers()) {  // many scripts count: only a friend's run is told otherwise
 				return true;
 			}
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (a_asked.act == Act::kRumble) {  // in our own run for the session's word: our player used nothing
+				return !origin.object || !Held::Own(a_stack.stackID, origin.giver, origin.by);
+			}
 			if (origin.quest != 0 && !origin.line && origin.scene == 0 && (a_asked.act == Act::kSetStage || a_asked.act == Act::kHold) && Crossings::OurRun(origin.quest, origin.function)) {
 				const auto who = frame->self.IsObject() ? frame->self.Unpack<RE::TESForm*>() : nullptr;
 				if (a_asked.act == Act::kSetStage && who && who->GetFormID() == origin.quest) {
@@ -638,6 +648,14 @@ namespace Keeps
 						return false;
 					}
 					laidBefore = say->laid;
+				}
+				const Held::Call held{ .act = call.act == Altars::Act::kCount ? Held::Act::kCount : call.act == Altars::Act::kTake ? Held::Act::kTake : Held::Act::kGive,
+					.stack = call.stack, .object = call.object, .user = call.user, .friends = call.friends, .on = call.on, .form = call.form };
+				if (const auto say = Held::Judge(held)) {
+					if (!say->made && held.act == Held::Act::kCount) {
+						a_answer = say->answer;
+					}
+					return say->made;  // laid there and taken back: no gift, and no second one
 				}
 			}
 			if (a_asked.act == Act::kCountItem) {

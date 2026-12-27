@@ -30,6 +30,7 @@
 #include "game/Guards.h"
 #include "game/Scenes.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
 #include "game/LooksTry.h"
@@ -54,6 +55,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/PuzzleStates.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -1124,6 +1126,12 @@ namespace DevCommands
 			return WorldRecord::Command(a_args);
 		}
 
+		// puzzle | puzzle write <on | off> | puzzle ref <ref> | puzzle type <script>: how puzzles stand (PuzzleStates)
+		std::string PuzzleCommand(std::string_view a_args)
+		{
+			return PuzzleStates::Command(a_args);
+		}
+
 		// traps [near [radius] | pick <kind> [armed|spent] [radius] | ref <ref> | use <ref>]: world traps (Traps)
 		std::string TrapsCommand(std::string_view a_args)
 		{
@@ -1140,6 +1148,12 @@ namespace DevCommands
 		std::string CrossingsCommand(std::string_view a_args)
 		{
 			return Crossings::Command(a_args);
+		}
+
+		// held [<ref> | all]: things that hold an item for whoever uses them; all: each one the rule takes in, in the log (Held)
+		std::string HeldCommand(std::string_view a_args)
+		{
+			return Held::Command(a_args);
 		}
 
 		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
@@ -2365,7 +2379,9 @@ namespace DevCommands
 			{ "traps", TrapsCommand },
 			{ "altars", AltarsCommand },
 			{ "crossings", CrossingsCommand },
+			{ "held", HeldCommand },
 			{ "record", RecordCommand },
+			{ "puzzle", PuzzleCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
 			{ "encounters", EncountersCommand },

@@ -26,6 +26,7 @@
 #include "game/Face.h"
 #include "game/Beasts.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 #include "game/Bodies.h"
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
@@ -45,6 +46,7 @@
 #include "game/Pickups.h"
 #include "game/RaceMenu.h"
 #include "game/Traps.h"
+#include "game/PuzzleStates.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -561,6 +563,7 @@ namespace Session
 			Pickups::Welcomed(playerId, a_back);  // ... and what players took from the world: the server sends what it holds
 			Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
 			Altars::Welcomed(playerId, playerId == hostId);  // ... and what lies on its altars
+			Held::Welcomed(playerId, playerId == hostId);    // ... and in what holds an item
 			if (playerId == hostId) {
 				// The server has not heard which world this is yet: what it sends now may be of another, so it is asked for again
 				// once it has (WorldRecord::OldWorld).
@@ -648,6 +651,7 @@ namespace Session
 			}
 			Traps::Clear();     // what was made here stays made: this world's now
 			Altars::Clear();
+			Held::Clear();
 		}
 
 		// Another player is out of the world we share: they left, or their own opening began.
@@ -946,6 +950,7 @@ namespace Session
 					WorldObjects::HostWorldNew();
 					Traps::HostWorldNew();
 					Altars::HostWorldNew();
+					Held::HostWorldNew();
 				}
 				break;
 			case Protocol::MessageType::kRefRefused:
@@ -971,6 +976,11 @@ namespace Session
 			case Protocol::MessageType::kUseMarks:
 				if (const auto msg = Protocol::DecodeUseMarks(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
 					WorldObjects::HeardMarks(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPuzzleWords:
+				if (const auto msg = Protocol::DecodePuzzles(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
+					PuzzleStates::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kPieceMarks:
@@ -1928,9 +1938,11 @@ namespace Session
 		const bool opening = NewGame::Look();  // in a session or not
 		if (!client) {
 			GameThread::Stage("Downed::Frame");
+			PuzzleStates::Alone();
 			WorldObjects::Alone();  // the world's record is kept outside a session too
 			Traps::Alone();
 			Altars::Alone();
+			Held::Alone();
 			QuestSync::Alone();
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
@@ -1962,9 +1974,11 @@ namespace Session
 		}
 		AnswerChallenge();
 		if (!welcomed || door.Shut()) {
+			PuzzleStates::Alone();
 			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
 			Traps::Alone();
 			Altars::Alone();
+			Held::Alone();
 			QuestSync::Alone();
 		}
 		if (welcomed) {
@@ -1991,6 +2005,8 @@ namespace Session
 			WorldRecord::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("WorldObjects::Frame");
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("PuzzleStates::Frame");
+			PuzzleStates::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestSync::Frame");
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestGifts::Frame");
@@ -2081,6 +2097,8 @@ namespace Session
 			Traps::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("Altars::Frame");
 			Altars::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the uses: what one left lying is said after it
+			GameThread::Stage("Held::Frame");
+			Held::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 		} else {
 			GameThread::Stage("Downed::Frame");
 			Downed::Frame(0, {});

@@ -1064,7 +1064,7 @@ int main(int argc, char* argv[])
 			break;
 		case V::kAltar:
 			{
-				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .stamp = ++altarStamp };
+				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .stamp = a_action.on ? 0 : ++altarStamp, .each = a_action.on };
 				for (const auto& item : a_action.lent) {
 					altar.things.push_back({ .base = item.base, .count = item.count });
 				}
@@ -2408,6 +2408,18 @@ int main(int argc, char* argv[])
 											 mark.event.empty() ? "-" : mark.event, mark.cell)
 										  << std::endl;
 							}
+						}
+						break;
+					case Protocol::MessageType::kPuzzleWords:
+						if (const auto msg = Protocol::DecodePuzzles(data)) {
+							std::string line = std::format("puzzle {} thing(s){}", msg->group.parts.size(), msg->moved ? " moved on" : "");
+							for (const auto& part : msg->group.parts) {
+								line += std::format(" {:08X}", part.ref);
+								for (const auto& script : part.scripts) {
+									line += std::format(" {}:{}", script.type, script.state.empty() ? "-" : script.state);
+								}
+							}
+							std::cout << line << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteLoot:

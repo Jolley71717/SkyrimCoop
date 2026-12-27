@@ -416,6 +416,7 @@ rest.why_down = на земле
 talk.line = {speaker}: «{line}»
 talk.busy = {name} разговаривает с: {player}.
 talk.another = другой игрок
+held.theirs = Это не ваше, {player} получает это обратно.
 looks.missing = {player}: вещи из модов, которых у вас нет ({mods}). Вы видите другие.
 quest.other_version = У вас другая версия {plugin}. Отличающиеся задания остаются только вашими.
 quest.mods_apart = Задания из модов в этом сеансе не общие. Причина указана в журнале.

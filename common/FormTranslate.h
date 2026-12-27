@@ -53,6 +53,7 @@
 // - a door's or a trap's cell (RefState::cell, Trap::cell) with no ID on the other side is none (0) there: the word stands.
 // - a use's effect's cell and a kept piece's (UseEffect::cell, UseMark::cell) with none is none there too; a kept piece
 //   (kHostMarks, kUseMarks, kPieceMarks) whose reference has none is left out, and a batch left with none is not sent.
+// - a puzzle's group (kPuzzles, kPuzzleWords) with a thing that has none on the other side is not sent: half of one is wrong.
 // - a door of the host's record (kHostRefs) whose reference has none is left out, and a batch left with none is not sent.
 // - a trap (kTraps, kRemoteTraps, kHostTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
@@ -214,6 +215,8 @@ namespace FormTranslate
 		case MT::kHostMarks:
 		case MT::kUseMarks:
 		case MT::kPieceMarks:
+		case MT::kPuzzles:
+		case MT::kPuzzleWords:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
 		case MT::kHostForgot:
@@ -499,6 +502,26 @@ namespace FormTranslate
 			} else if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// How a puzzle stands: whole or not at all, so a group with a thing the other side lacks is not sent (kDrop).
+		inline void ApplyPuzzles(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodePuzzles(a_packet);
+			if (!msg) {
+				return;
+			}
+			for (auto& part : msg->group.parts) {
+				if (!a_ctx.Key(part.ref)) {
+					a_ctx.out.kind = Result::Kind::kDrop;
+					return;
+				}
+				a_ctx.Detail(part.cell);
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
 			}
 		}
 
@@ -1219,6 +1242,10 @@ namespace FormTranslate
 		case MT::kUseMarks:
 		case MT::kPieceMarks:
 			detail::ApplyUseMarks(a_packet, ctx, *type);
+			break;
+		case MT::kPuzzles:
+		case MT::kPuzzleWords:
+			detail::ApplyPuzzles(a_packet, ctx, *type);
 			break;
 		case MT::kHostForgot:
 			detail::ApplyHostForgot(a_packet, ctx);

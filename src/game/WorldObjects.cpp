@@ -1,5 +1,6 @@
 #include "game/OldWords.h"
 #include "game/WorldObjects.h"
+#include "game/PuzzleStates.h"
 
 #include "ActionLog.h"
 #include "MainThread.h"
@@ -9,6 +10,7 @@
 #include "game/AltarScripts.h"
 #include "game/ContainerEvent.h"
 #include "game/GameThread.h"
+#include "game/HeldScripts.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -71,6 +73,7 @@ namespace WorldObjects
 			Clock::time_point                            at{};
 			UseRules::LendPick                           pick;
 			std::vector<std::pair<std::uint32_t, bool>>  baseline;
+			bool                                         holds = false;  // it holds an item (Held)
 		};
 
 		std::mutex         queueLock;
@@ -1109,9 +1112,201 @@ namespace WorldObjects
 			return scriptTakes.try_emplace(key, std::move(takes)).first->second;
 		}
 
+		// The variables of a script's type that lead to what it holds for the player (HeldScripts), read once.
+		std::mutex                                                    heldLock;
+		std::unordered_map<std::string, std::vector<HeldScripts::Path>> scriptHolds;
+		std::unordered_map<std::string, HeldScripts::States>            scriptStands;
+		std::vector<HeldScripts::Path>                                HoldsOf(const std::string& a_type)
+		{
+			const auto key = PexRead::Lowered(a_type);
+			{
+				std::lock_guard guard{ heldLock };
+				if (const auto it = scriptHolds.find(key); it != scriptHolds.end()) {
+					return it->second;
+				}
+			}
+			auto            holds = HeldScripts::Of(key, [](std::string_view a_name) { return ScriptOf(a_name); });
+			std::lock_guard guard{ heldLock };
+			return scriptHolds.try_emplace(key, std::move(holds)).first->second;
+		}
+
+		// The switch of the game's own slot script (DLC2defaultSlottedItemActivatorScript) that lets it ask for an item and take none:
+		// Apocrypha's scrye triggers are such.
+		inline constexpr const char* LEAVES_ITEM = "::doesNotRemoveItem_var";
+
+		// ... and which of its states is a full one's, which an empty one's.
+		HeldScripts::States StandsOf(const std::string& a_type)
+		{
+			const auto key = PexRead::Lowered(a_type);
+			{
+				std::lock_guard guard{ heldLock };
+				if (const auto it = scriptStands.find(key); it != scriptStands.end()) {
+					return it->second;
+				}
+			}
+			auto            stands = HeldScripts::StandsOf(key, [](std::string_view a_name) { return ScriptOf(a_name); });
+			std::lock_guard guard{ heldLock };
+			return scriptStands.try_emplace(key, std::move(stands)).first->second;
+		}
+
+		// The state a script bound to a_ref is in, in small letters, and whether it is set to leave the item with its user.
+		struct SlotScript
+		{
+			std::string state;
+			bool        leavesItem = false;
+		};
+		std::optional<SlotScript> BoundOf(RE::TESObjectREFR* a_ref, std::string_view a_type)
+		{
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!a_ref || !policy) {
+				return std::nullopt;
+			}
+			const auto          handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			if (const auto it = vm->attachedScripts.find(handle); it != vm->attachedScripts.end()) {
+				for (const auto& script : it->second) {
+					const auto type = script.get() ? script.get()->GetTypeInfo() : nullptr;
+					if (type && type->GetName() && PexRead::Same(type->GetName(), a_type)) {
+						const auto& state = script.get()->currentState;
+						const auto  leaves = script.get()->GetVariable(RE::BSFixedString{ LEAVES_ITEM });
+						return SlotScript{ .state = PexRead::Lowered(state.c_str() ? state.c_str() : ""), .leavesItem = leaves && leaves->IsBool() && leaves->GetBool() };
+					}
+				}
+			}
+			return std::nullopt;
+		}
+
+		// Whether a thing that holds an item is linked to a_ref: a portal's door, which its gem opens. The engine keeps with a reference
+		// those that link to it (+167CF0, as they are read in). How such a one stands is nobody's word: each world's own script has it so
+		// with its own item. A word kept of it from before that was so could shut a portal with somebody behind it.
+		bool HeldLink(RE::TESObjectREFR* a_ref)
+		{
+			const auto children = a_ref ? a_ref->extraList.GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+			if (!children) {
+				return false;
+			}
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> from;
+			for (const auto& child : children->linkedChildren) {
+				if (auto ref = child.refr.get()) {
+					from.push_back(std::move(ref));
+				}
+			}
+			return std::ranges::any_of(from, [](const auto& a_one) { return HeldAt(a_one.get()).has_value(); });
+		}
+
+		// What those variables name now, in the scripts bound to a_ref: a kind of item, or one certain thing (a reference, or the one a
+		// quest's alias has), each of a list or an array of them too.
+		struct HeldForm
+		{
+			RE::TESForm* base = nullptr;
+			bool         certain = false;
+		};
+		std::vector<HeldForm> HeldForms(RE::TESObjectREFR* a_ref, const std::unordered_map<std::string, std::vector<HeldScripts::Path>>& a_paths)
+		{
+			using namespace RE::BSScript;
+			std::vector<HeldForm> out;
+			const auto            vm = Internal::VirtualMachine::GetSingleton();
+			const auto            policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!a_ref || !policy) {
+				return out;
+			}
+			constexpr std::size_t MAX_FORMS = 64;
+			const auto            add = [&](RE::TESForm* a_form) {
+                const auto ref = a_form ? a_form->As<RE::TESObjectREFR>() : nullptr;
+                const auto base = ref ? ref->GetBaseObject() : a_form;
+                if (base && out.size() < MAX_FORMS) {
+                    out.push_back({ base, ref != nullptr });
+                }
+			};
+			const auto take = [&](const RE::BSTSmartPointer<Object>& a_object) {
+				if (!a_object) {
+					return;
+				}
+				const auto handle = a_object->GetHandle();
+				if (policy->HandleIsType(RE::BGSRefAlias::VMTYPEID, handle)) {
+					const auto alias = static_cast<RE::BGSRefAlias*>(policy->GetObjectForHandle(RE::BGSRefAlias::VMTYPEID, handle));
+					add(alias ? alias->GetReference() : nullptr);
+					return;
+				}
+				constexpr RE::FormType TYPES[] = { RE::FormType::Reference, RE::FormType::FormList, RE::FormType::Misc, RE::FormType::KeyMaster, RE::FormType::SoulGem,
+					RE::FormType::Book, RE::FormType::Ingredient, RE::FormType::AlchemyItem, RE::FormType::Weapon, RE::FormType::Armor, RE::FormType::Ammo,
+					RE::FormType::Scroll, RE::FormType::Light };
+				for (const auto type : TYPES) {
+					if (!policy->HandleIsType(static_cast<RE::VMTypeID>(type), handle)) {
+						continue;
+					}
+					const auto form = policy->GetObjectForHandle(type, handle);
+					if (const auto list = form ? form->As<RE::BGSListForm>() : nullptr) {
+						for (const auto one : list->forms) {
+							add(one);
+						}
+					} else {
+						add(form);
+					}
+					return;
+				}
+			};
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			const auto it = vm->attachedScripts.find(handle);
+			if (it == vm->attachedScripts.end()) {
+				return out;
+			}
+			// The script the code takes a variable for: another on the same thing (a quest's own, where the variable is of any quest's type).
+			const auto as = [&](const Object* a_object, std::string_view a_type) -> const Object* {
+				const auto on = a_object ? vm->attachedScripts.find(a_object->GetHandle()) : vm->attachedScripts.end();
+				if (on == vm->attachedScripts.end()) {
+					return nullptr;
+				}
+				for (const auto& script : on->second) {
+					const ObjectTypeInfo* type = script.get() ? script.get()->GetTypeInfo() : nullptr;
+					for (; type; type = type->GetParent()) {
+						if (type->GetName() && PexRead::Same(type->GetName(), a_type)) {
+							return script.get();
+						}
+					}
+				}
+				return nullptr;
+			};
+			for (const auto& script : it->second) {
+				const auto type = script.get() ? script.get()->GetTypeInfo() : nullptr;
+				const auto of = type && type->GetName() ? a_paths.find(PexRead::Lowered(type->GetName())) : a_paths.end();
+				if (of == a_paths.end()) {
+					continue;
+				}
+				for (const auto& path : of->second) {
+					const Object*   object = script.get();
+					const Variable* value = nullptr;
+					std::string     cast;
+					for (const auto& step : path) {
+						object = !value ? object : value->IsObject() ? value->GetObject().get() : nullptr;
+						object = cast.empty() ? object : as(object, cast);
+						const auto [name, to] = HeldScripts::StepOf(step);
+						cast = to;
+						value = object ? object->GetVariable(RE::BSFixedString{ name }) : nullptr;
+						if (!value) {
+							break;
+						}
+					}
+					if (value && value->IsObject()) {
+						take(value->GetObject());
+					} else if (const auto array = value && value->IsObjectArray() ? value->GetArray() : nullptr) {
+						for (std::uint32_t k = 0; k < array->size() && k < MAX_FORMS; ++k) {
+							if ((*array)[k].IsObject()) {
+								take((*array)[k].GetObject());
+							}
+						}
+					}
+				}
+			}
+			return out;
+		}
+
 		// What our player's use of a_ref lends: the items its scripts name that our player holds (UseRules::PickLent).
 		// ... and says it holds of what the altars it reaches take.
-		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref, const std::vector<Altars::Place>& a_altars)
+		// Not what a_ref holds an item of its own for (Held): each world lays its own.
+		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref, const std::vector<Altars::Place>& a_altars, const std::optional<Held::Place>& a_held)
 		{
 			std::vector<UseRules::Named> named;
 			for (const auto& altar : a_altars) {
@@ -1123,6 +1318,9 @@ namespace WorldObjects
 				const auto kind = KindOf(form);
 				if (kind == UseRules::ItemKind::kNotItem || !RefRules::Shareable(form->GetFormID())) {
 					continue;  // not an item, or one made as the game ran (no other game has it)
+				}
+				if (a_held && std::ranges::find(a_held->bases, form->GetFormID()) != a_held->bases.end()) {
+					continue;
 				}
 				named.push_back({ form->GetFormID(), kind, Held(Player(), form->As<RE::TESBoundObject>()) });
 			}
@@ -1361,14 +1559,37 @@ namespace WorldObjects
 			Protocol::UseEffect effect{ .ref = a_ref->GetFormID(), .what = a_what };
 			effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
 			effect.cell = WorldRecord::CellOf(a_ref);
-			effect.quest = Unkept(a_ref, a_what);
+			effect.quest = Unkept(a_ref, a_what) || HeldLink(a_ref);
 			if (!capture.Add(a_seq, effect.ref, a_what, a_event, a_at, effect.cell, effect.quest)) {
 				return false;
+			}
+			if (capture.Told(a_seq) != UseRules::Capture::Tells::kYes) {
+				return true;  // remembered once it is known that it is said (DecideHeld), or never
 			}
 			const auto mark = Protocol::MarkOf(effect);
 			ownChanges.Note(mark, Clock::now());
 			Stands(mark, effect.quest);
 			return true;
+		}
+
+		// Our player's uses of things that hold an item: one that kept nothing (a pedestal that hands the cube straight back) did what
+		// any mechanism does, and that is said and remembered. After one that kept or gave something each world's own script does it.
+		void DecideHeld()
+		{
+			for (const auto& use : capture.Waiting()) {
+				const auto kept = Held::Kept(use.mechanism, use.start);
+				if (!kept) {
+					continue;
+				}
+				const auto effects = capture.Decide(use.seq, !*kept);
+				for (const auto& effect : effects) {
+					const auto mark = Protocol::MarkOf(effect);
+					ownChanges.Note(mark, Clock::now());
+					Stands(mark, effect.quest);
+				}
+				logs::info("World: use {} of {:08X} {}", use.seq, use.mechanism,
+					*kept ? "changed what it holds: each game's own script does what follows" : std::format("left it as it was: {} effect(s) near it said", effects.size()));
+			}
 		}
 
 		// An animation a use played in another game, played here: the hook passes it on as no use's of this game. Whether the
@@ -1496,6 +1717,13 @@ namespace WorldObjects
 				if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached() || Traps::IsTrap(ref)) {
 					continue;
 				}
+				if (HeldLink(ref)) {
+					auto all = piece;  // how it is switched too: a friend's record leaves that out of what it hands back
+					all.on = Protocol::UseMark::kEnabled;
+					WorldRecord::Drop(all);
+					waitingMarks.Forget(piece.ref);
+					continue;
+				}
 				here.insert(piece.ref);
 				const auto waits = waitingMarks.Find(piece.ref);
 				const bool disabled = ref->IsDisabled();
@@ -1593,7 +1821,7 @@ namespace WorldObjects
 				due.push_back(std::move(make));
 			}
 			for (const auto& effect : mirror.TakeMatched()) {
-				Stands(Protocol::MarkOf(effect), effect.quest || Unkept(Find(effect.ref), effect.what));
+				Stands(Protocol::MarkOf(effect), effect.quest || Unkept(Find(effect.ref), effect.what) || HeldLink(Find(effect.ref)));
 			}
 			for (const auto& make : due) {
 				const auto& effect = make.effect;
@@ -1605,7 +1833,7 @@ namespace WorldObjects
 					continue;
 				}
 				const auto mark = Protocol::MarkOf(effect);
-				const bool quest = effect.quest || Unkept(ref, effect.what);
+				const bool quest = effect.quest || Unkept(ref, effect.what) || HeldLink(ref);
 				if (Traps::IsTrap(ref)) {
 					++useCounts.refusedKind;  // a trap is made by its own word (src/game/Traps.h), never by a use's effect
 					continue;
@@ -1683,7 +1911,7 @@ namespace WorldObjects
 				}
 				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
 			};
-			if (Traps::IsTrap(ref) || Unkept(ref, a_mark.on == Protocol::UseMark::kEnabled ? Protocol::UseEffect::kEnable : Protocol::UseEffect::kDisable)) {
+			if (Traps::IsTrap(ref) || Unkept(ref, a_mark.on == Protocol::UseMark::kEnabled ? Protocol::UseEffect::kEnable : Protocol::UseEffect::kDisable) || HeldLink(ref)) {
 				cant(a_mark);
 				return a_mark;
 			}
@@ -1879,6 +2107,10 @@ namespace WorldObjects
 				keyLocks.Changed(here);
 			}
 			if (!ref || !ref->Is3DLoaded()) {
+				if (a_event.kind == Event::Kind::kUse && a_event.byOurPlayer && a_event.holds) {
+					a_send(Protocol::Encode(Protocol::Activation{ .refId = a_event.ref, .seq = ++useSeq }));  // the server takes the word on it after a use alone
+					++counts.usesSent;
+				}
 				return;
 			}
 			if (Traps::IsTrap(ref)) {
@@ -1897,16 +2129,24 @@ namespace WorldObjects
 					// effects, said after). Both were read in the activate event's sink, before the mechanism's script ran
 					// (a script that takes the item, plays an animation or disables a wall in that frame is caught); read
 					// now only when the sink did not.
-					const auto pick = a_event.read ? a_event.pick : LendFor(ref, AltarsOf(ref));
+					const auto held = a_event.read ? std::nullopt : HeldAt(ref);
+					const auto pick = a_event.read ? a_event.pick : LendFor(ref, AltarsOf(ref), held);
 					const auto at = a_event.read ? a_event.at : a_now;
 					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.Said() };
 					a_send(Protocol::Encode(use));
 					++counts.usesSent;
+					// What a thing that holds an item does near it is said by nobody: each world's own script does that as it fills or empties
+					// its own, when nobody is in the way (Held). Said, a gem taken out here would close a friend's portal behind them.
+					// Unless it kept nothing: that is known in a moment (DecideHeld).
+					const bool holds = a_event.holds || held;
+					if (!holds) {
+						PuzzleStates::Used(a_event.ref);
+					}
 					for (const auto& item : pick.lent) {
 						useCounts.lentSent += item.count;
 					}
 					useCounts.keptNamed += pick.kept;
-					capture.Begin(use.seq, a_event.ref, at);
+					capture.Begin(use.seq, a_event.ref, at, holds ? UseRules::Capture::Tells::kWaits : UseRules::Capture::Tells::kYes);
 					lastBegunAt = a_now;
 					listening.store(true, std::memory_order_relaxed);
 					for (const auto& [id, disabled] : a_event.baseline) {
@@ -2021,8 +2261,13 @@ namespace WorldObjects
 			ownUseAt.store(a_event.at.time_since_epoch().count(), std::memory_order_relaxed);
 			mirror.OurUse();
 			auto altars = AltarsOf(a_ref);
-			a_event.pick = LendFor(a_ref, altars);
+			auto held = HeldAt(a_ref);
+			a_event.pick = LendFor(a_ref, altars, held);
+			a_event.holds = held.has_value();
 			Altars::OurUse(std::move(altars));
+			if (held) {
+				Held::OurUse(std::move(*held));
+			}
 			a_event.baseline = EnableReads(a_ref);
 			a_event.read = true;
 		}
@@ -2261,6 +2506,15 @@ namespace WorldObjects
 		WakeReader();
 	}
 
+	const PexRead::Script* ScriptFile(std::string_view a_type) { return ScriptOf(a_type); }
+
+	void OnReader(std::function<void()> a_do)
+	{
+		std::lock_guard guard{ aheadLock };
+		aheadJobs.push_back(std::move(a_do));
+		WakeReader();
+	}
+
 	bool Install()
 	{
 		if (installed) {
@@ -2371,6 +2625,7 @@ namespace WorldObjects
 	{
 		ourId = a_playerId;
 		inSession = true;
+		PuzzleStates::Clear();
 		TakeAllBack();
 		Forget();
 		words.Clear();
@@ -2474,6 +2729,7 @@ namespace WorldObjects
 		for (const auto& batch : pieceSays.Due(mirror.Listening(now), now)) {
 			a_send(Protocol::Encode(batch, Protocol::MessageType::kPieceChanges));
 		}
+		DecideHeld();
 		for (const auto& batch : capture.Due(now)) {
 			a_send(Protocol::Encode(batch));
 			++useCounts.effectBatches;
@@ -2567,6 +2823,10 @@ namespace WorldObjects
 		for (const auto& event : TakeQueue()) {
 			if (event.kind == Event::Kind::kOpenClose || event.kind == Event::Kind::kLock) {
 				keep(event.ref, event.kind == Event::Kind::kLock ? RefRules::Part::kLock : RefRules::Part::kOpen);
+			} else if (event.kind == Event::Kind::kUse && event.byOurPlayer) {
+				if (const auto ref = RefRules::Shareable(event.ref) ? Find(event.ref) : nullptr; ref && ref->Is3DLoaded() && !Traps::IsTrap(ref) && RefRules::Of(FactsOf(ref)).use) {
+					PuzzleStates::Used(event.ref);
+				}
 			}
 		}
 		const auto now = Clock::now();
@@ -2638,10 +2898,12 @@ namespace WorldObjects
 			book.Forget(id);
 			bookBefore.Forget(id);
 		}
+		PuzzleStates::Forgotten(a_refs);
 	}
 
 	void HostWorldNew()
 	{
+		PuzzleStates::Clear();
 		book.Clear();
 		bookBefore.Clear();
 		pending.Clear();
@@ -2806,6 +3068,9 @@ namespace WorldObjects
 
 	void Used(const Protocol::Activation& a_use)
 	{
+		if (a_use.kind == Protocol::Activation::kUse) {
+			PuzzleStates::UsedByFriend(a_use.refId);
+		}
 		Use(a_use, std::nullopt);
 	}
 
@@ -2913,6 +3178,28 @@ namespace WorldObjects
 		Lend(standIn, a_use.lent);
 		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
 		ActionLog::Did("use", ref);
+		// One that holds an item: its scripts that do are not sent a friend's use. Some heed anybody, and would fill or empty it for one
+		// who has nothing of the kind here. The session's word brings it (Held), and what it did near it if it kept nothing.
+		if (const auto held = HeldAt(ref)) {
+			std::vector<std::string> others;
+			for (const auto& script : ScriptsOf(ref)) {
+				if (!script.alias && std::ranges::none_of(held->scripts, [&](const std::string& a_one) { return PexRead::Same(a_one, script.type); })) {
+					others.push_back(script.type);
+				}
+			}
+			if (!others.empty()) {
+				(void)Altars::SendUse(ref, standIn, others);
+				settle.Used(Clock::now());
+			}
+			if (ref->extraList.HasType(RE::ExtraDataType::kActivateRefChildren)) {  // what a use of it activates in turn, as a pressed lever's
+				childStarts.Pressed(ref->GetFormID());
+				watchesLevers.store(true, std::memory_order_relaxed);
+			}
+			++counts.usesMade;
+			logs::info("World: player {} used {:08X}, which holds an item, use {}: the session's word brings what it did{}", a_use.playerId, a_use.refId, a_use.seq,
+				others.empty() ? "" : std::format("; {} other script(s) of it had the use here", others.size()));
+			return;
+		}
 		// A lever that is furniture: its own activation turns away whoever is not the player (+26F340; SE +21A4B0, ID 17034),
 		// so its scripts are sent the use, once, and what it activates in turn is seen to after (StartChildren).
 		const bool made = facts.pressed ? SendTo(ref, "OnActivate"sv, standIn) : ref->ActivateRef(standIn, 0, nullptr, 0, false);
@@ -3020,6 +3307,101 @@ namespace WorldObjects
 		return out;
 	}
 
+	std::optional<Held::Place> HeldAt(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref || !RefRules::Shareable(a_ref->GetFormID()) || Traps::IsTrap(a_ref)) {
+			return std::nullopt;
+		}
+		Held::Place                                                     out{ .ref = a_ref->GetFormID() };
+		bool                                                            told = false;  // a script's state says how it stands
+		std::unordered_map<std::string, std::vector<HeldScripts::Path>> paths;
+		for (const auto& script : ScriptsOf(a_ref)) {
+			if (script.alias) {
+				continue;
+			}
+			if (auto of = HoldsOf(script.type); !of.empty()) {
+				const auto bound = BoundOf(a_ref, script.type);
+				if (bound && bound->leavesItem) {
+					continue;
+				}
+				paths.try_emplace(PexRead::Lowered(script.type), std::move(of));
+				out.scripts.push_back(script.type);
+				const auto stands = StandsOf(script.type);
+				told = told || !stands.empty();
+				if (!out.full && !stands.empty() && bound) {
+					const auto is = stands.find(bound->state);
+					out.full = is != stands.end() ? std::optional{ is->second } : std::nullopt;
+					out.busy = is == stands.end();
+				}
+			}
+		}
+		if (paths.empty()) {
+			return std::nullopt;
+		}
+		for (const auto& [base, certain] : HeldForms(a_ref, paths)) {
+			const auto kind = KindOf(base);
+			// Armor and weapons are an altar's (AltarOf); a torch in a wall is each player's own, and its holder is filled anew by itself; one
+			// made as the game ran no other game has.
+			if (kind == UseRules::ItemKind::kNotItem || kind == UseRules::ItemKind::kGear || kind == UseRules::ItemKind::kEquippable || !RefRules::Shareable(base->GetFormID())) {
+				continue;
+			}
+			out.certain = out.certain || certain;
+			if (std::ranges::find(out.bases, base->GetFormID()) == out.bases.end()) {
+				out.bases.push_back(base->GetFormID());
+			}
+		}
+		if (out.bases.empty()) {
+			return std::nullopt;
+		}
+		if (out.certain && out.bases.size() > 1 && !told) {
+			return std::nullopt;  // one of several certain things, picked in a box (Apocrypha's books), and nothing says which lies there
+		}
+		if (const auto cell = a_ref->GetParentCell()) {  // as AltarOf
+			const auto world = cell->IsInteriorCell() ? nullptr : a_ref->GetWorldspace();
+			out.cell = world ? world->GetFormID() : cell->GetFormID();
+		}
+		return out;
+	}
+
+	std::vector<Held::Place> HeldThings()
+	{
+		using namespace RE::BSScript;
+		std::vector<Held::Place> out;
+		const auto               vm = Internal::VirtualMachine::GetSingleton();
+		const auto               policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+		if (!policy) {
+			return out;
+		}
+		std::vector<std::pair<RE::FormID, std::string>> bound;
+		{
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			for (const auto& [handle, scripts] : vm->attachedScripts) {
+				if (!policy->HandleIsType(static_cast<RE::VMTypeID>(RE::FormType::Reference), handle)) {
+					continue;
+				}
+				const auto form = policy->GetObjectForHandle(RE::FormType::Reference, handle);
+				for (const auto& script : scripts) {
+					const auto type = form && script.get() ? script.get()->GetTypeInfo() : nullptr;
+					if (type && type->GetName()) {
+						bound.emplace_back(form->GetFormID(), type->GetName());
+					}
+				}
+			}
+		}
+		std::set<RE::FormID> refs;
+		for (const auto& [ref, type] : bound) {
+			if (!HoldsOf(type).empty()) {
+				refs.insert(ref);
+			}
+		}
+		for (const auto ref : refs) {
+			if (auto place = HeldAt(RE::TESForm::LookupByID<RE::TESObjectREFR>(ref))) {
+				out.push_back(std::move(*place));
+			}
+		}
+		return out;
+	}
+
 	std::vector<Altars::Place> AltarsOf(RE::TESObjectREFR* a_ref)
 	{
 		std::vector<Altars::Place> out;
@@ -3120,6 +3502,7 @@ namespace WorldObjects
 
 	void AfterLoad(bool a_other)
 	{
+		PuzzleStates::Clear();
 		if (a_other) {
 			bookBefore.Clear();
 		} else {
@@ -3136,6 +3519,7 @@ namespace WorldObjects
 
 	void Clear()
 	{
+		PuzzleStates::Clear();
 		ourId = 0;
 		inSession = false;
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it

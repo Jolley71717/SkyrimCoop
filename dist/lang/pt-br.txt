@@ -416,6 +416,7 @@ rest.why_down = no chão
 talk.line = {speaker}: “{line}”
 talk.busy = {name} está conversando com {player}.
 talk.another = outro jogador
+held.theirs = Não é seu, {player} colocou isso aí e recebe de volta.
 looks.missing = {player} usa itens de mods que você não tem ({mods}). Você vê outros no lugar.
 quest.other_version = Seu {plugin} é de outra versão. As missões diferentes são só suas.
 quest.mods_apart = As missões adicionadas por mods não são compartilhadas nesta sessão. O registro diz o motivo.

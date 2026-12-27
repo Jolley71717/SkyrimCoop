@@ -455,6 +455,8 @@ namespace Text
 		{ "talk.line", "{speaker}: {line}" },
 		{ "talk.busy", "{name} is talking with {player}." },
 		{ "talk.another", "another player" },
+		// Our player took out of a socket what a friend had laid there (src/game/Held.cpp); the friend's name, or talk.another.
+		{ "held.theirs", "It isn't yours, {player} put it there and gets it back." },
 
 		// --- Looks (src/net/Session.cpp): what a friend wears or holds is from mods this game doesn't have ---
 		{ "looks.missing", "{player} uses items from mods you don't have ({mods}). You see other ones." },

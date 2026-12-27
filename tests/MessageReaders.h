@@ -5,6 +5,7 @@
 // through them, for the hostile tests (HostileTests.cpp) and the fuzzers (tools/fuzz): whatever a packet holds, none of this
 // may crash, hang or read past what is there. A rule that begins to read a message belongs in here.
 
+#include "PuzzleBook.h"
 #include "BodyShapes.h"
 #include "ChatText.h"
 #include "FormTranslate.h"
@@ -435,6 +436,14 @@ namespace MessageReaders
 				static_cast<void>(mirror.Due(now + 2s));
 				static_cast<void>(mirror.Due(now + 2h));
 				static_cast<void>(mirror.TakeMatched());
+			}
+			break;
+		case MT::kPuzzleWords:
+			if (const auto msg = Protocol::DecodePuzzles(a_data)) {
+				PuzzleBook            book;
+				Protocol::PuzzleGroup whole;
+				static_cast<void>(book.Add(msg->group, whole));
+				static_cast<void>(book.Add(whole, whole));
 			}
 			break;
 		case MT::kUseMarks:

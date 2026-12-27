@@ -264,7 +264,7 @@ TEST("world record: saved and loaded it is the same, by the load order as it is 
 	record.Note(Wire(0x01000020), true);
 	record.Note(Wire(0x02000021));
 	const auto bytes = record.Save();
-	CHECK(bytes.size() == 24 + 3 * Record::DOOR_BYTES + 2 * Record::TRAP_BYTES);
+	CHECK(bytes.size() == 28 + 3 * Record::DOOR_BYTES + 2 * Record::TRAP_BYTES);
 	const auto moved = Record::Load(bytes, [](std::uint32_t a_id) -> std::optional<std::uint32_t> {
 		switch (a_id >> 24) {
 		case 0:
@@ -337,7 +337,7 @@ TEST("world record: the areas set off are saved, by the load order as it is now,
 	CHECK(record.NoteArea(0, CELL) == Record::Noted::kRefused);
 	CHECK(record.NoteArea(0xFF000812, CELL) == Record::Noted::kRefused);
 	const auto bytes = record.Save();
-	CHECK(bytes.size() == 24 + Record::DOOR_BYTES + 4 * Record::AREA_BYTES);
+	CHECK(bytes.size() == 28 + Record::DOOR_BYTES + 4 * Record::AREA_BYTES);
 	const auto same = Record::Load(bytes, Same);
 	REQUIRE(same);
 	CHECK(same->Save() == bytes);
@@ -367,7 +367,7 @@ TEST("world record: a save from before the areas were kept knows of none, and it
 	record.Note(Door(0x10, RefState::kYes));
 	record.Note(Wire(0x20));
 	auto old = record.Save();
-	old.resize(old.size() - 8);  // version 1 ended with its traps
+	old.resize(old.size() - 12);  // version 1 ended with its traps
 	const auto loaded = Record::Load(old, Same, 1);
 	REQUIRE(loaded);
 	CHECK(loaded->Doors() == 1);
