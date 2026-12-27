@@ -1,6 +1,7 @@
 #include "game/HitWord.h"
 
 #include "game/HitWordRules.h"
+#include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 
 #include <atomic>
@@ -63,7 +64,7 @@ namespace HitWord
 			const auto vm = RE::SkyrimVM::GetSingleton();
 			const auto npc = RE::TESForm::LookupByID<RE::Actor>(a_blow.npc);
 			const auto attacker = RemotePlayers::IsStandInId(a_blow.attacker) ? RE::TESForm::LookupByID<RE::Actor>(a_blow.attacker) : nullptr;
-			if (!vm || !npc || !attacker || npc->IsDeleted()) {
+			if (!vm || !npc || !attacker || npc->IsDeleted() || !HitWordRules::StillTold(npc->IsDead(), NpcSync::OthersCopy(npc))) {
 				return;
 			}
 			using Flag = RE::TESHitEvent::Flag;

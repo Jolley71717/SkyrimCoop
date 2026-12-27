@@ -23,7 +23,8 @@ namespace Bosses
 		using namespace RE::BSScript;
 		using Clock = std::chrono::steady_clock;
 
-		constexpr auto        SPARE_KEPT = std::chrono::seconds(30);
+		constexpr auto SPARE_KEPT = std::chrono::seconds(30);
+		constexpr auto SPARE_NEEDED = std::chrono::seconds(5);  // its script asks each second whether it is gone
 
 		std::atomic<bool> active{ false };
 		std::atomic<bool> anyWaits{ false };  // a script that may wait for ever is known
@@ -168,6 +169,20 @@ namespace Bosses
 			return nullptr;
 		}
 
+		// Those whose time is up by a_at.
+		void DeleteSpares(Clock::time_point a_at)
+		{
+			std::erase_if(spares, [&](const Spare& a_one) {
+				if (a_at < a_one.until) {
+					return false;
+				}
+				if (const auto actor = a_one.actor.get()) {
+					actor->SetDelete(true);
+				}
+				return true;
+			});
+		}
+
 		void Free(const Stuck& a_one)
 		{
 			const auto own = a_one.own.get();
@@ -205,6 +220,7 @@ namespace Bosses
 	void Clear()
 	{
 		active = false;
+		DeleteSpares(Clock::time_point::max());  // the world goes on without us: none stays in it
 		ForgetWorld();
 	}
 
@@ -225,20 +241,10 @@ namespace Bosses
 		for (const auto& one : waiting) {
 			Free(one);
 		}
-		if (spares.empty()) {
-			return;
-		}
-		const auto now = Clock::now();
-		std::erase_if(spares, [&](const Spare& a_one) {
-			if (now < a_one.until) {
-				return false;
-			}
-			if (const auto actor = a_one.actor.get()) {
-				actor->SetDelete(true);
-			}
-			return true;
-		});
+		DeleteSpares(Clock::now());
 	}
+
+	void BeforeSave() { DeleteSpares(Clock::now() + SPARE_KEPT - SPARE_NEEDED); }
 
 	bool LeavesOut(const Stack& a_stack, BossRules::Call a_call)
 	{

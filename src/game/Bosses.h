@@ -18,6 +18,8 @@ namespace Bosses
 	void Started();
 	void Clear();
 	void ForgetWorld();
+	// SKSE's kSaveGame, before the game writes the save.
+	void BeforeSave();
 	void Frame();
 
 	// A script is about to make this call (a_stack's first frame is the call's own). True: it is not made here. Any thread.
@@ -28,7 +30,7 @@ namespace Bosses
 	// Whether such a script is on a_actor or on an alias it is in. The first time a script is met it is read on another thread: not yet
 	// known is no. Main thread.
 	[[nodiscard]] bool Shaped(RE::Actor* a_actor);
-	// Whether a boss here makes his doubles of a_base: one left behind by the game that made it goes, as its boss makes new ones. Main thread.
+	// Whether a boss here makes his doubles of a_base: one left behind by the game that made it goes with it. Main thread.
 	[[nodiscard]] bool IsDouble(RE::FormID a_base);
 
 	// Developer channel `bosses [<form id>]`: out= (calls left out), placed= (doubles not made here), jumps= (told of), freed= (waits), and

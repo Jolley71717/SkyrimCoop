@@ -93,6 +93,14 @@ TEST("hit words: magic, a script's kill, a kill move and a blow through a ghost 
 	CHECK(!IsBlow(0, true));
 }
 
+TEST("hit words: a moment later the dead are told nothing, nor one another game runs by now")
+{
+	CHECK(StillTold(false, false));
+	CHECK(!StillTold(true, false));
+	CHECK(!StillTold(false, true));
+	CHECK(SourceTree::Read("src/game/HitWord.cpp").find("HitWordRules::StillTold(npc->IsDead(), NpcSync::OthersCopy(npc))") != std::string::npos);
+}
+
 TEST("hit words: the game's side notes a friend's blow where it took effect, and tells the script machine alone")
 {
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");

@@ -680,6 +680,7 @@ namespace
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
 			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
+			Bosses::BeforeSave();   // nor what a script of a boss waited for here
 			OutOfSight::BeforeSave();  // nor on our own followers kept out of sight
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			Horses::BeforeSave();  // the last ridden horse in it is our player's own, not a friend's they borrowed

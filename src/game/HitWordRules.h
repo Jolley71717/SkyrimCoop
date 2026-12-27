@@ -34,6 +34,10 @@ namespace HitWordRules
 		return !a_ghost && (a_flags & (Protocol::kHitSpell | Protocol::kHitScript | Protocol::kHitKillMove)) == 0;
 	}
 
+	// Whether it is still told a moment later: not to one that died meanwhile (its scripts hear of the death itself), nor here once another
+	// game runs it.
+	[[nodiscard]] constexpr bool StillTold(bool a_dead, bool a_copy) { return !a_dead && !a_copy; }
+
 	struct Blow
 	{
 		std::uint32_t npc = 0;

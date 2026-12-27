@@ -164,7 +164,7 @@ namespace MadeRules
 		bool known = false;   // its maker said what made it (kNpcMades), and has not said it is gone: no summon or mount
 		bool there = false;   // its actor is in our world with its 3D
 		bool body = false;    // a body, or one placed as that and dead in a moment
-		bool doubled = false;  // a boss here makes his doubles of what it is: the next to run him makes new ones (BossRules.h)
+		bool doubled = false;  // a boss here makes his doubles of what it is: they go with their maker (BossRules.h)
 	};
 
 	enum class LetGo : std::uint8_t
