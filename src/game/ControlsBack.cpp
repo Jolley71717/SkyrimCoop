@@ -73,8 +73,7 @@ namespace ControlsBack
 		bool Busy(RE::PlayerCharacter* a_player, RE::UI* a_ui)
 		{
 			const auto state = a_player->AsActorState();
-			if (a_player->IsDead() || a_player->IsInKillMove() || (state && state->IsBleedingOut()) || a_player->GetPlayerFlags().aiControlledToPos ||
-				a_player->GetPlayerFlags().aiControlledPackage) {
+			if (a_player->IsDead() || a_player->IsInKillMove() || (state && state->IsBleedingOut())) {
 				return true;
 			}
 			if (a_ui && (a_ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) || a_ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME))) {
@@ -84,6 +83,20 @@ namespace ControlsBack
 			const auto quest = scene ? scene->parentQuest : nullptr;
 			const std::string_view name = quest && quest->GetFormEditorID() ? quest->GetFormEditorID() : "";
 			return scene && std::ranges::none_of(ROWS, [&](const ControlsRule::Row& a_row) { return a_row.quest == name; });
+		}
+
+		// The game moves our player itself, or fades the screen. The fader menu is always open: it says itself whether a fade goes on
+		// (its byte 0x38, asked at +92BF20, SE).
+		bool Moved(RE::PlayerCharacter* a_player, RE::UI* a_ui)
+		{
+			const auto fader = a_ui ? a_ui->GetMenu<RE::FaderMenu>() : nullptr;
+			return a_player->GetPlayerFlags().aiControlledToPos || a_player->GetPlayerFlags().aiControlledPackage || (fader && fader->GetRuntimeData().isActive);
+		}
+
+		bool Seated(RE::PlayerCharacter* a_player)
+		{
+			const auto state = a_player->AsActorState();
+			return a_player->IsOnMount() || (state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal);
 		}
 
 		bool Call(const char* a_function, RE::BSScript::IFunctionArguments* a_arguments)
@@ -137,6 +150,8 @@ namespace ControlsBack
 		ControlsRule::Player ours;
 		ours.canMove = map->IsMovementControlsEnabled();
 		ours.busy = !ours.canMove && Busy(player, ui);
+		ours.moved = !ours.canMove && Moved(player, ui);
+		ours.seated = !ours.canMove && Seated(player);
 		const auto back = watch.Look(ours, Look(player), now);
 		if (!back) {
 			return;

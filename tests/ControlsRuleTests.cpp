@@ -475,6 +475,55 @@ TEST("controls: no row keeps our player for good: whoever began it died, loaded 
 	}
 }
 
+TEST("controls: under way, no scene playing, is not over: carried by a dragon or a carriage, moved by the game, in a fade; but not for good")
+{
+	const auto held = [](std::size_t a_row) {
+		Play  play;
+		auto& here = play.heres[a_row];
+		here.running = true;
+		here.atTrigger = ROWS[a_row].trigger != 0;
+		play.Run(5);
+		here.taken = ROWS[a_row].take != 0;
+		play.player.canMove = false;
+		return play;
+	};
+	for (std::size_t k = 0; k < ROWS.size(); ++k) {
+		if (ROWS[k].loadOnly) {
+			continue;
+		}
+		const auto end = static_cast<int>((ControlsRule::SCENE_OVER + ROWS[k].wait).count());
+		{
+			auto play = held(k);
+			play.player.moved = true;
+			CHECK(!play.Run(590).has_value());
+			CHECK(play.Run(50 + static_cast<int>(ROWS[k].wait.count())).has_value());  // it never ends: an end all the same
+		}
+		{
+			auto play = held(k);
+			play.player.moved = true;
+			CHECK(!play.Run(400).has_value());
+			play.player.moved = false;  // arrived, and nothing goes on: the whole wait from here
+			int at = 0;
+			CHECK(play.Run(1000, seconds{ 1 }, &at).has_value());
+			CHECK(at >= end - 2);
+		}
+		{
+			auto play = held(k);
+			play.player.seated = true;
+			const auto back = play.Run(590);
+			CHECK(back.has_value() == !ROWS[k].rides);  // a seat at the council's table carries nobody
+			CHECK((back.has_value() || play.Run(50 + static_cast<int>(ROWS[k].wait.count())).has_value()));
+		}
+		{
+			auto play = held(k);
+			CHECK(!play.Run(end / 2 - 5, seconds{ 60 }).has_value());  // pauses and slow loads between the looks: two seconds each at most
+		}
+	}
+	for (const auto quest : { "MQ303", "DLC2MQ06", "MQ201" }) {
+		CHECK(ROWS[RowOf(quest)].rides);
+	}
+}
+
 TEST("controls: a row whose scene is over keeps no other quest's from being given back")
 {
 	auto  play = Mercer();

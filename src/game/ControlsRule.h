@@ -30,6 +30,7 @@ namespace ControlsRule
 		std::chrono::seconds wait{ 30 };       // how long the controls are off, of play (no pause, no load), before anything is done
 		bool                 saving = false;   // its taking stage also takes saving and waiting (SetInChargen), and its giving one gives them
 		bool                 loadOnly = false; // only for a save made without the controls; its quest may have stopped since
+		bool                 rides = false;    // our player sits on or in what carries them between its two stages
 		std::uint16_t        past = 0;         // the quest at this stage or a higher one went past its giving stage; 0: not told so
 	};
 	inline constexpr std::array ROWS{
@@ -42,13 +43,13 @@ namespace ControlsRule
 		// the peace council, in High Hrothgar's hall: 52 starts the scene that sets 60
 		Row{ .quest = "MQ302", .take = 60, .give = 300, .hall = 0x00087764 },
 		// Odahviing: 40 starts the scene that sets 55, brings its rider away at 60, and waits for the landing's trigger, which sets 100
-		Row{ .quest = "MQ303", .take = 50, .give = 100 },
-		Row{ .quest = "MQ303", .take = 55, .give = 100 },
+		Row{ .quest = "MQ303", .take = 50, .give = 100, .rides = true },
+		Row{ .quest = "MQ303", .take = 55, .give = 100, .rides = true },
 		// the Nightingales' oath: 55 starts the scene that sets 57. The Skaal's rite: 320, and its scene's end 330
 		Row{ .quest = "TG08A", .take = 55, .give = 57 },
 		Row{ .quest = "DLC2MQ05", .take = 320, .give = 330 },
 		// a dragon tamed by the scene that sets 330 as its rider mounts, and 335 seconds after they sit on it
-		Row{ .quest = "DLC2MQ06", .take = 330, .give = 335, .all = false },
+		Row{ .quest = "DLC2MQ06", .take = 330, .give = 335, .all = false, .rides = true },
 		// "A Dying Wish", shared by a build before OWN_QUESTS named it: a save made with the controls gone. Its 7 and 40 stay done
 		// while the quest runs on, so in play they say nothing of who took the controls (the Elder Scroll's vision, MQ206 20). No
 		// scene is between them: its 7 sets 40 itself, six seconds later
@@ -57,7 +58,7 @@ namespace ControlsRule
 		// shuts them in the embassy (MQ201 100), or puts them into Azura's Star (DA01 85). For a friend far away it is not made
 		// here (QuestRules::ENDINGS), and the friend's later stages go on: the controls alone come back then. While the quest
 		// is not past it our player's own scene is on, and sets it itself
-		Row{ .quest = "MQ201", .take = 95, .give = 100, .wait = std::chrono::seconds{ 60 }, .past = 102 },
+		Row{ .quest = "MQ201", .take = 95, .give = 100, .wait = std::chrono::seconds{ 60 }, .rides = true, .past = 102 },
 		Row{ .quest = "DA01", .take = 75, .give = 85, .wait = std::chrono::seconds{ 60 }, .past = 80 },
 	};
 
@@ -78,7 +79,9 @@ namespace ControlsRule
 	struct Player
 	{
 		bool canMove = true;  // the movement controls are on (ControlMap)
-		bool busy = false;    // dead or down, in a kill move, driven by the game, in a scene of another quest, a talk or the race menu
+		bool busy = false;    // dead or down, in a kill move, in a scene of another quest, a talk or the race menu
+		bool moved = false;   // the game moves them itself, or fades the screen (a load is no look at all)
+		bool seated = false;  // on a mount, or in a seat
 	};
 
 	// A taking stage read done this long before the controls are read off is what took them: a stage's script runs a moment after it.
@@ -93,6 +96,9 @@ namespace ControlsRule
 	// this end: a quest that never gives the controls back would keep our player for good.
 	inline constexpr auto SCENE_OVER = std::chrono::seconds{ 90 };
 	inline constexpr auto SCENE_STUCK = std::chrono::minutes{ 10 };
+	// Moved by the game, or seated for a quest that carries them, our player is under way, a scene playing or not: nothing is over
+	// then. That too ends after so long, or a ride that never comes to its end would be one without an end again.
+	inline constexpr auto WAY_STUCK = SCENE_STUCK;
 	// A look that comes later than this after the last one counts this much: a load, a stall.
 	inline constexpr auto LONGEST_LOOK = std::chrono::seconds{ 2 };
 
@@ -138,7 +144,9 @@ namespace ControlsRule
 			}
 			// A giving stage done just now may yet give them back, or something may take them again right after it (Mercer's
 			// trigger takes them a second before stage 35 does): the wait begins again, whatever the order was.
-			bool again = a_player.canMove || a_player.busy;
+			way = !a_player.canMove && a_player.moved ? way + step : Clock::duration{ 0 };
+			const bool moved = a_player.moved && way < WAY_STUCK;
+			bool again = a_player.canMove || a_player.busy || moved;
 			for (std::size_t k = 0; k < ROWS.size(); ++k) {
 				const auto& here = a_heres[k];
 				again = (here.given && !given[k]) || again;
@@ -148,7 +156,7 @@ namespace ControlsRule
 					still[k] = silent[k] = Clock::duration{ 0 };
 				} else {
 					still[k] += step;
-					silent[k] = here.scene ? Clock::duration{ 0 } : silent[k] + step;
+					silent[k] = here.scene || moved || (ROWS[k].rides && a_player.seated) ? Clock::duration{ 0 } : silent[k] + step;
 				}
 				stage[k] = here.current;
 				over[k] = waits && (silent[k] >= SCENE_OVER || still[k] >= SCENE_STUCK);
@@ -213,6 +221,7 @@ namespace ControlsRule
 		std::optional<Clock::time_point>                             last;
 		Clock::duration                                              off{};
 		Clock::duration                                              on{};
+		Clock::duration                                              way{};              // moved by the game
 		bool                                                         couldMove = false;  // as of the last look
 		bool                                                         sinceLoad = false;  // off at the first look, and ever since
 		std::array<bool, ROWS.size()>                                given{};            // as of the last look
