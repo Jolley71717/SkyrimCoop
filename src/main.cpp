@@ -72,6 +72,7 @@
 #include "game/Dragons.h"
 #include "game/Minds.h"
 #include "game/Party.h"
+#include "game/PingWheelHud.h"
 #include "game/Pings.h"
 #include "game/SaveCall.h"
 #include "game/SaveGuard.h"
@@ -207,6 +208,7 @@ namespace
 		if (!load.Died()) {
 			Session::WorldGone("another save is loaded");
 		}
+		Pings::CallOff();  // the look goes back to our player: no load gives it back
 		NewGame::Loading();  // whether it is in the opening is read once it is up
 		HostWorld::Loading(load.Name());  // whose save it is
 		PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
@@ -531,7 +533,9 @@ namespace
 		SkillXp::Install();  // our player's use of skills, for catch-up XP and shared combat XP (says why if not)
 		// Friends on the compass and the maps, their names over their heads, and the chat's lines on the HUD, by one hook of it
 		// (each says why if not).
-		Chat::Install(FriendMarkers::Install());
+		const bool hudHooked = FriendMarkers::Install();
+		Chat::Install(hudHooked);
+		PingWheelHud::Install(hudHooked);
 		Pings::Install();  // the key that points something out (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		Bring::Install();  // the key that asks every friend to come to us (says why if not)

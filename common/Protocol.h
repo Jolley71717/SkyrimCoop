@@ -291,7 +291,9 @@ namespace Protocol
 	//    which quests make a story with two sides (kSideRows), each game says which side its own world took (kOwnSides), and
 	//    the server says which is the group's and who stands apart from it (kSides); who is about to choose is said to
 	//    everyone (kSideAsk).
-	inline constexpr std::uint16_t VERSION = 51;
+	// 52: answers to pings (docs/DESIGN.md "Pings and shared waypoints"): a word of a ping says whose ping it answers
+	//    (PingWord::about, kOnMyWay), and an answer goes to its sender too.
+	inline constexpr std::uint16_t VERSION = 52;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -520,7 +522,7 @@ namespace Protocol
 		kRestState = 204,   // server -> each game, reliable: the ask as it stands, all of it, at every change (and to a joiner)
 		kPing = 205,       // both ways, reliable: a player points something out; the server names who (never kept)
 		kWaypoint = 206,   // both ways, reliable: a player's own custom map marker, placed, moved or gone; the server names whose
-		kPingWord = 207,   // both ways, reliable: what a player's last ping means, or that it is gone; server -> a game: it passes them on
+		kPingWord = 207,   // both ways, reliable: what a player's last ping means, that it is gone, or who is on their way to it; server -> a game: it passes them on
 		kNpcUp = 208,      // both ways, reliable: a dead NPC a spell has up again in a game (its caster's), its health, and that it fell
 		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
 		kRemoteChat = 211,        // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
@@ -7353,15 +7355,25 @@ namespace Protocol
 	// passes on none whose ping it did not (Server.cpp). So one is never read for a later ping. Below kGone it is a meaning
 	// (src/game/PingGestures.h, Meaning); one a game does not know is a plain ping. Sent by a game with playerId 0; the
 	// server names the player.
+	// With about it is an answer to that player's ping instead: kOnMyWay, which is said of no ping of one's own. It goes to its sender too,
+	// whose game shows it only then: so one that crosses with the ping's end reads the same on every screen.
 	struct PingWord
 	{
+		static constexpr std::uint8_t kOnMyWay = 253;
 		static constexpr std::uint8_t kGone = 254;
 		static constexpr std::uint8_t kPassedOn = 255;  // the server to a game that comes into the world (playerId 0): it passes these on
 
 		std::uint32_t playerId = 0;
 		std::uint8_t  word = 0;
+		std::uint32_t about = 0;  // whose ping it answers; 0: it is of the sender's own
 		bool operator==(const PingWord&) const = default;
 	};
+
+	// An answer names a ping, and nothing else does.
+	[[nodiscard]] constexpr bool PingWordHolds(const PingWord& a_word)
+	{
+		return (a_word.word == PingWord::kOnMyWay) == (a_word.about != 0);
+	}
 
 	// What the server passes on of one player: a ping has two at most (its meaning, and that it is gone), so twice the pings'.
 	inline constexpr double PING_WORD_BURST = 2.0 * PING_BURST;
@@ -7372,9 +7384,11 @@ namespace Protocol
 		Writer w{ MessageType::kPingWord };
 		w.U32(a_msg.playerId);
 		w.U8(a_msg.word);
+		w.U32(a_msg.about);
 		return w.Data();
 	}
 
+	// None for a word that does not hold (PingWordHolds).
 	inline std::optional<PingWord> DecodePingWord(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -7382,7 +7396,8 @@ namespace Protocol
 		PingWord msg;
 		msg.playerId = r.U32();
 		msg.word = r.U8();
-		if (!r.Ok() || !r.AtEnd()) {
+		msg.about = r.U32();
+		if (!r.Ok() || !r.AtEnd() || !PingWordHolds(msg)) {
 			return std::nullopt;
 		}
 		return msg;

@@ -1151,8 +1151,12 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kPingWord:
-				if (const auto msg = Protocol::DecodePingWord(a_data); msg && (msg->word == Protocol::PingWord::kPassedOn ? msg->playerId == 0 : names.contains(msg->playerId))) {
-					Pings::Heard(*msg);
+				if (const auto msg = Protocol::DecodePingWord(a_data); msg) {
+					// An answer to a ping comes to who gave it too, and may be to ours.
+					const auto here = [&](std::uint32_t a_id) { return a_id == playerId || names.contains(a_id); };
+					if (msg->word == Protocol::PingWord::kPassedOn ? msg->playerId == 0 : msg->about != 0 ? here(msg->playerId) && here(msg->about) : names.contains(msg->playerId)) {
+						Pings::Heard(*msg);
+					}
 				}
 				break;
 			case Protocol::MessageType::kWaypoint:

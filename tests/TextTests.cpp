@@ -390,7 +390,7 @@ TEST("text: every message fits the HUD's one line in every language")
 		{ "hours", "24" }, { "seconds", "30" }, { "you", "100" }, { "host", "100" }, { "key", "K" }, { "port", "10578" }, { "n", "16" }, { "count", "15" }, { "health", "100" },
 		{ "mods", "Unofficial Skyrim Special Edition Patch.esp +2" }, { "plugin", "Unofficial Skyrim Special Edition Patch.esp" }, { "place", "Shrine of Talos: Sea Shore Foothills" },
 		{ "item", "Dragonplate Armor of Eminent Conjuration" }, { "name", "Whiterun Guard" }, { "names", "Friend 2, Friend 3, Friend 4" }, { "players", "Friend 2, Friend 3, Friend 4" },
-		{ "speaker", "Whiterun Guard" }, { "line", "What do you need?" }, { "side", "Capas de la Tormenta" }, { "sides", "Legion / Capas de la Tormenta" } };
+		{ "mark", "Friend 2: enemy here" }, { "speaker", "Whiterun Guard" }, { "line", "What do you need?" }, { "side", "Capas de la Tormenta" }, { "sides", "Legion / Capas de la Tormenta" } };
 	const English back;
 	const auto width = [](std::string_view a_text) {
 		int signs = 0;

@@ -136,7 +136,7 @@ namespace Text
 		{ "menu.hosting", "You are hosting." },
 		{ "menu.joined", "You are in a friend's game." },
 		{ "menu.ping", "Ping: {ms} ms." },
-		{ "menu.pings", "Ping {key}: tap for \"look here\", twice for \"enemy here\", hold for \"going here\"." },
+		{ "menu.pings", "Ping {key}: tap for \"look here\", twice for \"enemy here\", hold to choose. Tap a friend's ping for \"on my way\"." },
 		{ "menu.nobody", "Nobody else is here yet." },
 		{ "menu.with", "Playing with: {players}" },
 		{ "menu.keys", "Arrows: move    Enter: select    Esc: back" },
@@ -248,7 +248,7 @@ namespace Text
 		{ "set.chatkey", "Chat key" },
 		{ "set.chatkey.what", "The key that opens the chat, to type to everyone in the session." },
 		{ "set.pingkey", "Ping key" },
-		{ "set.pingkey.what", "Tap: look here. Tap twice: enemy here. Hold: going here. Tap your own ping to take it away." },
+		{ "set.pingkey.what", "Tap: look here. Tap twice: enemy here. Hold: choose on a wheel. Tap your own ping to take it away, a friend's to say that you are on your way." },
 		{ "set.restkey", "Agree key" },
 		{ "set.restkey.what", "The key that agrees when a friend asks to sleep or wait." },
 		{ "set.agreerest", "Always agree to sleep and wait" },
@@ -344,6 +344,15 @@ namespace Text
 		{ "ping.going", "{player}: going here" },
 		{ "ping.elsewhere", "{player} pointed something out, but it is not where you are." },
 		{ "ping.too_far", "That is too far away to point out." },
+		// Answers to a ping ({other}: whose it is), a ping's mark with how many are on their way to it, and the wheel's four words.
+		{ "ping.answer", "{player}: on my way to {other}'s ping" },
+		{ "ping.answer_to_us", "{player}: on my way to your ping" },
+		{ "ping.answer_ours", "On your way to {other}'s ping" },
+		{ "ping.coming", "{mark}, on the way: {count}" },
+		{ "ping.wheel.look", "Look here" },
+		{ "ping.wheel.enemy", "Enemy here" },
+		{ "ping.wheel.going", "Going here" },
+		{ "ping.wheel.answer", "On my way" },
 
 		// --- Fast travel together: a friend near us fast travelled or took a carriage, and we may follow; why following was
 		// refused (src/game/TravelTogether.cpp) ---
