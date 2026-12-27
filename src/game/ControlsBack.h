@@ -31,7 +31,7 @@ namespace ControlsBack
 	// The save read now is of a world that was in a session, as another record of it says: a version before COSAVE_SHARED made it.
 	void WasShared();
 	void ReadShared(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
-	// Game.DisablePlayerControls is called (Keeps). a_plugin: the one a script on the way to it stands on, when that is not the game's
+	// Game.DisablePlayerControls is called for movement or activating (Keeps). a_plugin: the one a script on the way to it stands on, when that is not the game's
 	// own; empty: none is. The script engine's threads.
 	void Taken(std::string a_plugin);
 	// For the developer channel.

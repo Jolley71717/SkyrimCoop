@@ -345,7 +345,8 @@ namespace ControlsRule
 	// those from a player who walks about (the embassy's party, the Hall of Valor, the college's first lesson).
 	// Another mod may hold our player on purpose (a pose, a captivity), and shows nothing. So only in a world that is or was in a
 	// session; not where a script of a plugin that is not the game's own took them; and where they go again soon after they were given
-	// back, or never came, whoever took them wants them: left alone until they have been on for LASTING. The game itself keeps no word
+	// back, or never came, whoever took them wants them: left alone until they have been on for LASTING, or a load. But a script of the
+	// game's own that was seen to take them is no mod's hold: its next scene may hang too, so they are given once more after LONG. The game itself keeps no word
 	// of who took them (Game.DisablePlayerControls, +A23EE0, clears bits of one number): only the script's call shows it (Keeps).
 	class Net
 	{
@@ -374,6 +375,7 @@ namespace ControlsRule
 			bool gives = false;   // that 135 is done
 			bool shared = false;  // this world is in a session, or was in one
 			bool foreign = false; // another plugin's script took them, just now or since
+			bool games = false;   // a script was seen to take them, and none of another plugin's
 		};
 
 		// About once a second, never while the game is paused.
@@ -393,34 +395,40 @@ namespace ControlsRule
 			off = !on;
 			lasts = on ? lasts + step : Clock::duration{ 0 };
 			if (lasts >= LASTING) {
-				gave = came = left = false;
+				gave = came = left = theirs = false;
 			}
 			came = came || (gave && on);
 			if (on || a_now.busy) {
 				since = alone = {};
 				return Do::kNothing;
 			}
+			if (a_now.foreign && !theirs) {  // in any world: it may join a session as it stands
+				theirs = true;
+				return std::exchange(left, true) ? Do::kNothing : Do::kLeave;
+			}
 			if (!a_now.shared || left) {
 				return Do::kNothing;
 			}
 			sinceGave += step;
-			if (a_now.foreign || (gave && (came || sinceGave >= COMES))) {
+			if (gave && !a_now.games && (came || sinceGave >= COMES)) {
 				left = true;
 				return Do::kLeave;
 			}
 			since += step;
 			alone = a_now.held ? Clock::duration{ 0 } : alone + step;  // a script may wait between two scenes: that is no end of what holds them
 			const bool soon = (late && a_now.gives && alone >= LATE) || (!a_now.canMove && alone >= FREE);
-			if (gave || (!soon && since < LONG)) {
+			if ((gave || !soon) && since < LONG) {
 				return Do::kNothing;
 			}
 			since = alone = sinceGave = {};
 			gave = true;
+			came = false;
 			return Do::kGive;
 		}
-		// For the save: left alone, and off still. As it is loaded it stays so.
-		[[nodiscard]] bool Left() const { return left && off; }
-		void               Loaded(bool a_left) { left = a_left; }
+		// For the save: left to another plugin, and off still. As it is loaded it stays so. What was left for its going again is not
+		// saved: a load begins anew, so nobody is stuck in a save for good.
+		[[nodiscard]] bool Left() const { return theirs && off; }
+		void               Loaded(bool a_left) { left = theirs = a_left; }
 		// A row gave them back: this one begins anew.
 		void Given() { since = alone = {}; }
 		void Forget() { *this = {}; }
@@ -435,6 +443,7 @@ namespace ControlsRule
 		bool                             gave = false;  // and not on for LASTING since
 		bool                             came = false;  // they were on after that
 		bool                             left = false;
+		bool                             theirs = false;  // ... to another plugin
 		bool                             off = false;
 		bool                             took = false;
 		bool                             late = false;

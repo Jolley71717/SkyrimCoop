@@ -33,7 +33,8 @@ namespace ControlsBack
 		ControlsRule::Net   net;
 		bool                shared = false;    // this world is in a session, or was
 		std::string         foreign;           // the plugin that is not the game's own whose script took the controls
-		Clock::time_point   foreignAt{};
+		bool                games = false;     // a script took them, and none of another plugin's
+		Clock::time_point   takenAt{};
 		Clock::time_point   nextLook{};
 		std::uint32_t       given = 0;
 		std::string         last = "-";
@@ -228,11 +229,13 @@ namespace ControlsBack
 			const auto  what = [&] {
 				std::lock_guard guard{ lock };
 				shared = shared || inSession;
-				if (all.canMove && all.canAct && now - foreignAt > ControlsRule::JUST_TAKEN) {
+				if (all.canMove && all.canAct && now - takenAt > ControlsRule::JUST_TAKEN) {
 					foreign.clear();  // it gave them back
+					games = false;
 				}
 				all.shared = shared;
 				all.foreign = !foreign.empty();
+				all.games = games && foreign.empty();
 				taker = foreign;
 				return net.Look(all, now);
 			}();
@@ -280,16 +283,17 @@ namespace ControlsBack
 		net.Forget();
 		shared = false;
 		foreign.clear();
+		games = false;
 	}
 
 	void Taken(std::string a_plugin)
 	{
-		if (a_plugin.empty()) {
-			return;
-		}
 		std::lock_guard guard{ lock };
-		foreign = std::move(a_plugin);
-		foreignAt = Clock::now();
+		takenAt = Clock::now();
+		games = true;
+		if (!a_plugin.empty()) {
+			foreign = std::move(a_plugin);
+		}
 	}
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
@@ -300,8 +304,8 @@ namespace ControlsBack
 			world = static_cast<std::uint8_t>((shared ? 1 : 0) | (net.Left() ? 2 : 0));
 			return watch.Save();
 		}();
-		if ((world & 1) != 0 && (!a_intf->OpenRecord(COSAVE_SHARED, COSAVE_SHARED_VERSION) || !a_intf->WriteRecordData(&world, 1))) {
-			logs::warn("Co-save: could not write that this world was in a session");
+		if (world != 0 && (!a_intf->OpenRecord(COSAVE_SHARED, COSAVE_SHARED_VERSION) || !a_intf->WriteRecordData(&world, 1))) {
+			logs::warn("Co-save: could not write whether this world was in a session");
 		}
 		if (!bytes.empty() && (!a_intf->OpenRecord(COSAVE_CONTROLS, COSAVE_CONTROLS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size())))) {
 			logs::warn("Co-save: could not write which quest holds our player's controls");

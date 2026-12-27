@@ -897,6 +897,9 @@ TEST("controls net: taken again soon after they were given back, or never come, 
 	CHECK(never.Run(1000) == FREE);
 	CHECK(never.Run(5000) == -1);
 	CHECK(never.left == 1);
+	// BREAK: a load begins anew, or a player would be stuck in that save for good
+	CHECK(!again.net.Left());
+	CHECK(!never.net.Left());
 	// back for good, and another hold much later
 	Caught later;
 	for (int k = 0; k < 3; ++k) {
@@ -906,6 +909,26 @@ TEST("controls net: taken again soon after they were given back, or never come, 
 		later.Run(40);
 	}
 	CHECK(later.left == 0);
+}
+
+TEST("controls net: a script of the game's own that takes them again, and hangs too, is given back once more after a long while")
+{
+	// BREAK: a second scene took them soon after the first one's were given back, and the net never helped again
+	Caught quest;
+	quest.now.canMove = false;
+	quest.now.games = true;
+	CHECK(quest.Run(1000) == FREE);
+	quest.now.canMove = true;
+	quest.Run(10);
+	quest.now.canMove = false;
+	CHECK(quest.Run(5000) == LONG);
+	CHECK(quest.left == 0);
+	// they never came: so too
+	CHECK(quest.Run(5000) == LONG);
+	quest.now.canMove = true;
+	quest.Run(40);
+	quest.now.canMove = false;
+	CHECK(quest.Run(5000) == FREE);
 }
 
 TEST("controls net: a world that never was in a session is left to the game, and what another plugin's script took to that plugin")
@@ -924,6 +947,16 @@ TEST("controls net: a world that never was in a session is left to the game, and
 	CHECK(mods.Run(5000) == -1);
 	CHECK(mods.left == 1);
 	CHECK(mods.net.Left());
+	// taken in a world of its own, which then joins one
+	Caught joins;
+	joins.now.shared = false;
+	joins.now.canMove = false;
+	joins.now.foreign = true;
+	joins.Run(10);
+	CHECK(joins.net.Left());
+	joins.now.shared = true;
+	CHECK(joins.Run(5000) == -1);
+	CHECK(joins.left == 1);
 	// saved and loaded: who took them is not known any more, and they stay left alone
 	Caught loaded;
 	loaded.net.Loaded(true);
@@ -984,6 +1017,8 @@ TEST("controls wiring: the net is asked what holds our player, and the rows come
 	CHECK(code.contains("shared = shared || inSession;"));
 	CHECK(code.contains("all.shared = shared;"));
 	CHECK(code.contains("all.foreign = !foreign.empty();"));
+	CHECK(code.contains("all.games = games && foreign.empty();"));
+	CHECK(code.contains("if (world != 0 && ("));
 	CHECK(code.contains("net.Loaded((world & 2) != 0);"));
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
 	CHECK(main.contains("ControlsBack::ReadShared(a_intf, version, length);"));
@@ -992,6 +1027,7 @@ TEST("controls wiring: the net is asked what holds our player, and the rows come
 	const auto was = main.find("ControlsBack::WasShared();");
 	CHECK(loot < was);
 	CHECK(was < main.find("type == LootSync::COSAVE_HOUSES)"));
+	CHECK(SourceTree::Read(*root / "src" / "game" / "Keeps.cpp").contains("if (takes(0) || takes(6)) {"));
 	CHECK(SourceTree::Read(*root / "src" / "game" / "Keeps.cpp").contains("ControlsBack::Taken(ForeignPlugin(a_stack));"));
 	// BREAK: a load on another thread forgets the net while it is looked at
 	const auto look = code.find("net.Look(all, now)");

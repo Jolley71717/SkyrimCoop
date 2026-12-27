@@ -567,7 +567,14 @@ namespace Keeps
 				return true;
 			}
 			if (a_asked.hold && a_asked.hold->hold == StageMoves::Hold::kControls) {
-				ControlsBack::Taken(ForeignPlugin(a_stack));
+				const auto page = frame->GetPageForFrame();
+				const auto takes = [&](std::uint32_t a_index) {
+					const auto& one = frame->GetStackFrameVariable(a_index, page);
+					return one.IsBool() && one.GetBool();
+				};
+				if (takes(0) || takes(6)) {  // movement, activating: a mod may take the camera or the fight alone
+					ControlsBack::Taken(ForeignPlugin(a_stack));
+				}
 			}
 			if (a_asked.hold && a_asked.hold->ofPlayer) {  // the game moves many things; ours is told at once
 				const auto moved = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
