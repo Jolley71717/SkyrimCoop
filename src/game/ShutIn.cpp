@@ -14,6 +14,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ShutIn
 {
@@ -46,6 +47,31 @@ namespace ShutIn
 			return !key || RE::PlayerCharacter::GetSingleton()->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == key; }).empty();
 		}
 
+		// Whether the key of that door lies in our player's cell: by itself, or on a body.
+		bool KeyHere(std::uint32_t a_door)
+		{
+			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_door);
+			const auto lock = door ? door->GetLock() : nullptr;
+			const auto key = lock ? lock->key : nullptr;
+			const auto cell = RE::PlayerCharacter::GetSingleton()->GetParentCell();
+			if (!key || !cell) {
+				return false;
+			}
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> found;  // looked into once the cell's own lock is let go
+			cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && !a_ref->IsDisabled() && !a_ref->IsDeleted() && !a_ref->IsPlayerRef()) {
+					const auto body = a_ref->As<RE::Actor>();
+					if (a_ref->GetBaseObject() == key || (body && body->IsDead())) {
+						found.emplace_back(a_ref);
+					}
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return std::ranges::any_of(found, [&](const auto& a_ref) {
+				return a_ref->GetBaseObject() == key || !a_ref->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == key; }).empty();
+			});
+		}
+
 		bool Done(const char* a_quest, std::uint16_t a_stage)
 		{
 			const auto stages = a_stage != 0 ? QuestSync::StagesHere(a_quest, a_stage, a_stage) : std::nullopt;
@@ -73,6 +99,7 @@ namespace ShutIn
 				out.shut = Done(a_row.quest, a_row.shuts);
 				out.over = Done(a_row.quest, a_row.over);
 				out.locked = std::ranges::all_of(a_row.locks, [](std::uint32_t a_door) { return a_door == 0 || Locked(a_door); });
+				out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(a_row.locks[0]);
 				out.proven = a_row.proof[0] == 0 || std::ranges::any_of(a_row.proof, [&](std::uint16_t a_stage) { return Done(a_row.quest, a_stage); });
 			}
 			return out;
@@ -225,7 +252,7 @@ namespace ShutIn
 		std::string out = std::format("moved={}", moved);
 		for (std::size_t k = 0; k < ROWS.size(); ++k) {
 			const auto& one = seen[k];
-			out += std::format(" {}:{} shut={} over={} inside={} locked={} proven={}", ROWS[k].quest, ROWS[k].shuts, one.shut ? 1 : 0, one.over ? 1 : 0, one.inside ? 1 : 0, one.locked ? 1 : 0, one.proven ? 1 : 0);
+			out += std::format(" {}:{} shut={} over={} inside={} locked={} proven={} key={}", ROWS[k].quest, ROWS[k].shuts, one.shut ? 1 : 0, one.over ? 1 : 0, one.inside ? 1 : 0, one.locked ? 1 : 0, one.proven ? 1 : 0, one.keyHere ? 1 : 0);
 		}
 		return out;
 	}

@@ -212,7 +212,7 @@ namespace Apocrypha
 			if (!stages || !stages->first || !There(a_player)) {
 				return;
 			}
-			const auto book = BookOf();
+			auto book = BookOf();  // (the script machine takes it by plain reference)
 			if (!TellsBook(true, stages->first, GivesBack(book).value_or(true))) {
 				return;
 			}

@@ -22,6 +22,7 @@ namespace ShutInRules
 	inline constexpr std::uint32_t MARKARTH = 0x00016D71;
 	inline constexpr std::uint32_t TOWER = 0x00019454;     // the Emperor's tower in Castle Dour
 	inline constexpr std::uint32_t HOUSE = 0x00018BE9;     // the abandoned house in Markarth
+	inline constexpr std::uint32_t SHACK = 0x00050F1E;     // where Astrid brings a sleeper
 	inline constexpr std::uint32_t VALOR = 0x00095C44;     // the Hall of Valor
 	inline constexpr std::uint32_t EMBASSY = 0x00018C92;   // as a location: every room of it
 	inline constexpr std::uint32_t PARTY = 0x0007C98B;     // the party's cell; the kitchen and the guards' rooms are in it too
@@ -45,6 +46,7 @@ namespace ShutInRules
 		return a_at.cell == 0 && a_at.world == TAMRIEL && a_at.x > -81300.0f && a_at.x < -79000.0f && a_at.y > 111700.0f && a_at.y < 114600.0f && a_at.z < -2000.0f && a_at.z > -2700.0f;
 	}
 	[[nodiscard]] constexpr bool PartyHall(const At& a_at) { return a_at.cell != 0 && PartySide(a_at); }
+	[[nodiscard]] constexpr bool InShack(const At& a_at) { return a_at.cell == SHACK; }
 	[[nodiscard]] constexpr bool InValor(const At& a_at) { return a_at.cell == VALOR; }
 	[[nodiscard]] constexpr bool InSovngarde(const At& a_at) { return a_at.cell == VALOR || (a_at.cell == 0 && a_at.world == SOVNGARDE); }
 
@@ -94,6 +96,7 @@ namespace ShutInRules
 		// from in there, or where a friend was seen past the doors.
 		std::array<std::uint16_t, 6> proof{};
 		bool                         controls = false;  // the stage left out would have given the controls back
+		bool                         keyOnBody = false;  // the game played alone leaves the key on a body in there: not while it is to be had
 	};
 
 	inline constexpr std::array ROWS{
@@ -117,6 +120,11 @@ namespace ShutInRules
 		// "The House of Horrors" failed, as the priest was attacked outside: its only door is locked, and the quest is over
 		Row{ .spotName = "the abandoned house", .quest = "DA10", .shuts = 500, .over = 0, .inside = [](const At& a_at) { return a_at.cell == HOUSE; }, .locks = { 0x00018BF9 }, .friendOut = InMarkarth,
 			.door = 0x00018BF9, .world = MARKARTH, .told = Told::kHouse },
+		// Astrid's shack: its key comes with one talk of hers, in the talker's game alone, and she has it only at DB02 30. That talk sets
+		// 40, so once a friend had it she has no key for our player. Before it the quest holds a player there on purpose
+		Row{ .spotName = "Astrid's shack", .quest = "DB02", .shuts = 40, .over = 220, .inside = InShack, .locks = { 0x00050F28 }, .door = 0x00050F28, .world = TAMRIEL, .told = Told::kHouse, .keyOnBody = true },
+		// ... or she was killed (220): the key is on her, unless a friend took it
+		Row{ .spotName = "Astrid's shack", .quest = "DB02", .shuts = 220, .over = 0, .inside = InShack, .locks = { 0x00050F28 }, .door = 0x00050F28, .world = TAMRIEL, .told = Told::kHouse, .keyOnBody = true },
 	};
 
 	struct Facts
@@ -126,9 +134,10 @@ namespace ShutInRules
 		bool inside = false;  // our player is there
 		bool locked = false;  // every way out is, for a key our player hasn't got
 		bool proven = false;  // Row::proof
+		bool keyHere = false; // Row::keyOnBody: it lies there, for our player to take
 	};
 
-	[[nodiscard]] constexpr bool ShutIn(const Facts& a_facts) { return a_facts.shut && !a_facts.over && a_facts.inside && a_facts.locked; }
+	[[nodiscard]] constexpr bool ShutIn(const Facts& a_facts) { return a_facts.shut && !a_facts.over && a_facts.inside && a_facts.locked && !a_facts.keyHere; }
 
 	inline constexpr auto SETTLES = 10s;  // the friend may only just have gone through, and ours be on their heels
 	inline constexpr auto ALONE = 20s;    // with no friend to be brought to: one on a loading screen is none for a while, nor is there one while a session is being joined
