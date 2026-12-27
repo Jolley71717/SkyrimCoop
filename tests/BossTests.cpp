@@ -206,6 +206,7 @@ TEST("bosses: a friend's blow is given as the player's to no script that does an
 	CHECK(!Calls(With(On("StartCombat", "him"))));
 	CHECK(!Calls(With(On("SetStage", "self"))));
 	CHECK(!Calls(With({ .op = PexRead::kPropSet, .args = { "Angry", "::Story_var", "" } })));
+	CHECK(!Calls(With({ .op = PexRead::kPropGet, .args = { "Angry", "::Story_var", "::temp1" } })));
 	CHECK(!Calls(With({ .op = PexRead::kCallStatic, .args = { "Game", "IncrementStat", "::nonevar" } })));
 	CHECK(!Calls(With(On("Further", "self")), CALL, { Fn("Further", { On("SetStage", "::Story_var") }) }));  // nor in a function it calls
 	CHECK(Calls(With(On("Further", "self")), CALL, { Fn("Further", {}) }));

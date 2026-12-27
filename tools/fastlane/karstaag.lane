@@ -2,7 +2,7 @@
 # blow"). About four minutes. May follow `haknir` and `sigdis` in the same game. Not yet seen in a game.
 #   tools\fastlane\fastlane.ps1 karstaag
 #
-# CLAIM    A friend who fights him alone, while our game runs him, has him call his wraiths, and one wave of them.
+# CLAIM    A friend who fights him alone, while our game runs him, has him call his wraiths.
 # COVERS   BossRules::CallsHelp, Bosses::Struck, HitWordRules::IsStrike.
 # ENGINE   Read in the game's data. Stage 20 wakes him; the player in the ruin's yard begins the fight. At a blow by the player with less than
 #          80 of 100 of his health left his script starts a scene that calls up to three wraiths, again below 40 and below 15.
@@ -12,8 +12,9 @@
 # ELSE     Our player strikes nothing. There is no wraith before the friend's first blow, nor after one that leaves him above 80.
 # BREAK    Without the rule struck= stays and no wraith comes (unit tests, red without it).
 # BACK     Karstaag's quest is under way: load a save after it.
+# NOT SHOWN: that one wave comes and no second one: his script fills empty places alone, so with three there another adds none to see.
 # TWO GAMES ONLY: that a friend whose game shows a copy sees these three wraiths and none of their own game's.
-title Karstaag calls his wraiths for a friend's blows too, once
+title Karstaag calls his wraiths for a friend's blows too
 step setup
 need game
 dev godmode on
@@ -41,7 +42,7 @@ step above
 need game
 set STRUCK 'bosses' ' struck=([0-9]+) '
 tell bot:friend hit 4019666 50
-wait 5
+wait 20 -- a scene has words in it before the wraiths come
 dev bosses
 expect reply ' struck=(?!$STRUCK )[0-9]+ ' -- happened: his script was told
 expect engine 04019666 health >= 801 -- scene: above the mark
@@ -60,10 +61,6 @@ expect engine 04019666 health <= 790 5 -- happened
 expect engine 04019666 health >= 410 -- scene: above the next mark
 watch 30 '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' 'npcs list' '^.+$'
 expect reply '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' -- check: three wraiths came for the friend's blows
-tell bot:friend hit 4019666 5
-wait 12
-dev 'npcs list'
-expect reply '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' -- check: another blow above the next mark calls no more
 tell bot:friend quit
 expect exit bot:friend 0
 dev godmode off

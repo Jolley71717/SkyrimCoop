@@ -243,8 +243,9 @@ namespace BossRules
 	namespace detail
 	{
 		// Whether a script calls helpers at the player's blow, as its NPC's health falls: what it does at a blow asks for the player and for
-		// a share of a value, starts a scene, and does nothing else at all, and a function of its own casts a spell. So a friend's blow
-		// given to it as the player's can do nothing but that: no crime, no stage, nobody turned on the player.
+		// a share of a value, starts a scene, and does nothing else itself (a property read or set may run anything), and a function of its own
+		// casts a spell. So a friend's blow given to it as the player's does no more than start that scene. What the scene's own scripts do
+		// is not read: of the game's, Karstaag's alone, it counts the wave and calls the wraiths.
 		[[nodiscard]] inline bool CallsHelp(const std::vector<const PexRead::Script*>& a_chain)
 		{
 			std::vector<const PexRead::Function*> reached;
@@ -292,7 +293,7 @@ namespace BossRules
 						} else if (!Calls(i, "IsPlaying") && !(Same(i.args[1], "self") && reach(i.args[0]))) {
 							return false;
 						}
-					} else if (i.op == PexRead::kCallParent || i.op == PexRead::kPropSet) {
+					} else if (i.op == PexRead::kCallParent || i.op == PexRead::kPropGet || i.op == PexRead::kPropSet) {
 						return false;
 					}
 				}
