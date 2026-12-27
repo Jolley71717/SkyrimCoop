@@ -53,6 +53,7 @@
 #include "game/HouseChests.h"
 #include "game/Houses.h"
 #include "game/Duels.h"
+#include "game/OpeningGhosts.h"
 #include "game/OutOfSight.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
@@ -679,6 +680,7 @@ namespace Session
 		{
 			if (a_word.playerId == playerId) {
 				if (door.Answered(a_word)) {
+					OpeningGhosts::Clear();  // the friends still in theirs are shown no more
 					const bool joins = NewGame::PlayedTogether();
 					logs::info("Session: our own opening is over: in the session's world{} ({} other player(s) still in theirs)", joins ? ", which began with ours" : "", othersApart.size());
 					EnterWorld(joins);
@@ -701,6 +703,7 @@ namespace Session
 				return;
 			}
 			othersApart.erase(a_word.playerId);
+			OpeningGhosts::Left(a_word.playerId);
 			if (!door.Shut()) {
 				RemotePlayers::Joined(a_word.playerId, name->second);
 				QuestSync::PlayerJoined(a_word.playerId);
@@ -902,6 +905,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					names.erase(msg->playerId);
 					mods.erase(msg->playerId);
+					OpeningGhosts::Left(msg->playerId);
 					if (othersApart.erase(msg->playerId) == 0 && !door.Shut()) {
 						OtherGone(msg->playerId);
 					}
@@ -1318,6 +1322,11 @@ namespace Session
 					HeardApart(*msg);
 				}
 				break;
+			case Protocol::MessageType::kOpening:
+				if (const auto msg = Protocol::DecodeOpeningPart(a_data); msg && msg->playerId != playerId && door.Shut() && names.contains(msg->playerId)) {
+					OpeningGhosts::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kPlayerHits:
 				if (const auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->sender != playerId) {
 					PlayerHits::Heard(*msg);
@@ -1626,6 +1635,7 @@ namespace Session
 					Steam::Leave();
 				}
 			}
+			OpeningGhosts::Clear();
 			if (!door.Shut()) {
 				LeaveWorld(true);
 			}
@@ -1932,6 +1942,10 @@ namespace Session
 			GameThread::Stage("NewGame::Frame");
 			SayName(Clock::now());
 			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+		}
+		if (welcomed && door.Shut()) {
+			GameThread::Stage("OpeningGhosts::Frame");
+			OpeningGhosts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		}
 		if (welcomed && !door.Shut()) {
 			GameThread::Stage("PlayerActions::Sample");

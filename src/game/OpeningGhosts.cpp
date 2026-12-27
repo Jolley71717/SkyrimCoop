@@ -1,0 +1,462 @@
+#include "game/OpeningGhosts.h"
+
+#include "game/Gear.h"
+#include "game/GhostRules.h"
+#include "game/LocalPlayer.h"
+#include "game/NewGame.h"
+#include "game/OutOfSight.h"
+#include "game/RemotePlayers.h"
+#include "game/StandInRules.h"
+
+#include <cmath>
+#include <map>
+#include <set>
+
+namespace OpeningGhosts
+{
+	namespace
+	{
+		using Clock = GhostRules::Clock;
+		using GhostRules::Vec;
+
+		// The engine's attach of a reference's 3D to another's with an offset of the caller's (+304E80, ID 20312): both of its 3D
+		// roots get a REFRSyncController, which puts them, and the reference's place, at target x offset each frame (+305230, ID
+		// 20318). Actor::SetVehicle (+6ABC00, ID 37903) uses the same with no offset, and also names the vehicle on the actor, has
+		// it sit and marks the cart as used by it: none of that is asked for here, so the ride never counts a figure.
+		using AttachFn = bool (*)(RE::TESObjectREFR*, RE::TESObjectREFR*, RE::NiAVObject*, const RE::NiTransform*, bool);
+		using DetachFn = void (*)(RE::TESObjectREFR*);
+
+		// The pose our own player rides in: IdleCartPrisonerCIdle of Skyrim.esm, which the opening has them play.
+		constexpr RE::FormID  RIDER_POSE = 0x000B8C4F;
+		constexpr auto        POSE_AGAIN = 2s;    // asked again while it does not sit
+		constexpr auto        SETTLES = 1500ms;   // seated this long before its hips are read: the pose blends in
+		constexpr auto        PLACE_AGAIN = 5s;
+		constexpr int         SOLID_MOST = 3;  // this many figures found solid: something here gives them bodies, and none is shown again
+
+		// How a figure is placed. Another kind (on foot, at its friend's own place) is one more here and in Tend.
+		enum class Way
+		{
+			kNone,
+			kCart,
+		};
+
+		struct Figure
+		{
+			// What was heard
+			std::optional<Protocol::PlayerState> state;
+			std::uint8_t                         place = Protocol::OpeningPart::kOnFoot;
+			std::optional<Clock::time_point>     heardAt;
+			std::uint32_t                        race = 0;
+			bool                                 female = false;
+			bool                                 looksHeard = false;
+			// What stands here
+			RE::ActorHandle                       actor;
+			RE::FormID                            id = 0;
+			RE::FormID                            base = 0;
+			Clock::time_point                     placedAt{};
+			Clock::time_point                     placeAfter{};
+			GhostRules::Solid                     solid;
+			const void*                           root = nullptr;  // the 3D that is attached and posed
+			bool                                  dressed = false;
+			bool                                  drawn = false;
+			std::uint64_t                         drawnFrames = 0;
+			Clock::time_point                     posedAt{};
+			std::optional<Clock::time_point>      sitsSince;
+			std::optional<GhostRules::Seat>       seat;
+			bool                                  full = false;  // the cart has no place for it
+			float                                 off = 0.0f;    // its hips from where they should be, as last looked
+		};
+		std::map<std::uint32_t, Figure> figures;
+		Clock::time_point               nextSay{};
+		Clock::time_point               nextLooks{};
+		std::uint32_t                   sequence = 0;
+		std::uint64_t                   solidBefore = 0, drawnBefore = 0, buildsBefore = 0, placed = 0;  // of figures that went
+		int                             solidFigures = 0;
+
+		// The cart our player rides (the handle Actor::SetVehicle keeps: actor +1F0, +1E8 on 1.5.97), none: they don't.
+		RE::NiPointer<RE::TESObjectREFR> CartOf(RE::Actor* a_actor)
+		{
+			return a_actor ? RE::TESObjectREFR::LookupByHandle(a_actor->GetActorRuntimeData().unk1E8) : RE::NiPointer<RE::TESObjectREFR>{};
+		}
+
+		// Where an actor's hips are in the frame of a_frame: its own root's when none is given.
+		std::optional<Vec> HipsOf(RE::Actor* a_actor, RE::NiAVObject* a_frame = nullptr)
+		{
+			const auto own = a_actor ? a_actor->Get3D() : nullptr;
+			const auto hips = own ? own->GetObjectByName("NPC Pelvis [Pelv]") : nullptr;
+			const auto root = a_frame ? a_frame : own;
+			if (!hips || !(root->world.scale > 0.0f)) {
+				return std::nullopt;
+			}
+			const auto  d = hips->world.translate - root->world.translate;
+			const auto& m = root->world.rotate.entry;  // its columns are the root's axes: the way back is by them
+			const float s = 1.0f / root->world.scale;
+			const Vec   out{ (m[0][0] * d.x + m[1][0] * d.y + m[2][0] * d.z) * s, (m[0][1] * d.x + m[1][1] * d.y + m[2][1] * d.z) * s,
+				(m[0][2] * d.x + m[1][2] * d.y + m[2][2] * d.z) * s };
+			return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) ? std::optional{ out } : std::nullopt;
+		}
+
+		// The hips of all who ride that cart but our player, in the cart's frame: their roots are at the cart's own.
+		std::vector<Vec> RidersOf(std::uint32_t a_cart)
+		{
+			std::vector<Vec> out;
+			if (const auto lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto& handle : lists->highActorHandles) {
+					const auto actor = handle.get();
+					if (actor && !actor->IsPlayerRef() && actor->GetActorRuntimeData().unk1E8 == a_cart) {
+						if (const auto hips = HipsOf(actor.get())) {
+							out.push_back(*hips);
+						}
+					}
+				}
+			}
+			return out;
+		}
+
+		// Its rigid bodies that are in the physics world and may meet another there. A filter with the engine's no-collision bit
+		// meets nothing (+107C870).
+		void CountOpen(RE::NiAVObject* a_node, std::uint32_t& a_open, int a_depth)
+		{
+			if (!a_node || a_depth > 32) {
+				return;
+			}
+			if (const auto collision = a_node->collisionObject ? netimmerse_cast<RE::bhkNiCollisionObject*>(a_node->collisionObject.get()) : nullptr) {
+				const auto body = collision->body ? netimmerse_cast<RE::bhkRigidBody*>(collision->body.get()) : nullptr;
+				const auto hk = body ? body->GetRigidBody() : nullptr;
+				if (hk && hk->world && (hk->collidable.broadPhaseHandle.collisionFilterInfo.filter & 0x4000u) == 0) {
+					++a_open;
+				}
+			}
+			if (const auto node = a_node->AsNode()) {
+				for (const auto& child : node->GetChildren()) {
+					CountOpen(child.get(), a_open, a_depth + 1);
+				}
+			}
+		}
+
+		GhostRules::Body BodyOf(RE::Actor* a_actor)
+		{
+			GhostRules::Body body{ .root = a_actor->Get3D(), .controller = a_actor->GetCharController() != nullptr };
+			CountOpen(a_actor->Get3D(), body.open, 0);
+			return body;
+		}
+
+		void Attach(RE::Actor* a_actor, RE::TESObjectREFR* a_cart, const GhostRules::Seat& a_seat)
+		{
+			static REL::Relocation<AttachFn> attach{ REL::RelocationID(19910, 20312) };  // +304E80; SE +2AACB0
+			static REL::Relocation<DetachFn> detach{ REL::RelocationID(19911, 20313) };  // +304FD0; SE +2AAE00
+			RE::NiTransform                  offset;
+			const float                      c = std::cos(a_seat.turn), s = std::sin(a_seat.turn);
+			offset.rotate.entry[0][0] = c;
+			offset.rotate.entry[0][1] = -s;
+			offset.rotate.entry[0][2] = 0.0f;
+			offset.rotate.entry[1][0] = s;
+			offset.rotate.entry[1][1] = c;
+			offset.rotate.entry[1][2] = 0.0f;
+			offset.rotate.entry[2][0] = 0.0f;
+			offset.rotate.entry[2][1] = 0.0f;
+			offset.rotate.entry[2][2] = 1.0f;
+			offset.translate = { a_seat.offset.x, a_seat.offset.y, a_seat.offset.z };
+			offset.scale = 1.0f;
+			detach(a_actor);
+			// As SetVehicle asks for it: the cart's own root, by its rigid body.
+			if (const auto root = a_cart->Get3D(); root && !attach(a_actor, a_cart, root->AsNode(), &offset, true)) {
+				logs::warn("Opening: figure {:08X} was not taken onto the cart {:08X}", a_actor->GetFormID(), a_cart->GetFormID());
+			}
+		}
+
+		void PublishIds()
+		{
+			std::set<std::uint32_t> ids;
+			for (const auto& [player, figure] : figures) {
+				if (figure.id != 0) {
+					ids.insert(figure.id);
+				}
+			}
+			OutOfSight::KeepDrawn(ids);
+		}
+
+		// What stands here goes; what was heard stays.
+		void Remove(std::uint32_t a_player, Figure& a_figure, std::string_view a_why)
+		{
+			if (a_figure.id == 0) {
+				return;
+			}
+			const auto actor = a_figure.actor.get();
+			if (actor && actor->GetFormID() == a_figure.id) {
+				if (const auto root = actor->Get3D()) {
+					root->SetAppCulled(true);
+					static REL::Relocation<DetachFn> detach{ REL::RelocationID(19911, 20313) };  // +304FD0; SE +2AAE00
+					detach(actor.get());
+				}
+			}
+			logs::info("Opening: player {}'s figure {:08X} goes ({}): drawn for {} frames, solid in {}, its 3D new {} times", a_player, a_figure.id, a_why, a_figure.drawnFrames,
+				a_figure.solid.SolidFrames(), a_figure.solid.Builds());
+			RemotePlayers::GhostGoes(a_figure.id, actor.get(), a_figure.base, a_figure.placedAt);
+			solidBefore += a_figure.solid.SolidFrames();
+			buildsBefore += a_figure.solid.Builds();
+			drawnBefore += a_figure.drawnFrames;
+			Figure kept;
+			kept.state = a_figure.state;
+			kept.place = a_figure.place;
+			kept.heardAt = a_figure.heardAt;
+			kept.race = a_figure.race;
+			kept.female = a_figure.female;
+			kept.looksHeard = a_figure.looksHeard;
+			kept.placeAfter = Clock::now() + PLACE_AGAIN;
+			a_figure = std::move(kept);
+			PublishIds();
+		}
+
+		void Place(std::uint32_t a_player, Figure& a_figure, RE::Actor* a_ours)
+		{
+			const auto now = Clock::now();
+			if (now < a_figure.placeAfter) {
+				return;
+			}
+			a_figure.placeAfter = now + PLACE_AGAIN;
+			const auto actor = RemotePlayers::PlaceGhost(a_figure.race, a_figure.female, a_ours->GetPosition(), a_ours->GetAngleZ());
+			if (!actor) {
+				return;
+			}
+			a_figure.actor = actor->GetHandle();
+			a_figure.id = actor->GetFormID();
+			a_figure.base = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
+			a_figure.placedAt = now;
+			++placed;
+			PublishIds();
+			logs::info("Opening: player {} rides too: figure {:08X} placed", a_player, a_figure.id);
+		}
+
+		// A figure on our cart. Whether it may be drawn for all but its body.
+		bool TendCart(std::uint32_t a_player, Figure& a_figure, RE::Actor* a_actor, RE::TESObjectREFR* a_cart, std::uint32_t a_cartHandle, Clock::time_point a_now)
+		{
+			const auto root = a_actor->Get3D();
+			if (root != a_figure.root) {  // new 3D has neither the attachment nor the pose
+				a_figure.root = root;
+				a_figure.sitsSince.reset();
+				a_figure.posedAt = {};
+				Attach(a_actor, a_cart, a_figure.seat.value_or(GhostRules::Seat{}));
+			}
+			if (!a_figure.dressed) {
+				// In what our own player wears there: the prisoner's clothes, whichever they are in this load order.
+				if (auto looks = LocalPlayer::Looks()) {
+					looks->right = looks->left = looks->ammo = looks->voice = 0;
+					(void)Gear::Dress(StandInRules::GearFor(*looks), true, a_actor);
+					a_figure.dressed = true;
+				}
+			}
+			const auto hips = HipsOf(a_actor);
+			if (!hips || !GhostRules::Sits(*hips)) {
+				a_figure.sitsSince.reset();
+				if (a_now - a_figure.posedAt >= POSE_AGAIN) {
+					a_figure.posedAt = a_now;
+					// Its conditions are the opening's, of our player, and not asked: the engine's own function with its fifth argument off
+					// (+6F0A20, ID 39256; SE +64B140, ID 38290), as in Pairs.cpp.
+					const auto pose = RE::TESForm::LookupByID<RE::TESIdleForm>(RIDER_POSE);
+					const auto process = a_actor->GetActorRuntimeData().currentProcess;
+					if (!pose || !process || !process->SetupSpecialIdle(a_actor, RE::DEFAULT_OBJECT::kActionIdle, pose, false, true, nullptr)) {
+						logs::debug("Opening: figure {:08X} did not take the rider's pose yet", a_figure.id);
+					}
+				}
+				return false;
+			}
+			a_figure.sitsSince = a_figure.sitsSince.value_or(a_now);
+			if (a_now - *a_figure.sitsSince < SETTLES) {
+				return false;
+			}
+			if (!a_figure.seat && !a_figure.full) {
+				auto taken = RidersOf(a_cartHandle);
+				const auto riders = taken.size();
+				for (const auto& [player, other] : figures) {
+					if (player != a_player && other.seat) {
+						taken.push_back(other.seat->hips);
+					}
+				}
+				// The cart's own size along its length, in its record: nobody sits past its ends.
+				a_figure.seat = GhostRules::FreeSeat(*hips, taken, a_cart->GetBoundMin().y, a_cart->GetBoundMax().y);
+				a_figure.full = !a_figure.seat;
+				if (a_figure.full) {
+					logs::info("Opening: no free place on the cart for player {} ({} others ride)", a_player, riders);
+					return false;
+				}
+				const auto& seat = *a_figure.seat;
+				logs::info("Opening: player {}'s figure sits at ({:.0f},{:.0f},{:.0f}) of the cart, our own place ({:.0f},{:.0f},{:.0f}), {} others ride", a_player, seat.hips.x, seat.hips.y,
+					seat.hips.z, hips->x, hips->y, hips->z, riders);
+				for (const auto& at : taken) {
+					logs::info("Opening: taken on the cart: ({:.0f},{:.0f},{:.0f})", at.x, at.y, at.z);
+				}
+				Attach(a_actor, a_cart, seat);
+				return false;  // on its place from the next frame
+			}
+			if (!a_figure.seat) {
+				return false;
+			}
+			// Where it really is in the cart, which drives on. One that is not carried along is not drawn.
+			const auto at = HipsOf(a_actor, a_cart->Get3D());
+			a_figure.off = at ? GhostRules::Flat(*at, a_figure.seat->hips) : GhostRules::OFF_SEAT;
+			return a_figure.off < GhostRules::OFF_SEAT;
+		}
+
+		void Tend(std::uint32_t a_player, Figure& a_figure, RE::Actor* a_ours, RE::TESObjectREFR* a_cart, Clock::time_point a_now)
+		{
+			const bool heard = a_figure.heardAt && a_now - *a_figure.heardAt < GhostRules::SILENT_AFTER;
+			const auto way = heard && a_figure.looksHeard && a_cart && a_cart->Is3DLoaded() && a_figure.place == Protocol::OpeningPart::kRiding ? Way::kCart : Way::kNone;
+			if (way == Way::kNone) {
+				Remove(a_player, a_figure, !heard ? "no word of them" : !a_cart ? "our player rides no more" : "they ride no more");
+				return;
+			}
+			if (a_figure.id == 0) {
+				Place(a_player, a_figure, a_ours);
+				return;
+			}
+			const auto actor = a_figure.actor.get();
+			if (!actor || actor->GetFormID() != a_figure.id || actor->IsDeleted() || actor->IsDisabled() || actor->IsDead()) {
+				Remove(a_player, a_figure, "the game has it no more");
+				return;
+			}
+			const auto root = actor->Get3D();
+			const auto body = BodyOf(actor.get());
+			const bool may = a_figure.solid.MayDraw(body);
+			if (body.IsSolid()) {  // undrawn it would push all the same: it goes at once
+				++solidFigures;
+				logs::error("Opening: figure {:08X} is solid (controller={} open bodies={}): taken away{}", a_figure.id, body.controller ? 1 : 0, body.open,
+					solidFigures >= SOLID_MOST ? ", and none is shown again" : "");
+				Remove(a_player, a_figure, "it is solid");
+				return;
+			}
+			if (!root) {
+				a_figure.drawn = false;
+				return;
+			}
+			const bool ready = TendCart(a_player, a_figure, actor.get(), a_cart, a_ours->GetActorRuntimeData().unk1E8, a_now);
+			a_figure.drawn = may && ready;
+			if (!a_figure.drawn) {
+				a_figure.solid.Undrawn();
+			} else {
+				++a_figure.drawnFrames;
+			}
+			if (root->GetAppCulled() == a_figure.drawn) {
+				root->SetAppCulled(!a_figure.drawn);
+			}
+		}
+
+		void Say(const SendFn& a_send, std::uint8_t a_place, bool a_reliable, std::vector<std::uint8_t> a_said)
+		{
+			a_send(Protocol::Encode(Protocol::OpeningPart{ 0, a_place, std::move(a_said) }), a_reliable);
+		}
+	}
+
+	void Frame(const SendFn& a_send)
+	{
+		const auto now = Clock::now();
+		const auto ours = RE::PlayerCharacter::GetSingleton();
+		if (!ours || !LocalPlayer::InWorld() || !NewGame::InOpening()) {
+			for (auto& [player, figure] : figures) {
+				Remove(player, figure, "our player is not in the opening");
+			}
+			return;
+		}
+		const auto cart = CartOf(ours);
+		const auto place = cart ? Protocol::OpeningPart::kRiding : Protocol::OpeningPart::kOnFoot;
+		if (now >= nextLooks) {
+			nextLooks = now + GhostRules::LOOKS_EVERY;
+			if (const auto looks = LocalPlayer::Looks()) {
+				Say(a_send, place, true, Protocol::Encode(*looks));
+			}
+		}
+		if (now >= nextSay) {
+			nextSay = now + GhostRules::SAY_EVERY;
+			if (auto state = LocalPlayer::Read()) {
+				state->sequence = ++sequence;
+				state->sentMs = Protocol::SentMs(now);
+				Say(a_send, place, false, Protocol::Encode(*state));
+			}
+		}
+		if (!RemotePlayers::GhostsReady() || !OutOfSight::Ready() || solidFigures >= SOLID_MOST) {
+			return;  // what keeps a figure from touching anything is missing (said at the start): none is shown
+		}
+		for (auto& [player, figure] : figures) {
+			Tend(player, figure, ours, cart.get(), now);
+		}
+	}
+
+	void Heard(const Protocol::OpeningPart& a_part)
+	{
+		using MT = Protocol::MessageType;
+		const auto type = Protocol::PeekType(a_part.said);
+		if (type == MT::kPlayerState) {
+			if (auto state = Protocol::DecodePlayerState(a_part.said)) {
+				auto& figure = figures[a_part.playerId];
+				// The channel can reorder: an older one says nothing.
+				if (figure.state && static_cast<std::int32_t>(state->sequence - figure.state->sequence) <= 0 && figure.heardAt && Clock::now() - *figure.heardAt < GhostRules::SILENT_AFTER) {
+					return;
+				}
+				figure.state = *state;
+				figure.place = a_part.place;
+				figure.heardAt = Clock::now();
+			}
+		} else if (type == MT::kPlayerLooks) {
+			if (const auto looks = Protocol::DecodePlayerLooks(a_part.said)) {
+				auto&      figure = figures[a_part.playerId];
+				const auto race = looks->race != 0 ? looks->race : looks->faceRace;
+				if (figure.looksHeard && (figure.race != race || figure.female != looks->female)) {
+					Remove(a_part.playerId, figure, "they are of another race or sex now");
+				}
+				figure.race = race;
+				figure.female = looks->female;
+				figure.looksHeard = true;
+			}
+		}
+		// The rest (a face, actions) is for one on foot: not shown yet.
+	}
+
+	void Left(std::uint32_t a_playerId)
+	{
+		if (const auto it = figures.find(a_playerId); it != figures.end()) {
+			Remove(it->first, it->second, "they are out of their opening");
+			figures.erase(it);
+		}
+	}
+
+	void Clear()
+	{
+		for (auto& [player, figure] : figures) {
+			Remove(player, figure, "our own opening is over, or the session");
+		}
+		figures.clear();
+		nextSay = nextLooks = {};
+	}
+
+	void ForgetWorld()
+	{
+		for (auto& [player, figure] : figures) {
+			solidBefore += figure.solid.SolidFrames();
+			buildsBefore += figure.solid.Builds();
+			drawnBefore += figure.drawnFrames;
+		}
+		figures.clear();  // heard again within seconds
+		nextSay = nextLooks = {};
+		PublishIds();
+	}
+
+	std::string Describe()
+	{
+		std::uint64_t solid = solidBefore, drawn = drawnBefore, builds = buildsBefore;
+		std::size_t   shown = 0, bodies = 0;
+		std::string   out;
+		for (const auto& [player, figure] : figures) {
+			solid += figure.solid.SolidFrames();
+			builds += figure.solid.Builds();
+			drawn += figure.drawnFrames;
+			shown += figure.drawn ? 1 : 0;
+			bodies += figure.id != 0 ? 1 : 0;
+			const auto seat = figure.seat.value_or(GhostRules::Seat{});
+			out += std::format(" | friend player={} id={:08X} place={} drawn={} full={} seat=({:.0f},{:.0f},{:.0f}) turn={:.2f} off={:.1f} solid={}", player, figure.id, figure.place,
+				figure.drawn ? 1 : 0, figure.full ? 1 : 0, seat.hips.x, seat.hips.y, seat.hips.z, seat.turn, figure.off, figure.solid.SolidFrames());
+		}
+		return std::format("ready={} heard={} figures={} shown={} placed={} drawnFrames={} solidFrames={} builds={} physicsRefused={}",
+				   RemotePlayers::GhostsReady() && OutOfSight::Ready() ? 1 : 0, figures.size(), bodies, shown, placed, drawn, solid, builds, RemotePlayers::PhysicsRefused()) +
+		       out;
+	}
+}

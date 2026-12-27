@@ -47,6 +47,7 @@
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
+#include "game/OpeningGhosts.h"
 #include "game/OutOfSight.h"
 #include "game/PathGuard.h"
 #include "game/PathTo.h"
@@ -234,6 +235,7 @@ namespace
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
+		OpeningGhosts::ForgetWorld();
 		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 		MapShare::AfterLoad();            // no read of our map across the load is news
 		WorldRecord::BeforeLoad();        // a load that fails even so leaves this world's record standing
@@ -302,6 +304,7 @@ namespace
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
+		OpeningGhosts::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		SharedRolls::AfterLoad();
 		Conversations::BeforeLoad();
@@ -749,6 +752,7 @@ namespace
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
+		OpeningGhosts::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		HouseChests::RevertCoSave();

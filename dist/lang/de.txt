@@ -129,6 +129,7 @@ menu.room.what = Wer beim gemeinsamen neuen Spiel dabei ist und wer bereit ist.
 menu.room.in_world = Ein neues Spiel wartet auf dich. Geh ins Hauptmenü zurück, um dabei zu sein.
 menu.room.body = Alle, die hier beitreten, beginnen mit dir ein neues Spiel. Der Host startet es, sobald alle bereit sind.
 menu.room.started = Das neue Spiel hat begonnen. Jeder spielt den eigenen Anfang, und ihr trefft euch, sobald ihr aus Helgen heraus seid.
+menu.room.intro = Während der Wagenfahrt sitzen Freunde mit in deinem Wagen, wenn Platz ist. Danach seht ihr einander erst wieder, wenn ihr aus Helgen heraus seid.
 menu.room.member = Ein Spieler im Warteraum.
 menu.ready = Ich bin bereit
 menu.ready.what = Sag, dass du bereit bist. Wähle es noch einmal, um es zurückzunehmen.

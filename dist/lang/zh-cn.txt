@@ -129,6 +129,7 @@ menu.room.what = 谁在一起开始的新游戏中，谁已准备好。
 menu.room.in_world = 有一个新游戏正在等你。请返回主菜单加入。
 menu.room.body = 在这里加入的每个人都会和你一起开始新游戏。所有人准备好后，由主机开始。
 menu.room.started = 新游戏已经开始。每个人各自进行自己的开场，离开海尔根后会合。
+menu.room.intro = 乘坐马车途中，如果有空位，朋友会坐在你的马车上。之后直到离开海尔根，你们都看不到彼此。
 menu.room.member = 等候室中的玩家。
 menu.ready = 我准备好了
 menu.ready.what = 表示你已准备好开始。再次选择可取消。

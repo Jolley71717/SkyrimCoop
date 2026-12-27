@@ -291,7 +291,9 @@ namespace Protocol
 	//    which quests make a story with two sides (kSideRows), each game says which side its own world took (kOwnSides), and
 	//    the server says which is the group's and who stands apart from it (kSides); who is about to choose is said to
 	//    everyone (kSideAsk).
-	inline constexpr std::uint16_t VERSION = 51;
+	// 52: two games that are both in their own opening say where their players are in it (docs/DESIGN.md "Friends in the
+	//    opening"; message type 112), so each shows the other's player as a figure that touches nothing.
+	inline constexpr std::uint16_t VERSION = 52;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -464,6 +466,7 @@ namespace Protocol
 		kBring = 109,             // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 		kSkillShare = 110,        // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
 		kModLook = 111,           // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
+		kOpening = 112,           // client -> server -> the others in their own opening alone: a part of what our player is like in ours (protocol 52); the server names the player
 		// Protocol 50.
 		kSneakSelf = 113,         // both ways, reliable: what the game's detection reads of a player; the server names the player
 		kSneakSeen = 114,         // runner -> server -> the sneaking player's game alone, reliable: how far NPCs have noticed them; the server names the runner
@@ -10828,6 +10831,22 @@ namespace Protocol
 		bool operator==(const Apart&) const = default;
 	};
 
+	// What a player in their own opening is like, for the figure others in theirs show of them (kOpening): one whole message
+	// of those a player's stand-in is made of (OpeningCarries), and how the player goes about just then. From a game:
+	// playerId 0; from the server: the player named.
+	struct OpeningPart
+	{
+		enum Place : std::uint8_t
+		{
+			kOnFoot = 0,
+			kRiding = 1,  // on the cart; one this version doesn't know passes, and is shown nowhere
+		};
+		std::uint32_t             playerId = 0;
+		std::uint8_t              place = kOnFoot;
+		std::vector<std::uint8_t> said;
+		bool operator==(const OpeningPart&) const = default;
+	};
+
 	inline std::vector<std::uint8_t> Encode(const RoomWord& a_msg)
 	{
 		Writer w{ MessageType::kRoomWord };
@@ -10931,6 +10950,53 @@ namespace Protocol
 		if (!r.AtEnd() || on > 1) {
 			return std::nullopt;
 		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const OpeningPart& a_msg)
+	{
+		Writer w{ MessageType::kOpening };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.place);
+		w.Bytes(a_msg.said);
+		return w.Data();
+	}
+
+	// Whether a_said is one of the messages an OpeningPart takes, whole: a player's place, looks, face, actions, or a part of
+	// what mods add to their looks. Nothing of the world is among them: no NPC, quest, door, item or hit.
+	inline bool OpeningCarries(std::span<const std::uint8_t> a_said)
+	{
+		const auto type = PeekType(a_said);
+		if (!type) {
+			return false;
+		}
+		switch (*type) {
+		case MessageType::kPlayerState:
+			return DecodePlayerState(a_said).has_value();
+		case MessageType::kPlayerLooks:
+			return DecodePlayerLooks(a_said).has_value();
+		case MessageType::kPlayerFace:
+			return DecodePlayerFace(a_said).has_value();
+		case MessageType::kPlayerActions:
+			return DecodePlayerActions(a_said).has_value();
+		case MessageType::kModLook:
+			return DecodeModLookPart(a_said).has_value();
+		default:
+			return false;
+		}
+	}
+
+	inline std::optional<OpeningPart> DecodeOpeningPart(std::span<const std::uint8_t> a_data)
+	{
+		constexpr std::size_t HEAD = 1 + 4 + 1;
+		Reader                r{ a_data };
+		r.U8();
+		OpeningPart msg{ .playerId = r.U32() };
+		msg.place = r.U8();
+		if (!r.Ok() || !OpeningCarries(a_data.subspan(HEAD))) {
+			return std::nullopt;
+		}
+		msg.said = r.Bytes(a_data.size() - HEAD);
 		return msg;
 	}
 }

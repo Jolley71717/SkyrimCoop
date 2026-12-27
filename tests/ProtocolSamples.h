@@ -423,6 +423,7 @@ namespace ProtocolSamples
 		add("room", Encode(Room{ true, false, 1, { { 1, true, true, "Host" }, { 2, false, false, "Lydia" } } }), D(DecodeRoom));
 		add("room start", Encode(RoomStart{ 1 }), D(DecodeRoomStart));
 		add("apart", Encode(Apart{ 2, true, 1 }), D(DecodeApart));
+		add("opening part", Encode(OpeningPart{ 2, OpeningPart::kRiding, Encode(PlayerState{ .sequence = 1, .worldspace = WORLD, .x = 1000.0f }) }), D(DecodeOpeningPart));
 		add("rest ask", Encode(RestAsk{ 8 }), D(DecodeRestAsk));
 		add("rest answer", Encode(RestAnswer{ 1, RestWord::kYesRest }), D(DecodeRestAnswer));
 		add("rest self", Encode(RestSelf{ RestBlock::kMenu }), D(DecodeRestSelf));

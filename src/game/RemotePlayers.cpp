@@ -433,14 +433,46 @@ namespace RemotePlayers
 
 		// The form ids of byActor and retiring, for the hooks that ask with no lock (IsStandInId; PeaceRules::IdSet).
 		PeaceRules::IdSet<PeaceRules::MAX_WATCHED> watchedIds;
+
+		// The figures of friends in our opening (PlaceGhost), under lock, and the ids of those on their way out.
+		std::unordered_map<RE::Actor*, RE::FormID> ghosts;
+		std::set<RE::FormID>                       ghostsOut;
+		PeaceRules::IdSet<PeaceRules::MAX_WATCHED> ghostIds;  // both, for the hook below on any thread
+
+		// An actor gets its character controller, and its body goes into the physics world, in its InitHavok alone (+66FF80, SE
+		// +5D3D20, by the vtable's slot 66 only): as its 3D is there (+69A240), as it is placed or changes cell, and again from each
+		// update that finds it without (+67BF60). Turned away there, a figure has neither, whenever its 3D is made anew. The engine
+		// runs actors without them itself, those outside the range of its physics (+67BF60): their update and movement look for a
+		// controller before they use one (+67C380, +689370, +676F60).
+		using HavokFn = void (*)(RE::Actor*);
+		constexpr std::size_t      HAVOK_INDEX = 0x66;
+		HavokFn                    originalHavok = nullptr;
+		bool                       havokHooked = false;
+		std::atomic<std::uint64_t> havokRefused{ 0 };
+		thread_local bool          placingGhost = false;  // its id is not known yet
+		void                       HavokHook(RE::Actor* a_this)
+		{
+			if (placingGhost || ghostIds.Contains(a_this->GetFormID())) {
+				havokRefused.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			originalHavok(a_this);
+		}
 		bool                                       watchedOverflowTold = false;
 
 		void CountWatched()  // under lock
 		{
 			standIns = byActor.size();
-			watched = byActor.size() + retiring.size();
+			watched = byActor.size() + retiring.size() + ghosts.size();
 			std::vector<std::uint32_t> ids;
-			ids.reserve(byActor.size() + retiring.size());
+			ids.reserve(watched);
+			std::erase_if(ghostsOut, [](RE::FormID a_id) { return std::ranges::none_of(retiring, [&](const auto& a_gone) { return a_gone.second == a_id; }); });
+			std::vector<std::uint32_t> figures{ ghostsOut.begin(), ghostsOut.end() };
+			for (const auto& [actor, id] : ghosts) {
+				ids.push_back(id);
+				figures.push_back(id);
+			}
+			ghostIds.Assign(figures);
 			for (const auto& [actor, playerId] : byActor) {
 				if (const auto player = players.find(playerId); player != players.end() && player->second.standInId != 0) {
 					ids.push_back(player->second.standInId);
@@ -1160,6 +1192,9 @@ namespace RemotePlayers
 		bool IsOursUnderLock(RE::Actor* a_actor)
 		{
 			if (const auto gone = retiring.find(a_actor); gone != retiring.end() && gone->second == a_actor->GetFormID()) {
+				return true;
+			}
+			if (const auto ghost = ghosts.find(a_actor); ghost != ghosts.end() && ghost->second == a_actor->GetFormID()) {
 				return true;
 			}
 			const auto it = byActor.find(a_actor);
@@ -1934,6 +1969,8 @@ namespace RemotePlayers
 				std::scoped_lock l{ lock };
 				if (const auto gone = retiring.find(a_this); gone != retiring.end() && gone->second == a_this->GetFormID()) {
 					ours = true;  // on its way out: still no AI of its own, and no longer moved
+				} else if (const auto ghost = ghosts.find(a_this); ghost != ghosts.end() && ghost->second == a_this->GetFormID()) {
+					ours = true;  // a figure in our opening
 				} else if (const auto it = byActor.find(a_this); it != byActor.end()) {
 					if (const auto player = players.find(it->second); player != players.end() && player->second.standInId == a_this->GetFormID()) {
 						ours = true;
@@ -3236,6 +3273,8 @@ namespace RemotePlayers
 			return false;
 		}
 		hooked = true;
+		// Without it no friend is shown in our opening: a figure there must never have a body.
+		havokHooked = HookSlot<HavokFn>(characterVtable, HAVOK_INDEX, &HavokHook, originalHavok, "Character body in the physics");
 		HookIdlePick();
 		HookActions();
 		HookDialogueItem();
@@ -3694,6 +3733,7 @@ namespace RemotePlayers
 		byActor.clear();
 		// Those on their way out go with the world too: the load lets go of every reference this game placed.
 		retiring.clear();
+		ghosts.clear();
 		graveyard.clear();
 		EngineDelete::Forget();
 		CellLists::Forget();
@@ -3750,6 +3790,26 @@ namespace RemotePlayers
 				facts.disabled, facts.anchored, facts.seated, facts.riding);
 			TakeAway(id, remote, "a save is written");
 			++taken;
+		}
+		// The figures in our opening, which the game saves in by itself: they stay, kept out of the save, or go.
+		std::vector<std::pair<RE::Actor*, RE::FormID>> figures;
+		{
+			std::scoped_lock l{ lock };
+			figures.assign(ghosts.begin(), ghosts.end());
+		}
+		for (const auto& [pointer, id] : figures) {
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!actor || actor != pointer || actor->IsDeleted()) {
+				continue;
+			}
+			const auto base = actor->GetObjectReference();
+			if (KeepOutOfSave(actor)) {
+				takenForSave.push_back({ id, base ? base->GetFormID() : 0 });
+				logs::info("Opening: figure {:08X} stays through the save, kept out of it", id);
+			} else {
+				SendOut(actor, {});
+				++taken;
+			}
 		}
 		// A friend's horse that our player has (docs/DESIGN.md, "Your own horse") stays under them, kept out of the save: a load that
 		// finds no mount there has them on foot. The last resort asks our player off it, as for any copy.
@@ -3883,6 +3943,72 @@ namespace RemotePlayers
 		std::scoped_lock l{ lock };
 		const auto       actor = const_cast<RE::Actor*>(a_actor);
 		return byActor.contains(actor) || retiring.contains(actor);
+	}
+
+	bool GhostsReady()
+	{
+		return hooked && havokHooked;
+	}
+
+	RE::Actor* PlaceGhost(RE::FormID a_race, bool a_female, const RE::NiPoint3& a_at, float a_heading)
+	{
+		auto base = BaseFor(a_race, a_female);
+		base = base ? base : BaseFor(NORD_RACE, a_female);  // a race with no preset, or one this game lacks: a person rather than nobody
+		if (!GhostsReady() || !base) {
+			return nullptr;
+		}
+		ActionLog::Did("place a figure of", base);
+		placingGhost = true;
+		const auto placed = CellLists::PlaceActor(base);
+		const auto actor = placed.get();
+		if (actor) {
+			std::scoped_lock l{ lock };
+			ghosts[actor] = actor->GetFormID();
+			CountWatched();
+		}
+		placingGhost = false;
+		if (!actor) {
+			logs::warn("Opening: the game placed no figure");
+			return nullptr;
+		}
+		lost.Forget(actor->GetFormID());
+		NoteBare();
+		if (*reinterpret_cast<std::uintptr_t*>(actor) != characterVtable) {
+			logs::warn("Opening: the figure {:08X} is not a Character; taken away", actor->GetFormID());
+			GhostGoes(actor->GetFormID(), actor, base->GetFormID(), Clock::now());
+			return nullptr;
+		}
+		actor->SetPosition(Numbers::Point(a_at, actor->GetPosition(), "a figure's place"), true);  // engine-direct: the game's own placing, +6770A0
+		ActorEngine::NotePlaced(actor);
+		actor->SetHeading(Numbers::Or(a_heading, actor->GetAngleZ(), "a figure's heading"));
+		BlockActivation(actor);
+		Neutralise(actor);
+		HookCharacterMagic(actor);
+		placedThisRun = true;
+		return actor;
+	}
+
+	void GhostGoes(RE::FormID a_id, RE::Actor* a_actor, RE::FormID a_base, std::chrono::steady_clock::time_point a_placedAt)
+	{
+		{
+			std::scoped_lock l{ lock };
+			std::erase_if(ghosts, [&](const auto& a_ghost) { return a_ghost.second == a_id; });
+			if (a_actor) {
+				ghostsOut.insert(a_id);  // no body on its way out either
+			} else {
+				CountWatched();
+			}
+		}
+		if (a_actor) {
+			SendOut(a_actor, a_placedAt);
+		} else {
+			PutBy(a_id, a_base, false);  // its cell's changes may have it: it would come back with the cell
+		}
+	}
+
+	std::uint64_t PhysicsRefused()
+	{
+		return havokRefused.load(std::memory_order_relaxed);
 	}
 
 	bool IsStandInId(RE::FormID a_id)

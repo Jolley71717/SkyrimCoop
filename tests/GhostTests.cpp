@@ -1,0 +1,104 @@
+#include "Test.h"
+
+#include "game/GhostRules.h"
+
+#include <vector>
+
+// Friends in our opening (src/game/GhostRules.h; docs/DESIGN.md, "Friends in the opening"): when a figure may be drawn, and
+// where in the cart it sits. The actor itself is looked at in a game: tools/fastlane/startnew.lane.
+
+namespace
+{
+	using GhostRules::Body;
+	using GhostRules::Solid;
+	using GhostRules::Vec;
+
+	constexpr float ENDS = 278.0f;  // the opening's cart, along its length
+	int             first = 0, second = 0;  // two 3Ds
+}
+
+TEST("ghost: no figure is drawn on the frame its 3D is new, however often it is made anew")
+{
+	Solid watch;
+	CHECK(!watch.MayDraw({}));  // not loaded
+	CHECK(!watch.MayDraw({ .root = &first }));
+	CHECK(watch.MayDraw({ .root = &first }));
+	CHECK(!watch.MayDraw({ .root = &second }));
+	CHECK(watch.MayDraw({ .root = &second }));
+	CHECK(!watch.MayDraw({}));                  // its 3D went
+	CHECK(!watch.MayDraw({ .root = &second }));  // and is back, at the same address
+	CHECK(watch.MayDraw({ .root = &second }));
+	CHECK(watch.Builds() == 3);
+	CHECK(watch.SolidFrames() == 0);
+}
+
+TEST("ghost: a figure with a controller or an open body is not drawn, and each frame it was seen so counts")
+{
+	Solid watch;
+	CHECK(!watch.MayDraw({ .root = &first }));
+	CHECK(watch.MayDraw({ .root = &first }));
+	CHECK(!watch.MayDraw({ .root = &first, .controller = true }));  // it was drawn as it got one
+	CHECK(watch.SolidFrames() == 1);
+	CHECK(!watch.MayDraw({ .root = &first, .controller = true }));  // hidden by now
+	CHECK(watch.SolidFrames() == 1);
+	CHECK(watch.MayDraw({ .root = &first }));
+	CHECK(!watch.MayDraw({ .root = &first, .open = 1 }));
+	CHECK(watch.SolidFrames() == 2);
+	// New 3D is drawn by the game until it is hidden: solid from the start, it counts.
+	CHECK(!watch.MayDraw({ .root = &second, .open = 14 }));
+	CHECK(watch.SolidFrames() == 3);
+	// One left undrawn for another reason was not seen solid.
+	Solid unseated;
+	CHECK(!unseated.MayDraw({ .root = &first }));
+	CHECK(unseated.MayDraw({ .root = &first }));
+	unseated.Undrawn();
+	CHECK(!unseated.MayDraw({ .root = &first, .controller = true }));
+	CHECK(unseated.SolidFrames() == 0);
+}
+
+TEST("ghost: a figure sits on our own bench first, then across from it, never within a seat of anyone")
+{
+	const Vec        own{ 30.0f, 0.0f, 60.0f };
+	std::vector<Vec> taken{ { 32.0f, 45.0f, 60.0f }, { -30.0f, 0.0f, 60.0f }, { -28.0f, 45.0f, 60.0f }, { 0.0f, 160.0f, 80.0f } };  // the last drives
+	const auto       one = GhostRules::FreeSeat(own, taken, -ENDS, ENDS);
+	REQUIRE(one);
+	CHECK((one->hips == Vec{ 30.0f, -45.0f, 60.0f }));
+	CHECK((one->offset == Vec{ 0.0f, -45.0f, 0.0f }));
+	CHECK(one->turn == 0.0f);
+	taken.push_back(one->hips);
+	const auto two = GhostRules::FreeSeat(own, taken, -ENDS, ENDS);
+	REQUIRE(two);
+	CHECK((two->hips == Vec{ -30.0f, -45.0f, 60.0f }));
+	CHECK(two->turn > 3.14f);
+	// Turned and moved, its hips are where they should be.
+	const auto at = GhostRules::Turned(own, two->turn);
+	CHECK(GhostRules::Flat({ at.x + two->offset.x, at.y + two->offset.y, 0.0f }, two->hips) < 0.01f);
+	taken.push_back(two->hips);
+	for (int more = 0; more < 20; ++more) {
+		const auto next = GhostRules::FreeSeat(own, taken, -ENDS, ENDS);
+		if (!next) {
+			break;
+		}
+		CHECK(GhostRules::Flat(next->hips, own) >= GhostRules::SEAT - 0.1f);
+		for (const auto& other : taken) {
+			CHECK(GhostRules::Flat(next->hips, other) >= GhostRules::SEAT - 0.1f);
+		}
+		CHECK(next->hips.y >= -ENDS + GhostRules::EDGE && next->hips.y <= ENDS - GhostRules::EDGE);
+		taken.push_back(next->hips);
+	}
+	CHECK(!GhostRules::FreeSeat(own, taken, -ENDS, ENDS));  // full: nobody is squeezed in
+}
+
+TEST("ghost: a cart with no room past those who sit in it has no seat")
+{
+	const Vec              own{ 30.0f, 0.0f, 60.0f };
+	const std::vector<Vec> taken{ { 30.0f, 45.0f, 60.0f } };
+	CHECK(!GhostRules::FreeSeat(own, taken, -80.0f, 125.0f));
+	CHECK(GhostRules::FreeSeat(own, taken, -85.0f, 125.0f).has_value());
+}
+
+TEST("ghost: one who stands has their hips over their root, one who sits in a cart has not")
+{
+	CHECK(!GhostRules::Sits({ 0.5f, -3.0f, 68.0f }));
+	CHECK(GhostRules::Sits({ 30.0f, 0.0f, 60.0f }));
+}

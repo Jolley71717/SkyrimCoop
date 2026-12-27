@@ -124,6 +124,7 @@
 //   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
 //   apart on|off           apart from the world now, or back
+//   cart on|off            in its own opening, it rides the cart to Helgen, or is on foot (kOpening, said each second while apart)
 //   room                   opens the waiting room (the server takes it only from the host: --host-identity, --identity)
 //   start                  starts the new game once everyone in the room is ready (the host's)
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
@@ -300,6 +301,7 @@ namespace BotScript
 		kReady,
 		kOpening,
 		kApart,
+		kCart,
 		kRoom,
 		kStart,
 		kSit,
@@ -576,11 +578,11 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 86400.0f) {
 				return bad("opening SECONDS");
 			}
-		} else if (verb == "apart") {
-			a.verb = Verb::kApart;
+		} else if (verb == "apart" || verb == "cart") {
+			a.verb = verb == "apart" ? Verb::kApart : Verb::kCart;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
 			if (!on) {
-				return bad("apart on|off");
+				return bad(std::string(verb) + " on|off");
 			}
 			a.on = *on;
 		} else if (verb == "room" || verb == "start") {

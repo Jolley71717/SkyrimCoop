@@ -414,7 +414,7 @@ TEST("apart: the session's own messages pass, and nothing else of the protocol d
 		                     type == MT::kRoomStart || type == MT::kApart || type == MT::kName || type == MT::kPlayerMods || type == MT::kHostCommand || type == MT::kHouseDefault ||
 		                     type == MT::kRemoved || type == MT::kHostInfo || type == MT::kRules || type == MT::kJoinRule || type == MT::kJoinWait ||
 		                     type == MT::kJoinRequests || type == MT::kJoinAnswer || type == MT::kChat || type == MT::kRemoteChat ||
-		                     type == MT::kChatRefused;
+		                     type == MT::kChatRefused || type == MT::kOpening;
 		CHECK(ApartRules::OfTheSession(type) == session);
 	}
 	const Protocol::Apart word{ 7, true, 12 };
@@ -475,6 +475,59 @@ TEST("apart server: a game in its opening neither says nor hears anything of the
 	// And what it says is heard again.
 	f.fake->Deliver(2, Protocol::Encode(Gate(0x300)));
 	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kRemoteRefState)));
+}
+
+TEST("apart: what a player in their opening is like is one whole message a figure is made of, and nothing of the world")
+{
+	using Protocol::OpeningPart;
+	const auto state = Protocol::Encode(Protocol::PlayerState{ .sequence = 4 });
+	for (const auto& said : { state, Protocol::Encode(Protocol::PlayerLooks{ .race = 0x00013746 }) }) {
+		const OpeningPart part{ 7, OpeningPart::kRiding, said };
+		const auto        packet = Protocol::Encode(part);
+		CHECK(Protocol::DecodeOpeningPart(packet) == part);
+		for (std::size_t length = 0; length < packet.size(); ++length) {
+			CHECK(!Protocol::DecodeOpeningPart(std::span{ packet.data(), length }));
+		}
+	}
+	// A place a later version knows passes: it is shown nowhere here.
+	CHECK(Protocol::DecodeOpeningPart(Protocol::Encode(OpeningPart{ 7, 9, state })).has_value());
+	CHECK(!Protocol::DecodeOpeningPart(Protocol::Encode(OpeningPart{ 7, 0, {} })));
+	CHECK(!Protocol::DecodeOpeningPart(Protocol::Encode(OpeningPart{ 7, 0, Protocol::Encode(Gate(0x100)) })));                         // a door
+	CHECK(!Protocol::DecodeOpeningPart(Protocol::Encode(OpeningPart{ 7, 0, Protocol::Encode(Protocol::Apart{ 0, false, 1 }) })));     // the session's
+	CHECK(!Protocol::DecodeOpeningPart(Protocol::Encode(OpeningPart{ 7, 0, Protocol::Encode(OpeningPart{ 7, 0, state }) })));  // one in another
+}
+
+TEST("apart server: what a player in their opening is like goes to the others in theirs alone, the sender named, and is not kept")
+{
+	using Protocol::OpeningPart;
+	Fixture    f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada", 0x1111));
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo", 0x2222));
+	REQUIRE(ada && bo);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy", 0x3333)));
+	const auto state = Protocol::Encode(Protocol::PlayerState{ .sequence = 4 });
+	const auto say = [&](PeerId a_peer) { f.fake->Deliver(a_peer, Protocol::Encode(OpeningPart{ 99, OpeningPart::kRiding, state })); };
+	Say(f, 1, true, 1);
+	Say(f, 2, true, 1);
+	REQUIRE(f.fake->Settle());
+	for (PeerId peer = 1; peer <= 3; ++peer) {
+		(void)f.fake->Take(peer);
+	}
+	say(1);
+	const auto heard = f.fake->WaitFor(2, Fixture::Type(MT::kOpening));
+	REQUIRE(heard);
+	CHECK((Protocol::DecodeOpeningPart(*heard) == OpeningPart{ ada->playerId, OpeningPart::kRiding, state }));
+	CHECK(!f.fake->WaitFor(3, Fixture::Type(MT::kOpening), 200ms));  // in the world
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kOpening), 200ms));  // its own
+	// One in the world says none, and one whose opening began later is sent none from before.
+	say(3);
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kOpening), 200ms));
+	Say(f, 3, true, 1);
+	CHECK(!f.fake->WaitFor(3, Fixture::Type(MT::kOpening), 200ms));
+	// Out of it, it is heard no more.
+	Say(f, 1, false, 2);
+	say(1);
+	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kOpening), 200ms));
 }
 
 TEST("apart server: a joiner is told who is in their opening; one of those who leaves is gone as any player")

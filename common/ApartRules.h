@@ -47,6 +47,8 @@ namespace ApartRules
 		case MT::kChat:
 		case MT::kRemoteChat:
 		case MT::kChatRefused:
+		// What a player in their opening is like, for the others in theirs: the server passes it between those alone.
+		case MT::kOpening:
 			return true;
 		default:
 			return false;

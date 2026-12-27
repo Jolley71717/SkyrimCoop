@@ -31,6 +31,7 @@
 #include "game/Furniture.h"
 #include "game/LooksTry.h"
 #include "game/NewGame.h"
+#include "game/OpeningGhosts.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/HelpBoxes.h"
@@ -640,9 +641,12 @@ namespace DevCommands
 		}
 
 		// newgame [together | ready [off] | start | begin | racemenu close]: the waiting room, our own new game and the opening
-		// (NewGame::Command).
+		// (NewGame::Command). newgame friends: the figures of friends in our opening (OpeningGhosts::Describe).
 		std::string NewGameCommand(std::string_view a_args)
 		{
+			if (a_args == "friends") {
+				return OpeningGhosts::Describe();
+			}
 			return NewGame::Command(a_args);
 		}
 		// bring [status]: `bring` asks every other player to come to ours, as the bring key does; `bring status` says asks

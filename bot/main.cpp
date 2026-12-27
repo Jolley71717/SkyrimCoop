@@ -235,6 +235,7 @@ namespace
 		case V::kLose:
 		case V::kReady:
 		case V::kApart:
+		case V::kCart:
 		case V::kRoom:
 		case V::kStart:
 			return true;
@@ -524,6 +525,13 @@ int main(int argc, char* argv[])
 	std::optional<float>             openingFor;
 	std::optional<Clock::time_point> openingEnds;
 	bool                             apart = false;
+	bool                             onCart = false;  // in its opening: riding to Helgen
+	auto                             nextOpening = started;
+	auto                             nextOpeningLooks = started;
+	std::map<std::uint32_t, std::uint8_t> openingPlaces;  // what others in their openings said last
+	const auto openingPart = [&](std::vector<std::uint8_t> a_said) {
+		return Protocol::Encode(Protocol::OpeningPart{ 0, onCart ? Protocol::OpeningPart::kRiding : Protocol::OpeningPart::kOnFoot, std::move(a_said) });
+	};
 	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
@@ -647,6 +655,10 @@ int main(int argc, char* argv[])
 		if (hands) {
 			looks.right = hands->first;
 			looks.left = hands->second;
+		}
+		if (apart) {
+			Net::Send(peer, openingPart(Protocol::Encode(looks)), true);  // for those in their own opening too, and no more than these
+			return;
 		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
@@ -1101,6 +1113,10 @@ int main(int argc, char* argv[])
 		case V::kApart:
 			openingEnds.reset();
 			goApart(a_action.on);
+			break;
+		case V::kCart:
+			onCart = a_action.on;
+			nextOpening = Clock::now();
 			break;
 		case V::kRoom:
 			Net::Send(peer, Protocol::Encode(Protocol::RoomWord{ true, false }), true);
@@ -1755,6 +1771,15 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kApart:
 						if (const auto msg = Protocol::DecodeApart(data); msg && msg->playerId != playerId) {
 							std::cout << std::format("player {} is {}", msg->playerId, msg->on ? "in their own opening" : "out of their own opening") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kOpening:
+						if (const auto msg = Protocol::DecodeOpeningPart(data)) {
+							const auto known = openingPlaces.find(msg->playerId);
+							if (known == openingPlaces.end() || known->second != msg->place) {
+								openingPlaces[msg->playerId] = msg->place;
+								std::cout << std::format("player {} in their opening: {}", msg->playerId, msg->place == Protocol::OpeningPart::kRiding ? "rides" : "on foot") << std::endl;
+							}
 						}
 						break;
 					case Protocol::MessageType::kHeartbeatAck:
@@ -2479,6 +2504,25 @@ int main(int argc, char* argv[])
 		if (openingEnds && now >= *openingEnds) {
 			openingEnds.reset();
 			goApart(false);
+		}
+
+		// In its own opening: where it is, for others in theirs, as a game says it (OpeningGhosts.cpp).
+		if (apart && now >= nextOpening) {
+			nextOpening = now + std::chrono::seconds(1);
+			Protocol::PlayerState state;
+			state.sequence = ++sequence;
+			state.cell = cell;
+			state.worldspace = cell ? 0 : worldspace;
+			state.sentMs = Protocol::SentMs(now);
+			state.x = walker.at.x;
+			state.y = walker.at.y;
+			state.z = walker.at.z;
+			state.heading = walker.heading;
+			Net::Send(peer, openingPart(Protocol::Encode(state)), false);
+			if (now >= nextOpeningLooks) {
+				nextOpeningLooks = now + std::chrono::seconds(5);
+				sendLooks();
+			}
 		}
 
 		// Twenty states a second (none while in its own opening): where the walker is (or the recording's sample), and how it moves.
