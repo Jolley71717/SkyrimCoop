@@ -57,7 +57,9 @@
 #include "game/Pairs.h"
 #include "game/Allies.h"
 #include "game/Followers.h"
+#include "game/Guards.h"
 #include "game/Horses.h"
+#include "game/Scenes.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Reactions.h"
@@ -539,6 +541,8 @@ namespace Session
 			Followers::Started(playerId);
 			Horses::Started(playerId);
 			Beasts::Started(playerId);
+			Scenes::Started(playerId);
+			Guards::Started();
 			PlayerHits::Started(playerId);
 			Downed::Started(playerId);
 			Rest::Started(playerId);
@@ -589,6 +593,8 @@ namespace Session
 			Followers::Clear();  // ours that waited follow again
 			Horses::Clear();
 			Beasts::Clear();
+			Scenes::Clear();
+			Guards::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
 			Duels::Clear();
@@ -1345,6 +1351,16 @@ namespace Session
 					Beasts::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kScene:
+				if (const auto msg = Protocol::DecodeScene(a_data)) {
+					Scenes::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcGuard:
+				if (const auto msg = Protocol::DecodeNpcGuard(a_data)) {
+					Guards::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kFollowerOwners:
 				if (const auto msg = Protocol::DecodeFollowerOwners(a_data); msg && welcomed) {
 					Followers::Heard(*msg);
@@ -1986,6 +2002,10 @@ namespace Session
 			Allies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Beasts::Frame");
 			Beasts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Scenes::Frame");  // after the NPCs that changed hands
+			Scenes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Guards::Frame");
+			Guards::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("PlayerHits::Frame");
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Reactions::Frame");

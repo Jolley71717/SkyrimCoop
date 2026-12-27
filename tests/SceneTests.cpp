@@ -1,8 +1,18 @@
 #include "Test.h"
 
+#include "FormTranslate.h"
+#include "Protocol.h"
 #include "SceneBook.h"
+#include "ServerFixture.h"
+#include "game/NpcRules.h"
+#include "game/PexRead.h"
 #include "game/SceneRules.h"
 
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <string>
+#include <thread>
 #include <vector>
 
 // Scenes that move a quest (docs/DESIGN.md): the server's book of who leads each, and what each game makes of it.
@@ -210,18 +220,254 @@ TEST("scenes: the leader's end lets ours play out, and its loss has us ask")
 	CHECK(lost.Asks());
 }
 
+TEST("scenes: a player whose controls the scene took is not held by a leader who gets no further")
+{
+	auto step = Walk(2, 11);
+	step.locked = true;
+	step.stood = 89s;
+	const auto play = Following({ 1, 4 });
+	CHECK(!SceneRules::Completes(step, 11, play));
+	step.stood = 90s;
+	CHECK(SceneRules::Completes(step, 11, play));
+	step.locked = false;  // they can walk away: the leader has as long as they like
+	CHECK(!SceneRules::Completes(step, 11, play));
+}
+
+TEST("scenes: a fragment that sets a stage is known by what it calls it on")
+{
+	PexRead::Script script{ .name = "SF_Scene", .parent = "Scene" };
+	script.variables = { { "::pFX_var", "ObjectReference" }, { "::pQuest_var", "MyQuestScript" } };
+	const auto calls = [&](const char* a_function, const char* a_on, const char* a_in = "Fragment_2", std::vector<PexRead::Named> a_locals = {}) {
+		script.functions = { { .name = a_in, .locals = std::move(a_locals), .code = { { .op = PexRead::kCallMethod, .args = { a_function, a_on, "::nonevar" } } } } };
+		return SceneRules::MovesOn(script);
+	};
+	CHECK(calls("SetStage", "::temp0", "Fragment_2", { { "::temp0", "Quest" } }));  // GetOwningQuest().SetStage(57)
+	CHECK(calls("setstage", "::PQUEST_var"));
+	CHECK(!calls("PlayAnimation", "::pFX_var"));
+	CHECK(calls("SetStage", "::temp0"));           // of no known type: only a quest has it
+	CHECK(!calls("Start", "::temp0"));             // many things start: of no known type, it is none of a quest's
+	CHECK(!calls("SetStage", "::pQuest_var", "OnInit"));  // no fragment: nothing of the scene's own runs it
+	CHECK(calls("Start", "self"));                 // the scene begins itself again
+	CHECK(!SceneRules::MovesOn(PexRead::Script{}));
+}
+
+TEST("scenes: the leader keeps the cast however far they walk from our player")
+{
+	using NpcRules::Ask;
+	NpcRules::Facts facts;
+	facts.owner = NpcRules::Owner::kUs;
+	facts.nearestFriend = 100.0f;  // and our player is in another space than they
+	CHECK(NpcRules::Decide(facts, T0) == Ask::kRelease);
+	facts.cast = true;
+	CHECK(NpcRules::Decide(facts, T0) == Ask::kNone);
+	facts.stopped = NpcRules::STOPPED_AFTER;  // our world stands still: the scene with it
+	CHECK(NpcRules::Decide(facts, T0) == Ask::kRelease);
+}
+
 TEST("scenes: one of the cast we could not have holds our scene half a minute, a slow leader as long as they need")
 {
 	auto step = Walk(2, 2);
 	SceneRules::Play ours;
 	ours.Answered(Answer::kLeads);
-	step.begunFor = 29s;
+	step.stood = 29s;
 	CHECK(!SceneRules::Completes(step, 2, ours));
-	step.begunFor = 30s;
+	step.stood = 30s;
 	CHECK(SceneRules::Completes(step, 2, ours));
 	SceneRules::Play waiting;
 	waiting.Answered(Answer::kWaits);
 	CHECK(SceneRules::Completes(step, 2, waiting));
-	step.begunFor = 10min;
+	step.stood = 10min;
 	CHECK(!SceneRules::Completes(step, 2, Following({ 1, 2 })));
+}
+
+namespace
+{
+	using MT = Protocol::MessageType;
+	using Why = Protocol::ClaimWhy;
+	using What = Protocol::SceneWhat;
+	using Protocol::Scene;
+
+	constexpr std::uint32_t QUEST = 0x00057F99;
+
+	Scene Plays(std::uint16_t a_phase, Keys a_cast, std::uint16_t a_round = 1)
+	{
+		return { .scene = AUDIENCE, .quest = QUEST, .round = a_round, .phase = a_phase, .cast = std::move(a_cast) };
+	}
+
+	struct Session
+	{
+		Fixture                                         f;
+		std::map<PeerId, std::vector<Scene>>            scenes;
+		std::map<PeerId, std::vector<Protocol::NpcOwner>> owners;
+
+		void Join(PeerId a_peer) { REQUIRE(f.Join(a_peer, Fixture::MakeHello("Player " + std::to_string(a_peer)))); }
+		template <class T>
+		void Say(PeerId a_peer, const T& a_msg)
+		{
+			f.fake->Deliver(a_peer, Protocol::Encode(a_msg));
+		}
+		void Claim(PeerId a_peer, Protocol::NpcKey a_key, Why a_why) { Say(a_peer, Protocol::NpcClaims{ .claims = { { a_key, a_why } } }); }
+		// What each heard since the last time.
+		void Hear(std::initializer_list<PeerId> a_peers)
+		{
+			REQUIRE(f.fake->Settle());
+			scenes.clear();
+			owners.clear();
+			for (const auto peer : a_peers) {
+				for (auto& sent : f.fake->TakeSent(peer)) {
+					if (Protocol::PeekType(sent.data) == MT::kScene) {
+						const auto msg = Protocol::DecodeScene(sent.data);
+						REQUIRE(msg);
+						CHECK(sent.reliable);
+						scenes[peer].push_back(*msg);
+					} else if (Protocol::PeekType(sent.data) == MT::kNpcOwners) {
+						const auto msg = Protocol::DecodeNpcOwners(sent.data);
+						REQUIRE(msg);
+						owners[peer].insert(owners[peer].end(), msg->owners.begin(), msg->owners.end());
+					}
+				}
+			}
+		}
+		bool Owns(PeerId a_told, Protocol::NpcKey a_key, std::uint32_t a_player) const
+		{
+			const auto it = owners.find(a_told);
+			return it != owners.end() && std::ranges::any_of(it->second, [&](const Protocol::NpcOwner& a_one) { return a_one.key == a_key && a_one.owner == a_player; });
+		}
+	};
+}
+
+TEST("scene messages: number, round trip, what is refused, and another load order's cast")
+{
+	static_assert(static_cast<std::uint8_t>(MT::kScene) == 226);
+	static_assert(Protocol::VERSION >= 52);
+	for (const Scene& msg : { Plays(3, { JARL, GUEST }), Scene{ .player = 2, .scene = AUDIENCE, .what = What::kLost } }) {
+		CHECK(Protocol::DecodeScene(Protocol::Encode(msg)) == msg);
+	}
+	CHECK(!Protocol::DecodeScene(Protocol::Encode(Scene{ .quest = QUEST })));
+	CHECK(!Protocol::DecodeScene(Protocol::Encode(Plays(0, { Protocol::NpcKey{} }))));
+	CHECK(!Protocol::DecodeScene(Protocol::Encode(Scene{ .scene = AUDIENCE, .what = static_cast<What>(7) })));
+	auto bytes = Protocol::Encode(Plays(0, {}));
+	bytes.back() = Protocol::MAX_SCENE_CAST + 1;
+	CHECK(!Protocol::DecodeScene(bytes));
+
+	using Kind = FormTranslate::Result::Kind;
+	const FormIds::Mapper edge(Protocol::ComparedLoadOrder({ "Skyrim.esm", "B.esp" }, {}), Protocol::ComparedLoadOrder({ "Skyrim.esm", "A.esp", "B.esp" }, {}));
+	const auto in = [&](const Scene& a_msg) { return FormTranslate::Translate(edge, FormTranslate::Way::kToLocal, Protocol::Encode(a_msg)); };
+	const auto mine = in(Scene{ .scene = 0x02000ABC, .quest = 0x02000ABD, .cast = { { 0x02000001, 0 }, { 0x01000001, 0 }, JARL } });
+	REQUIRE(mine.kind == Kind::kChanged);
+	CHECK((Protocol::DecodeScene(mine.packet) == Scene{ .scene = 0x01000ABC, .quest = 0x01000ABD, .cast = { { 0x01000001, 0 }, JARL } }));  // one A.esp placed is not here
+	CHECK(in(Scene{ .scene = 0x01000ABC, .quest = QUEST }).kind == Kind::kDrop);
+}
+
+TEST("scene server: the leader is given the cast, whoever ran it, and keeps it from a fight, a follower's word and the nearest")
+{
+	Session s;
+	s.Join(1);
+	s.Join(2);
+	s.Claim(2, GUEST, Why::kHave);
+	s.Hear({ 1, 2 });
+	CHECK(s.Owns(1, GUEST, 2));
+
+	s.Say(1, Plays(0, { JARL, GUEST }));
+	s.Hear({ 1, 2 });
+	REQUIRE(s.scenes[1].size() == 1);
+	CHECK(s.scenes[1][0].what == What::kLeads);
+	CHECK((s.scenes[1][0].cast == Keys{ JARL, GUEST }));
+	CHECK(s.Owns(2, GUEST, 1));
+	CHECK(s.Owns(2, JARL, 1));
+
+	for (const auto why : { Why::kHave, Why::kFight, Why::kFollower, Why::kScene }) {
+		s.Claim(2, GUEST, why);
+		s.Hear({ 1, 2 });
+		CHECK(s.Owns(2, GUEST, 1));  // refused, and told whose
+		CHECK(!s.Owns(1, GUEST, 2));
+	}
+	// Run by nobody for a moment, so no rule of who had it last refuses: the scene alone holds it, and its leader has it back.
+	s.Claim(1, GUEST, Why::kRelease);
+	s.Hear({ 1, 2 });
+	CHECK(s.Owns(2, GUEST, 0));
+	s.Claim(2, GUEST, Why::kFight);
+	s.Hear({ 1, 2 });
+	CHECK(!s.Owns(1, GUEST, 2));
+	CHECK(!s.Owns(2, GUEST, 2));
+	s.Say(1, Plays(0, { JARL, GUEST }));
+	s.Hear({ 1, 2 });
+	CHECK(s.Owns(2, GUEST, 1));
+
+	s.Say(1, Scene{ .scene = AUDIENCE, .what = What::kOver });
+	s.Claim(1, GUEST, Why::kRelease);
+	s.Hear({ 1, 2 });
+	REQUIRE(s.scenes[2].size() == 1);
+	CHECK(s.scenes[2][0].what == What::kOver);
+	s.Claim(2, GUEST, Why::kFight);
+	s.Hear({ 1, 2 });
+	CHECK(s.Owns(1, GUEST, 2));
+}
+
+TEST("scene server: a second game follows, hears each phase, and leads once the leader left")
+{
+	Session s;
+	s.Join(1);
+	s.Join(2);
+	s.Say(1, Plays(0, { GUEST }));
+	s.Say(2, Plays(0, { GUEST }));
+	s.Hear({ 1, 2 });
+	REQUIRE(s.scenes[2].size() == 2);  // the first's news, and its own answer
+	CHECK(s.scenes[2][1].what == What::kFollows);
+	CHECK(s.scenes[2][1].player == 1);
+	CHECK(!s.Owns(1, GUEST, 2));
+
+	s.Say(1, Plays(0, { GUEST }));  // said again: no news
+	s.Hear({ 1, 2 });
+	CHECK(s.scenes[2].empty());
+	s.Say(1, Plays(4, { GUEST }));
+	s.Hear({ 1, 2 });
+	REQUIRE(s.scenes[2].size() == 1);
+	CHECK(s.scenes[2][0].what == What::kFollows);
+	CHECK(s.scenes[2][0].phase == 4);
+
+	s.f.fake->Goodbye(1);
+	s.Hear({ 2 });
+	REQUIRE(s.scenes[2].size() == 1);
+	CHECK(s.scenes[2][0].what == What::kLost);
+	s.Say(2, Plays(1, { GUEST }));
+	s.Hear({ 2 });
+	REQUIRE(s.scenes[2].size() == 1);
+	CHECK(s.scenes[2][0].what == What::kLeads);
+	CHECK(s.Owns(2, GUEST, 2));
+}
+
+TEST("scene server: a leader that says no more, as in a load, loses it by itself")
+{
+	Session s;
+	s.Join(1);
+	s.Join(2);
+	s.Say(1, Plays(2, { GUEST }));
+	s.Hear({ 1, 2 });
+	bool lost = false;
+	for (int i = 0; i < 100 && !lost; ++i) {
+		std::this_thread::sleep_for(100ms);
+		s.Hear({ 1, 2 });
+		lost = std::ranges::any_of(s.scenes[2], [](const Scene& a_msg) { return a_msg.what == What::kLost; });
+	}
+	CHECK(lost);
+	s.Claim(2, GUEST, Why::kFight);
+	s.Hear({ 1, 2 });
+	CHECK(s.Owns(1, GUEST, 2));
+}
+
+TEST("scene server: a friend's follower and a dead one are not given")
+{
+	Session s;
+	s.Join(1);
+	s.Join(2);
+	s.Say(2, Protocol::Followers{ { JARL.id } });
+	s.Claim(1, GUEST, Why::kHave);
+	s.Say(1, Protocol::NpcDeaths{ .deaths = { { GUEST, 0, 0 } } });
+	s.Hear({ 1, 2 });
+	s.Say(1, Plays(0, { JARL, GUEST }));
+	s.Hear({ 1, 2 });
+	REQUIRE(s.scenes[1].size() == 1);
+	CHECK(s.scenes[1][0].what == What::kLeads);
+	CHECK(s.scenes[1][0].cast.empty());
 }

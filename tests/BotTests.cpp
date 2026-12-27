@@ -880,6 +880,32 @@ TEST("bot flags: --do takes a vampire lord's rise and landing, and an NPC a scri
 	CHECK(a.size() == 4);
 }
 
+TEST("bot flags: --do plays a scene, ends it, and says whom a script lets be hurt")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:1:3:2BA9E:A2BB;2:sceneover:58EED;3:scenesilent:58EED;4:guard:2BA9E:essential:off", a) == R::kAdded);
+	REQUIRE(a.size() == 4);
+	CHECK(a[0].verb == V::kScene);
+	CHECK(a[0].ref == 0x58EED);
+	CHECK(a[0].item == 0x57F99);
+	CHECK(a[0].count == 1);
+	CHECK(a[0].ammo == 3);
+	CHECK((a[0].ids == std::vector<std::uint32_t>{ 0x2BA9E, 0xA2BB }));
+	CHECK(a[1].verb == V::kSceneOver);
+	CHECK(a[2].verb == V::kSceneSilent);
+	CHECK(a[3].verb == V::kGuard);
+	CHECK(a[3].index == static_cast<std::uint8_t>(Protocol::Guard::kEssential));
+	CHECK(!a[3].on);
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:1", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:1:3:0", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:70000:3", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:guard:2BA9E:mortal:off", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:guard:2BA9E:ghost", a) == R::kBad);
+	CHECK(a.size() == 4);
+}
+
 TEST("bot flags: --do asks for hours, answers and rests")
 {
 	std::vector<BotScript::Action> a;

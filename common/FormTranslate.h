@@ -71,6 +71,8 @@
 //   (kDrop) unless it begins the set.
 // - an NPC's form or hover (kNpcRace, kHover) whose NPC or new race has none is not sent (kDrop): it stays as it is there.
 // - a raised body (kNpcUp) that has none is not sent (kDrop).
+// - a scene (kScene) whose scene or quest has none is not sent (kDrop), and one of its cast that has none is left out; an NPC's
+//   protection (kNpcGuard) whose NPC has none is not sent (kDrop).
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -173,6 +175,8 @@ namespace FormTranslate
 		case MT::kDragonStandDown:
 		case MT::kDragonsUp:
 		case MT::kNpcChanged:
+		case MT::kScene:
+		case MT::kNpcGuard:
 		case MT::kNpcUp:
 		case MT::kNpcMades:
 		case MT::kKnocks:
@@ -1466,6 +1470,29 @@ namespace FormTranslate
 			{
 				bool had = true;
 				detail::Apply<Protocol::NpcChanged>(a_packet, ctx, Protocol::DecodeNpcChanged, [&](Protocol::NpcChanged& a_msg) { had = ctx.Npc(a_msg.key); });
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
+			break;
+		// A scene of a quest the other side lacks does not play there: not sent (kDrop). One of its cast it lacks is left out.
+		case MT::kScene:
+			{
+				bool had = true;
+				detail::Apply<Protocol::Scene>(a_packet, ctx, Protocol::DecodeScene, [&](Protocol::Scene& a_msg) {
+					had = ctx.Key(a_msg.scene) && ctx.Key(a_msg.quest);
+					ctx.Entries(a_msg.cast, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); });
+				});
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
+			break;
+		// An NPC the other side lacks has no protection to take off there: not sent (kDrop).
+		case MT::kNpcGuard:
+			{
+				bool had = true;
+				detail::Apply<Protocol::NpcGuard>(a_packet, ctx, Protocol::DecodeNpcGuard, [&](Protocol::NpcGuard& a_msg) { had = ctx.Npc(a_msg.key); });
 				if (!had) {
 					ctx.out.kind = Result::Kind::kDrop;
 				}

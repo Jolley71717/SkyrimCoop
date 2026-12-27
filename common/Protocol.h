@@ -291,7 +291,11 @@ namespace Protocol
 	//    which quests make a story with two sides (kSideRows), each game says which side its own world took (kOwnSides), and
 	//    the server says which is the group's and who stands apart from it (kSides); who is about to choose is said to
 	//    everyone (kSideAsk).
-	inline constexpr std::uint16_t VERSION = 51;
+	// 52: scenes that move a quest (docs/DESIGN.md "Scenes that move a quest"; message type 226): a game says a scene of a shared
+	//    quest it plays, how far it is and who its cast is, and one game leads it and runs all of them (kScene). And whom a
+	//    script lets be hurt (docs/DESIGN.md "Whom a script lets be hurt"; message type 227): a ghost, an invulnerable or an
+	//    essential NPC that a script in one game makes mortal is so in every game (kNpcGuard).
+	inline constexpr std::uint16_t VERSION = 52;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -533,6 +537,8 @@ namespace Protocol
 		kHover = 220,             // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
 		kNpcRace = 221,           // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
 		kNpcChanged = 225,        // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
+		kScene = 226,             // both ways, reliable: a scene of a shared quest a game plays, how far, and its cast; who leads it, and how far they are
+		kNpcGuard = 227,          // both ways, reliable: a script took an NPC's protection off in a game, or put it on; the server names the sender
 		kHealsRestored = 230,     // client -> server -> the healer's game alone, reliable: how much of each of its player's heals restored
 		kDropBook = 232,   // server -> one game, or everyone, reliable: the id of the server's book of drops, new whenever it is emptied
 		kDropsSaved = 233,  // client -> server, reliable: the drops it took that a save of its holds; server -> their owner: those of theirs, and those handed back to them
@@ -10055,6 +10061,119 @@ namespace Protocol
 		const auto changed = r.U8();
 		msg.changed = changed == 1;
 		return r.AtEnd() && changed <= 1 && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
+
+	// A scene one game leads has at most this many of its cast held for it.
+	inline constexpr std::size_t MAX_SCENE_CAST = 32;
+
+	enum class SceneWhat : std::uint8_t
+	{
+		kPlays,    // client -> server: it plays here, this far, with this cast; said again every 2 s and at each new phase
+		kOver,     // client -> server: it is over here. Server -> the others: it is over in the game that led it
+		kLeads,    // server -> the game that said it: it leads, and runs these
+		kFollows,  // server -> the game that said it, or everyone: another game leads it, and is this far
+		kWaits,    // server -> the game that said it: another game leads it, on another way through the quest
+		kRefused,  // server -> the game that said it: it leads as many scenes as one game does
+		kLost,     // server -> everyone: the game that led it left, or fell silent
+	};
+
+	// player: 0 from a game; the server names who leads. round counts the times it began in the leader's game.
+	struct Scene
+	{
+		std::uint32_t       player = 0;
+		std::uint32_t       scene = 0;
+		std::uint32_t       quest = 0;
+		SceneWhat           what = SceneWhat::kPlays;
+		std::uint16_t       round = 0;
+		std::uint16_t       phase = 0;
+		std::vector<NpcKey> cast;
+		bool operator==(const Scene&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Scene& a_msg)
+	{
+		Writer     w{ MessageType::kScene };
+		const auto count = (std::min)(a_msg.cast.size(), MAX_SCENE_CAST);
+		w.U32(a_msg.player);
+		w.U32(a_msg.scene);
+		w.U32(a_msg.quest);
+		w.U8(static_cast<std::uint8_t>(a_msg.what));
+		w.U16(a_msg.round);
+		w.U16(a_msg.phase);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.cast[i]);
+		}
+		return w.Data();
+	}
+
+	// None for a scene of no id, more than MAX_SCENE_CAST, or an NPC of no id. The server's own words name no quest.
+	inline std::optional<Scene> DecodeScene(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Scene msg;
+		msg.player = r.U32();
+		msg.scene = r.U32();
+		msg.quest = r.U32();
+		const auto what = r.U8();
+		msg.what = static_cast<SceneWhat>(what);
+		msg.round = r.U16();
+		msg.phase = r.U16();
+		const std::size_t count = r.U8();
+		if (!r.Ok() || what > static_cast<std::uint8_t>(SceneWhat::kLost) || msg.scene == 0 || count > MAX_SCENE_CAST) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto key = ReadKey(r);
+			if (key.id == 0) {
+				return std::nullopt;
+			}
+			msg.cast.push_back(key);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	enum class Guard : std::uint8_t
+	{
+		kGhost,         // Actor.SetGhost
+		kInvulnerable,  // ActorBase.SetInvulnerable
+		kEssential,     // ActorBase.SetEssential
+	};
+	inline constexpr std::uint8_t GUARDS = 3;
+
+	// player: 0 from a game, and from the server when it is the session's word and nobody's news.
+	struct NpcGuard
+	{
+		std::uint32_t player = 0;
+		NpcKey        key;
+		Guard         guard = Guard::kGhost;
+		bool          on = false;
+		bool operator==(const NpcGuard&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const NpcGuard& a_msg)
+	{
+		Writer w{ MessageType::kNpcGuard };
+		w.U32(a_msg.player);
+		WriteKey(w, a_msg.key);
+		w.U8(static_cast<std::uint8_t>(a_msg.guard));
+		w.U8(a_msg.on ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<NpcGuard> DecodeNpcGuard(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcGuard msg;
+		msg.player = r.U32();
+		msg.key = ReadKey(r);
+		const auto guard = r.U8();
+		const auto on = r.U8();
+		msg.guard = static_cast<Guard>(guard);
+		msg.on = on == 1;
+		return r.AtEnd() && guard < GUARDS && on <= 1 && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
 	}
 
 	enum class UpWhat : std::uint8_t

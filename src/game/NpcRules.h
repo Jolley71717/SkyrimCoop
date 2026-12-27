@@ -124,6 +124,7 @@ namespace NpcRules
 		// that it follows our player (or has heard that it stopped).
 		std::optional<Clock::time_point> saidFollows;
 		std::optional<Clock::duration>   stopped;       // how long our world has stood still (a menu that pauses it); none: it runs
+		bool                             cast = false;  // of a scene our game leads (Scenes): however far our player gets, it stays while our world runs
 		bool                             held = false;  // whatever our world does, it stays: the menu up is about it, or its death is ours to say
 	};
 
@@ -203,7 +204,7 @@ namespace NpcRules
 				return since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
 			}
 			// With no friend near, nobody needs it run elsewhere more than here.
-			if (BetterThere(a_facts)) {
+			if (!a_facts.cast && BetterThere(a_facts)) {
 				return Ask::kRelease;
 			}
 			return a_facts.staged && a_facts.nearestFriend && since(FIGHT_EVERY) ? Ask::kScene : Ask::kNone;

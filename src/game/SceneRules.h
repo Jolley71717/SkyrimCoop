@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SceneBook.h"
+#include "game/PexRead.h"
 
 #include <algorithm>
 #include <array>
@@ -45,13 +46,43 @@ namespace SceneRules
 		return detail::Same(a_function, "Start") && (detail::Same(a_type, "Quest") || detail::Same(a_type, "Scene"));
 	}
 
+	// Whether a script of a scene does so in one of its fragments: read from its file (PexRead). Whom a call is on is known by the
+	// type the script gives that name: a variable, a property, a passing value, or itself.
+	[[nodiscard]] inline bool MovesOn(const PexRead::Script& a_script)
+	{
+		for (const auto& function : a_script.functions) {
+			if (!PexRead::Starts(function.name, "Fragment_")) {
+				continue;
+			}
+			const auto typeOf = [&](std::string_view a_name) -> std::string_view {
+				if (detail::Same(a_name, "self")) {
+					return a_script.parent;
+				}
+				for (const auto* names : { &function.locals, &function.params, &a_script.variables }) {
+					for (const auto& one : *names) {
+						if (detail::Same(one.name, a_name)) {
+							return one.type;
+						}
+					}
+				}
+				return {};
+			};
+			for (const auto& line : function.code) {
+				if (line.op == PexRead::kCallMethod && line.args.size() >= 2 && MovesOn(typeOf(line.args[1]), line.args[0])) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	// A scene, from its record and its scripts alone, so a mod's is judged as the game's own.
 	struct Look
 	{
 		bool questShared = false;  // the session shares its quest, whole or in part
 		bool walks = false;        // a step of it is a package: no other step can wait for a copy
 		bool movesOn = false;      // a fragment of it calls what MovesOn names
-		bool waitedFor = false;    // another scene's or quest's condition asks whether a step of it is done (IsSceneActionComplete, 550)
+		bool waitedFor = false;    // a phase of its quest's scenes asks whether a step of it is done (IsSceneActionComplete, 550)
 	};
 	// A town's scenes, which come round all day, have none of this (their quests are nobody's story): those keep the usual rule,
 	// and their people go to the game of whoever is nearer.
@@ -140,8 +171,11 @@ namespace SceneRules
 
 	// ---- whose steps are done ----
 
-	// A step whose actor could not be had holds a scene of ours no longer than this.
+	// A step whose actor could not be had holds a scene of ours no longer than this in one phase.
 	inline constexpr auto REFUSED_WAITS = 30s;
+	// Nor does one of a leader's, who may need as long as they like, while our player can't move: the scene took their controls,
+	// here alone perhaps, and only its end gives them back. A line of the game's own scenes is over long before.
+	inline constexpr auto LOCKED_WAITS = 90s;
 
 	struct Step
 	{
@@ -150,7 +184,8 @@ namespace SceneRules
 		bool            done = false;
 		std::uint32_t   firstPhase = 0;
 		std::uint32_t   lastPhase = 0;
-		Clock::duration begunFor{ 0 };  // since it began here
+		Clock::duration stood{ 0 };     // how long the scene has stood in the phase it is in, here
+		bool            locked = false; // our player's movement is taken from them
 	};
 
 	// Whether this game marks the step done. Only a copy's, and only a package's: a line is over with its sound and a timer with
@@ -164,6 +199,6 @@ namespace SceneRules
 			return true;
 		}
 		// With a leader who is still at it we wait for them. Else nobody will ever say it: the friend it follows keeps it.
-		return a_play.Who() != Lead::kTheirs && a_step.begunFor >= REFUSED_WAITS;
+		return (a_play.Who() != Lead::kTheirs && a_step.stood >= REFUSED_WAITS) || (a_step.locked && a_step.stood >= LOCKED_WAITS);
 	}
 }

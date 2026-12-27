@@ -27,7 +27,7 @@ namespace SceneBook
 	// A game says a scene it plays this often, and a leader not heard for LAPSE (two of them missed) leads no more.
 	inline constexpr auto        SAY_EVERY = 2s;
 	inline constexpr auto        LAPSE = 6s;
-	inline constexpr std::size_t MAX_CAST = 32;
+	inline constexpr std::size_t MAX_CAST = Protocol::MAX_SCENE_CAST;
 	inline constexpr std::size_t MAX_ROWS_EACH = 8;  // the scenes one player's game leads at once
 
 	// How far a leader is: the round counts the times the scene began in its game this session, so a scene that begins again
@@ -131,7 +131,14 @@ namespace SceneBook
 			const auto it = rows.find(a_scene);
 			return it == rows.end() ? 0 : it->second.leader;
 		}
+		// How far its leader is (none: nobody leads it).
+		[[nodiscard]] Place At(std::uint32_t a_scene) const
+		{
+			const auto it = rows.find(a_scene);
+			return it == rows.end() ? Place{} : it->second.at;
+		}
 		[[nodiscard]] std::size_t Size() const { return rows.size(); }
+		void                      Clear() { rows.clear(); }
 
 	private:
 		struct Row
