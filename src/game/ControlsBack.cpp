@@ -11,6 +11,8 @@
 
 namespace ControlsBack
 {
+	using namespace std::string_literals;
+
 	namespace
 	{
 		using ControlsRule::Clock;
@@ -61,7 +63,7 @@ namespace ControlsBack
 				here.past = row.past != 0 && quest->current >= row.past;
 				here.atTrigger = AtTrigger(a_player, row.trigger);
 				here.inHall = row.hall == 0 || !cell || cell->GetFormID() == row.hall;
-				here.scene = (row.hall != 0 || row.scenes) && ScenePlays(row.quest);
+				here.scene = ScenePlays(row.quest);
 				here.current = quest->current;
 			}
 			return heres;
@@ -151,7 +153,7 @@ namespace ControlsBack
 		const auto why = back->why == ControlsRule::Why::kNotThere ?
 		                     std::format("its stage {} took them for a scene our player is not at", row.take) :
 		                 back->why == ControlsRule::Why::kSceneOver ?
-		                     std::format("its stage {} took them, and nothing of its scene goes on here any more", row.take) :
+		                     std::format("{} took them, and nothing of its scene goes on here any more", row.take != 0 ? std::format("its stage {}", row.take) : "its trigger"s) :
 		                 back->why == ControlsRule::Why::kPassed ?
 		                     std::format("its stage {}, which gives them back, was left out here and the quest is past it", row.give) :
 		                     std::format("its stage {}, which gives them back, is done already", row.give);

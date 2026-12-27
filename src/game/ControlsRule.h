@@ -31,7 +31,6 @@ namespace ControlsRule
 		bool                 saving = false;   // its taking stage also takes saving and waiting (SetInChargen), and its giving one gives them
 		bool                 loadOnly = false; // only for a save made without the controls; its quest may have stopped since
 		std::uint16_t        past = 0;         // the quest at this stage or a higher one went past its giving stage; 0: not told so
-		bool                 scenes = false;   // its scenes hold the controls wherever they play: as a hall, for a place that is not one cell
 	};
 	inline constexpr std::array ROWS{
 		// Mercer, in Irkngthand: TG08BEncounterTrigger01Script takes the controls and sets 35 at whatever stage the quest is;
@@ -42,16 +41,17 @@ namespace ControlsRule
 		Row{ .quest = "DB09", .give = 70, .trigger = 0x000642B1, .wait = std::chrono::seconds{ 90 } },
 		// the peace council, in High Hrothgar's hall: 52 starts the scene that sets 60
 		Row{ .quest = "MQ302", .take = 60, .give = 300, .hall = 0x00087764 },
-		// Odahviing: 40 starts the scene that sets 55
+		// Odahviing: 40 starts the scene that sets 55, brings its rider away at 60, and waits for the landing's trigger, which sets 100
 		Row{ .quest = "MQ303", .take = 50, .give = 100 },
 		Row{ .quest = "MQ303", .take = 55, .give = 100 },
 		// the Nightingales' oath: 55 starts the scene that sets 57. The Skaal's rite: 320, and its scene's end 330
-		Row{ .quest = "TG08A", .take = 55, .give = 57, .scenes = true },
-		Row{ .quest = "DLC2MQ05", .take = 320, .give = 330, .scenes = true },
-		// a dragon tamed by the scene that sets 330
+		Row{ .quest = "TG08A", .take = 55, .give = 57 },
+		Row{ .quest = "DLC2MQ05", .take = 320, .give = 330 },
+		// a dragon tamed by the scene that sets 330 as its rider mounts, and 335 seconds after they sit on it
 		Row{ .quest = "DLC2MQ06", .take = 330, .give = 335, .all = false },
 		// "A Dying Wish", shared by a build before OWN_QUESTS named it: a save made with the controls gone. Its 7 and 40 stay done
-		// while the quest runs on, so in play they say nothing of who took the controls (the Elder Scroll's vision, MQ206 20)
+		// while the quest runs on, so in play they say nothing of who took the controls (the Elder Scroll's vision, MQ206 20). No
+		// scene is between them: its 7 sets 40 itself, six seconds later
 		Row{ .quest = "ccKRTSSE001_zQuest", .take = 7, .give = 40, .loadOnly = true },
 		// the carriage to the embassy, and Nelacar's spell: the stage that gives them back also takes all our player carries and
 		// shuts them in the embassy (MQ201 100), or puts them into Azura's Star (DA01 85). For a friend far away it is not made
@@ -70,7 +70,7 @@ namespace ControlsRule
 		bool past = false;       // the quest went past its giving stage (Row::past), done or not
 		bool atTrigger = false;  // our player is by its trigger
 		bool inHall = true;      // our player is in its hall (true when it has none, or the cell is not known)
-		bool scene = false;      // a scene of the quest plays here (read for a row with a hall or with scenes)
+		bool scene = false;      // a scene of the quest plays here
 		std::uint16_t current = 0;  // the quest's stage
 	};
 
@@ -86,9 +86,11 @@ namespace ControlsRule
 	// So often a row's controls are given back with no lasting effect (on for LASTING) before it is left alone.
 	inline constexpr std::uint32_t MOST_TRIES = 2;
 	inline constexpr auto          LASTING = std::chrono::seconds{ 30 };
-	// A quest with a hall, or whose scenes do, holds our player while its talks go on. They are over, whatever ended them (the player who began them
-	// left the session), once no scene of the quest has played here for SCENE_OVER, or one plays on and on with no new stage
-	// for SCENE_STUCK: all of it play in which our player can neither move nor is asked anything.
+	// A quest holds our player only while something in our own game can still bring the stage that gives the controls back: for
+	// every row that is a scene of the quest (or a script that takes seconds). It is over, whatever ended it (the player who began
+	// it died, loaded or left the session), once no scene of the quest has played here for SCENE_OVER, or one plays on and on with
+	// no new stage for SCENE_STUCK: all of it play in which our player can neither move nor is asked anything. No row is without
+	// this end: a quest that never gives the controls back would keep our player for good.
 	inline constexpr auto SCENE_OVER = std::chrono::seconds{ 90 };
 	inline constexpr auto SCENE_STUCK = std::chrono::minutes{ 10 };
 	// A look that comes later than this after the last one counts this much: a load, a stall.
@@ -108,10 +110,12 @@ namespace ControlsRule
 		Why         why = Why::kGivenAlready;
 	};
 
-	// A row's quest holds the controls rightly: it has taken them, will still give them back, and our player is at it.
-	[[nodiscard]] constexpr bool Holds(const Row&, const Here& a_here)
+	// A row's quest may hold the controls rightly: it has taken them, may still give them back, and our player is at it. A trigger
+	// that sets no stage as it takes them is known by our player being there.
+	[[nodiscard]] constexpr bool Holds(const Row& a_row, const Here& a_here)
 	{
-		return a_here.running && a_here.taken && !a_here.given && !a_here.past && a_here.inHall;
+		const bool taken = a_here.taken || (a_row.take == 0 && a_here.atTrigger);
+		return a_here.running && taken && !a_here.given && !a_here.past && a_here.inHall;
 	}
 
 	class Watch
@@ -123,6 +127,8 @@ namespace ControlsRule
 		std::optional<Back> Look(const Player& a_player, const Heres& a_heres, Clock::time_point a_now)
 		{
 			const bool first = !last;
+			const bool wentOff = !a_player.canMove && !first && couldMove;
+			couldMove = a_player.canMove;
 			const auto step = last ? std::min<Clock::duration>(a_now - *last, LONGEST_LOOK) : Clock::duration{ 0 };
 			last = a_now;
 			sinceLoad = !a_player.canMove && (first || sinceLoad);
@@ -137,7 +143,7 @@ namespace ControlsRule
 				const auto& here = a_heres[k];
 				again = (here.given && !given[k]) || again;
 				const bool holds = Holds(ROWS[k], here);
-				const bool waits = holds && (ROWS[k].hall != 0 || ROWS[k].scenes) && !a_player.canMove && !a_player.busy;
+				const bool waits = holds && !a_player.canMove && !a_player.busy;
 				if (!waits || here.current != stage[k]) {
 					still[k] = silent[k] = Clock::duration{ 0 };
 				} else {
@@ -152,7 +158,7 @@ namespace ControlsRule
 					takenAt[k] = a_now;
 				}
 				// a stage done long ago says nothing of who took the controls now
-				tookThem[k] = !a_player.canMove && (tookThem[k] || (takenAt[k] && a_now - *takenAt[k] <= JUST_TAKEN));
+				tookThem[k] = !a_player.canMove && (tookThem[k] || (takenAt[k] && a_now - *takenAt[k] <= JUST_TAKEN) || (wentOff && ROWS[k].take == 0 && here.atTrigger));
 			}
 			if (again) {
 				off = Clock::duration{ 0 };
@@ -182,6 +188,11 @@ namespace ControlsRule
 		[[nodiscard]] std::optional<Why> Match(std::size_t a_row, const Here& a_here) const
 		{
 			const auto& row = ROWS[a_row];
+			// It took them, nothing of it goes on here, and the stage that gives them back never came. A row for a loaded save says
+			// nothing in play.
+			if (over[a_row] && (sinceLoad || (tookThem[a_row] && !row.loadOnly))) {
+				return Why::kSceneOver;
+			}
 			if (row.trigger != 0) {
 				return a_here.given && a_here.atTrigger ? std::optional{ Why::kGivenAlready } : std::nullopt;
 			}
@@ -196,12 +207,13 @@ namespace ControlsRule
 			if (!a_here.running || !a_here.taken || !(tookThem[a_row] || sinceLoad)) {
 				return std::nullopt;
 			}
-			return a_here.given ? std::optional{ Why::kGivenAlready } : !a_here.inHall ? std::optional{ Why::kNotThere } : over[a_row] ? std::optional{ Why::kSceneOver } : std::nullopt;
+			return a_here.given ? std::optional{ Why::kGivenAlready } : !a_here.inHall ? std::optional{ Why::kNotThere } : std::nullopt;
 		}
 
 		std::optional<Clock::time_point>                             last;
 		Clock::duration                                              off{};
 		Clock::duration                                              on{};
+		bool                                                         couldMove = false;  // as of the last look
 		bool                                                         sinceLoad = false;  // off at the first look, and ever since
 		std::array<bool, ROWS.size()>                                given{};            // as of the last look
 		std::array<bool, ROWS.size()>                                taken{};
@@ -209,7 +221,7 @@ namespace ControlsRule
 		std::array<bool, ROWS.size()>                                tookThem{};         // by that stage, this time
 		std::array<std::uint32_t, ROWS.size()>                       tries{};
 		std::array<std::uint16_t, ROWS.size()>                       stage{};            // as of the last look
-		std::array<Clock::duration, ROWS.size()>                     still{};            // held in its hall with no new stage
+		std::array<Clock::duration, ROWS.size()>                     still{};            // held with no new stage
 		std::array<Clock::duration, ROWS.size()>                     silent{};           // ... and with no scene of it playing
 		std::array<bool, ROWS.size()>                                over{};
 	};

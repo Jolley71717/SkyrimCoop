@@ -25,6 +25,7 @@ namespace Apocrypha
 		constexpr RE::FormID  SUMMIT = 0x03A1E7;       // DLC2ApocrypaMiraaksTowerLocation, the sixteen cells about him
 		constexpr RE::FormID  WAY_HOME = 0x016E23;     // the marker the Black Books' script puts where their reader stands
 		constexpr RE::FormID  FIGHT_QUEST = 0x0179D7;  // DLC2MQ06
+		constexpr RE::FormID  DEATH_SCENE = 0x029A5E;  // DLC2MQ06MiraakDeathScene
 		constexpr RE::FormID  STOLEN = 0x0200E0;       // DLC2SoulStealCount
 		constexpr const char* FIGHT_SCRIPT = "DLC2MQ06MiraakBossBattle";
 		constexpr RE::FormID  BOOKS_QUEST = 0x016E21;  // DLC2BookDungeonController
@@ -215,10 +216,13 @@ namespace Apocrypha
 		void LookShut(RE::PlayerCharacter* a_player, const RE::TESQuest* a_quest, const Bound& a_fight)
 		{
 			const auto ui = RE::UI::GetSingleton();
+			const auto falls = QuestSync::StagesHere(QUEST, FALLS, RISES);
 			const auto ends = QuestSync::StagesHere(QUEST, DIES, RISES);
+			const auto scene = FormOf<RE::BGSScene>(DEATH_SCENE);
 			const auto him = a_fight.alias ? a_fight.alias->GetActorReference() : nullptr;
-			const bool over = ends && QuestFlags::Runs(*a_quest) && (ends->first || (him && him->IsDead()));
-			if (shut.Look(AtSummit(a_player), over, ends && ends->second, ui && ui->GameIsPaused(), Clock::now())) {
+			const auto end = !falls || !ends || !QuestFlags::Runs(*a_quest) ? End::kNot : ends->first || (him && him->IsDead()) ? End::kOver : falls->first ? End::kFallen : End::kNot;
+			const auto phase = scene && scene->isPlaying ? static_cast<std::int32_t>(scene->currentPhaseIndex) : Shut::NO_SCENE;
+			if (shut.Look(AtSummit(a_player), end, phase, ends && ends->second, ui && ui->GameIsPaused(), Clock::now())) {
 				const bool did = QuestSync::SetStageHere(QUEST, RISES);
 				logs::info("Apocrypha: Miraak is at his end and his book did not rise here: stage {} is set for our player's way home{}", RISES, did ? "" : " (the game refused)");
 			}

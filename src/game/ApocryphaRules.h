@@ -17,6 +17,7 @@ namespace ApocryphaRules
 	inline constexpr std::string_view QUEST = "DLC2MQ06";
 	inline constexpr std::uint16_t    RIDES = 330;    // the dragon carries its rider to him: the books' reader is let go of on purpose
 	inline constexpr std::uint16_t    FIGHT = 400;    // he and his dragons fight
+	inline constexpr std::uint16_t    FALLS = 500;    // he is beaten, a ghost, and his death's scene begins
 	inline constexpr std::uint16_t    DIES = 550;     // his death is called for, in every game
 	inline constexpr std::uint16_t    RISES = 580;    // his book rises, and the quest makes our player its reader
 	inline constexpr std::uint16_t    LEFT = 600;     // a player left Apocrypha: his body and the dragons are switched off, the quest stops
@@ -189,22 +190,36 @@ namespace ApocryphaRules
 
 	// The stage that raises his book is his death scene's, or a friend's word. A game that has neither (its friend was lost in the
 	// middle, its own scene never came to its end) would leave our player on the summit with no way out: past RISES_AFTER of play
-	// with him at his end, the stage is set here.
+	// with him at his end, the stage is set here. Its scene waits first for him to come to where he dies, and only then calls for his
+	// death: one that hangs there, or was lost with the friend, has FALLS_AFTER with no step forward, as he may have a way to go.
 	inline constexpr auto RISES_AFTER = 120s;
+	inline constexpr auto FALLS_AFTER = 300s;
+	enum class End : std::uint8_t
+	{
+		kNot,
+		kFallen,  // he is beaten (FALLS)
+		kOver,    // his death is called for, or he is dead
+	};
 	class Shut
 	{
 	public:
-		// a_over: his death is called for, or he is dead. a_paused: the game stands still, and the scene with it.
-		bool Look(bool a_atSummit, bool a_over, bool a_rises, bool a_paused, Clock::time_point a_now)
+		static constexpr std::int32_t NO_SCENE = -1;
+
+		// a_phase: how far his death's scene is in our own game, NO_SCENE when it does not play: each new step begins the wait anew
+		// while he is only beaten. a_paused: the game stands still, and the scene with it.
+		bool Look(bool a_atSummit, End a_end, std::int32_t a_phase, bool a_rises, bool a_paused, Clock::time_point a_now)
 		{
 			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
 			last = a_now;
-			if (!a_atSummit || !a_over || a_rises) {
+			const bool on = a_end != end || (a_end == End::kFallen && a_phase != phase && a_phase != NO_SCENE);
+			end = a_end;
+			phase = a_phase;
+			if (!a_atSummit || a_end == End::kNot || a_rises) {
 				waited = {};
 				return false;
 			}
-			waited += step;
-			if (waited < RISES_AFTER) {
+			waited = on ? Clock::duration{ 0 } : waited + step;
+			if (waited < (a_end == End::kOver ? RISES_AFTER : FALLS_AFTER)) {
 				return false;
 			}
 			waited = {};
@@ -215,6 +230,8 @@ namespace ApocryphaRules
 	private:
 		std::optional<Clock::time_point> last;
 		Clock::duration                  waited{};
+		End                              end = End::kNot;     // as of the last look
+		std::int32_t                     phase = NO_SCENE;
 	};
 
 	// Whether a friend's blow on an NPC we run takes nothing: a ghost, whom no blow, shot or spell touches in the engine

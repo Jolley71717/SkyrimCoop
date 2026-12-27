@@ -1,8 +1,9 @@
-# The end of Miraak's fight (DLC2MQ06) led by our own game's script, a friend beside us (docs/DESIGN.md, "Miraak's end"). About eight minutes.
+# The end of Miraak's fight (DLC2MQ06) led by our own game's script, a friend beside us (docs/DESIGN.md, "Miraak's end"). About eleven minutes.
 #   tools\fastlane\fastlane.ps1 miraakleads
 #
 # CLAIM    Two of his dragons died while our player was elsewhere: he still drinks from the third, dies, and pays our player once.
-# COVERS   ApocryphaRules::Count and Souls (the game that leads him), PassesThrough, NpcSync's friends' blows.
+#          Before it: a save made as the ride held our player, whose end never comes, lets them go again after the load.
+# COVERS   ApocryphaRules::Count and Souls (the game that leads him), PassesThrough, NpcSync's friends' blows; ControlsRule's end of a row.
 # ENGINE   Read in the game's data: his script counts a dragon only with its game's player in Apocrypha, and lets him die at exactly
 #          three. It pays 3 souls, one for each stolen (one more as the third dies there) and one for each dragon: 7 here.
 # SCENE    The console starts the quest, sets it to the fight (400), kills two dragons far off and moves our player to the summit. God mode.
@@ -27,6 +28,23 @@ dev console setstage DLC2MQ06 10
 wait 3
 dev console setstage DLC2MQ06 300
 wait 3
+dev downed
+expect reply 'movement=1 .*controls='
+dev console setstage DLC2MQ06 330 -- scene: our own ride begins, and nobody ever sits on the dragon: no 335
+wait 3
+dev downed
+expect reply 'movement=0 .*controls=' -- happened: our player is held
+dev console save SkyrimCoopLaneMiraakLeads
+wait 4
+dev console load SkyrimCoopLaneMiraakLeads
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev downed
+expect reply 'movement=0 .*controls=' -- happened: the save keeps it
+wait until game 'our player could not move for 30 s: DLC2MQ06 its stage 330 took them, and nothing of its scene goes on here any more' 180
+wait 2
+dev downed
+expect reply 'movement=1 .*controls=' -- check: freed, two minutes after the load
 dev console setstage DLC2MQ06 400 -- scene: the fight
 wait 3
 dev 'quest DLC2MQ06'
