@@ -1377,7 +1377,7 @@ The developer channel's `scenes` names those that play here, who leads each and 
 
 ## Whom a script lets be hurt
 
-`src/game/Guards`, `src/game/GuardRules.h`, `common/GuardBook.h`; protocol 52, message 227 (`kNpcGuard`); unit tests in `tests/GuardTests.cpp`. Seen in one real game with a bot as the friend, in a step of the lane `oath`: Ancano made a ghost by his own script is told to the session, and a friend's word takes his three protections off here. The last fight itself was not played.
+`src/game/Guards`, `src/game/GuardRules.h`, `common/GuardBook.h`; protocol 52, message 227 (`kNpcGuard`); unit tests in `tests/GuardTests.cpp`. Seen in one real game with a bot as the friend, in a step that is now in the lane `safe`: Ancano made a ghost by his own script is told to the session, and a friend's word takes his three protections off here. The last fight itself was not played.
 
 A quest keeps an NPC safe until a script takes that off: a ghost (`SetGhost`), an invulnerable one (`SetInvulnerable`) or an essential one (`SetEssential`). The script often runs in one game alone, at the end of a scene one player was at or by what one player's staff does, while another game runs the NPC. There nothing could hurt it, and the quest waited for its death.
 

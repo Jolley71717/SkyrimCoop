@@ -2927,7 +2927,7 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 	CHECK((waits < drops && drops < notes && notes < makes));
 
 	// Its reset goes out and is counted, none for a new game started together, and the wait ends as it comes back.
-	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;sessionWorld.ResetSent();resetSentAt=now;}"));
+	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;Guards::ResetSent();sessionWorld.ResetSent();resetSentAt=now;}"));
 	CHECK(sync.contains("voidResetEchoed(){sessionWorld.ResetBack();if(resetsOut!=0&&--resetsOut==0&&!sayWorld){worldChanged=false;}}"));
 	const auto reset = part(session, "caseProtocol::MessageType::kQuestReset:", "break;");
 	CHECK(reset.contains("if(msg->playerId!=playerId){QuestSync::HostReset(msg->playerId);"));
@@ -3215,7 +3215,7 @@ TEST("quest rules: of the stages that switch one thing the last has its word, fo
 	CHECK(Switched("DA09", 200, { 500 }).size() == 1);
 	CHECK(Switched("DA09", 200, { 200, 300 }).size() == 1);
 	CHECK(Switched("MQ206", 20, { 90 }).size() == 4);  // the two that 100 switches, and the two that nothing does
-	CHECK((Switched("MQ201", 100, { 160 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000A0D63, true } }));
+	CHECK((Switched("MQ201", 100, { 160 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000A0D63, true }, { 0x0003A1D6, true } }));  // the second till 150
 	CHECK(Switched("DA01", 70, { 75 }).empty());
 
 	// Babette comes back with the next quest: a join after it does not take her away
