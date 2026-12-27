@@ -431,6 +431,7 @@ horse.taken = Alguém já está montando o cavalo de {player}.
 horse.ended = Você não pode mais montar o cavalo de {player}.
 
 drops.toomuch = {item} fica só com você: o encantamento é mais forte do que os amigos podem receber.
+drops.bare = {item} é seu de novo, mas este jogo salvo já não tem o encantamento.
 drops.pack = Não há mais lugar onde estava: {item} voltou ao seu inventário.
 
 loot.own_back = Seus próprios itens voltaram ao seu inventário. Este corpo não vai durar.

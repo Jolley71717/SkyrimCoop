@@ -131,6 +131,7 @@ namespace DropSync
 			RE::FormID    copy = 0;
 			std::uint64_t session = 0;
 			int           tries = 0;  // it failed this often already
+			bool          bare = false;  // its player's own enchantment is lost (DropRules::LostMade): said once it is back
 		};
 
 		bool          installed = false;
@@ -412,11 +413,14 @@ namespace DropSync
 			if (a_item.health > 1.0f && !extra.HasType<RE::ExtraHealth>()) {
 				extra.Add(new RE::ExtraHealth(Numbers::Or(a_item.health, 1.0f, "an item's temper")));
 			}
+			if (!a_item.made.empty() && !MadeThings::Can(a_item)) {
+				throw std::runtime_error("its player's own enchantment can't be made here");  // half an item is none: it is kept whole (PlaceItem, GiveToPack)
+			}
 			if (a_item.enchantment != 0 || !a_item.made.empty()) {
 				const auto ench = a_item.made.empty() ? RE::TESForm::LookupByID<RE::EnchantmentItem>(a_item.enchantment) :
 				                                        MadeThings::Make(RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base), a_item.made);
 				if (!ench && !a_item.made.empty()) {
-					throw std::runtime_error("its player's own enchantment can't be made here");  // half an item is none (PlaceItem, GiveToPack)
+					throw std::runtime_error("its player's own enchantment could not be made");
 				}
 				if (ench) {
 					extra.SetEnchantment(ench, a_item.enchantmentMax, false);
@@ -935,6 +939,10 @@ namespace DropSync
 					// and loaded later in that session, sends this entry). One that could not be given back stays out.
 					record.Unmade(back.session, back.item.nonce);
 					++counts.returned;
+					if (back.bare) {
+						const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(back.item.base);
+						RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.bare", { { "item", back.item.name.empty() && base ? base->GetName() : back.item.name.c_str() } }).c_str());
+					}
 				} catch (const std::exception& e) {  // the others still go back; this one is tried again at the next tick, if it is not back
 					const auto nonce = back.item.nonce;
 					Quietly([&] { logs::error("Drops: ours ({:08X} x {}) failed as it went back (back={}, {} of 3): {}", back.item.base, back.item.count, isBack ? 1 : 0,
@@ -2086,7 +2094,11 @@ namespace DropSync
 				continue;  // it lies in the session
 			}
 			if (DropRules::ComesBack(kept, find)) {
-				returns.push_back({ kept.item, 0, record.Newest() });
+				const bool bare = DropRules::LostMade(kept);
+				if (bare) {
+					logs::warn("Load: ours ({:08X} x {}) comes back without its player's own enchantment: this save no longer says what that did", kept.item.base, kept.item.count);
+				}
+				returns.push_back({ .item = kept.item, .session = record.Newest(), .bare = bare });
 				continue;
 			}
 			logs::warn("Load: ours ({:08X} x {}) lacks a mod it is of, or was stolen by: our saves keep it whole until that is back", kept.item.base, kept.item.count);
@@ -2211,7 +2223,7 @@ namespace DropSync
 		constexpr std::uint32_t   MAX_BYTES = 1u << 20;
 		std::vector<std::uint8_t> bytes(a_length <= MAX_BYTES ? a_length : 0);
 		if (a_version != COSAVE_MADE_VERSION || bytes.empty() || a_intf->ReadRecordData(bytes.data(), a_length) != a_length) {
-			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't be read (version {}, {} bytes): those items wait", a_version, a_length);
+			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't be read (version {}, {} bytes): those items come back without them", a_version, a_length);
 			return;
 		}
 		DropRules::MadeFromBytes(bytes, loadedNames);  // that record stands before this one

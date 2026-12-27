@@ -1062,11 +1062,18 @@ namespace DropRules
 	};
 
 	// In the place of the enchantment's name when its player made it: no plugin has it, so an older version, which knows nothing of the
-	// record of what it does (MadeToBytes), lets the item wait whole instead of giving it back without its enchantment.
+	// record of what it does (MadeToBytes), lets the item wait instead of giving it back without its enchantment.
 	inline const FormName MADE_ENCHANTMENT{ {}, 0xFFFFFFFF };
+
+	// Its player's own enchantment, and nothing says any more what it did: an older version saved the item since, or that record was damaged.
+	[[nodiscard]] inline bool LostMade(const Kept& a_kept)
+	{
+		return a_kept.names[1] == MADE_ENCHANTMENT && (a_kept.item.made.empty() || a_kept.item.made.size() != a_kept.madeNames.size());
+	}
 
 	// At a load: each named form's ID as it is now (a_find: 0 for one this game lacks), and whether the item can come back. One that
 	// lacks a mod would come back as less than it was, a stolen one as our player's own, so it goes on waiting for that mod.
+	// One whose player's own enchantment is lost (LostMade) comes back without it: no later save would say it either.
 	// Without names (a save of 0.3.3) the IDs are as the save's own load order gave them.
 	template <class Find>
 	[[nodiscard]] bool ComesBack(Kept& a_kept, Find&& a_find)
@@ -1076,8 +1083,12 @@ namespace DropRules
 		for (std::size_t i = 0; i < ids.size(); ++i) {
 			if (const auto& name = a_kept.names[i]; i == 1 && name == MADE_ENCHANTMENT) {
 				*ids[i] = 0;
-				whole = whole && !a_kept.item.made.empty() && a_kept.item.made.size() == a_kept.madeNames.size();
-				for (std::size_t k = 0; k < (std::min)(a_kept.item.made.size(), a_kept.madeNames.size()); ++k) {
+				if (LostMade(a_kept)) {
+					a_kept.item.made.clear();
+					a_kept.item.enchantmentMax = 0;
+					a_kept.item.charge = -1.0f;
+				}
+				for (std::size_t k = 0; k < a_kept.item.made.size(); ++k) {
 					a_kept.item.made[k].effect = a_kept.madeNames[k].plugin.empty() ? 0 : a_find(a_kept.madeNames[k]);
 					whole = whole && a_kept.item.made[k].effect != 0;
 				}
@@ -1175,7 +1186,7 @@ namespace DropRules
 		return w.Data();
 	}
 
-	// Into the items the names were read for. One whose effects can't be read has none, and waits (ComesBack).
+	// Into the items the names were read for. One whose effects can't be read has none (LostMade).
 	inline void MadeFromBytes(std::span<const std::uint8_t> a_bytes, std::vector<Kept>& a_kept)
 	{
 		Protocol::Reader r{ a_bytes };

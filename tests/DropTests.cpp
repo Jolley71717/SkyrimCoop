@@ -1831,16 +1831,36 @@ TEST("drop made: a save keeps what it does by its plugins' names, and an older v
 	CHECK((back[1].item.made[1] == MadePart{ 0x06000801, FROST[1].magnitude, FROST[1].area, FROST[1].duration }));
 	there = false;  // the mod one of its effects is of is gone: it waits, and is written again as it was
 	CHECK(!DropRules::ComesBack(back[1], find));
+	CHECK(!DropRules::LostMade(back[1]));
 	CHECK(DropRules::MadeToBytes(back) == made);
 	there = true;
 	CHECK(DropRules::ComesBack(back[1], find));
 
 	auto old = DropRules::NamesFromBytes(names);  // a version, or a save, that has no such record
+	const auto bare = [&](DropRules::Kept& a_kept) {  // what it did is lost: back without it, for no save will ever say it again
+		a_kept.item.base = own.item.base;
+		a_kept.item.charge = 40.0f;
+		a_kept.item.enchantmentMax = 50;
+		CHECK(DropRules::LostMade(a_kept));
+		CHECK(DropRules::ComesBack(a_kept, find));
+		CHECK(a_kept.item.base == own.item.base);
+		CHECK(a_kept.item.enchantment == 0);
+		CHECK(a_kept.item.enchantmentMax == 0);
+		CHECK(a_kept.item.charge < 0.0f);
+		CHECK(a_kept.item.made.empty());
+	};
+	bare(old[1]);
+	CHECK(!DropRules::LostMade(old[0]));
+	old[1].names[0] = { "Runes.esp", 0x802 };  // the item's own mod is gone too: it waits for that, and is still known to be bare then
+	there = false;
 	CHECK(!DropRules::ComesBack(old[1], find));
+	CHECK(DropRules::LostMade(old[1]));
+	there = true;
+	CHECK(DropRules::ComesBack(old[1], find));
 	for (std::size_t n = 0; n < made.size(); ++n) {  // cut short
 		auto cut = read(std::span{ made }.first(n));
 		CHECK(DropRules::ComesBack(cut[0], find));
-		CHECK(!DropRules::ComesBack(cut[1], find));
+		bare(cut[1]);
 	}
 	auto fewer = DropRules::NamesFromBytes(DropRules::NamesToBytes({ own }));  // not in one order with the names
 	DropRules::MadeFromBytes(DropRules::MadeToBytes({ own, plain }), fewer);
@@ -1878,6 +1898,10 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	const auto tend = body("void TendGraveyard(");
 	CHECK(tend.contains("LetGoOfWorld(ref)"));  // else each save far away leaves one more in every later save
 	CHECK(tend.find("LetGoOfWorld(ref)") < tend.find("EngineDelete::Delete("));
+	const auto dress = body("void Dress(RE::ExtraDataList& extra");
+	const auto can = dress.find("!MadeThings::Can(a_item)");
+	CHECK(can < dress.find("MadeThings::Make("));  // never one this game's plugins don't have: the item is kept whole instead
+	CHECK(dress.find("throw", can) < dress.find("MadeThings::Make("));
 	const auto save = body("void PlaceForSave()");
 	const auto leave = body("void TendReturns()");
 	CHECK(save.contains("PlaceItem(item, "));
@@ -1918,6 +1942,8 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	const auto load = code.substr(code.find("void AfterLoad("), code.find("void NewGame()") - code.find("void AfterLoad("));
 	CHECK(load.contains("waiting.clear()"));  // another save's
 	CHECK(load.contains("DropRules::ComesBack("));
+	CHECK(load.contains("DropRules::LostMade("));
+	CHECK(leave.find("\"drops.bare\"") > leave.find("record.Unmade(back.session, back.item.nonce)"));  // said once it is back
 	CHECK(code.substr(revert, code.find("\n\t}\n", revert) - revert).contains("loadedNames.clear()"));
 }
 
