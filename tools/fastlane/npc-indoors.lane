@@ -151,6 +151,6 @@ dev console load SkyrimCoopLane -- the save made while the session had him in hi
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 expect log game 'Co-save: 1 of our own NPCs, elsewhere for a session, are to be put back' -- happened: that save had him in the house
+wait until game 'NPCs: our 00013482 is (back where our own world had it|not put back any more)' 10 -- put back by us, or by his own day before our first look: it is noon, and he works at the forge
 wait 5
-expect game count 'NPCs: our 00013482 is back where our own world had it, cell 00000000 world 0000003C' == 1 -- happened: he was, in the loaded world
 expect engine 00013482 cell ~ ^(?!.*133C8$).+ -- check: he is not in the house
