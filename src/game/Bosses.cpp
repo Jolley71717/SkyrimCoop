@@ -62,7 +62,7 @@ namespace Bosses
 		Clock::time_point                           played{};  // the patients' clock: it stands still while the game does
 		constexpr float                   BESIDE = 10000.0f;  // a player he may be put beside, out of doors
 
-		std::atomic<std::uint64_t> left{ 0 }, placed{ 0 }, jumps{ 0 }, freed{ 0 }, caughtUp{ 0 };
+		std::atomic<std::uint64_t> left{ 0 }, placed{ 0 }, jumps{ 0 }, freed{ 0 }, caughtUp{ 0 }, struck{ 0 };
 
 		std::optional<BossRules::Shape> Known(const std::string& a_key)
 		{
@@ -80,7 +80,10 @@ namespace Bosses
 			const auto       shape = BossRules::ShapeOf(key, [](std::string_view a_name) { return WorldObjects::ScriptFile(a_name); });
 			std::scoped_lock l{ lock };
 			const auto [it, fresh] = shapes.try_emplace(key, shape);
-			if (fresh && shape.Any()) {
+			if (fresh && shape.calls) {
+				logs::info("Bosses: {} calls helpers at the player's blow: a friend's is one too, in the game that runs its NPC", key);
+			}
+			if (fresh && (shape.jumps || shape.hides || shape.places)) {
 				logs::info("Bosses: {} {}{}{}: only the game that runs its NPC does that", key, shape.jumps ? "jumps about" : shape.hides ? "retreats" : "",
 					(shape.jumps || shape.hides) && shape.places ? " and " : "",
 					shape.places ? "makes doubles" : "");
@@ -558,6 +561,32 @@ namespace Bosses
 		});
 	}
 
+	void Struck(RE::Actor* a_actor)
+	{
+		const auto vm = Internal::VirtualMachine::GetSingleton();
+		if (!active.load(std::memory_order_relaxed) || !vm || !a_actor || !NpcSync::RunsHere(a_actor)) {
+			return;
+		}
+		const auto scripts = ScriptsOf(a_actor);
+		ReadUnread(scripts);
+		for (const auto& script : scripts) {
+			const std::string type = script->GetTypeInfo()->GetName();
+			const auto        known = Known(PexRead::Lowered(type));
+			if (!known || !known->calls) {
+				continue;
+			}
+			// To this script alone, and the version of its state, as an event's is (+14B3FF0; SE +125B000; see Altars.cpp).
+			RE::BSTSmartPointer<IStackCallbackFunctor> none;
+			if (vm->DispatchMethodCall2(script->GetHandle(), RE::BSFixedString{ type.c_str() }, "OnHit",
+					RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton()), static_cast<RE::TESForm*>(nullptr),
+						static_cast<RE::BGSProjectile*>(nullptr), false, false, false, false),
+					none) &&
+				struck.fetch_add(1, std::memory_order_relaxed) == 0) {
+				logs::info("Bosses: a friend struck {:08X}: {} is told of the player's blow", a_actor->GetFormID(), type);
+			}
+		}
+	}
+
 	bool AtRefuge(RE::Actor* a_actor)
 	{
 		if (!a_actor) {
@@ -642,7 +671,7 @@ namespace Bosses
 		const auto words = DevLine::Words(a_args);
 		if (words.empty()) {
 			std::scoped_lock l{ lock };
-			return std::format("active={} known={} out={} placed={} jumps={} freed={} caughtup={} spares={}", active ? 1 : 0, shapes.size(), left.load(), placed.load(), jumps.load(), freed.load(), caughtUp.load(),
+			return std::format("active={} known={} out={} placed={} jumps={} freed={} caughtup={} struck={} spares={}", active ? 1 : 0, shapes.size(), left.load(), placed.load(), jumps.load(), freed.load(), caughtUp.load(), struck.load(),
 				spares.size());
 		}
 		std::uint32_t id = 0;
@@ -657,7 +686,7 @@ namespace Bosses
 		for (const auto& script : ScriptsOf(actor)) {
 			const auto type = script->GetTypeInfo()->GetName();
 			if (const auto shape = ShapeOf(type); shape.Any() || shape.partly) {
-				out += std::format(" script={} jumps={} hides={} refuges={} places={} partly={}", type, shape.jumps ? 1 : 0, shape.hides ? 1 : 0, shape.refuges.size(), shape.places ? 1 : 0, shape.partly ? 1 : 0);
+				out += std::format(" script={} jumps={} hides={} refuges={} places={} partly={} calls={}", type, shape.jumps ? 1 : 0, shape.hides ? 1 : 0, shape.refuges.size(), shape.places ? 1 : 0, shape.partly ? 1 : 0, shape.calls ? 1 : 0);
 			}
 		}
 		return out;

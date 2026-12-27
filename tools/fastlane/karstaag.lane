@@ -1,0 +1,66 @@
+# Karstaag (DLC2dunKarstaagQST): his ice wraiths, called by a friend's blows alone (docs/DESIGN.md, "Helpers called at the player's
+# blow"). About four minutes. May follow `haknir` and `sigdis` in the same game. Not yet seen in a game.
+#   tools\fastlane\fastlane.ps1 karstaag
+#
+# CLAIM    A friend who fights him alone, while our game runs him, has him call his wraiths.
+# COVERS   BossRules::CallsHelp, Bosses::Struck, HitWordRules::IsStrike.
+# ENGINE   Read in the game's data. Stage 20 wakes him; the player in the ruin's yard begins the fight. At a blow by the player with less than
+#          80 of 100 of his health left his script starts a scene that calls up to three wraiths, again below 40 and below 15.
+# SCENE    The console starts the quest, sets 20 and gives him 1000 health. Our player stands in the yard, can't die and strikes nobody.
+#          All blows are the friend's, the bot's.
+# HAPPENED struck= counts the blows given to his script as the player's.
+# ELSE     Our player strikes nothing. There is no wraith before the friend's first blow, nor after one that leaves him above 80.
+# BREAK    Without the rule struck= stays and no wraith comes (unit tests, red without it).
+# BACK     Karstaag's quest is under way: load a save after it.
+# NOT SHOWN: that one wave comes and no second one: his script fills empty places alone, so with three there another adds none to see.
+# TWO GAMES ONLY: that a friend whose game shows a copy sees these three wraiths and none of their own game's.
+title Karstaag calls his wraiths for a friend's blows too
+step setup
+need game
+dev godmode on
+dev 'quest DLC2dunKarstaagQST'
+need reply 'quest=DLC2dunKarstaagQST .*current=0 ' -- his quest is not begun
+dev console cow DLC2SolstheimWorld 8 21
+wait 10
+expect engine 14 3d == 1 60
+place 14 33418 89622 6260 0 -- scene: in the yard, facing the throne
+bot friend --live 1 --cell 0 --worldspace 04000800 --x 33326 --y 89742 --z 6264 --radius 0 --seconds 600
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+dev console startquest DLC2dunKarstaagQST
+wait 3
+dev console setstage DLC2dunKarstaagQST 20 -- scene: he wakes
+expect engine 04019666 3d == 1 60 -- scene: he is there
+expect engine 04019666 combat == 1 60 -- scene: and fights
+dev console 04019666.setav health 1000
+expect engine 04019666 health >= 990 5 -- scene
+dev 'npcs 04019666'
+expect reply ' role=run ' -- scene: our game runs him
+dev 'bosses 04019666'
+expect reply ' calls=1' -- scene: his script is known for what it does
+wait 15 -- his first storm is over
+step above
+need game
+set STRUCK 'bosses' ' struck=([0-9]+) '
+tell bot:friend hit 4019666 50
+wait 20 -- a scene has words in it before the wraiths come
+dev bosses
+expect reply ' struck=(?!$STRUCK )[0-9]+ ' -- happened: his script was told
+expect engine 04019666 health >= 801 -- scene: above the mark
+dev 'npcs list'
+expect reply '^npcs=((?!spawner=).)*$' -- check: no wraith yet
+step wave
+need game
+tell bot:friend hit 4019666 200 -- below 80 of 100
+wait 3
+tell bot:friend hit 4019666 5 -- a storm of his may have been on at the last
+wait 6
+tell bot:friend hit 4019666 5
+wait 6
+tell bot:friend hit 4019666 5
+expect engine 04019666 health <= 790 5 -- happened
+expect engine 04019666 health >= 410 -- scene: above the next mark
+watch 30 '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' 'npcs list' '^.+$'
+expect reply '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' -- check: three wraiths came for the friend's blows
+tell bot:friend quit
+expect exit bot:friend 0
+dev godmode off

@@ -21,6 +21,7 @@
 //   a jump: a script that answers blows has one function that takes the script's own NPC out of the world, moves it, and has it back.
 //   a retreat: a script that answers blows, and never takes its NPC out of the world, has one function that makes it a ghost and moves it.
 //   doubles: a script that answers blows places actors and keeps them in variables of its own.
+//   helpers: see CallsHelp. There a friend's blow is given to the script as the player's.
 // A script with a part of that alone is left as it is, and said once.
 namespace BossRules
 {
@@ -41,12 +42,13 @@ namespace BossRules
 		bool                     hides = false;  // a retreat
 		bool                     places = false;
 		bool                     partly = false;
+		bool                     calls = false;  // calls his helpers at the player's blow alone, as his health falls
 		std::vector<std::string> bases{};  // the variables that say what its doubles are made of
 		std::vector<Wait>        waits{};
 		// The variables that name where he waits out of the fight: he is moved there out of the world or as a ghost, and the same script
 		// moves him back in plain sight. A place he only jumps to and fights at is none.
 		std::vector<std::string> refuges{};
-		[[nodiscard]] bool       Any() const { return jumps || hides || places; }
+		[[nodiscard]] bool       Any() const { return jumps || hides || places || calls; }
 	};
 
 	namespace detail
@@ -238,6 +240,70 @@ namespace BossRules
 		}
 	}
 
+	namespace detail
+	{
+		// Whether a script calls helpers at the player's blow, as its NPC's health falls: what it does at a blow asks for the player and for
+		// a share of a value, starts a scene, and does nothing else itself (a property read or set may run anything), and a function of its own
+		// casts a spell. So a friend's blow given to it as the player's does no more than start that scene. What the scene's own scripts do
+		// is not read: of the game's, Karstaag's alone, it counts the wave and calls the wraiths.
+		[[nodiscard]] inline bool CallsHelp(const std::vector<const PexRead::Script*>& a_chain)
+		{
+			std::vector<const PexRead::Function*> reached;
+			const auto reach = [&](std::string_view a_name) {
+				bool any = false;
+				for (const auto script : a_chain) {
+					for (const auto& function : script->functions) {
+						if (Same(function.name, a_name)) {
+							any = true;
+							if (std::ranges::find(reached, &function) == reached.end()) {
+								reached.push_back(&function);
+							}
+						}
+					}
+				}
+				return any;
+			};
+			const auto isScene = [&](std::string_view a_name) {
+				return std::ranges::any_of(a_chain, [&](const PexRead::Script* a_s) {
+					return std::ranges::any_of(a_s->variables, [&](const PexRead::Named& a_v) { return Same(a_v.name, a_name) && Same(a_v.type, "Scene"); });
+				});
+			};
+			if (!reach("OnHit")) {
+				return false;
+			}
+			bool asks = false, share = false, starts = false;
+			for (std::size_t n = 0; n < reached.size(); ++n) {
+				for (const auto& i : reached[n]->code) {
+					if (i.op == PexRead::kCallStatic) {
+						if (i.args.size() < 2 || !Same(i.args[0], "Game") || !Same(i.args[1], "GetPlayer")) {
+							return false;
+						}
+						asks = true;
+					} else if (i.op == PexRead::kCallMethod) {
+						if (i.args.size() < 3) {
+							return false;
+						}
+						if (CallsAny(i, { "GetAVPercentage", "GetActorValuePercentage" })) {
+							share = true;
+						} else if (Calls(i, "Start") && isScene(i.args[1])) {
+							starts = true;
+						} else if (Calls(i, "GotoState") && Same(i.args[1], "self")) {
+							reach("OnBeginState");  // the game runs these with it
+							reach("OnEndState");
+						} else if (!Calls(i, "IsPlaying") && !(Same(i.args[1], "self") && reach(i.args[0]))) {
+							return false;
+						}
+					} else if (i.op == PexRead::kCallParent || i.op == PexRead::kPropGet || i.op == PexRead::kPropSet) {
+						return false;
+					}
+				}
+			}
+			return asks && share && starts && std::ranges::any_of(a_chain, [](const PexRead::Script* a_s) {
+				return std::ranges::any_of(a_s->functions, [](const PexRead::Function& a_f) { return std::ranges::any_of(a_f.code, [](const Instruction& a_i) { return Calls(a_i, "Cast"); }); });
+			});
+		}
+	}
+
 	// What a script and those it extends do. a_type: one bound to an actor, or to a quest's alias.
 	[[nodiscard]] inline Shape ShapeOf(std::string_view a_type, const Lookup& a_lookup)
 	{
@@ -281,6 +347,7 @@ namespace BossRules
 				}
 			}
 		}
+		out.calls = hit && detail::CallsHelp(chain);
 		out.places = hit && !placed.empty() && !bases.empty();
 		out.partly = (!jump && away && moved && back) || (!out.places && hit && any);
 		if (out.places) {

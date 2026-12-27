@@ -30,6 +30,9 @@ namespace Bosses
 	// Whether such a script is on a_actor or on an alias it is in. The first time a script is met it is read on another thread: not yet
 	// known is no. Main thread.
 	[[nodiscard]] bool Shaped(RE::Actor* a_actor);
+	// A friend's hit took effect on an NPC this game runs: a script on it that calls its helpers at the player's blow alone is told of it as
+	// one of the player's, that script and no other. Main thread.
+	void Struck(RE::Actor* a_actor);
 	// Each frame, in a session or not: one with a refuge who stands there in the game that runs him, our player in his place, and whom
 	// nothing here will have back, is brought out (BossRules::Patience). Main thread.
 	void Tend();

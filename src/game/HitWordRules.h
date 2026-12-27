@@ -34,6 +34,10 @@ namespace HitWordRules
 		return !a_ghost && (a_flags & (Protocol::kHitSpell | Protocol::kHitScript | Protocol::kHitKillMove)) == 0;
 	}
 
+	// Whether a friend's hit is one a script that asks for the player's blow may take for it (BossRules::Shape::calls): magic too, which
+	// the engine tells of with the stand-in as its caster.
+	[[nodiscard]] constexpr bool IsStrike(std::uint8_t a_flags, bool a_ghost) { return !a_ghost && (a_flags & (Protocol::kHitScript | Protocol::kHitKillMove)) == 0; }
+
 	// Whether it is still told a moment later: not to one that died meanwhile (its scripts hear of the death itself), nor here once another
 	// game runs it.
 	[[nodiscard]] constexpr bool StillTold(bool a_dead, bool a_copy) { return !a_dead && !a_copy; }
