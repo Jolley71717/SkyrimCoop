@@ -1264,7 +1264,7 @@ namespace NpcSync
 		{
 			RE::ActorHandle   actor;
 			Clock::time_point since{};
-			float             height = 0.0f;  // as last looked at ...
+			float             heightSeen = 0.0f;  // as last looked at ...
 			Clock::time_point moved{};        // ... and when it last changed
 		};
 		std::unordered_map<RE::FormID, TakenLanding> takenLandings;
@@ -1350,8 +1350,8 @@ namespace NpcSync
 				const bool here = actor && actor->GetFormID() == it->first && !actor->IsDeleted() && !actor->IsDead() && actor->Is3DLoaded();
 				bool       copyAgain = false;
 				if (here) {
-					if (const auto height = actor->GetPositionZ(); std::abs(height - taken.height) > 1.0f) {
-						taken.height = height;
+					if (const auto height = actor->GetPositionZ(); std::abs(height - taken.heightSeen) > 1.0f) {
+						taken.heightSeen = height;
 						taken.moved = a_now;
 					}
 					std::scoped_lock l{ copyLock };

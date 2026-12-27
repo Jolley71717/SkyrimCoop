@@ -102,7 +102,7 @@ expect game count 'ShutIn: our player was shut in at the embassy .MQ201 165.: we
 
 step kitchen
 need game
-tell bot:ben place 7C98B 0 -300 0 20 0 -- the friend is in the hall too: nobody is past the doors
+tell bot:ben place 7C98B 0 -300 0 20 -- the friend is in the hall too: nobody is past the doors
 wait 3
 dev console player.setpos x -300 -- the hall
 dev console player.setpos y 100

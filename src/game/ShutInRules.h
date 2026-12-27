@@ -76,7 +76,7 @@ namespace ShutInRules
 
 	struct Row
 	{
-		const char*                  name;       // for the log
+		const char*                  spotName;   // of the place, for the log
 		const char*                  quest;      // its editor ID
 		std::uint16_t                shuts = 0;  // the stage that locks the doors
 		std::uint16_t                over = 0;   // from this one on the row is over
@@ -98,24 +98,24 @@ namespace ShutInRules
 
 	inline constexpr std::array ROWS{
 		// "Dragonslayer": the heroes go to the field, and the Hall's four doors are locked, never to open again
-		Row{ .name = "the Hall of Valor", .quest = "MQ305", .shuts = 100, .over = 300, .inside = InValor, .locks = { 0x00095F3E, 0x000227C9, 0x00022F00, 0x00022F01 }, .friendOut = OnTheField,
+		Row{ .spotName = "the Hall of Valor", .quest = "MQ305", .shuts = 100, .over = 300, .inside = InValor, .locks = { 0x00095F3E, 0x000227C9, 0x00022F00, 0x00022F01 }, .friendOut = OnTheField,
 			.door = 0x00095F3E, .world = SOVNGARDE, .told = Told::kValor },
 		// ... and it ended here without the stage that takes the player home: nobody in Sovngarde does that any more
-		Row{ .name = "Sovngarde", .quest = "MQ305", .shuts = 300, .over = 260, .inside = InSovngarde, .waits = InSovngarde, .marker = 0x0009E096, .told = Told::kHome, .controls = true },
+		Row{ .spotName = "Sovngarde", .quest = "MQ305", .shuts = 300, .over = 260, .inside = InSovngarde, .waits = InSovngarde, .marker = 0x0009E096, .told = Told::kHome, .controls = true },
 		// "Diplomatic Immunity": the doors between the party and the rest of the embassy, once Malborn is through, and the front gate. They
 		// take no pick, and fast travel is off
-		Row{ .name = "the embassy", .quest = "MQ201", .shuts = 165, .over = 230, .inside = PartySide, .locks = { 0x000365E8, 0x0007DF48 }, .friendOut = Beyond,
+		Row{ .spotName = "the embassy", .quest = "MQ201", .shuts = 165, .over = 230, .inside = PartySide, .locks = { 0x000365E8, 0x0007DF48 }, .friendOut = Beyond,
 			.spot = { .cell = PARTY, .x = -911.0f, .y = -200.0f }, .told = Told::kKitchen, .proof = { 180, 200, 202, 205, 208, 210 } },
 		// ... once the group has left: the gate takes a pick and fast travel is on again, but the hall's front door is locked. Played alone
 		// nobody is in there then: what sets that stage finds the player outside, and every way back in is locked
-		Row{ .name = "the embassy", .quest = "MQ201", .shuts = 230, .over = 0, .inside = PartyHall, .locks = { 0x000365E8, 0x0007C98F }, .friendOut = OutOfParty,
+		Row{ .spotName = "the embassy", .quest = "MQ201", .shuts = 230, .over = 0, .inside = PartyHall, .locks = { 0x000365E8, 0x0007C98F }, .friendOut = OutOfParty,
 			.door = 0x0007C98F, .world = TAMRIEL, .told = Told::kOutside },
 		// "To Kill an Empire": the killer is out on the bridge, and both ways into the tower are locked until the quest's end (200), which is
 		// set in the Sanctuary. Before 70 they are locked too, as the quest wants it: its stage 60 opens the way to the bridge
-		Row{ .name = "the Emperor's tower", .quest = "DB09", .shuts = 70, .over = 200, .inside = [](const At& a_at) { return a_at.cell == TOWER; }, .locks = { 0x000199D9, 0x00075B5B }, .friendOut = InSolitude,
+		Row{ .spotName = "the Emperor's tower", .quest = "DB09", .shuts = 70, .over = 200, .inside = [](const At& a_at) { return a_at.cell == TOWER; }, .locks = { 0x000199D9, 0x00075B5B }, .friendOut = InSolitude,
 			.door = 0x000199D9, .world = SOLITUDE, .told = Told::kTower },
 		// "The House of Horrors" failed, as the priest was attacked outside: its only door is locked, and the quest is over
-		Row{ .name = "the abandoned house", .quest = "DA10", .shuts = 500, .over = 0, .inside = [](const At& a_at) { return a_at.cell == HOUSE; }, .locks = { 0x00018BF9 }, .friendOut = InMarkarth,
+		Row{ .spotName = "the abandoned house", .quest = "DA10", .shuts = 500, .over = 0, .inside = [](const At& a_at) { return a_at.cell == HOUSE; }, .locks = { 0x00018BF9 }, .friendOut = InMarkarth,
 			.door = 0x00018BF9, .world = MARKARTH, .told = Told::kHouse },
 	};
 

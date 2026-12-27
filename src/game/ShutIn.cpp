@@ -171,7 +171,7 @@ namespace ShutIn
 			if (answer != BringRules::Answer::kCame) {
 				if (answer != refused) {
 					refused = answer;
-					logs::info("ShutIn: our player is shut in at {} ({} {}), and can't be brought {} yet ({})", a_row.name, a_row.quest, a_row.shuts,
+					logs::info("ShutIn: our player is shut in at {} ({} {}), and can't be brought {} yet ({})", a_row.spotName, a_row.quest, a_row.shuts,
 						way == Way::kFriend ? std::format("to player {}", to->id) : "out", BringRules::AnswerName(answer));
 				}
 				return;
@@ -179,7 +179,7 @@ namespace ShutIn
 			refused = BringRules::Answer::kCame;
 			a_watch.Moved(way, a_now);
 			++moved;
-			logs::info("ShutIn: our player was shut in at {} ({} {}): {}", a_row.name, a_row.quest, a_row.shuts, how);
+			logs::info("ShutIn: our player was shut in at {} ({} {}): {}", a_row.spotName, a_row.quest, a_row.shuts, how);
 			if (way == Way::kAlone) {
 				if (a_row.controls) {
 					ControlsBack::GiveAll();

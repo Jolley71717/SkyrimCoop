@@ -35,7 +35,7 @@ wait until bot:ben 'player [0-9]+ is here' 30
 
 step to-friend
 need game
-tell bot:ben place 0 2EE41 63008 93536 8872 0 -- on the field, before the main door
+tell bot:ben place 0 2EE41 63008 93536 8872 -- on the field, before the main door
 tell bot:ben queststage 46EF2 100
 wait until game 'Quests: made MQ305 stage 100 here' 60
 wait 3
@@ -49,7 +49,7 @@ expect reply 'shutin: moved=1 .*MQ305:100 shut=0 over=0 inside=0 ' -- check: out
 
 step alone
 need game
-tell bot:ben place 16203 0 0 0 0 0 -- the friend is far away
+tell bot:ben place 16203 0 0 0 0 -- the friend is far away
 dev console coc Sovngarde01
 wait 8
 expect engine 14 3d == 1 60
