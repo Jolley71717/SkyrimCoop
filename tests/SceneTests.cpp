@@ -162,11 +162,13 @@ TEST("scenes: one further on who left, fell silent or is done with the scene kee
 		} else if (goes == Goes::kIsDone) {
 			CHECK(!book.End(BOB, AUDIENCE));
 		}
-		auto led = Answer::kFollows;
+		// His own half minute, from when he is the first: at once, or once the one before was not heard for LAPSE.
+		const auto from = goes == Goes::kFallsSilent ? 14s : 10s;
+		auto       led = Answer::kFollows;
 		for (auto when = 10s; when < 60s && led == Answer::kFollows; when += 2s) {
 			CHECK(say(ANN, { 1, 2 }, when) == Answer::kLeads);
 			led = say(CEDRIC, { 1, 3 }, when);
-			CHECK((led == Answer::kFollows || when >= 40s));  // his own half minute, from when he is the first
+			CHECK((led == Answer::kLeads) == (when >= from + SceneBook::AHEAD_WAITS));
 		}
 		CHECK(led == Answer::kLeads);
 		CHECK(book.Leader(AUDIENCE) == CEDRIC);
