@@ -93,6 +93,46 @@ expect game none 'NewGame: our player is (out of) the opening' -- in it still
 dev 'quest NN01'
 expect reply 'quest=NN01 .* current=10 .* done=10 ' -- the friend's step (15) is not made in our opening: the game itself begins this quest at 10
 
+# A friend who walks in Helgen Keep, as our player does: shown there by a figure on its feet that touches nothing. The keep's own
+# story is not played: the stage is set, and our player put in the hall below its stairs.
+step keep
+need game
+dev 'console player.setav health 5000' -- set-up: what lives there does our player no harm
+dev 'console setstage MQ101 200'
+dev 'console coc HelgenKeep01'
+wait until game 'NewGame: the opening is at stage [2-4][0-9][0-9] ' 60
+expect engine 14 3d == 1 60
+dev 'console tcai'
+dev 'console player.setpos x 720'
+dev 'console player.setpos y 4745'
+dev 'console player.setpos z 60'
+wait 3
+bot walker --server 127.0.0.1:$HOSTPORT --content-hash $HASH --script $LANES\startnew-keep.txt --radius 50 --seconds 120
+wait until bot:walker 'player 1 in their opening: in the keep' 20 -- our game says where our player is
+wait until game 'walks here too: figure [0-9A-F]{8} placed' 20 -- the friend's figure is made
+set G 'newgame friends' 'id=([0-9A-F]{8}) place=3'
+dev 'lookat $G'
+wait 6
+dev 'lookat $G'
+dev 'newgame friends'
+expect reply 'figures=1 shown=1 ' -- drawn (engine state)
+expect reply ' foot=1 alpha=1.00 walk=1 moved=[1-9][0-9]* face=own ' -- it walks by its friend's places, with their face
+expect reply 'solidFrames=0 '
+wait until bot:walker 'do draw on' 40
+wait 3
+dev 'newgame friends'
+expect reply ' weapon=[23] ' -- its weapon is out as its friend's is (engine state)
+wait until bot:walker 'do swing' 20
+wait 2
+dev 'newgame friends'
+expect reply ' acted=[1-9][0-9]* blowsRefused=[1-9]' -- it swung, and the engine's strike did not run
+dev 'lookat stop'
+wait until bot:walker 'do cart cave' 40 -- the friend goes on into the cave
+wait until game 'goes \(they are not near us in the opening any more\): drawn for [1-9][0-9]* frames, solid in 0,' 10 -- gone from the keep
+expect game none 'is solid \('
+expect game none 'stand-in [0-9A-F]{8} placed' -- a figure is never a stand-in
+stop bot:walker
+
 step out
 need game
 dev 'console setstage MQ101 900'

@@ -132,6 +132,26 @@ namespace RemotePlayers
 	// physics: neither on its way in nor when its 3D is made anew. Main thread. None placed: null.
 	[[nodiscard]] bool GhostsReady();
 	[[nodiscard]] RE::Actor* PlaceGhost(RE::FormID a_race, bool a_female, const RE::NiPoint3& a_at, float a_heading);
+	// One on its feet, as its friend is: what is said of them in their opening (Protocol::OpeningPart) is kept apart from what is
+	// said of a player in the shared world, whose stand-in it never reaches. It is put on its friend's path in its own update.
+	// Looked: false, the one that stands is to be placed anew (another race or sex). Main thread, all.
+	void FigureMoved(std::uint32_t a_playerId, const Protocol::PlayerState& a_state);
+	[[nodiscard]] bool FigureLooked(std::uint32_t a_playerId, const Protocol::PlayerLooks& a_looks);
+	void FigureFaced(std::uint32_t a_playerId, const Protocol::PlayerFace& a_face);
+	void FigureModLooked(std::uint32_t a_playerId, const Protocol::ModLookPart& a_part);
+	void FigureActed(std::uint32_t a_playerId, const std::vector<Protocol::PlayerAction>& a_actions);
+	// Whether one may walk here: besides GhostsReady, a swing of it is never a blow.
+	[[nodiscard]] bool FiguresReady();
+	[[nodiscard]] RE::Actor* PlaceFigure(std::uint32_t a_playerId, const Protocol::PlayerState& a_at);
+	// Each frame: its clothes, face, weapon out or away. False: it is to be placed anew.
+	[[nodiscard]] bool TendFigure(std::uint32_t a_playerId, RE::Actor* a_actor);
+	// What is known of that friend for a figure. It stands no more.
+	void ForgetFigure(std::uint32_t a_playerId);
+	[[nodiscard]] std::string DescribeWalk(std::uint32_t a_playerId, RE::Actor* a_actor);
+	// Seen through by so much: 1 as it is, 0 not at all.
+	void Fade(RE::Actor* a_actor, float a_alpha);
+	// Whether that friend's stand-in, in the shared world, is to be seen.
+	[[nodiscard]] bool IsSeen(std::uint32_t a_playerId);
 	// It goes. a_actor: none, the game has it no more.
 	void GhostGoes(RE::FormID a_id, RE::Actor* a_actor, RE::FormID a_base, std::chrono::steady_clock::time_point a_placedAt);
 	// How often the engine asked for a body for one and got none.

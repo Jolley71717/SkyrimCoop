@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -519,11 +521,6 @@ TEST("apart server: what a player in their opening is like goes to the others in
 	CHECK((Protocol::DecodeOpeningPart(*heard) == OpeningPart{ ada->playerId, OpeningPart::kRiding, state }));
 	CHECK(!f.fake->WaitFor(3, Fixture::Type(MT::kOpening), 200ms));  // in the world
 	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kOpening), 200ms));  // its own
-	// Only what is shown is sent: a player's actions are not, yet.
-	const auto acts = Protocol::Encode(Protocol::PlayerActions{ .actions = { { .event = "attackStart" } } });
-	REQUIRE(Protocol::OpeningCarries(acts));
-	f.fake->Deliver(1, Protocol::Encode(OpeningPart{ 0, OpeningPart::kOnFoot, acts }));
-	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kOpening), 200ms));
 	// One in the world says none, and one whose opening began later is sent none from before.
 	say(3);
 	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kOpening), 200ms));
@@ -533,6 +530,126 @@ TEST("apart server: what a player in their opening is like goes to the others in
 	Say(f, 1, false, 2);
 	say(1);
 	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kOpening), 200ms));
+}
+
+TEST("apart: of an opening five kinds pass, each to its own size, and nothing carried in another")
+{
+	std::set<MT> kinds;
+	for (const auto& kind : ApartRules::CARRIED) {
+		kinds.insert(kind.type);
+		CHECK(ApartRules::CarriedAt(kind.type, kind.most).has_value());
+		CHECK(!ApartRules::CarriedAt(kind.type, kind.most + 1));
+		CHECK(kind.burst >= 1.0 && kind.perSecond > 0.0);
+	}
+	CHECK((kinds == std::set<MT>{ MT::kPlayerState, MT::kPlayerLooks, MT::kPlayerFace, MT::kPlayerActions, MT::kModLook }));
+	for (int type = 0; type < 256; ++type) {
+		CHECK(ApartRules::CarriedAt(static_cast<MT>(type), 1).has_value() == kinds.contains(static_cast<MT>(type)));
+	}
+	// The largest of each that a game makes has room.
+	CHECK(Protocol::Encode(Protocol::PlayerState{}).size() <= ApartRules::CARRIED[0].most);
+	const Protocol::ModLookPart part{ .bytes = std::vector<std::uint8_t>(Protocol::MAX_MOD_LOOK_PART, 1) };
+	CHECK(ApartRules::CarriedAt(MT::kModLook, Protocol::Encode(part).size()).has_value());
+	// 20 places a second pass for good.
+	CHECK(ApartRules::CARRIED[0].perSecond > static_cast<double>(Protocol::STATES_PER_SECOND));
+}
+
+TEST("apart: every place goes to who is in the same part of the opening, now and then one to the rest; all else to everyone in theirs")
+{
+	using Part = Protocol::OpeningPart;
+	using ApartRules::GoesTo;
+	CHECK(GoesTo(MT::kPlayerState, Part::kKeep, Part::kKeep, false));
+	CHECK(!GoesTo(MT::kPlayerState, Part::kKeep, Part::kCave, false));
+	CHECK(!GoesTo(MT::kPlayerState, Part::kKeep, std::nullopt, false));
+	CHECK(GoesTo(MT::kPlayerState, Part::kKeep, Part::kCave, true));
+	CHECK(GoesTo(MT::kPlayerState, Part::kKeep, std::nullopt, true));
+	for (const auto type : { MT::kPlayerLooks, MT::kPlayerFace, MT::kPlayerActions, MT::kModLook }) {
+		CHECK(GoesTo(type, Part::kKeep, Part::kCave, false));
+		CHECK(GoesTo(type, Part::kKeep, std::nullopt, false));
+	}
+}
+
+namespace
+{
+	// Three in their openings: the first two in the keep, the third on the cart.
+	struct Openings
+	{
+		Fixture       f;
+		std::uint32_t ada = 0;
+		Openings()
+		{
+			for (PeerId peer = 1; peer <= 3; ++peer) {
+				const auto in = f.Join(peer, Fixture::MakeHello("P" + std::to_string(peer), 0x1111 * peer));
+				REQUIRE(in);
+				ada = peer == 1 ? in->playerId : ada;
+				Say(f, peer, true, 1);
+			}
+			const auto looks = Protocol::Encode(Protocol::PlayerLooks{ .race = 0x00013746 });
+			f.fake->Deliver(2, Protocol::Encode(Protocol::OpeningPart{ 0, Protocol::OpeningPart::kKeep, looks }));
+			f.fake->Deliver(3, Protocol::Encode(Protocol::OpeningPart{ 0, Protocol::OpeningPart::kRiding, looks }));
+			REQUIRE(f.fake->Settle());
+			for (PeerId peer = 1; peer <= 3; ++peer) {
+				(void)f.fake->Take(peer);
+			}
+		}
+		void Tell(const std::vector<std::uint8_t>& a_said) { f.fake->Deliver(1, Protocol::Encode(Protocol::OpeningPart{ 0, Protocol::OpeningPart::kKeep, a_said })); }
+		// What a peer was sent of the first one's opening, by kind.
+		std::map<MT, std::size_t> Got(PeerId a_peer)
+		{
+			std::map<MT, std::size_t> out;
+			for (const auto& packet : f.fake->Take(a_peer)) {
+				const auto type = Protocol::PeekType(packet);
+				if (const auto part = type == MT::kOpening ? Protocol::DecodeOpeningPart(packet) : std::nullopt) {
+					CHECK(part->playerId == ada);
+					++out[*Protocol::PeekType(part->said)];
+				} else {
+					// Never as the shared world has it: that would be a friend's stand-in, not a figure.
+					CHECK(type != MT::kRemoteState && type != MT::kRemoteLooks && type != MT::kRemoteFace && type != MT::kRemoteActions && type != MT::kModLook);
+				}
+			}
+			return out;
+		}
+	};
+}
+
+TEST("apart server: a flood of one kind takes nothing from another, and places reach who is elsewhere only now and then")
+{
+	Openings o;
+	for (std::uint32_t i = 1; i <= 200; ++i) {
+		o.Tell(Protocol::Encode(Protocol::PlayerState{ .sequence = i }));
+	}
+	o.Tell(Protocol::Encode(Protocol::PlayerLooks{ .race = 0x00013746 }));
+	o.Tell(Protocol::Encode(Protocol::PlayerActions{ .actions = { { .event = "attackStart" } } }));
+	o.Tell(Protocol::Encode(Protocol::ModLookPart{ .bytes = { 1, 2 } }));
+	REQUIRE(o.f.fake->Settle());
+	auto beside = o.Got(2);
+	auto elsewhere = o.Got(3);
+	CHECK(beside[MT::kPlayerState] >= 30 && beside[MT::kPlayerState] <= 60);
+	CHECK(elsewhere[MT::kPlayerState] >= 1 && elsewhere[MT::kPlayerState] <= 5);
+	for (auto* got : { &beside, &elsewhere }) {
+		CHECK((*got)[MT::kPlayerLooks] == 1);
+		CHECK((*got)[MT::kPlayerActions] == 1);
+		CHECK((*got)[MT::kModLook] == 1);
+	}
+}
+
+TEST("apart server: a stagger is not passed from one opening to another, what was done beside it is")
+{
+	Openings   o;
+	const auto act = [](std::string a_event, bool a_stagger) {
+		Protocol::PlayerAction out{ .event = std::move(a_event) };
+		if (a_stagger) {
+			out.stagger = Protocol::Stagger{};
+		}
+		return out;
+	};
+	o.Tell(Protocol::Encode(Protocol::PlayerActions{ .actions = { act("staggerStart", true) } }));
+	CHECK(!o.f.fake->WaitFor(2, Fixture::Type(MT::kOpening), 200ms));
+	o.Tell(Protocol::Encode(Protocol::PlayerActions{ .actions = { act("staggerStart", true), act("attackStart", false) } }));
+	const auto packet = o.f.fake->WaitFor(2, Fixture::Type(MT::kOpening));
+	REQUIRE(packet);
+	const auto acts = Protocol::DecodePlayerActions(Protocol::DecodeOpeningPart(*packet)->said);
+	REQUIRE(acts && acts->actions.size() == 1);
+	CHECK(acts->actions[0].event == "attackStart");
 }
 
 TEST("apart server: a joiner is told who is in their opening; one of those who leaves is gone as any player")

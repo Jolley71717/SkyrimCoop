@@ -2,6 +2,7 @@
 
 #include "game/GhostRules.h"
 
+#include <limits>
 #include <vector>
 
 // Friends in our opening (src/game/GhostRules.h; docs/DESIGN.md, "Friends in the opening"): when a figure may be drawn, and
@@ -12,6 +13,7 @@ namespace
 	using GhostRules::Body;
 	using GhostRules::Solid;
 	using GhostRules::Vec;
+	using namespace std::chrono_literals;
 
 	constexpr float ENDS = 278.0f;  // the opening's cart, along its length
 	int             first = 0, second = 0;  // two 3Ds
@@ -132,10 +134,13 @@ TEST("ghost: where a friend is in their opening, by its stage")
 	using GhostRules::PlaceAt;
 	CHECK(PlaceAt(true, 41) == Part::kRiding);
 	CHECK(PlaceAt(true, 75) == Part::kRiding);
-	for (const auto stage : std::initializer_list<std::uint16_t>{ 0, 41, 74, 80, 100, 199, 900, 1000 }) {
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 0, 41, 74, 80, 100, 199 }) {
 		CHECK(PlaceAt(false, stage) == Part::kOnFoot);
 	}
 	CHECK(PlaceAt(false, 75) == Part::kMaking);
+	CHECK(PlaceAt(false, 899) == Part::kCave);
+	CHECK(PlaceAt(false, 900) == Part::kOutside);
+	CHECK(PlaceAt(false, 1000) == Part::kOutside);
 	CHECK(PlaceAt(false, 200) == Part::kKeep);
 	CHECK(PlaceAt(false, 499) == Part::kKeep);
 	CHECK(PlaceAt(false, 500) == Part::kCave);
@@ -161,4 +166,115 @@ TEST("ghost: each place a friend comes to is told once, and never one they were 
 	// first heard of when they are in the cave already
 	std::uint8_t later = Part::kOnFoot;
 	CHECK(News(Part::kCave, later) == "apart.cave");
+}
+
+TEST("ghost: a figure walks from the keep to the opening's end, and only there is its friend's place said as often as in the world")
+{
+	using Part = Protocol::OpeningPart;
+	for (const auto place : { Part::kOnFoot, Part::kRiding, Part::kMaking }) {
+		CHECK(!GhostRules::WalksAt(place));
+		CHECK(GhostRules::StatesEvery(place) == GhostRules::SAY_EVERY);
+	}
+	for (const auto place : { Part::kKeep, Part::kCave, Part::kOutside }) {
+		CHECK(GhostRules::WalksAt(place));
+		CHECK(GhostRules::StatesEvery(place) == 50ms);
+	}
+	CHECK(!GhostRules::WalksAt(9));  // one a later version knows
+}
+
+TEST("ghost: a friend on foot is shown in the same part and space alone, near and on about our floor")
+{
+	using Part = Protocol::OpeningPart;
+	using GhostRules::WalksHere;
+	const Vec us{ 100.0f, 200.0f, 300.0f };
+	const auto at = [&](float a_x, float a_z) { return Vec{ us.x + a_x, us.y, us.z + a_z }; };
+	CHECK(WalksHere(Part::kKeep, Part::kKeep, true, us, at(500, 0), false));
+	CHECK(WalksHere(Part::kCave, Part::kCave, true, us, at(500, -300), false));
+	CHECK(!WalksHere(Part::kKeep, Part::kCave, true, us, at(500, 0), true));  // gone through the door
+	CHECK(!WalksHere(Part::kKeep, Part::kKeep, false, us, at(500, 0), true));
+	CHECK(!WalksHere(Part::kRiding, Part::kRiding, true, us, at(50, 0), true));  // that one sits
+	// it does not come and go at the edge
+	CHECK(!WalksHere(Part::kKeep, Part::kKeep, true, us, at(4200, 0), false));
+	CHECK(WalksHere(Part::kKeep, Part::kKeep, true, us, at(4200, 0), true));
+	CHECK(!WalksHere(Part::kKeep, Part::kKeep, true, us, at(4500, 0), true));
+	CHECK(!WalksHere(Part::kKeep, Part::kKeep, true, us, at(0, 650), false));
+	CHECK(WalksHere(Part::kKeep, Part::kKeep, true, us, at(0, 650), true));
+	const float nowhere = std::numeric_limits<float>::quiet_NaN();
+	CHECK(!WalksHere(Part::kKeep, Part::kKeep, true, us, at(nowhere, 0), true));
+	CHECK(!WalksHere(Part::kKeep, Part::kKeep, true, us, at(0, nowhere), true));
+}
+
+TEST("ghost: a figure is seen through as it comes very near, and goes when its friend is not heard")
+{
+	CHECK(GhostRules::NearAlpha(0.0f) == 0.0f);
+	CHECK(GhostRules::NearAlpha(GhostRules::NEAR_GONE) == 0.0f);
+	CHECK(GhostRules::NearAlpha(80.0f) > 0.3f && GhostRules::NearAlpha(80.0f) < 0.7f);
+	CHECK(GhostRules::NearAlpha(GhostRules::NEAR_FULL) == 1.0f);
+	CHECK(GhostRules::NearAlpha(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+	const Vec here{ 0.0f, 0.0f, 0.0f };
+	CHECK(GhostRules::NearestOf(here, { 300.0f, 0.0f, 10.0f }, { 60.0f, 0.0f, 120.0f }) == 60.0f);   // our eyes behind our player
+	CHECK(GhostRules::NearestOf(here, { 20.0f, 0.0f, 10.0f }, { 300.0f, 0.0f, 120.0f }) == 20.0f);  // it walks through our player
+	CHECK(GhostRules::NearAlpha(GhostRules::NearestOf(here, { 0.0f, 0.0f, 300.0f }, { 0.0f, 0.0f, 420.0f })) == 1.0f);  // the floor above
+
+	CHECK(GhostRules::QuietAlpha(0ms) == 1.0f);
+	CHECK(GhostRules::QuietAlpha(GhostRules::QUIET_FOR) == 1.0f);  // a stall of the network
+	CHECK(GhostRules::QuietAlpha(2500ms) > 0.4f && GhostRules::QuietAlpha(2500ms) < 0.6f);
+	CHECK(GhostRules::QuietAlpha(3000ms) == 0.0f);
+	CHECK(GhostRules::QUIET_FOR + GhostRules::FADES_IN < GhostRules::SILENT_AFTER);  // gone to the eye before it is taken away
+}
+
+TEST("ghost: a figure is made with its friend's face, or without one that does not come")
+{
+	CHECK(!GhostRules::MayPlace(false, true, 10s));
+	CHECK(GhostRules::MayPlace(true, true, 0s));
+	CHECK(!GhostRules::MayPlace(true, false, 2s));
+	CHECK(GhostRules::MayPlace(true, false, 3s));
+}
+
+TEST("ghost: a figure shows a swing, a guard and a weapon drawn, and nothing that makes a thing of its own or was done to its friend")
+{
+	using GhostRules::Plays;
+	for (const auto event : { "attackStart", "attackStartLeftHand", "attackPowerStartForward", "attackStop", "blockStart", "blockStop", "bashStart", "WeapEquip", "Unequip" }) {
+		CHECK(Plays(event, false));
+		CHECK(!Plays(event, true));
+	}
+	for (const auto event : { "bowAttackStart", "BowRelease", "BeginCastRight", "MRh_SpellFire_Event", "MLh_SpellReady_Event", "BeginCastVoice", "shoutStart", "staggerStart",
+			 "pa_KillMoveA", "KillMoveStart", "Ragdoll", "IdleFurnitureStart", "SoundPlay", "" }) {
+		CHECK(!Plays(event, false));
+	}
+}
+
+TEST("ghost: what is said on a change is said again for a friend first heard, and as two come to the same place")
+{
+	using Part = Protocol::OpeningPart;
+	GhostRules::Again again;
+	const auto        start = GhostRules::Clock::time_point{} + 1h;
+	CHECK(!again.Due(start));
+	again.Moved();  // nobody there to say it to
+	CHECK(!again.Due(start));
+	again.Heard(2, Part::kRiding, Part::kKeep);  // one is in the keep already as the other's opening begins
+	CHECK(again.Due(start));
+	CHECK(!again.Due(start + 10s));
+	again.Heard(2, Part::kRiding, Part::kKeep);
+	again.Heard(2, Part::kMaking, Part::kKeep);
+	CHECK(!again.Due(start + 20s));
+	again.Heard(2, Part::kKeep, Part::kKeep);
+	CHECK(again.Due(start + 21s));
+	again.Moved();
+	again.Heard(3, Part::kRiding, Part::kCave);
+	CHECK(!again.Due(start + 22s));  // kept for a little later, not lost
+	CHECK(again.Due(start + 24s));
+	CHECK(!again.Due(start + 40s));
+	again.Left(2);
+	again.Heard(2, Part::kRiding, Part::kCave);  // back with none of it
+	CHECK(again.Due(start + 50s));
+}
+
+TEST("ghost: as our opening ends a figure stands until its friend is drawn, and never longer than one that is not heard")
+{
+	CHECK(GhostRules::StaysAfter(false, 0ms));
+	CHECK(!GhostRules::StaysAfter(true, 0ms));  // the frame they are drawn in
+	CHECK(GhostRules::StaysAfter(false, 2900ms));
+	CHECK(!GhostRules::StaysAfter(false, 3000ms));
+	CHECK(GhostRules::QuietAlpha(3000ms) == 0.0f);
 }

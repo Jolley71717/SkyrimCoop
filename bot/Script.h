@@ -131,7 +131,8 @@
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
 //   apart on|off           apart from the world now, or back
 //   cart on|off            in its own opening, it rides the cart to Helgen, or is on foot (kOpening, said each second while apart)
-//   cart making|keep|cave  ... or is there: makes its character, is in the keep, in the cave under it
+//   cart making|keep|cave|out  ... or is there: makes its character, is in the keep, in the cave under it, outside again. From the keep on it is
+//                          said twenty times a second and walks there as in the world; what it does and wears is said there too
 //   room                   opens the waiting room (the server takes it only from the host: --host-identity, --identity)
 //   start                  starts the new game once everyone in the room is ready (the host's)
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
@@ -592,16 +593,16 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 86400.0f) {
 				return bad("opening SECONDS");
 			}
-		} else if (const auto place = verb == "cart" && n == 1 ? std::string{ a_words[1] } : std::string{}; place == "making" || place == "keep" || place == "cave") {
+		} else if (const auto place = verb == "cart" && n == 1 ? std::string{ a_words[1] } : std::string{}; place == "making" || place == "keep" || place == "cave" || place == "out") {
 			using Part = Protocol::OpeningPart;
 			a.verb = Verb::kCart;
 			a.on = false;
-			a.value = place == "making" ? Part::kMaking : place == "keep" ? Part::kKeep : Part::kCave;
+			a.value = place == "making" ? Part::kMaking : place == "keep" ? Part::kKeep : place == "cave" ? Part::kCave : Part::kOutside;
 		} else if (verb == "apart" || verb == "cart") {
 			a.verb = verb == "apart" ? Verb::kApart : Verb::kCart;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
 			if (!on) {
-				return bad(std::string(verb) + (verb == "cart" ? " on|off|making|keep|cave" : " on|off"));
+				return bad(std::string(verb) + (verb == "cart" ? " on|off|making|keep|cave|out" : " on|off"));
 			}
 			a.on = *on;
 		} else if (verb == "room" || verb == "start") {

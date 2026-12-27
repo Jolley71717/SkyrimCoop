@@ -7,6 +7,7 @@
 #include "game/LocalPlayer.h"
 #include "game/NewGame.h"
 #include "game/OutOfSight.h"
+#include "game/PlayerActions.h"
 #include "game/RemotePlayers.h"
 #include "game/StandInRules.h"
 
@@ -36,11 +37,16 @@ namespace OpeningGhosts
 		constexpr auto        TINT_EVERY = 1s;
 		constexpr int         SOLID_MOST = 3;  // this many figures found solid: something here gives them bodies, and none is shown again
 
-		// How a figure is placed. Another kind (on foot, at its friend's own place) is one more here and in Tend.
+		constexpr auto        WALKS_AGAIN = 1s;  // one that walks, placed anew: another face, or back in our part of the opening
+		constexpr auto        LOOKS_LOOK = 500ms;
+		constexpr auto        FACE_LOOK = 1s;
+
+		// How a figure is placed.
 		enum class Way
 		{
 			kNone,
 			kCart,
+			kFoot,  // at its friend's own place
 		};
 
 		struct Figure
@@ -52,7 +58,11 @@ namespace OpeningGhosts
 			std::uint32_t                        race = 0;
 			bool                                 female = false;
 			bool                                 looksHeard = false;
+			bool                                 faceHeard = false;
+			Clock::time_point                    knownSince{};  // its looks first came
 			// What stands here
+			Way                                   way = Way::kNone;
+			float                                 alpha = 1.0f;
 			RE::ActorHandle                       actor;
 			RE::FormID                            id = 0;
 			RE::FormID                            base = 0;
@@ -77,6 +87,16 @@ namespace OpeningGhosts
 		Clock::time_point               nextSay{};
 		Clock::time_point               nextLooks{};
 		std::uint32_t                   sequence = 0;
+		// What was said last of our own player, and when to say all of it again.
+		std::uint8_t                              ourPlace = Protocol::OpeningPart::kOnFoot;
+		GhostRules::Again                         again;
+		std::optional<Protocol::PlayerLooks>      saidLooks;
+		std::optional<Protocol::PlayerFace>       saidFace;
+		FaceRules::Settle                         faceSettle;
+		Clock::time_point                         lookAt{};  // our looks read next
+		Clock::time_point                         faceAt{};
+		bool                                      recording = false;
+		bool                                      over = false;
 		std::uint64_t                   solidBefore = 0, drawnBefore = 0, buildsBefore = 0, placed = 0;  // of figures that went
 		int                             solidFigures = 0;
 
@@ -210,19 +230,22 @@ namespace OpeningGhosts
 			kept.race = a_figure.race;
 			kept.female = a_figure.female;
 			kept.looksHeard = a_figure.looksHeard;
-			kept.placeAfter = Clock::now() + PLACE_AGAIN;
+			kept.faceHeard = a_figure.faceHeard;
+			kept.knownSince = a_figure.knownSince;
+			kept.placeAfter = Clock::now() + (a_figure.way == Way::kFoot ? Clock::duration{ WALKS_AGAIN } : Clock::duration{ PLACE_AGAIN });
 			a_figure = std::move(kept);
 			PublishIds();
 		}
 
-		void Place(std::uint32_t a_player, Figure& a_figure, RE::Actor* a_ours)
+		void Place(std::uint32_t a_player, Figure& a_figure, RE::Actor* a_ours, Way a_way)
 		{
 			const auto now = Clock::now();
 			if (now < a_figure.placeAfter) {
 				return;
 			}
 			a_figure.placeAfter = now + PLACE_AGAIN;
-			const auto actor = RemotePlayers::PlaceGhost(a_figure.race, a_figure.female, a_ours->GetPosition(), a_ours->GetAngleZ());
+			const auto actor = a_way == Way::kFoot ? RemotePlayers::PlaceFigure(a_player, *a_figure.state) :
+			                                         RemotePlayers::PlaceGhost(a_figure.race, a_figure.female, a_ours->GetPosition(), a_ours->GetAngleZ());
 			if (!actor) {
 				return;
 			}
@@ -230,9 +253,11 @@ namespace OpeningGhosts
 			a_figure.id = actor->GetFormID();
 			a_figure.base = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
 			a_figure.placedAt = now;
+			a_figure.way = a_way;
+			a_figure.alpha = 1.0f;
 			++placed;
 			PublishIds();
-			logs::info("Opening: player {} rides too: figure {:08X} placed", a_player, a_figure.id);
+			logs::info("Opening: player {} {} too: figure {:08X} placed", a_player, a_way == Way::kFoot ? "walks here" : "rides", a_figure.id);
 		}
 
 		// A figure on our cart. Whether it may be drawn for all but its body.
@@ -310,21 +335,56 @@ namespace OpeningGhosts
 			return a_figure.off < GhostRules::OFF_SEAT;
 		}
 
-		void Tend(std::uint32_t a_player, Figure& a_figure, RE::Actor* a_ours, RE::TESObjectREFR* a_cart, Clock::time_point a_now)
+		Vec AsVec(const RE::NiPoint3& a_at) { return { a_at.x, a_at.y, a_at.z }; }
+
+		// Whether a friend on foot is to be shown by a figure here.
+		bool Walks(const Figure& a_figure, const std::optional<Protocol::PlayerState>& a_ours, Clock::time_point a_now)
+		{
+			if (over) {
+				return a_figure.way == Way::kFoot;  // it stands until its friend is seen (After)
+			}
+			return a_ours && a_figure.state && RemotePlayers::FiguresReady() && GhostRules::MayPlace(a_figure.looksHeard, a_figure.faceHeard, a_now - a_figure.knownSince) &&
+			       GhostRules::WalksHere(ourPlace, a_figure.place, a_figure.state->cell == a_ours->cell && a_figure.state->worldspace == a_ours->worldspace,
+					   { a_ours->x, a_ours->y, a_ours->z }, { a_figure.state->x, a_figure.state->y, a_figure.state->z }, a_figure.id != 0);
+		}
+
+		// A figure on its feet: seen through by how near it is and how long its friend was not heard. Whether it may be drawn.
+		bool TendWalk(Figure& a_figure, RE::Actor* a_actor, RE::Actor* a_ours, Clock::time_point a_now)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			const auto us = AsVec(a_ours->GetPosition());
+			const auto close = GhostRules::NearAlpha(GhostRules::NearestOf(AsVec(a_actor->GetPosition()), us, root ? AsVec(root->world.translate) : us));
+			const auto alpha = (std::min)(close, GhostRules::QuietAlpha(a_now - *a_figure.heardAt));
+			if (std::abs(alpha - a_figure.alpha) > 0.01f || (alpha != a_figure.alpha && (alpha == 0.0f || alpha == 1.0f))) {
+				a_figure.alpha = alpha;
+				RemotePlayers::Fade(a_actor, alpha);
+			}
+			return alpha > 0.0f;
+		}
+
+		void Tend(std::uint32_t a_player, Figure& a_figure, RE::Actor* a_ours, const std::optional<Protocol::PlayerState>& a_at, RE::TESObjectREFR* a_cart, Clock::time_point a_now)
 		{
 			const bool heard = a_figure.heardAt && a_now - *a_figure.heardAt < GhostRules::SILENT_AFTER;
-			const auto way = heard && a_figure.looksHeard && a_cart && a_cart->Is3DLoaded() && a_figure.place == Protocol::OpeningPart::kRiding ? Way::kCart : Way::kNone;
-			if (way == Way::kNone) {
-				Remove(a_player, a_figure, !heard ? "no word of them" : !a_cart ? "our player rides no more" : "they ride no more");
+			const auto way = !heard ? Way::kNone :
+				a_figure.looksHeard && a_cart && a_cart->Is3DLoaded() && a_figure.place == Protocol::OpeningPart::kRiding ? Way::kCart :
+				Walks(a_figure, a_at, a_now)                                                                              ? Way::kFoot :
+																															Way::kNone;
+			if (way == Way::kNone || (a_figure.id != 0 && a_figure.way != way)) {
+				Remove(a_player, a_figure, !heard ? "no word of them" : a_figure.way == Way::kFoot ? "they are not near us in the opening any more" : !a_cart ? "our player rides no more" : "they ride no more");
 				return;
 			}
 			if (a_figure.id == 0) {
-				Place(a_player, a_figure, a_ours);
+				Place(a_player, a_figure, a_ours, way);
 				return;
 			}
 			const auto actor = a_figure.actor.get();
 			if (!actor || actor->GetFormID() != a_figure.id || actor->IsDeleted() || actor->IsDisabled() || actor->IsDead()) {
 				Remove(a_player, a_figure, "the game has it no more");
+				return;
+			}
+			if (way == Way::kFoot && !RemotePlayers::TendFigure(a_player, actor.get())) {
+				Remove(a_player, a_figure, "they look otherwise now");
 				return;
 			}
 			const auto root = actor->Get3D();
@@ -343,11 +403,12 @@ namespace OpeningGhosts
 			}
 			// The engine gives a head built at run time no face tint, and it is drawn black: the neutral grey, as a stand-in on its
 			// preset's own face has (RemotePlayers, TintStep), looked at again as its 3D may be made anew.
-			if (a_now >= a_figure.tintAt && Face::HasHead(actor.get())) {
+			if (way == Way::kCart && a_now >= a_figure.tintAt && Face::HasHead(actor.get())) {
 				a_figure.tintAt = a_now + TINT_EVERY;
 				(void)Face::Tint(actor.get(), FaceRules::TINT_GREY, nullptr);
 			}
-			const bool ready = TendCart(a_player, a_figure, actor.get(), a_cart, a_ours->GetActorRuntimeData().unk1E8, a_now);
+			const bool ready = way == Way::kFoot ? TendWalk(a_figure, actor.get(), a_ours, a_now) :
+			                                       TendCart(a_player, a_figure, actor.get(), a_cart, a_ours->GetActorRuntimeData().unk1E8, a_now);
 			a_figure.drawn = may && ready;
 			if (!a_figure.drawn) {
 				a_figure.solid.Undrawn();
@@ -365,11 +426,52 @@ namespace OpeningGhosts
 		}
 	}
 
-	void Frame(const SendFn& a_send)
+	namespace
 	{
+		void Record(bool a_on)
+		{
+			if (std::exchange(recording, a_on) != a_on) {
+				PlayerActions::Recording(a_on);
+			}
+		}
+
+		// Who our player is, for a figure of them: on a change, and all of it when asked for again.
+		void SayWho(const SendFn& a_send, const ModLooksFn& a_modLooks, std::uint8_t a_place, bool a_again, Clock::time_point a_now)
+		{
+			if (a_again) {
+				saidLooks.reset();
+				saidFace.reset();
+				faceSettle.Reset();
+				lookAt = faceAt = {};
+			}
+			if (a_now >= lookAt) {
+				lookAt = a_now + LOOKS_LOOK;
+				if (const auto looks = LocalPlayer::Looks(); looks && (looks != saidLooks || a_now >= nextLooks)) {
+					nextLooks = a_now + GhostRules::LOOKS_EVERY;
+					saidLooks = looks;
+					Say(a_send, a_place, true, Protocol::Encode(*looks));
+				}
+			}
+			if (a_now >= faceAt) {
+				faceAt = a_now + FACE_LOOK;
+				if (const auto read = LocalPlayer::HasFace() ? Face::Read() : std::nullopt) {
+					if (const auto face = faceSettle.Next(*read, saidFace, Face::Editing())) {
+						saidFace = face;
+						Say(a_send, a_place, true, Protocol::Encode(*face));
+					}
+				}
+			}
+			a_modLooks(a_again, [&](std::vector<std::uint8_t> a_said) { Say(a_send, a_place, true, std::move(a_said)); });
+		}
+	}
+
+	void Frame(const SendFn& a_send, const ModLooksFn& a_modLooks)
+	{
+		over = false;
 		const auto now = Clock::now();
 		const auto ours = RE::PlayerCharacter::GetSingleton();
 		if (!ours || !LocalPlayer::InWorld() || !NewGame::InOpening()) {
+			Record(false);
 			for (auto& [player, figure] : figures) {
 				Remove(player, figure, "our player is not in the opening");
 			}
@@ -377,25 +479,34 @@ namespace OpeningGhosts
 		}
 		const auto cart = CartOf(ours);
 		const auto place = GhostRules::PlaceAt(cart != nullptr, NewGame::Stage());
-		if (now >= nextLooks) {
-			nextLooks = now + GhostRules::LOOKS_EVERY;
-			if (const auto looks = LocalPlayer::Looks()) {
-				Say(a_send, place, true, Protocol::Encode(*looks));
+		if (std::exchange(ourPlace, place) != place) {
+			again.Moved();
+			nextSay = {};
+		}
+		SayWho(a_send, a_modLooks, place, again.Due(now), now);
+		auto at = LocalPlayer::Read();
+		if (now >= nextSay) {
+			// From the time the last was due, as in the shared world (Session): 20 a second, not 15.
+			const auto every = GhostRules::StatesEvery(place);
+			nextSay = now - nextSay < every ? nextSay + every : now + every;
+			if (at) {
+				at->sequence = ++sequence;
+				at->sentMs = Protocol::SentMs(now);
+				Say(a_send, place, false, Protocol::Encode(*at));
 			}
 		}
-		if (now >= nextSay) {
-			nextSay = now + GhostRules::SAY_EVERY;
-			if (auto state = LocalPlayer::Read()) {
-				state->sequence = ++sequence;
-				state->sentMs = Protocol::SentMs(now);
-				Say(a_send, place, false, Protocol::Encode(*state));
+		Record(GhostRules::WalksAt(place));
+		for (auto actions = PlayerActions::Take(); !actions.empty(); actions = PlayerActions::Take()) {
+			std::erase_if(actions, [](const Protocol::PlayerAction& a_act) { return !GhostRules::Plays(a_act.event, a_act.stagger.has_value()); });
+			if (!actions.empty()) {
+				Say(a_send, place, true, Protocol::Encode(Protocol::PlayerActions{ std::move(actions) }));
 			}
 		}
 		if (!RemotePlayers::GhostsReady() || !OutOfSight::Ready() || solidFigures >= SOLID_MOST) {
 			return;  // what keeps a figure from touching anything is missing (said at the start): none is shown
 		}
 		for (auto& [player, figure] : figures) {
-			Tend(player, figure, ours, cart.get(), now);
+			Tend(player, figure, ours, at, cart.get(), now);
 		}
 	}
 
@@ -413,6 +524,10 @@ namespace OpeningGhosts
 				figure.state = *state;
 				figure.place = a_part.place;
 				figure.heardAt = Clock::now();
+				again.Heard(a_part.playerId, a_part.place, ourPlace);
+				if (GhostRules::WalksAt(a_part.place)) {
+					RemotePlayers::FigureMoved(a_part.playerId, *state);
+				}
 				if (const auto news = GhostRules::News(a_part.place, farthest[a_part.playerId]); !news.empty()) {
 					logs::info("Opening: player {} has come to place {} ({})", a_part.playerId, a_part.place, news);
 					return news;
@@ -427,30 +542,102 @@ namespace OpeningGhosts
 				}
 				figure.race = race;
 				figure.female = looks->female;
+				figure.knownSince = figure.looksHeard ? figure.knownSince : Clock::now();
 				figure.looksHeard = true;
+				if (!RemotePlayers::FigureLooked(a_part.playerId, *looks)) {
+					Remove(a_part.playerId, figure, "they are of another race or sex now");
+				}
+			}
+		} else if (type == MT::kPlayerFace) {
+			if (const auto face = Protocol::DecodePlayerFace(a_part.said)) {
+				figures[a_part.playerId].faceHeard = true;
+				RemotePlayers::FigureFaced(a_part.playerId, *face);
+			}
+		} else if (type == MT::kPlayerActions) {
+			if (const auto acts = Protocol::DecodePlayerActions(a_part.said); acts && GhostRules::WalksAt(a_part.place)) {
+				RemotePlayers::FigureActed(a_part.playerId, acts->actions);
+			}
+		} else if (type == MT::kModLook) {
+			if (auto part = Protocol::DecodeModLookPart(a_part.said)) {
+				part->player = a_part.playerId;  // the server's word on whose it is, not the message's own
+				RemotePlayers::FigureModLooked(a_part.playerId, *part);
 			}
 		}
-		// The rest (a face, actions) is for one on foot: not shown yet.
 		return {};
+	}
+
+	namespace
+	{
+		// Nothing is said of our player any more, and what was is owed again.
+		void Silent()
+		{
+			Record(false);
+			farthest.clear();
+			again = {};
+			saidLooks.reset();
+			saidFace.reset();
+			faceSettle.Reset();
+			ourPlace = Protocol::OpeningPart::kOnFoot;
+			nextSay = nextLooks = lookAt = faceAt = {};
+		}
 	}
 
 	void Left(std::uint32_t a_playerId)
 	{
+		again.Left(a_playerId);
 		farthest.erase(a_playerId);
-		if (const auto it = figures.find(a_playerId); it != figures.end()) {
+		if (const auto it = figures.find(a_playerId); it != figures.end() && !(over && it->second.way == Way::kFoot)) {
 			Remove(it->first, it->second, "they are out of their opening");
 			figures.erase(it);
+			RemotePlayers::ForgetFigure(a_playerId);
 		}
 	}
 
 	void Clear()
 	{
 		for (auto& [player, figure] : figures) {
-			Remove(player, figure, "our own opening is over, or the session");
+			Remove(player, figure, "the session is over");
+			RemotePlayers::ForgetFigure(player);
 		}
 		figures.clear();
-		farthest.clear();
-		nextSay = nextLooks = {};
+		Silent();
+		over = false;
+	}
+
+	void Over()
+	{
+		over = true;
+		for (auto it = figures.begin(); it != figures.end();) {
+			if (it->second.id != 0 && it->second.way == Way::kFoot && it->second.heardAt) {
+				++it;
+				continue;
+			}
+			Remove(it->first, it->second, "our own opening is over");
+			RemotePlayers::ForgetFigure(it->first);
+			it = figures.erase(it);
+		}
+		Silent();
+	}
+
+	void After()
+	{
+		if (!over || figures.empty()) {
+			return;
+		}
+		const auto now = Clock::now();
+		const auto ours = RE::PlayerCharacter::GetSingleton();
+		for (auto it = figures.begin(); it != figures.end();) {
+			auto& [player, figure] = *it;
+			const bool seen = RemotePlayers::IsSeen(player);
+			if (ours && figure.id != 0 && GhostRules::StaysAfter(seen, now - *figure.heardAt)) {
+				Tend(player, figure, ours, std::nullopt, nullptr, now);
+				++it;
+				continue;
+			}
+			Remove(player, figure, seen ? "its friend stands here now" : "no word of them");
+			RemotePlayers::ForgetFigure(player);
+			it = figures.erase(it);
+		}
 	}
 
 	void ForgetWorld()
@@ -460,7 +647,17 @@ namespace OpeningGhosts
 			buildsBefore += figure.solid.Builds();
 			drawnBefore += figure.drawnFrames;
 		}
-		figures.clear();  // heard again within seconds
+		// What was heard of each stays: who they are is not said again for our load.
+		for (auto& [player, figure] : figures) {
+			Figure kept;
+			kept.place = figure.place;
+			kept.race = figure.race;
+			kept.female = figure.female;
+			kept.looksHeard = figure.looksHeard;
+			kept.faceHeard = figure.faceHeard;
+			kept.knownSince = figure.knownSince;
+			figure = std::move(kept);
+		}
 		nextSay = nextLooks = {};
 		PublishIds();
 	}
@@ -498,6 +695,9 @@ namespace OpeningGhosts
 			if (const auto actor = figure.actor.get(); actor && actor->Is3DLoaded()) {
 				const auto tint = Face::TintShown(actor.get(), FaceRules::TINT_GREY, nullptr);
 				out += std::format(" tintShown={}/{}", tint.set, tint.materials);
+			}
+			if (figure.way == Way::kFoot) {
+				out += std::format(" foot=1 alpha={:.2f} {}", figure.alpha, RemotePlayers::DescribeWalk(player, figure.actor.get().get()));
 			}
 			if (figure.seat) {
 				out += std::format(" toward=[{}] ahead=[{}]", FarPoint({ seat.hips.x - figure.own.x, seat.hips.y - figure.own.y, 0.0f }), FarPoint({ 0.0f, 1.0f, 0.0f }));

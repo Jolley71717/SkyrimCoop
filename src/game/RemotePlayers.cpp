@@ -20,6 +20,7 @@
 #include "game/EngineDelete.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
+#include "game/GhostRules.h"
 #include "game/Duels.h"
 #include "game/Gear.h"
 #include "game/HeelRules.h"
@@ -437,6 +438,10 @@ namespace RemotePlayers
 		// The figures of friends in our opening (PlaceGhost), under lock, and the ids of those on their way out.
 		std::unordered_map<RE::Actor*, RE::FormID> ghosts;
 		std::set<RE::FormID>                       ghostsOut;
+		// What is known of a friend whose figure walks in our opening, by player: the same as of a stand-in's, in a book of its own,
+		// so that nothing said of an opening is ever a stand-in's in the shared world. Under lock what is under it in players.
+		std::unordered_map<std::uint32_t, Remote>       figures;
+		std::unordered_map<RE::Actor*, std::uint32_t> walkers;  // the figures on their feet, under lock: not those of the cart
 		PeaceRules::IdSet<PeaceRules::MAX_WATCHED> ghostIds;  // both, for the hook below on any thread
 
 		// An actor gets its character controller, and its body goes into the physics world, in its InitHavok alone, which the engine
@@ -449,6 +454,44 @@ namespace RemotePlayers
 		HavokFn                    originalHavok = nullptr;
 		bool                       havokHooked = false;
 		std::atomic<std::uint64_t> havokRefused{ 0 };
+		// A figure's blow ends before it is one. The engine strikes at three words of an attack's animation, each with a handler of
+		// its own (vtable slot 1): the hit frame (+7CCCC0, which strikes by +6CBEE0: who is hit, the stamina, and the noise that
+		// others hear, +69FE50), the word before it that has others raise their guard (+7CCD50), and an arrow let go (+7CDD40).
+		// None of the three runs for a figure; only the attack's own step is taken, as the hit frame's handler ends with.
+		using WordFn = bool (*)(void*, RE::Actor*, const RE::BSFixedString&);
+		constexpr std::size_t      WORD_INDEX = 1;
+		WordFn                     originalHitFrame = nullptr;
+		WordFn                     originalAnticipate = nullptr;
+		WordFn                     originalArrow = nullptr;
+		bool                       blowsHooked = false;
+		std::atomic<std::uint64_t> blowsRefused{ 0 };
+		bool                       RefusesBlow(RE::Actor* a_actor)
+		{
+			if (!a_actor || !ghostIds.Contains(a_actor->GetFormID())) {
+				return false;
+			}
+			blowsRefused.fetch_add(1, std::memory_order_relaxed);
+			return true;
+		}
+		bool HitFrameHook(void* a_this, RE::Actor* a_actor, const RE::BSFixedString& a_word)
+		{
+			if (!RefusesBlow(a_actor)) {
+				return originalHitFrame(a_this, a_actor, a_word);
+			}
+			if (const auto state = a_actor->AsActorState(); state && state->GetAttackState() == RE::ATTACK_STATE_ENUM::kSwing) {
+				state->actorState1.meleeAttackState = RE::ATTACK_STATE_ENUM::kHit;  // engine-direct: as the handler this stands in for does itself, +7CCCC0
+			}
+			return true;
+		}
+		bool AnticipateHook(void* a_this, RE::Actor* a_actor, const RE::BSFixedString& a_word)
+		{
+			return RefusesBlow(a_actor) || originalAnticipate(a_this, a_actor, a_word);
+		}
+		bool ArrowHook(void* a_this, RE::Actor* a_actor, const RE::BSFixedString& a_word)
+		{
+			return RefusesBlow(a_actor) || originalArrow(a_this, a_actor, a_word);
+		}
+
 		// The preset one is being placed from, while its id is not known yet: its 3D may be set up on another thread before the call
 		// that places it returns. Only stand-ins are made from presets, and in our opening there are none.
 		std::atomic<const RE::TESBoundObject*> placingGhost{ nullptr };
@@ -485,12 +528,12 @@ namespace RemotePlayers
 			std::vector<std::uint32_t> ids;
 			ids.reserve(watched);
 			std::erase_if(ghostsOut, [](RE::FormID a_id) { return std::ranges::none_of(retiring, [&](const auto& a_gone) { return a_gone.second == a_id; }); });
-			std::vector<std::uint32_t> figures{ ghostsOut.begin(), ghostsOut.end() };
+			std::vector<std::uint32_t> bodiless{ ghostsOut.begin(), ghostsOut.end() };
 			for (const auto& [actor, id] : ghosts) {
 				ids.push_back(id);
-				figures.push_back(id);
+				bodiless.push_back(id);
 			}
-			ghostIds.Assign(figures);
+			ghostIds.Assign(bodiless);
 			for (const auto& [actor, playerId] : byActor) {
 				if (const auto player = players.find(playerId); player != players.end() && player->second.standInId != 0) {
 					ids.push_back(player->second.standInId);
@@ -1951,6 +1994,73 @@ namespace RemotePlayers
 		};
 		DeedSink deedSink;
 
+		// A figure on its feet, in its own update: put on its path each frame, as it has no controller for the engine to move it by,
+		// its legs driven by the same channels and actions as a stand-in's. False: it is none of those.
+		bool WalkFigure(RE::Actor* a_this, float a_delta)
+		{
+			std::optional<StateBuffer::Sampled> sample;
+			std::array<float, 3>                way{};
+			Gait::Step                          step;
+			std::vector<NpcRules::Event>        actions;
+			std::uint32_t                       playerId = 0;
+			{
+				std::scoped_lock l{ lock };
+				const auto       walk = walkers.find(a_this);
+				const auto       it = walk != walkers.end() ? figures.find(walk->second) : figures.end();
+				if (it == figures.end() || it->second.standInId != a_this->GetFormID()) {
+					return false;
+				}
+				playerId = it->first;
+				auto&      figure = it->second;
+				const auto now = Clock::now();
+				sample = figure.buffer.Sample(now);
+				if (sample) {
+					way = figure.buffer.PathVelocity(now);
+					figure.air.See((sample->state.flags & Protocol::kJumping) != 0, (std::max)(way[2], figure.buffer.PathVelocity(now + StateBuffer::PATH_SPAN)[2]));
+					step = Gait::Next(figure.shown, sample->state, sample->held, figure.air);
+					actions = figure.actions.DueEvents(now - StateBuffer::Buffer::Delay());
+				}
+			}
+			if (!sample || !a_this->Is3DLoaded()) {
+				a_this->UpdateNoAI(a_delta);
+				return true;
+			}
+			const auto& to = sample->state;
+			a_this->SetPosition(Numbers::Point(RE::NiPoint3{ to.x, to.y, to.z }, a_this->GetPosition(), "a figure's place"), true);  // engine-direct: it has no controller for the engine's step; the game's own placing, +6770A0
+			ActorEngine::NotePlaced(a_this, { way[0], way[1], way[2] });
+			a_this->SetHeading(Numbers::Angle(to.heading, a_this->GetAngleZ(), "a figure's heading"));
+			a_this->data.angle.x = Numbers::Angle(StandInRules::AimPitch(to), a_this->data.angle.x, "a figure's aim");  // engine-direct: its AI, whose turn (+6740B0) would pitch it, is held
+			ShowMoves(a_this, Gait::Bits(step, to));
+			GaitDrive::Values values{ step.speed, step.direction };
+			values.look = true;
+			values.lookPitch = Gait::LookPitch(to);
+			DriveLegs(a_this, values);
+			a_this->UpdateNoAI(a_delta);
+			StandInPeace::AfterUpdate(a_this);
+			const Own                                      own;
+			std::vector<std::pair<std::string_view, bool>> results;
+			for (const auto event : step.events) {
+				const auto teller = Gait::TellerOf(event);
+				ActionLog::Often("animation event or action by", a_this);
+				results.emplace_back(event, teller == Gait::Teller::kSneak ? MoveActions::Sneak(a_this, event == Gait::SNEAK_START) :
+				                            teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_this, event == Gait::SPRINT_START) :
+				                                                              a_this->NotifyAnimationGraph(Name(event)));  // engine-direct: a jump's own events, as a stand-in placed each frame gets them: +675110 needs a controller
+			}
+			for (const auto& action : actions) {
+				(void)Reactions::Play(a_this, action);  // GhostRules::Plays' events alone, with no stagger: none is a cast's or a shot's
+			}
+			(void)RemotePlayers::FinishDraw(a_this, (to.flags & Protocol::kWeaponDrawn) != 0);
+			std::scoped_lock l{ lock };
+			if (const auto it = figures.find(playerId); it != figures.end() && it->second.standInId == a_this->GetFormID()) {
+				it->second.shown = Gait::Settle(step.shown, results);
+				++it->second.drawn;
+				for (const auto& action : actions) {
+					it->second.played.Add(action.name);
+				}
+			}
+			return true;
+		}
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			// A getting up asked for by the furniture tick is started here, in the actor's own update, on its thread (its
@@ -1958,6 +2068,9 @@ namespace RemotePlayers
 			Furniture::BeforeUpdate(a_this);
 			// One of ours out of sight does nothing while they are (OutOfSight.h).
 			if (OutOfSight::Has(a_this->GetFormID())) {
+				if (ghostIds.Contains(a_this->GetFormID()) && WalkFigure(a_this, a_delta)) {
+					return;
+				}
 				a_this->UpdateNoAI(a_delta);
 				return;
 			}
@@ -2617,21 +2730,7 @@ namespace RemotePlayers
 				a_remote.handBack = {};    // it was the way of the body that goes
 				a_remote.actions.Clear();  // no stand-in plays them now
 			}
-			a_remote.standIn = {};
-			a_remote.dressed = false;
-			a_remote.checked = false;
-			a_remote.wornShown = 0;
-			a_remote.voiceShown = 0;
-			a_remote.voiceWanted = 0;
-			a_remote.voiceJudged = false;
-			a_remote.drawFix.Reset();
-			a_remote.copy = nullptr;
-			a_remote.faceShown = 0;
-			a_remote.faceTried = 0;
-			a_remote.watch = {};
-			a_remote.equipNudge.Reset();
-			a_remote.drawnWatch.Reset();
-			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = a_remote.skinsShown = false;
+			StandsNoMore(a_remote);
 			a_remote.placeAfter = Clock::now() + (a_replaced ? Clock::duration::zero() : Clock::duration{ RESPAWN_AFTER });
 		}
 
@@ -2769,18 +2868,14 @@ namespace RemotePlayers
 		// Whether an actor stands on that copy: a stand-in here, or one on its way out whose 3D may still be built from it.
 		bool CopyInUse(const RE::TESNPC* a_copy)
 		{
-			return std::ranges::any_of(players, [&](const auto& a_entry) { return a_entry.second.copy == a_copy; }) ||
+			const auto on = [&](const auto& a_entry) { return a_entry.second.copy == a_copy; };
+			return std::ranges::any_of(players, on) || std::ranges::any_of(figures, on) ||
 			       std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.copy == a_copy; });
 		}
 
-		void Place(std::uint32_t a_id, Remote& a_remote, const Protocol::PlayerState& a_at)
+		// What it is placed from: its preset, or the copy of it with its friend's face.
+		RE::TESNPC* BaseWithFace(std::uint32_t a_id, Remote& a_remote, RE::TESNPC* preset)
 		{
-			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto preset = BaseFor(a_remote.shownAs ? a_remote.shownAs->preset : NORD_RACE, a_remote.looks->female);
-			if (!preset || !player) {
-				a_remote.placeAfter = Clock::now() + 10s;  // said once in the log; looked at again now and then
-				return;
-			}
 			// Its friend's face, on a copy of the preset, when the face is for that preset's race and sex (FaceRules::Fits).
 			auto fit = FitOf(a_remote, preset, Face::Full());
 			RE::TESNPC* base = preset;
@@ -2812,6 +2907,60 @@ namespace RemotePlayers
 			if (base != preset && !IsBeast(a_remote)) {
 				HeadShape::Give(base, a_remote.head.value_or(HeadShape::Shape{}));  // for its head from the first; none: a copy used again keeps no other's
 			}
+			return base;
+		}
+
+		// It stands here now, with nothing on it yet.
+		void Stands(Remote& a_remote, RE::Actor* a_actor, RE::TESNPC* a_preset, RE::TESNPC* a_base)
+		{
+			a_remote.standIn = a_actor->GetHandle();
+			a_remote.base = a_preset;
+			a_remote.copy = a_base != a_preset ? a_base : nullptr;
+			a_remote.faceShown = a_remote.copy && !IsBeast(a_remote) ? FaceRules::Hash(*a_remote.face) : 0;
+			a_remote.weightShown = a_remote.looks->weight;
+			a_remote.watch = {};
+			a_remote.dressed = false;
+			a_remote.checked = false;
+			a_remote.wornShown = 0;
+			a_remote.voiceShown = 0;
+			a_remote.voiceWanted = 0;
+			a_remote.voiceJudged = false;
+			a_remote.drawFix.Reset();
+			a_remote.equipNudge.Reset();
+			a_remote.placedAt = Clock::now();
+			a_remote.tintAt = {};  // a new head is looked at as soon as it is there
+			++a_remote.placed;
+		}
+
+		// And no more.
+		void StandsNoMore(Remote& a_remote)
+		{
+			a_remote.standIn = {};
+			a_remote.dressed = false;
+			a_remote.checked = false;
+			a_remote.wornShown = 0;
+			a_remote.voiceShown = 0;
+			a_remote.voiceWanted = 0;
+			a_remote.voiceJudged = false;
+			a_remote.drawFix.Reset();
+			a_remote.copy = nullptr;
+			a_remote.faceShown = 0;
+			a_remote.faceTried = 0;
+			a_remote.watch = {};
+			a_remote.equipNudge.Reset();
+			a_remote.drawnWatch.Reset();
+			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = a_remote.skinsShown = false;
+		}
+
+		void Place(std::uint32_t a_id, Remote& a_remote, const Protocol::PlayerState& a_at)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto preset = BaseFor(a_remote.shownAs ? a_remote.shownAs->preset : NORD_RACE, a_remote.looks->female);
+			if (!preset || !player) {
+				a_remote.placeAfter = Clock::now() + 10s;  // said once in the log; looked at again now and then
+				return;
+			}
+			const auto base = BaseWithFace(a_id, a_remote, preset);
 			ActionLog::Did("place a copy of", base);
 			const auto placed = CellLists::PlaceActor(base);
 			const auto actor = placed.get();
@@ -2826,7 +2975,8 @@ namespace RemotePlayers
 				a_remote.placeAfter = Clock::now() + 30s;
 				return;
 			}
-			if (std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.standsFor == a_id; })) {
+			const auto figure = figures.find(a_id);  // from our opening, which goes in the frame this one is drawn in
+			if ((figure != figures.end() && figure->second.standInId != 0) || std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.standsFor == a_id; })) {
 				// It takes over from one still standing: no fade in for it. The game's own way, as it does with a reference it
 				// has just placed (+365360, ID 22575; SE +307FE0, ID 22092): its Load3D (+2E9EE0, ID 19727; SE +28FB90, ID
 				// 19300) then ends the fade and takes the bit off. In a loaded cell the process that fades is made before the 3D is
@@ -2849,23 +2999,7 @@ namespace RemotePlayers
 			a_remote.baseShouts = Gear::BaseShouts(actor);
 			HookCharacterMagic(actor);
 			placedThisRun = true;
-			a_remote.standIn = actor->GetHandle();
-			a_remote.base = preset;
-			a_remote.copy = base != preset ? base : nullptr;
-			a_remote.faceShown = a_remote.copy && !IsBeast(a_remote) ? FaceRules::Hash(*a_remote.face) : 0;
-			a_remote.weightShown = a_remote.looks->weight;
-			a_remote.watch = {};
-			a_remote.dressed = false;
-			a_remote.checked = false;
-			a_remote.wornShown = 0;
-			a_remote.voiceShown = 0;
-			a_remote.voiceWanted = 0;
-			a_remote.voiceJudged = false;
-			a_remote.drawFix.Reset();
-			a_remote.equipNudge.Reset();
-			a_remote.placedAt = Clock::now();
-			a_remote.tintAt = {};  // a new head is looked at as soon as it is there
-			++a_remote.placed;
+			Stands(a_remote, actor, preset, base);
 			{
 				std::scoped_lock l{ lock };
 				a_remote.standInId = actor->GetFormID();
@@ -2877,7 +3011,7 @@ namespace RemotePlayers
 			}
 			Allies::LookSoon();  // their companions are judged by it from the next tick on (StandInPeace)
 			logs::info("Players: player {}'s stand-in {:08X} placed (base {:08X}, preset {:08X}, face {}) at ({:.0f},{:.0f},{:.0f}) in {:08X}", a_id, a_remote.standInId,
-				base->GetFormID(), preset->GetFormID(), FaceRules::FitName(fit), a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace);
+				base->GetFormID(), preset->GetFormID(), FaceRules::FitName(a_remote.fit), a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace);
 		}
 
 		// A stand-in's face tint, once its head is built and every TINT_EVERY after (its 3D may be built again): the
@@ -2977,8 +3111,10 @@ namespace RemotePlayers
 		// A placed stand-in's face: placed again (no sooner than FACE_REMAKE_COOL after the last time) when the face it
 		// should show is not the one it was placed for (a face came, changed, or was given up), and its head watched while
 		// it stands on a copy (FaceRules::Watch): built again once, then its friend's face given up for the session when
-		// it shows none, or when our own player's head went while it stood there. True: taken away (placed again soon).
-		bool FaceStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
+		// it shows none, or when our own player's head went while it stood there. True: taken away (placed again soon), by a_goes,
+		// which is told why.
+		template <class Goes>
+		bool FaceStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now, const Goes& a_goes)
 		{
 			if (WantedFace(a_remote, a_remote.base) != a_remote.faceTried) {
 				if (a_now < a_remote.faceRemakeAfter) {
@@ -2986,7 +3122,7 @@ namespace RemotePlayers
 				}
 				a_remote.faceRemakeAfter = a_now + FACE_REMAKE_COOL;
 				++a_remote.faceRemakes;
-				TakeAway(a_id, a_remote, "their face changed", true);
+				a_goes("their face changed");
 				return true;
 			}
 			if (IsBeast(a_remote)) {
@@ -3034,7 +3170,7 @@ namespace RemotePlayers
 				logs::warn("Face: player {}'s stand-in {:08X} still shows no head after its 3D was built again; their face is given up here for the session (the preset's)",
 					a_id, a_remote.standInId);
 			}
-			TakeAway(a_id, a_remote, "its face showed no head", true);
+			a_goes("its face showed no head");
 			return true;
 		}
 
@@ -3294,6 +3430,15 @@ namespace RemotePlayers
 		// Without it no friend is shown in our opening: a figure there must never have a body.
 		havokHooked = HookSlot<HavokFn>(characterVtable, HAVOK_INDEX, &HavokHook, originalHavok, "Character body in the physics");
 		prepareHooked = HookSlot<PrepareFn>(characterVtable, PREPARE_INDEX, &PrepareHook, originalPrepare, "Character animation update");
+		{
+			// Without all three no friend walks in our opening: a swing there must never be a blow.
+			REL::Relocation<std::uintptr_t> hitFrame{ RE::VTABLE_HitFrameHandler[0] };
+			REL::Relocation<std::uintptr_t> anticipate{ RE::VTABLE_AnticipateAttackHandler[0] };
+			REL::Relocation<std::uintptr_t> arrow{ RE::VTABLE_ArrowReleaseHandler[0] };
+			blowsHooked = HookSlot<WordFn>(hitFrame.address(), WORD_INDEX, &HitFrameHook, originalHitFrame, "hit frame of an attack") &&
+			              HookSlot<WordFn>(anticipate.address(), WORD_INDEX, &AnticipateHook, originalAnticipate, "word before a hit frame") &&
+			              HookSlot<WordFn>(arrow.address(), WORD_INDEX, &ArrowHook, originalArrow, "arrow let go");
+		}
 		HookIdlePick();
 		HookActions();
 		HookDialogueItem();
@@ -3431,13 +3576,9 @@ namespace RemotePlayers
 		// A stand-in already there is placed again with it in the next frame (FaceStep), when it is one that goes on.
 	}
 
-	void ModLooked(const Protocol::ModLookPart& a_part)
+	// A part of what mods add to a friend's looks, kept with the rest known of them.
+	static void KeepModLook(Remote& remote, const Protocol::ModLookPart& a_part)
 	{
-		const auto it = players.find(a_part.player);
-		if (it == players.end()) {
-			return;
-		}
-		auto&      remote = it->second;
 		const auto whole = remote.modLooksIn[static_cast<std::size_t>(a_part.kind)].Add(a_part);
 		if (!whole) {
 			return;
@@ -3506,6 +3647,13 @@ namespace RemotePlayers
 				WornShapes::Came(a_part.player, std::move(*places));
 			}
 			break;
+		}
+	}
+
+	void ModLooked(const Protocol::ModLookPart& a_part)
+	{
+		if (const auto it = players.find(a_part.player); it != players.end()) {
+			KeepModLook(it->second, a_part);
 		}
 	}
 
@@ -3608,7 +3756,7 @@ namespace RemotePlayers
 				}
 				continue;
 			}
-			if (FaceStep(id, remote, actor.get(), now)) {
+			if (FaceStep(id, remote, actor.get(), now, [&](std::string_view a_why) { TakeAway(id, remote, a_why, true); })) {
 				continue;  // placed again with the face it should show
 			}
 			if (remote.drawnWatch.Tick(actor->Is3DLoaded(), now)) {
@@ -3735,7 +3883,7 @@ namespace RemotePlayers
 		RaceMenu::ForgetAll();
 		Face::ForgetCopies();  // a load may free the copies made before it: new ones are made
 		std::scoped_lock l{ lock };
-		for (auto& [id, remote] : players) {
+		const auto forget = [](Remote& remote) {
 			remote.standIn = {};
 			remote.standInId = 0;
 			remote.body = {};
@@ -3748,7 +3896,14 @@ namespace RemotePlayers
 			remote.dressed = false;
 			remote.shown = {};
 			remote.buffer.Clear();  // the states before the load are of another moment
+		};
+		for (auto& [id, remote] : players) {
+			forget(remote);
 		}
+		for (auto& [id, figure] : figures) {
+			forget(figure);
+		}
+		walkers.clear();
 		byActor.clear();
 		// Those on their way out go with the world too: the load lets go of every reference this game placed.
 		retiring.clear();
@@ -3811,19 +3966,21 @@ namespace RemotePlayers
 			++taken;
 		}
 		// The figures in our opening, which the game saves in by itself: they stay, kept out of the save, or go.
-		std::vector<std::pair<RE::Actor*, RE::FormID>> figures;
+		std::vector<std::pair<RE::Actor*, RE::FormID>> standing;
 		{
 			std::scoped_lock l{ lock };
-			figures.assign(ghosts.begin(), ghosts.end());
+			standing.assign(ghosts.begin(), ghosts.end());
 		}
-		for (const auto& [pointer, id] : figures) {
+		for (const auto& [pointer, id] : standing) {
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
 			if (!actor || actor != pointer || actor->IsDeleted()) {
 				continue;
 			}
 			const auto base = actor->GetObjectReference();
-			if (KeepOutOfSave(actor)) {
-				takenForSave.push_back({ id, base ? base->GetFormID() : 0 });
+			// It first, then the copy of its preset it stands on, as a stand-in: the save names neither.
+			const auto preset = Face::PresetOf(base);
+			if (KeepOutOfSave(actor) && (!preset || KeepOutOfSave(base))) {
+				takenForSave.push_back({ id, preset ? preset->GetFormID() : (base ? base->GetFormID() : 0) });
 				logs::info("Opening: figure {:08X} stays through the save, kept out of it", id);
 			} else {
 				SendOut(actor, {});
@@ -3969,13 +4126,8 @@ namespace RemotePlayers
 		return hooked && havokHooked && prepareHooked;
 	}
 
-	RE::Actor* PlaceGhost(RE::FormID a_race, bool a_female, const RE::NiPoint3& a_at, float a_heading)
+	static RE::Actor* PutGhost(RE::TESNPC* base, const RE::NiPoint3& a_at, float a_heading)
 	{
-		auto base = BaseFor(a_race, a_female);
-		base = base ? base : BaseFor(NORD_RACE, a_female);  // a race with no preset, or one this game lacks: a person rather than nobody
-		if (!GhostsReady() || !base) {
-			return nullptr;
-		}
 		ActionLog::Did("place a figure of", base);
 		placingGhost.store(base, std::memory_order_release);
 		const auto placed = CellLists::PlaceActor(base);
@@ -4007,11 +4159,206 @@ namespace RemotePlayers
 		return actor;
 	}
 
+	RE::Actor* PlaceGhost(RE::FormID a_race, bool a_female, const RE::NiPoint3& a_at, float a_heading)
+	{
+		auto base = BaseFor(a_race, a_female);
+		base = base ? base : BaseFor(NORD_RACE, a_female);  // a race with no preset, or one this game lacks: a person rather than nobody
+		return GhostsReady() && base ? PutGhost(base, a_at, a_heading) : nullptr;
+	}
+
+	bool FiguresReady()
+	{
+		return GhostsReady() && blowsHooked;
+	}
+
+	static Remote& FigureOf(std::uint32_t a_playerId)
+	{
+		if (const auto it = figures.find(a_playerId); it != figures.end()) {
+			return it->second;
+		}
+		std::scoped_lock l{ lock };
+		return figures[a_playerId];
+	}
+
+	void FigureMoved(std::uint32_t a_playerId, const Protocol::PlayerState& a_state)
+	{
+		auto&            figure = FigureOf(a_playerId);
+		std::scoped_lock l{ lock };
+		(void)figure.buffer.Push(a_state, Clock::now());
+	}
+
+	bool FigureLooked(std::uint32_t a_playerId, const Protocol::PlayerLooks& a_looks)
+	{
+		auto& figure = FigureOf(a_playerId);
+		auto  looks = a_looks;
+		figure.shownAs = StandInRules::BodyFor(RaceFactsOf(a_looks.race, a_looks.female), figure.shownAs, NORD_RACE);
+		looks.race = figure.shownAs->race;
+		const auto change = figure.looks ? StandInRules::Compare(*figure.looks, looks) : StandInRules::Change::kRemake;
+		figure.looks = looks;
+		figure.dressed = figure.dressed && change == StandInRules::Change::kSame;
+		return figure.standInId == 0 || change != StandInRules::Change::kRemake;
+	}
+
+	void FigureFaced(std::uint32_t a_playerId, const Protocol::PlayerFace& a_face)
+	{
+		if (a_face.race != 0) {
+			if (const auto body = StandInRules::BodyOf(RaceFactsOf(a_face.race, a_face.female), NORD_RACE); !body || body->beast) {
+				return;
+			}
+		}
+		FigureOf(a_playerId).face = a_face;  // one that stands already is placed again with it (TendFigure)
+	}
+
+	void FigureModLooked(std::uint32_t a_playerId, const Protocol::ModLookPart& a_part)
+	{
+		// The shapes of what is worn are asked for and answered in the shared world alone.
+		if (a_part.kind != Protocol::ModLookKind::kShapes && a_part.kind != Protocol::ModLookKind::kShapeWanted && a_part.kind != Protocol::ModLookKind::kShapePlaces) {
+			KeepModLook(FigureOf(a_playerId), a_part);
+		}
+	}
+
+	void FigureActed(std::uint32_t a_playerId, const std::vector<Protocol::PlayerAction>& a_actions)
+	{
+		auto&            figure = FigureOf(a_playerId);
+		const auto       now = Clock::now();
+		std::scoped_lock l{ lock };
+		if (figure.standInId == 0) {
+			return;
+		}
+		for (const auto& action : a_actions) {
+			if (GhostRules::Plays(action.event, action.stagger.has_value())) {
+				figure.actions.Push(NpcRules::Event{ action.event, std::nullopt }, action.sentMs ? figure.buffer.sender.At(action.sentMs) : std::nullopt, now);
+			}
+		}
+	}
+
+	RE::Actor* PlaceFigure(std::uint32_t a_playerId, const Protocol::PlayerState& a_at)
+	{
+		auto& figure = FigureOf(a_playerId);
+		if (!FiguresReady() || !figure.looks) {
+			return nullptr;
+		}
+		const auto preset = BaseFor(figure.shownAs ? figure.shownAs->preset : NORD_RACE, figure.looks->female);
+		if (!preset) {
+			return nullptr;
+		}
+		const auto base = BaseWithFace(a_playerId, figure, preset);
+		const auto actor = PutGhost(base, { a_at.x, a_at.y, a_at.z }, a_at.heading);
+		if (!actor) {
+			return nullptr;
+		}
+		Stands(figure, actor, preset, base);
+		std::scoped_lock l{ lock };
+		figure.standInId = actor->GetFormID();
+		figure.shown = {};
+		figure.actions.Clear();
+		walkers[actor] = a_playerId;
+		return actor;
+	}
+
+	bool TendFigure(std::uint32_t a_playerId, RE::Actor* a_actor)
+	{
+		auto& figure = FigureOf(a_playerId);
+		if (figure.standInId == 0 || figure.standInId != a_actor->GetFormID() || !figure.looks) {
+			return false;
+		}
+		const auto                          now = Clock::now();
+		std::optional<StateBuffer::Sampled> sample;
+		{
+			std::scoped_lock l{ lock };
+			figure.buffer.Frame(now);
+			sample = figure.buffer.Sample(now);
+		}
+		RepairOursIfGone(now);
+		if (FaceStep(a_playerId, figure, a_actor, now, [](std::string_view) {})) {
+			return false;
+		}
+		if (!a_actor->Is3DLoaded()) {
+			return true;
+		}
+		if (!IsBeast(figure)) {
+			ModLooksStep(a_playerId, figure, a_actor, now);
+		}
+		if (!figure.dressed) {
+			Dress(a_playerId, figure, a_actor);
+		} else if (now >= figure.nextCheck) {
+			Check(a_playerId, figure, a_actor, now);
+		}
+		KeepFull(a_actor);
+		if (sample) {
+			FixDraw(a_playerId, figure, a_actor, sample->state, now);
+		}
+		return true;
+	}
+
+	void ForgetFigure(std::uint32_t a_playerId)
+	{
+		std::scoped_lock l{ lock };
+		figures.erase(a_playerId);
+	}
+
+	void Fade(RE::Actor* a_actor, float a_alpha)
+	{
+		// As Papyrus' SetAlpha does it (+A02200): the actor's own share of its alpha, then the engine reckons the whole anew.
+		const auto process = a_actor->GetActorRuntimeData().currentProcess;
+		if (process && process->middleHigh) {
+			process->middleHigh->alphaMult = Numbers::Or((std::clamp)(a_alpha, 0.0f, 1.0f), 1.0f, "a figure's alpha");  // engine-direct: the function Papyrus' own is made of is this one write, +7270D0
+			a_actor->UpdateAlpha();
+		}
+	}
+
+	bool IsSeen(std::uint32_t a_playerId)
+	{
+		const auto it = players.find(a_playerId);
+		const auto actor = it != players.end() ? it->second.standIn.get() : nullptr;
+		const auto process = actor ? actor->GetActorRuntimeData().currentProcess : nullptr;
+		return actor && Retire::NextSeen({
+							.has3D = actor->Is3DLoaded(),
+							.dressed = it->second.dressed,
+							.process = process && process->high,
+							.fadingIn = FadingIn(actor.get()),
+						});
+	}
+
+	std::string DescribeWalk(std::uint32_t a_playerId, RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return "walk=none";
+		}
+		std::string out;
+		for (const auto name : { "Speed", "Direction" }) {
+			float v = 0.0f;
+			out += std::format(" graph{}={}", name, a_actor->GetGraphVariableFloat(Name(name), v) ? std::format("{:.2f}", v) : "none");
+		}
+		for (const auto name : { "bAnimationDriven", "IsSneaking", "IsSprinting", "bInJumpState" }) {
+			bool v = false;
+			out += std::format(" {}={}", name, a_actor->GetGraphVariableBool(Name(name), v) ? (v ? "1" : "0") : "none");
+		}
+		const auto       weapon = WeaponOf(a_actor);
+		std::scoped_lock l{ lock };
+		const auto       it = figures.find(a_playerId);
+		return it == figures.end() ? "walk=none" + out :
+		                             std::format("walk=1 moved={} face={} worn={}/{} weapon={} acted={} blowsRefused={}", it->second.drawn, FaceRules::FitName(it->second.fit), it->second.wornShown,
+										 it->second.looks ? it->second.looks->worn.size() : 0, weapon ? static_cast<int>(std::to_underlying(*weapon)) : -1, it->second.played.Total(), blowsRefused.load()) + out;
+	}
+
 	void GhostGoes(RE::FormID a_id, RE::Actor* a_actor, RE::FormID a_base, std::chrono::steady_clock::time_point a_placedAt)
 	{
 		{
 			std::scoped_lock l{ lock };
 			std::erase_if(ghosts, [&](const auto& a_ghost) { return a_ghost.second == a_id; });
+			for (auto it = walkers.begin(); it != walkers.end();) {
+				const auto figure = figures.find(it->second);
+				if (figure == figures.end() || figure->second.standInId != a_id) {
+					++it;
+					continue;
+				}
+				figure->second.standInId = 0;
+				figure->second.shown = {};
+				figure->second.actions.Clear();
+				StandsNoMore(figure->second);
+				it = walkers.erase(it);
+			}
 			if (a_actor) {
 				ghostsOut.insert(a_id);  // no body on its way out either
 			} else {
@@ -4019,9 +4366,12 @@ namespace RemotePlayers
 			}
 		}
 		if (a_actor) {
+			drive.Erase(a_actor);
+			RaceMenu::Forget(a_actor);
 			SendOut(a_actor, a_placedAt);
 		} else {
-			PutBy(a_id, a_base, false);  // its cell's changes may have it: it would come back with the cell
+			const auto preset = Face::PresetOf(RE::TESForm::LookupByID<RE::TESNPC>(a_base));
+			PutBy(a_id, preset ? preset->GetFormID() : a_base, false);  // its cell's changes may have it: it would come back with the cell
 		}
 	}
 

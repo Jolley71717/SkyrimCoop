@@ -3,6 +3,7 @@
 #include "SourceTree.h"
 
 #include <cctype>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -480,4 +481,59 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	CHECK(Body(players, "bool EffectHolds(").contains("holds(a_effect.baseEffect->conditions))&&holds(a_effect.conditions);"));
 	CHECK(Body(read("NpcSync.cpp"), "void Raised(").contains("Allies::LookSoon();"));
 	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));
+}
+
+TEST("figure wiring: what is said of a friend's opening reaches their figure alone, never their stand-in in the shared world")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const std::filesystem::path& a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	// The session hands it to the openings' side and to nobody else.
+	const auto session = read(std::filesystem::path{ "net" } / "Session.cpp");
+	const auto begin = session.find("case Protocol::MessageType::kOpening:");
+	REQUIRE(begin != std::string::npos);
+	const auto heard = session.substr(begin, session.find("break;", begin) - begin);
+	CHECK(heard.contains("OpeningGhosts::Heard(*msg)"));
+	CHECK(!heard.contains("RemotePlayers::"));
+	// And that side knows none of the ways into a stand-in.
+	const auto openings = read(std::filesystem::path{ "game" } / "OpeningGhosts.cpp");
+	for (const auto way : { "Moved(", "Looked(", "Faced(", "ModLooked(", "Acted(", "Joined(", "Renamed(" }) {
+		CHECK(!openings.contains(std::string{ "RemotePlayers::" } + way));
+	}
+	// Each of a figure's own ways keeps to the figures' book.
+	const auto friends = read(std::filesystem::path{ "game" } / "RemotePlayers.cpp");
+	for (const auto head : { "void FigureMoved(", "bool FigureLooked(", "void FigureFaced(", "void FigureModLooked(", "void FigureActed(", "Remote& FigureOf(", "RE::Actor* PlaceFigure(",
+			 "bool TendFigure(", "void ForgetFigure(", "bool WalkFigure(" }) {
+		const auto body = Body(friends, head);
+		CHECK(!body.contains("players"));
+		CHECK(!body.contains("byActor"));
+	}
+	// It is not named to the session's other parts as a friend's stand-in is.
+	CHECK(!Body(friends, "RE::NiPointer<RE::Actor> StandInOf(").contains("figures"));
+}
+
+TEST("figure wiring: a figure's swing is no blow, no stagger, no noise, and nobody detects it")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto friends = read("RemotePlayers.cpp");
+	// The blow: the engine's strike, whose noise is made in it, is reached only for one that is no figure.
+	CHECK(Body(friends, "bool HitFrameHook(").contains("if(!RefusesBlow(a_actor)){returnoriginalHitFrame("));
+	CHECK(Body(friends, "bool AnticipateHook(").contains("returnRefusesBlow(a_actor)||originalAnticipate("));
+	CHECK(Body(friends, "bool ArrowHook(").contains("returnRefusesBlow(a_actor)||originalArrow("));
+	CHECK(Body(friends, "bool RefusesBlow(").contains("!ghostIds.Contains(a_actor->GetFormID())"));
+	CHECK(Body(friends, "bool FiguresReady(").contains("GhostsReady()&&blowsHooked"));
+	CHECK(Body(friends, "RE::Actor* PlaceFigure(").contains("if(!FiguresReady()"));
+	// The stagger: only what GhostRules::Plays lets through is kept, and never one's size.
+	const auto acted = Body(friends, "void FigureActed(");
+	CHECK(acted.contains("if(GhostRules::Plays(action.event,action.stagger.has_value()))"));
+	CHECK(acted.contains("NpcRules::Event{action.event,std::nullopt}"));
+	// The detection: every figure that stands is among those nobody sees or hears, before it is tended.
+	const auto openings = read("OpeningGhosts.cpp");
+	CHECK(Body(openings, "void PublishIds(").contains("OutOfSight::KeepDrawn(ids);"));
+	CHECK(Body(openings, "void Place(").contains("PublishIds();"));
+	CHECK(Body(read("OutOfSight.cpp"), "DetectionHook(").contains("(a_this&&Has(a_this->GetFormID()))||(a_other&&Has(a_other->GetFormID()))"));
+	// And no save holds one, nor the copy of a preset it stands on.
+	CHECK(Body(friends, "void BeforeSave(").contains("if(KeepOutOfSave(actor)&&(!preset||KeepOutOfSave(base))){"));
 }
