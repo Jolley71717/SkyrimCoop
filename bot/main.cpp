@@ -525,12 +525,12 @@ int main(int argc, char* argv[])
 	std::optional<float>             openingFor;
 	std::optional<Clock::time_point> openingEnds;
 	bool                             apart = false;
-	bool                             onCart = false;  // in its opening: riding to Helgen
+	std::uint8_t                     openingPlace = Protocol::OpeningPart::kOnFoot;  // where in its opening
 	auto                             nextOpening = started;
 	auto                             nextOpeningLooks = started;
 	std::map<std::uint32_t, std::uint8_t> openingPlaces;  // what others in their openings said last
 	const auto openingPart = [&](std::vector<std::uint8_t> a_said) {
-		return Protocol::Encode(Protocol::OpeningPart{ 0, onCart ? Protocol::OpeningPart::kRiding : Protocol::OpeningPart::kOnFoot, std::move(a_said) });
+		return Protocol::Encode(Protocol::OpeningPart{ 0, openingPlace, std::move(a_said) });
 	};
 	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
@@ -1115,7 +1115,7 @@ int main(int argc, char* argv[])
 			goApart(a_action.on);
 			break;
 		case V::kCart:
-			onCart = a_action.on;
+			openingPlace = a_action.on ? Protocol::OpeningPart::kRiding : static_cast<std::uint8_t>(a_action.value);
 			nextOpening = Clock::now();
 			break;
 		case V::kRoom:
@@ -1778,7 +1778,7 @@ int main(int argc, char* argv[])
 							const auto known = openingPlaces.find(msg->playerId);
 							if (known == openingPlaces.end() || known->second != msg->place) {
 								openingPlaces[msg->playerId] = msg->place;
-								std::cout << std::format("player {} in their opening: {}", msg->playerId, msg->place == Protocol::OpeningPart::kRiding ? "rides" : "on foot") << std::endl;
+								std::cout << std::format("player {} in their opening: {}", msg->playerId, msg->place == Protocol::OpeningPart::kRiding ? "rides" : msg->place == Protocol::OpeningPart::kMaking ? "makes the character" : msg->place == Protocol::OpeningPart::kKeep ? "in the keep" : msg->place == Protocol::OpeningPart::kCave ? "in the cave" : "on foot") << std::endl;
 							}
 						}
 						break;

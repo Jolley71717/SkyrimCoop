@@ -1,11 +1,14 @@
 #pragma once
 
+#include "Protocol.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -28,6 +31,32 @@ namespace GhostRules
 	};
 
 	[[nodiscard]] inline float Flat(const Vec& a, const Vec& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+	// ---- where a friend is ----
+
+	// Where our player is in the opening, by MQ101's stage: 75 opens the race menu, 80 follows it (the block, the dragon); 200
+	// is set inside the keep, whichever way it was entered; 500 is the bridge that falls, the cave's beginning; 900 the way out.
+	[[nodiscard]] constexpr std::uint8_t PlaceAt(bool a_onCart, std::uint16_t a_stage)
+	{
+		using Part = Protocol::OpeningPart;
+		return a_onCart ? Part::kRiding :
+			a_stage >= 75 && a_stage < 80   ? Part::kMaking :
+			a_stage >= 200 && a_stage < 500 ? Part::kKeep :
+			a_stage >= 500 && a_stage < 900 ? Part::kCave :
+											  Part::kOnFoot;
+	}
+
+	// The line for a place a friend has come to, by its text's key; empty: none is told. a_farthest: the farthest place told of
+	// them, or on the way to it: each comes once, also when a save or a lost word brings an earlier place again.
+	[[nodiscard]] constexpr std::string_view News(std::uint8_t a_place, std::uint8_t& a_farthest)
+	{
+		using Part = Protocol::OpeningPart;
+		if (a_place <= a_farthest || a_place > Part::kCave) {
+			return {};
+		}
+		a_farthest = a_place;
+		return a_place == Part::kMaking ? "apart.making" : a_place == Part::kKeep ? "apart.keep" : a_place == Part::kCave ? "apart.cave" : "";
+	}
 
 	// ---- never drawn solid ----
 

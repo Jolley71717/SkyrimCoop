@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The friends who play their own opening while our player plays ours (docs/DESIGN.md, "Friends in the opening"): each shown
@@ -20,8 +21,9 @@ namespace OpeningGhosts
 
 	// Each frame our game is apart from the session's world.
 	void Frame(const SendFn& a_send);
-	// A word of another player in their opening.
-	void Heard(const Protocol::OpeningPart& a_part);
+	// A word of another player in their opening. The key of the line that says where they are now, when they have come to a
+	// new place (apart.making, apart.keep, apart.cave: {name}); else empty.
+	[[nodiscard]] std::string_view Heard(const Protocol::OpeningPart& a_part);
 	// That player left, or is out of their opening.
 	void Left(std::uint32_t a_playerId);
 	// Our game is not apart, or the session ended: every figure goes.

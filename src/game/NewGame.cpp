@@ -242,6 +242,11 @@ namespace NewGame
 		return watch.In();
 	}
 
+	std::uint16_t Stage()
+	{
+		return facts.stage;
+	}
+
 	bool PlayedTogether()
 	{
 		return OpeningRules::JoinsSession(watch, together);

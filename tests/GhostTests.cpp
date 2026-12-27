@@ -125,3 +125,40 @@ TEST("ghost: one who stands has their hips over their root, one who sits in a ca
 	CHECK(!GhostRules::Sits({ 0.5f, -3.0f, 68.0f }));
 	CHECK(GhostRules::Sits({ 30.0f, 0.0f, 60.0f }));
 }
+
+TEST("ghost: where a friend is in their opening, by its stage")
+{
+	using Part = Protocol::OpeningPart;
+	using GhostRules::PlaceAt;
+	CHECK(PlaceAt(true, 41) == Part::kRiding);
+	CHECK(PlaceAt(true, 75) == Part::kRiding);
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 0, 41, 74, 80, 100, 199, 900, 1000 }) {
+		CHECK(PlaceAt(false, stage) == Part::kOnFoot);
+	}
+	CHECK(PlaceAt(false, 75) == Part::kMaking);
+	CHECK(PlaceAt(false, 200) == Part::kKeep);
+	CHECK(PlaceAt(false, 499) == Part::kKeep);
+	CHECK(PlaceAt(false, 500) == Part::kCave);
+	CHECK(PlaceAt(false, 899) == Part::kCave);
+}
+
+TEST("ghost: each place a friend comes to is told once, and never one they were past")
+{
+	using Part = Protocol::OpeningPart;
+	using GhostRules::News;
+	std::uint8_t farthest = Part::kOnFoot;
+	CHECK(News(Part::kRiding, farthest).empty());
+	CHECK(News(Part::kOnFoot, farthest).empty());
+	CHECK(News(Part::kMaking, farthest) == "apart.making");
+	CHECK(News(Part::kMaking, farthest).empty());
+	CHECK(News(Part::kOnFoot, farthest).empty());  // the block, the dragon
+	CHECK(News(Part::kKeep, farthest) == "apart.keep");
+	CHECK(News(Part::kCave, farthest) == "apart.cave");
+	CHECK(News(Part::kKeep, farthest).empty());  // a save from before it
+	CHECK(News(Part::kCave, farthest).empty());
+	CHECK(News(9, farthest).empty());  // a later version's
+	CHECK(farthest == Part::kCave);
+	// first heard of when they are in the cave already
+	std::uint8_t later = Part::kOnFoot;
+	CHECK(News(Part::kCave, later) == "apart.cave");
+}

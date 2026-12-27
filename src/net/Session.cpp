@@ -1324,7 +1324,9 @@ namespace Session
 				break;
 			case Protocol::MessageType::kOpening:
 				if (const auto msg = Protocol::DecodeOpeningPart(a_data); msg && msg->playerId != playerId && door.Shut() && names.contains(msg->playerId)) {
-					OpeningGhosts::Heard(*msg);
+					if (const auto news = OpeningGhosts::Heard(*msg); !news.empty()) {
+						Notice(Text::Format(news, { { "name", names[msg->playerId] } }));
+					}
 				}
 				break;
 			case Protocol::MessageType::kPlayerHits:
