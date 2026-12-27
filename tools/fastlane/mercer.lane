@@ -41,12 +41,12 @@ watch 15 ' follows=1 ' 'marks 22651' 'mark=\S+ '
 expect reply 'mark=7 value=0 unseen=0 follows=1 ' -- scene: the copy goes by his runner's value
 step theirs
 need game
-tell bot:friend scene E6C27 21554 1 1 22651 -- scene: the friend's game leads the fight's scene, and is past his step
+tell bot:friend scene E6C27 21554 1 5 22651 -- scene: the friend's game leads the fight's scene, in its last phase: ours is never further on, and takes no lead
 tell bot:friend mark 22651 3
 dev console setstage TG08B 40 -- scene: the fight begins, and our script with it
 watch 60 ' value=3 unseen=1 ' 'marks 22651' 'value=\S+ '
 expect reply ' value=3 unseen=1 follows=1 ' -- check: his runner has him unseen
-wait 30 -- our script ends its own first retreat after 25 s
+wait 30 -- the 5 to 15 s our script waits between two retreats are over
 set PUTS 'marks 22651' ' puts=([0-9]+)'
 tell bot:friend mark 22651 0
 watch 10 ' value=0 unseen=0 ' 'marks 22651' 'value=\S+ '
