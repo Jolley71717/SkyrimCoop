@@ -6,7 +6,8 @@
 # ENGINE   Read in the game's data: the script begins with OnCombatStateChanged and nothing else, and stage 60 puts both his bodies in a fight
 #          with the player in every game. As his hall loads, a script holds both bodies' death back (StartDeferredKill): the engine's
 #          kill then only counts and leaves them alive (+6A9E50, SE +603B30).
-# SCENE    The quest is started and set to 10 and 60 by the console; the scene that greets our player is stopped. The bot runs both bodies before 60.
+# SCENE    The console starts the quest and sets it to 10 and 60. The bot is in his hall before us, leads the scene that greets who comes in
+#          (02019FC1, whose cast its game runs), and has his other body too; the scene is over there as the fight begins.
 # HAPPENED His copy is in a fight here (combat=1), and the bot hears our blow.
 # ELSE     The script could have waited for something else than us: told=1 comes with the hand-over, and he is the same one still fighting.
 # BREAK    The unit tests, red without each rule. heard=0 here says the opposite of heard=1 after the hand-over.
@@ -14,6 +15,14 @@
 title Harkon is led by the script of the game that runs him, and dies in both
 step setup
 need game
+bot friend --live 1 --cell 02019DFE --worldspace 0 --x 3006 --y 2144 --z 8978 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+tell bot:friend scene 2019FC1 2007C25 1 0 200EC8B 2002B74
+wait until bot:friend 'owner 0200EC8B player [0-9]+ \(ours\)' 15 -- scene: the friend's game runs him
+tell bot:friend claim 200EC1B fight
+wait until bot:friend 'owner 0200EC1B player [0-9]+ \(ours\)' 15 -- scene: and his other body
+tell bot:friend keep 200EC8B 200EC8A
+tell bot:friend keep 200EC1B 200EC1C
 dev console startquest DLC1VQ08
 dev console coc DLC1VampireCastleBossRoom -- scene
 wait 8
@@ -22,9 +31,6 @@ dev console setstage DLC1VQ08 10 -- scene: he waits in his hall
 wait 5
 expect engine 0200EC8B 3d == 1 30 -- scene: the one body
 expect engine 0200EC1B 3d == 1 30 -- scene: the other
-dev console stopscene 02019FC1 -- set-up: his talk with our player began as we came in, and its cast stays with the game that leads it
-wait until game 'Scenes: 02019FC1 (was cut off before its end|is over) here' 15 -- scene: no scene holds him
-wait 2
 dev console player.setav health 2000
 dev console player.additem 0001397E 1 -- set-up: a dagger
 dev console player.equipitem 0001397E
@@ -35,18 +41,13 @@ dev pad button x 100 -- set-up: drawn
 wait 3
 dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
-bot friend --live 1 --relative 1 --at 0,250,0 --radius 0 --seconds 300 --do '2:claim:200EC8B:fight;5:claim:200EC8B:fight;8:claim:200EC8B:fight;11:claim:200EC8B:fight;14:claim:200EC8B:fight;3:claim:200EC1B:fight;6:claim:200EC1B:fight;9:claim:200EC1B:fight;12:claim:200EC1B:fight;15:claim:200EC1B:fight'
-wait until bot:friend 'welcomed as player ([0-9]+)' 15
-wait until bot:friend 'owner 0200EC8B player [0-9]+ \(ours\)' 25 -- scene: the friend's game runs him
-wait until bot:friend 'owner 0200EC1B player [0-9]+ \(ours\)' 25
-tell bot:friend keep 200EC8B 200EC8A
-tell bot:friend keep 200EC1B 200EC1C
-wait 14 -- the bot's last claims are over
 step held
 need game
 dev 'fights 0200EC8B'
 expect reply 'led=02007C25 copy=1 waits=0 heard=0'
 dev console setstage DLC1VQ08 60 -- scene: the fight begins
+wait 3
+tell bot:friend sceneover 2019FC1 -- from here on no scene holds him, only the fight
 wait 3
 dev 'fights 0200EC8B'
 expect reply 'led=02007C25 copy=1 waits=1 heard=0 combat=1' -- check: he fights here, and his script does not know
