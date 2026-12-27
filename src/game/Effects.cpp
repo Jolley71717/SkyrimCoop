@@ -68,6 +68,8 @@ namespace Effects
 			std::uint32_t area = 0;
 			std::uint8_t  type = 0;
 			std::uint8_t  casting = 0;
+			std::uint32_t base = 0;        // its magic effect, for the copy's scripts (Tell)
+			bool          fails = false;   // its conditions are not met: put on nowhere, only told
 		};
 		std::vector<std::pair<Noted, Clock::time_point>> taking;  // main thread: until when
 
@@ -102,6 +104,8 @@ namespace Effects
 			std::uint64_t heldBack = 0, both = 0, sent = 0, noKey = 0, notOthers = 0, repeats = 0, overflow = 0, noIndex = 0;
 			// Ours whose conditions ask of our player: met here, and not; put on here, the NPC ours by the time they went.
 			std::uint64_t met = 0, notMet = 0, crossed = 0;
+			// Ours held back from a copy whose scripts were told of it here.
+			std::uint64_t told = 0;
 			// Theirs: put on, refused by the game, and why not put on.
 			std::uint64_t heard = 0, applied = 0, refusedByGame = 0, notOurs = 0, noActor = 0, dead = 0, noItem = 0, noStandIn = 0;
 			// What players made: ours sent, theirs put on, and no more room for another kind of it.
@@ -116,6 +120,7 @@ namespace Effects
 		std::array<std::uint64_t, 48>              appliedByKind{};
 		std::string                                lastSent;
 		std::string                                lastApplied;
+		std::string                                lastTold;
 
 		std::size_t KindSlot(std::int32_t a_archetype)
 		{
@@ -356,6 +361,10 @@ namespace Effects
 		std::scoped_lock l{ notedLock };
 		if (judged == Judged::kNotMet) {
 			++counts.notMet;  // nowhere: here the game's own check says the same
+			if (route == EffectRules::Route::kRunner && noted.size() < MAX_NOTED) {
+				// The engine tells the scripts before it asks the conditions (+5D1DA0).
+				noted.push_back({ .target = a_target->GetFormID(), .route = route, .base = base->GetFormID(), .fails = true });
+			}
 			return route != EffectRules::Route::kBoth;
 		}
 		counts.met += judged == Judged::kMet ? 1 : 0;
@@ -377,7 +386,8 @@ namespace Effects
 			.castingSource = static_cast<std::uint8_t>(std::to_underlying(a_data.castingSource)),
 			.flags = static_cast<std::uint8_t>(FlagsOf(a_data) | (judged == Judged::kMet ? Protocol::kEffectMet : 0)),
 			.archetype = a_archetype,
-			.route = route });
+			.route = route,
+			.base = base ? base->GetFormID() : 0 });
 		if (madeHere) {
 			auto& one = noted.back();
 			one.madeOf = base->GetFormID();
@@ -456,6 +466,25 @@ namespace Effects
 				(MindRules::Paralyses(kind, value) || !MindRules::Carried(kind, value, seconds, false))) {
 				NoteLookOn(a_actor, base, seconds, 0);
 			}
+		}
+
+		// Tells the scripts here (OnMagicEffectApply) of an effect of our player's held back from this copy, as the engine's
+		// AddTarget does as it begins (+5D1DA0; SE +553750): the same event from the same source, with the real player
+		// as its caster. The script engine's sink (+9DD260; SE +927620) hands it to the scripts of the NPC and of the aliases it is in.
+		void Tell(RE::Actor* a_actor, std::uint32_t a_base)
+		{
+			const auto events = RE::ScriptEventSourceHolder::GetSingleton();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!events || !player || a_base == 0) {
+				return;
+			}
+			RE::TESMagicEffectApplyEvent event{};
+			event.target.reset(a_actor);
+			event.caster.reset(player);
+			event.magicEffect = a_base;
+			events->SendEvent(&event);
+			++counts.told;
+			lastTold = std::format("{:08X} on {:08X}", a_base, a_actor->GetFormID());
 		}
 
 		void AppliedHere(RE::Actor* a_actor, const RE::Effect* a_effect)
@@ -563,6 +592,12 @@ namespace Effects
 				continue;
 			}
 			const auto runner = NpcSync::RunnerOf(*key);
+			if (EffectRules::TellsScripts(one.route, runner, ourId, actor->IsDead())) {
+				Tell(actor, one.base);
+			}
+			if (one.fails) {
+				continue;
+			}
 			if (one.route == EffectRules::Route::kTake && runner != ourId) {
 				if (taking.size() < MAX_NOTED) {
 					Protocol::NpcClaims claim;
@@ -883,7 +918,7 @@ namespace Effects
 			return PoisonCommand(words);
 		}
 		if (!words.empty() && words[0] == "last") {
-			return std::format("sent: {} | put on: {}", lastSent.empty() ? "none" : lastSent, lastApplied.empty() ? "none" : lastApplied);
+			return std::format("sent: {} | put on: {} | told: {}", lastSent.empty() ? "none" : lastSent, lastApplied.empty() ? "none" : lastApplied, lastTold.empty() ? "none" : lastTold);
 		}
 		std::string held;
 		std::string applied;
@@ -906,9 +941,9 @@ namespace Effects
 		return std::format(
 			"active={} ours: heldBack={} both={} sent={} noKey={} notOthers={} repeats={} overflow={} noIndex={} waiting={} byKind={} | theirs: heard={} applied={} refusedByGame={} "
 			"notOurs={} noActor={} dead={} noItem={} noStandIn={} byKind={} | slowTime: sent={} heard={} shared={} far={} elsewhere={} refused={} | made: sent={} applied={} full={} | "
-			"looks: sent={} heard={} shown={} notHere={} ours={} none={} | conditions: met={} notMet={} | crossed={}",
+			"looks: sent={} heard={} shown={} notHere={} ours={} none={} | conditions: met={} notMet={} | crossed={} | told={}",
 			active ? 1 : 0, c.heldBack, c.both, c.sent, c.noKey, c.notOthers, c.repeats, c.overflow, c.noIndex, waiting, held.empty() ? "none" : held, c.heard, c.applied,
 			c.refusedByGame, c.notOurs, c.noActor, c.dead, c.noItem, c.noStandIn, applied.empty() ? "none" : applied, c.slowSent, c.slowHeard, c.slowShared, c.slowFar, c.slowElsewhere,
-			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone, c.met, c.notMet, c.crossed);
+			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone, c.met, c.notMet, c.crossed, c.told);
 	}
 }

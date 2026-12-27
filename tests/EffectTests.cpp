@@ -527,6 +527,22 @@ TEST("effect rules: what a shout or a spell does to an NPC goes to its runner; w
 	}
 }
 
+TEST("effect rules: the scripts of a copy are told of an effect held back from it, by one game and once")
+{
+	using namespace EffectRules;
+	constexpr std::uint32_t OURS = 2;
+	constexpr std::uint32_t FRIENDS = 1;
+	// Dragonrend and Unrelenting Force's push on a friend's Alduin, Einarth or phantom; one nobody runs just now.
+	CHECK(TellsScripts(Route::kRunner, FRIENDS, OURS, false));
+	CHECK(TellsScripts(Route::kRunner, 0, OURS, false));
+	// Told by the engine: Fire Breath, taken here too; one whose NPC is ours by the time it goes, or is to be.
+	CHECK(!TellsScripts(Route::kBoth, FRIENDS, OURS, false));
+	CHECK(!TellsScripts(Route::kHere, FRIENDS, OURS, false));
+	CHECK(!TellsScripts(Route::kRunner, OURS, OURS, false));
+	CHECK(!TellsScripts(Route::kTake, FRIENDS, OURS, false));
+	CHECK(!TellsScripts(Route::kRunner, FRIENDS, OURS, true));  // a phantom struck down by the word before
+}
+
 TEST("effect rules: a friend's effect put on here takes no health for good: it comes as their hit; everything else it does stands")
 {
 	using namespace EffectRules;

@@ -146,6 +146,16 @@ namespace EffectRules
 		}
 	}
 
+	// Whether this game tells the NPC's scripts of an effect of our player's it held back from a copy (OnMagicEffectApply; the
+	// engine tells them from AddTarget, before it asks the effect's conditions, and the hook is before that). Told here, for
+	// here the caster is the real player, which most such scripts ask: in the runner's game it is a stand-in, and in a third
+	// game nothing happened. Once: of one taken here too (kBoth) the engine has told; one put on here after all, the NPC ours
+	// by now (a_runner is a_ourId, or kTake), it tells as that is done. The dead are told nothing, as by the engine.
+	[[nodiscard]] constexpr bool TellsScripts(Route a_route, std::uint32_t a_runner, std::uint32_t a_ourId, bool a_dead)
+	{
+		return a_route == Route::kRunner && a_runner != a_ourId && !a_dead;
+	}
+
 	// Whether a change an effect makes here is held back because the same effect took it in its caster's game, whence it
 	// comes as a hit: a friend's effect (a stand-in its caster) taking health of an NPC we run, for good.
 	[[nodiscard]] constexpr bool HoldsHealth(bool a_casterIsStandIn, std::int32_t a_actorValue, float a_change, bool a_recovers)

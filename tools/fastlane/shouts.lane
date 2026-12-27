@@ -1,0 +1,142 @@
+# A shout of our player's on somebody a friend's game runs counts for the quests that wait for it (docs/DESIGN.md, "Magic on NPCs").
+#
+# CLAIM    The Greybeards' lessons and Alduin on the mountain take our player's shouts though a friend's game runs them, and while
+#          Dragonrend holds him our player can hurt him.
+# COVERS   EffectRules::TellsScripts, Effects::Frame (Tell), MindRules::Carried's Dragonrend.
+# ENGINE   Read in its code: AddTarget tells the scripts (OnMagicEffectApply) before it asks conditions (+5D1DA0; SE +553750), and an
+#          effect refused before it tells nobody. Read in the game's data: who waits is the alias of MQ105's teacher (stage 25), the
+#          phantoms' own script (stage 90 after three) and MQ206's Alduin alias (stage 180), each asking for the player as the caster.
+#          Dragonrend's own effect script takes the mark off Alduin's record that lets nothing hurt him, and puts it back.
+# SCENE    The quests are only started, by the console: nobody's scene plays. The bot runs each NPC and holds it beside itself, in front
+#          of our player. The shout is played by the pad.
+# HAPPENED The bot hears the shout's effect on the NPC it runs.
+# ELSE     The runner's game could have set the stage: the bot sets none. The phantoms could have died of the shout's harm: it takes 5.
+# BREAK    The unit tests, red without each rule. Each check here is read before the shout as well, and says the opposite there.
+# BACK     Load a save after it: three quests of the main story were begun, and Alduin stands on his mountain.
+title a shout on somebody a friend's game runs counts for the quests that wait for it
+step setup
+need game
+dev console coc HighHrothgar -- scene: where the teacher is
+wait 8
+expect engine 14 3d == 1 60
+dev console startquest MQ105 -- scene: fills the aliases, runs no lesson
+dev console player.addshout 13E07 -- scene: Unrelenting Force, its first word
+dev console player.teachword 13E22
+dev console player.unlockword 13E22
+dev 'quests word 00013E22'
+expect reply 'known=1 unlocked=1 shout=1' -- scene: our player knows it
+dev console player.setav shoutrecoverymult 0 -- scene: no wait between shouts
+expect engine 000886B5 3d == 1 15 -- scene: the teacher
+dev actions equip voice 00013E07
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+bot friend --live 1 --relative 1 --at 0,60,0 --radius 0 --seconds 420
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+tell bot:friend claim 886B5 fight
+wait until bot:friend 'owner 000886B5 player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs the teacher
+tell bot:friend keep 886B5 2C6CC
+wait 3
+dev npcs 000886B5
+expect reply ' role=copy .*dead=0 ' -- scene: a copy here
+step lesson
+need game
+dev 'quest MQ105'
+expect reply 'quest=MQ105 .*enabled=1' -- scene: it runs
+expect reply 'done=(?![0-9,]*\b25\b)' -- scene: and waits
+aim 000886B5 10
+dev pad button rb 100
+wait until bot:friend 'effect on 000886B5 by player [0-9]+ item 00013E09 index 0' 8 -- happened: the shout's push went to the game that runs the teacher
+wait 2
+dev 'quest MQ105'
+expect reply 'done=[0-9,]*\b25\b' -- check: the lesson took it
+dev effects
+expect reply ' told=1\b' -- check: told once
+step setup
+need game
+tell bot:friend release 886B5
+dev console player.teachword 13E23 -- scene: the second word
+dev console player.unlockword 13E23
+tell bot:friend spawn 2F2DC
+tell bot:friend spawn 2F2DC
+tell bot:friend spawn 2F2DC
+wait 4
+set PHANTOM 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy' -- scene: one of the friend's three phantoms
+expect engine $PHANTOM 3d == 1 10
+expect engine $PHANTOM dead == 0
+expect engine $PHANTOM health > 20 -- scene: the shout's own harm can't kill it
+step phantoms
+need game
+dev 'lookat $PHANTOM aim'
+wait 2
+dev pad button rb 2500
+wait until bot:friend 'effect on [0-9A-F]{8} by player [0-9]+ item 00013F39 index 0' 10 -- happened: a push of two words
+wait 3
+expect engine $PHANTOM dead == 1 -- check: its script knew it was hit
+dev 'quest MQ105'
+expect reply 'done=[0-9,]*\b90\b' -- check: three hit, the lesson is over
+dev 'lookat stop'
+step setup
+need game
+dev console cow Tamriel 13 -11 -- scene: the mountain's top
+wait 10
+expect engine 14 3d == 1 60
+dev console startquest MQ206 -- scene: fills the aliases
+wait 3
+dev console 0004424B.enable
+dev console 0004424B.moveto player
+expect engine 0004424B 3d == 1 30 -- scene: Alduin
+dev console player.addshout 44250
+dev console player.teachword 44251
+dev console player.unlockword 44251
+dev 'quests word 00044251'
+expect reply 'known=1 unlocked=1 shout=1'
+dev actions equip voice 00044250
+tell bot:friend quit
+expect exit bot:friend 0
+bot runner --live 1 --relative 1 --at 0,500,0 --radius 0 --seconds 240
+wait until bot:runner 'welcomed as player ([0-9]+)' 15
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
+set ALDUIN 'describe 0004424B' '(0004424B)'
+tell bot:runner claim 4424B fight
+wait until bot:runner 'owner 0004424B player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs him
+tell bot:runner keep 4424B 4424A
+tell bot:runner dragonup 4424B ground
+wait 4
+dev npcs 0004424B
+expect reply ' role=copy .*dead=0 '
+dev console player.setav magicka 2000
+dev console player.restoreav magicka 2000
+dev console player.addspell 00012FCD
+dev actions equip right 00012FCD
+wait 2
+dev pad button x 100
+wait 3
+step before
+need game
+expect engine 0004424B invulnerable == 1 -- scene: nothing hurts him
+dev 'lookat 0004424B aim'
+wait 2
+dev pad trigger r 1 2500
+wait 4
+expect engine 14 magicka < 1990 -- happened: the fire was cast
+expect bot:runner has 'owner 0004424B player'
+expect bot:runner none 'player $ME hits $ALDUIN flags' -- check: our fire took nothing
+step dragonrend
+need game
+dev 'quest MQ206'
+expect reply 'done=(?![0-9,]*\b180\b)' -- scene: the quest waits
+dev pad button rb 100
+wait until bot:runner 'effect on 0004424B by player [0-9]+ item 00044254' 10 -- happened: the shout went to the game that runs him
+wait 2
+dev 'quest MQ206'
+expect reply 'done=[0-9,]*\b180\b' -- check: the quest took it
+tell bot:runner mind 4424B 44254 2 3EA30 1 15 15 -- as the runner's game says once it is on him there
+expect engine 0004424B minds == 1 4 -- check: it holds on the copy
+expect engine 0004424B invulnerable == 0 2 -- check: he can be hurt here
+dev pad trigger r 1 2500
+wait until bot:runner 'player $ME hits $ALDUIN flags' 5 -- check: our fire is told as a hit
+tell bot:runner mind 4424B none
+expect engine 0004424B minds == 0 4
+expect engine 0004424B invulnerable == 1 3 -- check: over for the runner, over here
+dev 'lookat stop'
+tell bot:runner quit
+expect exit bot:runner 0
