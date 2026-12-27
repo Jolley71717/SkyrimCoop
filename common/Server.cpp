@@ -169,9 +169,17 @@ namespace
 		// 32 a second (four a second of each at most). Past it dropped; that one fell is always taken.
 		bool        readsUps = false;
 		TokenBucket upBudget{ 64.0, 32.0 };
-		// What its player is like in their own opening (kOpening), passed to others in theirs: a place a second and looks
-		// every five; past it dropped, as both are said again.
-		TokenBucket   openingBudget{ 16.0, 4.0 };
+		// What it says of its own opening, a budget for each kind (ApartRules::CARRIED), where in it it last was, and when its place
+		// is due for those elsewhere in theirs.
+		std::vector<TokenBucket>    openingBudgets = [] {
+			std::vector<TokenBucket> out;
+			for (const auto& kind : ApartRules::CARRIED) {
+				out.emplace_back(kind.burst, kind.perSecond);
+			}
+			return out;
+		}();
+		std::optional<std::uint8_t> openingPlace;
+		TokenBucket                 openingWhere{ ApartRules::WHERE_BURST, ApartRules::WHERE_PER_SECOND };
 		std::uint64_t openingsDropped = 0;
 		// Pings passed on (kPing): of the moment, so past the budget dropped (said once).
 		TokenBucket   pingBudget{ Protocol::PING_BURST, Protocol::PING_PER_SECOND };
@@ -3357,6 +3365,7 @@ void Server::Run()
 						log(std::format("server: player {} plays their own opening: apart from the world until it is over", a_peer.playerId));
 						tellDuels(duels.Left(a_peer.playerId));  // while the others still show them, and they still hear it
 						a_peer.apart = true;
+						a_peer.openingPlace.reset();
 						broadcast(said, true, &a_key);
 						for (auto& [key, peer] : peers) {
 							peer.modLooksOut.Forget(a_peer.playerId);
@@ -3426,19 +3435,32 @@ void Server::Run()
 			break;
 		case MT::kOpening:
 			// Between games in their own openings alone, and never kept: who is in the world neither says nor hears it.
-			if (auto part = Protocol::DecodeOpeningPart(a_data); part && a_peer.apart && ApartRules::ShownInOpening(Protocol::PeekType(part->said).value_or(MT::kOpening))) {
-				if (!a_peer.openingBudget.Take(Clock::now())) {
+			if (auto part = Protocol::DecodeOpeningPart(a_data); part && a_peer.apart) {
+				const auto now = Clock::now();
+				const auto type = Protocol::PeekType(part->said).value_or(MT::kOpening);
+				const auto kind = ApartRules::CarriedAt(type, part->said.size());
+				if (!kind || !a_peer.openingBudgets[*kind].Take(now)) {
 					if (a_peer.openingsDropped++ == 0) {
 						log(std::format("server: player {} says more of their opening than the server passes on; the rest is dropped", a_peer.playerId));
 					}
 					break;
 				}
+				if (type == MT::kPlayerActions) {
+					// A stagger is what a blow did to them: of the fight in their own game, and nobody else's.
+					auto acts = Protocol::DecodePlayerActions(part->said);
+					std::erase_if(acts->actions, [](const Protocol::PlayerAction& a_act) { return a_act.stagger.has_value(); });
+					if (acts->actions.empty()) {
+						break;
+					}
+					part->said = Protocol::Encode(*acts);
+				}
+				a_peer.openingPlace = part->place;
 				part->playerId = a_peer.playerId;
 				const auto packet = Protocol::Encode(*part);
-				const bool reliable = Protocol::PeekType(part->said) != MT::kPlayerState;  // as the message it carries goes
+				const bool where = type == MT::kPlayerState && a_peer.openingWhere.Take(now);
 				for (const auto& [key, peer] : peers) {
-					if (peer.joined && peer.apart && key != a_key) {
-						send(key, packet, reliable);
+					if (peer.joined && peer.apart && key != a_key && ApartRules::GoesTo(type, part->place, peer.openingPlace, where)) {
+						send(key, packet, ApartRules::CARRIED[*kind].reliable);  // as the message it carries goes
 					}
 				}
 			}

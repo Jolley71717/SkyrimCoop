@@ -312,6 +312,9 @@ namespace Protocol
 	//    it is said too, and that word is out of force (Puzzles::moved).
 	//    And things that hold an item (docs/DESIGN.md "Things that hold an item"): an altar's word may be of one every world has its
 	//    own of (Altar::each), and an altar may hold a gem or a key.
+	//    And friends on foot in the opening (docs/DESIGN.md "Friends in the opening"): what a player there is like (kOpening) also
+	//    carries their face, what mods add to their looks and what they do, each within a budget of its own at the server, and
+	//    their place as often as in the shared world, to those in the same part of the opening. A place more: outside again.
 	inline constexpr std::uint16_t VERSION = 53;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -11354,6 +11357,7 @@ namespace Protocol
 			kMaking = 2,  // on foot, as the rest: their character is being made
 			kKeep = 3,    // in Helgen Keep
 			kCave = 4,    // in the cave under it
+			kOutside = 5,  // out of it again, until the opening is over
 		};
 		std::uint32_t             playerId = 0;
 		std::uint8_t              place = kOnFoot;

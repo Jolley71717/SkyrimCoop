@@ -157,6 +157,7 @@ namespace Session
 		std::array<ModLooks::Settle, Protocol::MOD_LOOK_KINDS> modLooksSettle;
 		ModLooks::Outbox                                       modLooksOut;
 		TokenBucket                                            modLooksPace{ 2.0, 32.0 };
+		TokenBucket                                            modLooksThere{ ApartRules::OUR_MOD_LOOK_BURST, ApartRules::OUR_MOD_LOOK_PER_SECOND };  // in our own opening, besides
 		std::uint64_t                                          modLooksSent = 0;
 		std::size_t                                            modLooksLeft = 0;
 		std::size_t                                            overlaysLeft = 0;
@@ -285,6 +286,24 @@ namespace Session
 				put(Protocol::ModLookKind::kDyes, ModLooks::EncodeDyes(*read));
 			}
 			put(Protocol::ModLookKind::kShapes, BodyShapes::EncodePrints(WornShapes::Ours()));
+		}
+
+		// The same for a figure of our player, while they play their own opening. What the shared world has of it is said afresh as
+		// our game comes back into it (EnterWorld), so the two never mix.
+		void SayModLooksThere(bool a_again, const std::function<void(std::vector<std::uint8_t>)>& a_say)
+		{
+			const auto now = Clock::now();
+			if (a_again) {
+				ForgetModLooks();
+				nextFace = {};
+			}
+			if (now >= nextFace) {
+				nextFace = now + FACE_EVERY;
+				ReadModLooks(Face::Editing());
+			}
+			while (!modLooksOut.Empty() && modLooksPace.Take(now) && modLooksThere.Take(now)) {
+				a_say(Protocol::Encode(*modLooksOut.Next()));
+			}
 		}
 
 		void Reset()
@@ -702,7 +721,7 @@ namespace Session
 		{
 			if (a_word.playerId == playerId) {
 				if (door.Answered(a_word)) {
-					OpeningGhosts::Clear();  // the friends still in theirs are shown no more
+					OpeningGhosts::Over();  // the friends still in theirs are shown no more
 					const bool joins = NewGame::PlayedTogether();
 					logs::info("Session: our own opening is over: in the session's world{} ({} other player(s) still in theirs)", joins ? ", which began with ours" : "", othersApart.size());
 					EnterWorld(joins);
@@ -1998,7 +2017,7 @@ namespace Session
 		}
 		if (welcomed && door.Shut()) {
 			GameThread::Stage("OpeningGhosts::Frame");
-			OpeningGhosts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			OpeningGhosts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); }, SayModLooksThere);
 		}
 		if (welcomed && !door.Shut()) {
 			GameThread::Stage("PlayerActions::Sample");
@@ -2113,6 +2132,9 @@ namespace Session
 		}
 		GameThread::Stage("RemotePlayers::Frame");
 		RemotePlayers::Frame();
+		if (!door.Shut()) {
+			OpeningGhosts::After();  // a figure left of our opening goes in the frame its friend is seen in
+		}
 		GameThread::Stage("StandInPeace::Frame");
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop
 		if (welcomed && !door.Shut()) {
