@@ -3999,7 +3999,7 @@ namespace RemotePlayers
 		}
 		actor->SetPosition(Numbers::Point(a_at, actor->GetPosition(), "a figure's place"), true);  // engine-direct: the game's own placing, +6770A0
 		ActorEngine::NotePlaced(actor);
-		actor->SetHeading(Numbers::Or(a_heading, actor->GetAngleZ(), "a figure's heading"));
+		actor->SetHeading(Numbers::Angle(a_heading, actor->GetAngleZ(), "a figure's heading"));
 		BlockActivation(actor);
 		Neutralise(actor);
 		HookCharacterMagic(actor);

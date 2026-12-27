@@ -93,8 +93,9 @@ TEST("numbers: a message with a float that is no number is refused, whichever me
 
 TEST("numbers: headings, speeds and every other float of a message are kept in range, whichever message")
 {
-	// Those that are read with it, as the most of their kind (Protocol.h says so at each).
-	static const std::set<std::string> CUT{ "player state", "remote state", "npc states", "npc hits", "player face", "remote face", "heals restored", "skill share", "rest do" };
+	// Those that are read with it, as the most of their kind (Protocol.h says so at each); an opening part carries a player's
+	// state as it came, which is read as such again where it is used.
+	static const std::set<std::string> CUT{ "player state", "remote state", "npc states", "npc hits", "player face", "remote face", "heals restored", "skill share", "rest do", "opening part" };
 	std::size_t     refused = 0, cut = 0;
 	for (const auto& sample : Hostile::Samples()) {
 		if (sample.bare) {
