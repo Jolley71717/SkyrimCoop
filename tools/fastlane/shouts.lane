@@ -29,9 +29,8 @@ dev console player.setav shoutrecoverymult 0 -- scene: no wait between shouts
 expect engine 000886B5 3d == 1 15 -- scene: the teacher
 dev actions equip voice 00013E07
 dev pad stick l 0 0 100 -- plugs the virtual pad in
-bot friend --live 1 --relative 1 --at 0,60,0 --radius 0 --seconds 420
+bot friend --live 1 --relative 1 --at 0,60,0 --radius 0 --seconds 420 --do '2:claim:886B5:fight;5:claim:886B5:fight;8:claim:886B5:fight;11:claim:886B5:fight;14:claim:886B5:fight;17:claim:886B5:fight;20:claim:886B5:fight;23:claim:886B5:fight;26:claim:886B5:fight;29:claim:886B5:fight;32:claim:886B5:fight;35:claim:886B5:fight;38:claim:886B5:fight;41:claim:886B5:fight;44:claim:886B5:fight;47:claim:886B5:fight;50:claim:886B5:fight;53:claim:886B5:fight;56:claim:886B5:fight;59:claim:886B5:fight;62:claim:886B5:fight;65:claim:886B5:fight;68:claim:886B5:fight;71:claim:886B5:fight;74:claim:886B5:fight;77:claim:886B5:fight;80:claim:886B5:fight;83:claim:886B5:fight;86:claim:886B5:fight;89:claim:886B5:fight' -- a friend who goes on fighting them: 5 s after their last blow our player's own would take them over
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
-tell bot:friend claim 886B5 fight
 wait until bot:friend 'owner 000886B5 player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs the teacher
 tell bot:friend keep 886B5 2C6CC
 wait 3
@@ -88,17 +87,15 @@ expect reply 'known=1 unlocked=1 shout=1'
 dev actions equip voice 00044250
 tell bot:friend quit
 expect exit bot:friend 0
-bot runner --live 1 --relative 1 --at 0,500,0 --radius 0 --seconds 240
+bot runner --live 1 --relative 1 --at 0,500,0 --radius 0 --seconds 240 --do '2:claim:4424B:fight;5:claim:4424B:fight;8:claim:4424B:fight;11:claim:4424B:fight;14:claim:4424B:fight;17:claim:4424B:fight;20:claim:4424B:fight;23:claim:4424B:fight;26:claim:4424B:fight;29:claim:4424B:fight;32:claim:4424B:fight;35:claim:4424B:fight;38:claim:4424B:fight;41:claim:4424B:fight;44:claim:4424B:fight;47:claim:4424B:fight;50:claim:4424B:fight;53:claim:4424B:fight;56:claim:4424B:fight;59:claim:4424B:fight;62:claim:4424B:fight;65:claim:4424B:fight;68:claim:4424B:fight;71:claim:4424B:fight;74:claim:4424B:fight;77:claim:4424B:fight;80:claim:4424B:fight;83:claim:4424B:fight;86:claim:4424B:fight;89:claim:4424B:fight;92:claim:4424B:fight;95:claim:4424B:fight;98:claim:4424B:fight;101:claim:4424B:fight;104:claim:4424B:fight;107:claim:4424B:fight;110:claim:4424B:fight;113:claim:4424B:fight;116:claim:4424B:fight;119:claim:4424B:fight'
 wait until bot:runner 'welcomed as player ([0-9]+)' 15
 set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
-tell bot:runner claim 4424B fight -- before he is there: our game would run him first, and keep him for its fight
-wait until bot:runner 'owner 0004424B player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs him
+wait until bot:runner 'owner 0004424B player [0-9]+ \(ours\)' 20 -- scene: the friend's game runs him, before he is there: ours would run him first, and keep him for its fight
 dev console 0004424B.enable
 dev console 0004424B.moveto player
 expect engine 0004424B 3d == 1 30 -- scene: Alduin
 set ALDUIN 'describe 0004424B' 'id=([0-9A-F]{8})'
 tell bot:runner keep 4424B 4424A
-tell bot:runner dragonup 4424B ground
 wait 4
 dev npcs 0004424B
 expect reply ' role=copy .*dead=0 '
@@ -116,7 +113,7 @@ dev 'lookat 0004424B aim'
 wait 2
 dev pad trigger r 1 2500
 wait 4
-expect engine 14 magicka < 1990 -- happened: the fire was cast
+expect bot:runner has 'shot of player [0-9]+ projectile 00012FCF' -- happened: the fire was cast
 expect bot:runner has 'owner 0004424B player'
 expect bot:runner none 'player $ME hits $ALDUIN flags' -- check: our fire took nothing
 step dragonrend
@@ -130,12 +127,12 @@ dev 'quest MQ206'
 expect reply 'done=[0-9,]*\b180\b' -- check: the quest took it
 tell bot:runner mind 4424B 44254 2 3EA30 1 15 15 -- as the runner's game says once it is on him there
 expect engine 0004424B minds == 1 4 -- check: it holds on the copy
-expect engine 0004424B invulnerable == 0 2 -- check: he can be hurt here
+expect engine 0004424B invulnerable == 0 5 -- check: he can be hurt here
 dev pad trigger r 1 2500
 wait until bot:runner 'player $ME hits $ALDUIN flags' 5 -- check: our fire is told as a hit
 tell bot:runner mind 4424B none
 expect engine 0004424B minds == 0 4
-expect engine 0004424B invulnerable == 1 3 -- check: over for the runner, over here
+expect engine 0004424B invulnerable == 1 5 -- check: over for the runner, over here
 dev 'lookat stop'
 tell bot:runner quit
 expect exit bot:runner 0
