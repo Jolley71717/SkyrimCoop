@@ -383,10 +383,11 @@ namespace Bosses
 			++caughtUp;
 			logs::info("Bosses: {:08X} is left at his refuge, and nothing here has him back: put {}", a_actor->GetFormID(),
 				elsewhere ? "where our script last had him" : "beside the nearest player");
-			if (!elsewhere) {  // his script hid him there, and does not show him again
-				if (waiting.ghost) {
-					Ask(a_actor, "SetGhost", RE::MakeFunctionArguments(false));
-				}
+			const auto back = BossRules::BroughtOut(waiting);
+			if (back.unghost) {
+				Ask(a_actor, "SetGhost", RE::MakeFunctionArguments(false));
+			}
+			if (back.show) {
 				Ask(a_actor, "SetAlpha", RE::MakeFunctionArguments(1.0f, false));
 			}
 			a_actor->MoveTo(to.get());

@@ -1,0 +1,69 @@
+# Haknir Death-Brand (DLC2dunHaknirTreasureQST): his refuge, left there by a friend's game, and one wave of his crew alone (docs/DESIGN.md,
+# "A refuge"). About nine minutes. `sigdis` may follow in the same game. Not yet seen in a game.
+#   tools\fastlane\fastlane.ps1 haknir
+#
+# CLAIM    One left at his refuge by a friend who went comes out, and can be hit; one whose crew's wave our player fights is left there until
+#          his own script has him back.
+# COVERS   BossRules::Patience and BroughtOut, Bosses::Tend, Judge for a retreat.
+# ENGINE   Read in the game's data. Stage 90 has his script put him before the player. Below 70 of 100 of his health he is a ghost, moves
+#          to a place with no way out on foot and sends a wave; with that wave dead he is no ghost and stands at another place.
+# SCENE    The console starts the quest and sets 90; our player can't die. The bot, which has no scripts, runs him first, stands at his
+#          refuge with him and says that he is a ghost, as his runner's game would. After it left no friend is in the session.
+# HAPPENED He is read at the refuge, as a ghost, each time.
+# ELSE     In `wave` our own look could have brought him out: caughtup= is the same after it as before.
+# BREAK    Without the look he stands at x -6335 for good; without BroughtOut he comes out a ghost (unit tests, red without them).
+# BACK     The quest is near its end: load a save after it.
+# TWO GAMES ONLY: both games' scripts at different places in the fight, and a runner's own retreat as the friend sees it.
+title Haknir is brought out of the refuge a friend left him in, and not out of his crew's wave
+step setup
+need game
+dev godmode on
+dev 'quest DLC2dunHaknirTreasureQST'
+need reply 'quest=DLC2dunHaknirTreasureQST .*current=0 ' -- his quest is not begun
+dev console coc DLC2GyldenhulBarrow01
+wait 8
+expect engine 14 3d == 1 60
+place 14 -1400 4300 -752 60 -- scene: by the place he comes to
+dev console player.setav onehanded 100
+dev console player.additem 000139B9 1 -- set-up: a sword
+dev console player.equipitem 000139B9
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 2
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's sword is out
+dev console startquest DLC2dunHaknirTreasureQST
+bot friend --live 1 --x -6335 --y 4313 --z -578 --cell 040142F6 --worldspace 0 --radius 0 --seconds 300 --do '2:claim:4037FEA:fight;6:claim:4037FEA:fight;10:claim:4037FEA:fight;14:claim:4037FEA:fight;18:claim:4037FEA:fight;22:claim:4037FEA:fight;26:claim:4037FEA:fight;30:claim:4037FEA:fight;34:claim:4037FEA:fight;38:claim:4037FEA:fight;42:claim:4037FEA:fight;46:claim:4037FEA:fight;50:claim:4037FEA:fight;54:claim:4037FEA:fight;58:claim:4037FEA:fight;62:claim:4037FEA:fight;66:claim:4037FEA:fight;70:claim:4037FEA:fight;74:claim:4037FEA:fight;78:claim:4037FEA:fight;82:claim:4037FEA:fight'
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until bot:friend 'owner 04037FEA player [0-9]+ \(ours\)' 25 -- scene: the friend's game runs him
+tell bot:friend keep 4037FEA 401A373
+wait 3
+step refuge
+need game
+dev console setstage DLC2dunHaknirTreasureQST 90 -- scene: he comes
+expect engine 04037FEA 3d == 1 60
+wait 8 -- our script had him where he comes to
+tell bot:friend guard 4037FEA ghost on
+expect engine 04037FEA x <= -6000 15 -- happened: he stands at the refuge, where his runner has him
+expect engine 04037FEA ghost == 1 10 -- happened: a ghost
+dev npcs 04037FEA
+expect reply ' role=copy ' -- happened: the friend's
+set OUT 'bosses' ' caughtup=([0-9]+) '
+tell bot:friend quit
+expect exit bot:friend 0
+watch 60 ' caughtup=${OUT+1} ' bosses 'caughtup=\S+ '
+expect reply ' caughtup=${OUT+1} ' -- check: our game brings him out
+expect engine 04037FEA x >= -2500 10 -- check: to where our script had him
+expect engine 04037FEA ghost == 0 10 -- check: and blows reach him again
+step wave
+need game
+set STILL 'bosses' ' caughtup=([0-9]+) '
+fight 04037FEA 180 until 'describe 04037FEA' ' ghost=1 ' -- happened: hurt enough, he goes
+expect engine 04037FEA x <= -6000 15 -- happened: he is at the refuge
+fight 0403800D,0403800E,0403800F,04038010,04038011,04038012,04038013,04038014,0403802E,04038030,04038033,04038036,04038039,0403803C,0403803F,04038042,04038045,04037FE4,04037FE9 400 until 'describe 04037FEA' ' ghost=0 ' -- happened: his crew's wave is fought down, and his script has him back
+expect engine 04037FEA x >= -4500 15 -- check: he stands before the player again
+dev bosses
+expect reply ' caughtup=$STILL ' -- check: by his script alone, not by our look
+dev pad off
+dev godmode off
