@@ -900,6 +900,12 @@ TEST("controls net: taken again soon after they were given back, or never come, 
 	// BREAK: a load begins anew, or a player would be stuck in that save for good
 	CHECK(!again.net.Left());
 	CHECK(!never.net.Left());
+	Caught afterLoad;
+	afterLoad.net.Loaded(never.net.Left());
+	afterLoad.now.canMove = false;
+	CHECK(afterLoad.Run(1000) == FREE);  // one new try
+	CHECK(afterLoad.Run(5000) == -1);
+	CHECK(afterLoad.left == 1);
 	// back for good, and another hold much later
 	Caught later;
 	for (int k = 0; k < 3; ++k) {
