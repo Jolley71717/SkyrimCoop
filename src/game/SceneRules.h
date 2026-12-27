@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string_view>
 
 // A scene of the game's own that its quest waits for, as each game plays it (docs/DESIGN.md, "Scenes that move a quest"): which
@@ -126,8 +127,14 @@ namespace SceneRules
 			}
 		}
 		// The leader is there. The round it was in as we first heard is the one ours goes with.
-		void Heard(Place a_at)
+		// Another one's word begins anew: each counts its own rounds, and what the last one said is not theirs to be behind of.
+		void Heard(Place a_at, std::uint32_t a_leader = 0)
 		{
+			if (a_leader != leader) {
+				leader = a_leader;
+				first.reset();
+				at.reset();
+			}
 			if (lead != Lead::kTheirs || (at && a_at < *at)) {  // an older word, come late
 				return;
 			}
@@ -141,10 +148,11 @@ namespace SceneRules
 				over = true;
 			}
 		}
-		// The leader left or fell silent in the middle: whoever still plays it asks, and goes on from their own phase.
+		// The leader left or fell silent in the middle: whoever still plays it asks, and goes on from their own phase. Ours too
+		// when it was ours (a menu, a cast our player walked away from): nothing is held for us any more.
 		void Lost()
 		{
-			if (lead == Lead::kTheirs && !over) {
+			if (!over) {
 				lead = Lead::kNobody;
 				first.reset();
 				at.reset();
@@ -165,8 +173,36 @@ namespace SceneRules
 	private:
 		Lead                         lead = Lead::kNobody;
 		bool                         over = false;
+		std::uint32_t                leader = 0;
 		std::optional<std::uint32_t> first;
 		std::optional<Place>         at;
+	};
+
+	// ---- the scenes another game leads ----
+
+	// By the server's word, whether ours plays them or not: nobody of such a scene is asked for (PlaceRules::Facts::ledElsewhere).
+	class Elsewhere
+	{
+	public:
+		static constexpr std::size_t MOST = 64;
+
+		void Heard(std::uint32_t a_scene, Protocol::SceneWhat a_what)
+		{
+			using What = Protocol::SceneWhat;
+			if (a_what == What::kFollows || a_what == What::kWaits) {
+				if (scenes.size() < MOST) {
+					scenes.insert(a_scene);
+				}
+			} else if (a_what != What::kPlays) {
+				scenes.erase(a_scene);  // over, lost, or ours
+			}
+		}
+		void Clear() { scenes.clear(); }
+
+		[[nodiscard]] const std::set<std::uint32_t>& Scenes() const { return scenes; }
+
+	private:
+		std::set<std::uint32_t> scenes;
 	};
 
 	// ---- whose steps are done ----
@@ -181,6 +217,7 @@ namespace SceneRules
 	{
 		bool            package = false;
 		bool            copy = false;  // another game runs its actor
+		bool            away = false;  // no other does, and it is not here: left behind in another place, ours to run or nobody's
 		bool            done = false;
 		std::uint32_t   firstPhase = 0;
 		std::uint32_t   lastPhase = 0;
@@ -188,10 +225,21 @@ namespace SceneRules
 		bool            locked = false; // our player's movement is taken from them
 	};
 
+	// Whose its actor is. One that went out of our world may stay ours to run: it is as far away as nobody's.
+	constexpr void RunBy(Step& a_step, std::uint32_t a_runner, std::uint32_t a_ourId, bool a_here)
+	{
+		a_step.copy = a_runner != 0 && a_runner != a_ourId;
+		a_step.away = !a_step.copy && !a_here;
+	}
+
 	// Whether this game marks the step done. Only a copy's, and only a package's: a line is over with its sound and a timer with
 	// its time in every game. Asked every tick, as the engine may begin a step again whose actor has another package.
 	[[nodiscard]] inline bool Completes(const Step& a_step, std::uint32_t a_phase, const Play& a_play)
 	{
+		const bool freed = a_step.locked && a_step.stood >= LOCKED_WAITS;
+		if (a_step.package && a_step.away && !a_step.done && freed) {
+			return a_phase >= a_step.firstPhase && a_phase <= a_step.lastPhase;  // the engine may walk it here from afar: not while our player stands and waits for good
+		}
 		if (!a_step.package || !a_step.copy || a_step.done || a_phase < a_step.firstPhase || a_phase > a_step.lastPhase) {
 			return false;
 		}
@@ -199,6 +247,6 @@ namespace SceneRules
 			return true;
 		}
 		// With a leader who is still at it we wait for them. Else nobody will ever say it: the friend it follows keeps it.
-		return (a_play.Who() != Lead::kTheirs && a_step.stood >= REFUSED_WAITS) || (a_step.locked && a_step.stood >= LOCKED_WAITS);
+		return (a_play.Who() != Lead::kTheirs && a_step.stood >= REFUSED_WAITS) || freed;
 	}
 }

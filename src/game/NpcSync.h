@@ -47,6 +47,22 @@ namespace NpcSync
 	void Frame(const SendFn& a_send);
 	// The session ended: nothing is run or copied any more; copies of spawns go.
 	void Clear();
+	// Each frame while no session goes on: our own NPCs a friend's session had moved go back (PlaceRules::Homes), each once it is
+	// in memory, its cell is settled and nothing holds it. Who is still owed is in the co-save.
+	void TendHomes();
+	// Our NPCs whose day stands still (PlaceRules::Word::Rests) are awake while a save is written: BeforeSave does it, and
+	// SaveCall before it, should SKSE not tell of one. LetRest(false), as at first: none ever rests.
+	void WakeForSave();
+	void LetRest(bool a_may);
+	// A quest's stage was made here (any thread): its script may move an NPC (PlaceRules::Word::StoryMoved).
+	void NoteStage();
+	inline constexpr std::uint32_t COSAVE_HOMES = 0x4D484B53;  // "SKHM"; its layout and version: PlaceRules.h
+	// ... and those whose day we stopped, and still owe its going on: a record of its own, written and read beside it.
+	inline constexpr std::uint32_t COSAVE_STOPS = 0x534E4B53;  // "SKNS"; its layout and version: PlaceRules.h
+	void ReadStops(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void WriteCoSave(SKSE::SerializationInterface* a_intf);
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void RevertCoSave();
 
 	void Owners(const Protocol::NpcOwners& a_msg);
 	void States(const Protocol::NpcStates& a_msg);
@@ -119,6 +135,9 @@ namespace NpcSync
 	[[nodiscard]] RE::NiPointer<RE::Actor>                                         Borrowed();
 	void                                                                           EndBorrowed();
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
+	// It stands in our world, in a place that is there now: not in a room our player left, which the engine keeps for a while with
+	// all in it. Main thread.
+	[[nodiscard]] bool DrawnHere(RE::Actor* a_actor);
 	// One we run is not let go of while it is out of our world (Changes.h). Main thread.
 	void Hold(const Protocol::NpcKey& a_key, bool a_on);
 	// The cast of the scenes our game leads, all of them (Scenes): not let go of for our player's distance from them. Main thread.

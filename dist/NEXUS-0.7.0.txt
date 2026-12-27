@@ -1,0 +1,16 @@
+Everyone in the group needs 0.7.0. It can't play together with 0.6.x or older versions.
+Friends in the wagon to Helgen. If you start a new game together, a friend who rides at the same time sits in your wagon, if there is a free place. Later a line tells you when they are in Helgen Keep and in the cave under it.
+Give away what you enchanted yourself. Drop the weapon or armor, and a friend can pick it up with your enchantment on it. In a shared chest such things still stay yours.
+Hold the ping key for a wheel with four choices, look here, enemy here, going here and on my way. The ping now comes when you let the key go.
+Tap a friend's ping to say that you are on your way. Everybody sees it, and the ping shows how many are coming.
+The Greybeards' lessons and the fight with Alduin on the Throat of the World now notice your shouts when a friend's game moves the one you shout at. Dragonrend lets you hurt Alduin there too.
+Quest scenes with two of you in them should no longer get stuck or leave you unable to move. We saw that fixed in the Nightingales' oath.
+When a quest lets somebody be hurt, that now counts in everybody's game.
+Kilkreath Temple and the way to Knifepoint Ridge now open for you too when a friend gets that far while you're somewhere else.
+The words of power from Durnehviir and the spell from Styrr now reach you as well when a friend talks with them.
+The pillar lever in Bleak Falls Barrow works in your game when a friend pulls it.
+When a friend drinks the Companions' blood, only they become a werewolf.
+Somebody could walk into a house in one game and still stand outside in the other. Now everybody finds them in the same place.
+On Skyrim 1.5.97, dropped items could be missing from a save that the game's own scripts asked for. They are in it now.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.7.0 has only been tried there, except the fix for dropped items, which was tried on 1.5.97. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in 0.5.2, one side in the civil war, the masks, house chests and horses in 0.6.0, and the fix for friends' creatures in 0.6.1. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

@@ -49,6 +49,7 @@ namespace Scenes
 		Clock::time_point                      lastLook{};
 		std::map<RE::FormID, Playing>          playing;
 		std::map<RE::FormID, std::uint32_t>    rounds;
+		SceneRules::Elsewhere                  elsewhere;
 
 		// Whether a fragment of a scene moves a quest on: read from its scripts' files once, on the reading thread.
 		struct Moves
@@ -144,7 +145,7 @@ namespace Scenes
 				const auto ref = a_scene->parentQuest->GetAliasedRef(alias).get();
 				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
 				const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;  // none: a player, or nobody the session has
-				if (key && SceneRules::AsksFor({ .player = actor->IsPlayerRef(), .here = actor->Is3DLoaded() && !actor->IsDisabled(), .dead = actor->IsDead(),
+				if (key && SceneRules::AsksFor({ .player = actor->IsPlayerRef(), .here = NpcSync::DrawnHere(actor), .dead = actor->IsDead(),
 							   .friendsSpawn = key->IsSpawn() && key->spawner != ourId })) {
 					out.push_back(*key);
 				}
@@ -176,7 +177,7 @@ namespace Scenes
 				}
 				const auto key = NpcSync::KeyOf(actor).value_or(Key{ actor->GetFormID(), 0 });
 				const auto runner = NpcSync::RunnerOf(key);
-				here.copy = runner != 0 && runner != ourId;
+				SceneRules::RunBy(here, runner, ourId, NpcSync::DrawnHere(actor));
 				if (!SceneRules::Completes(here, a_playing.at.phase, a_playing.play)) {
 					continue;
 				}
@@ -214,6 +215,15 @@ namespace Scenes
 		active = false;
 		ForgetWorld();
 		rounds.clear();
+		elsewhere.Clear();
+	}
+
+	bool LedElsewhere(const RE::Actor* a_actor)
+	{
+		return a_actor && std::ranges::any_of(elsewhere.Scenes(), [&](std::uint32_t a_id) {
+			const auto scene = RE::TESForm::LookupByID<RE::BGSScene>(a_id);
+			return scene && scene->parentQuest && std::ranges::any_of(scene->actors, [&](const auto a_alias) { return scene->parentQuest->GetAliasedRef(a_alias).get().get() == a_actor; });
+		});
 	}
 
 	void ForgetWorld()
@@ -225,6 +235,9 @@ namespace Scenes
 
 	void Heard(const Protocol::Scene& a_msg)
 	{
+		if (active) {
+			elsewhere.Heard(a_msg.scene, a_msg.what);
+		}
 		const auto it = playing.find(a_msg.scene);
 		if (!active || it == playing.end()) {
 			return;  // not ours to play
@@ -242,7 +255,7 @@ namespace Scenes
 				return;
 			}
 			one.play.Answered(SceneBook::Answer::kFollows);
-			one.play.Heard({ a_msg.round, a_msg.phase });
+			one.play.Heard({ a_msg.round, a_msg.phase }, a_msg.player);
 			one.leader = a_msg.player;
 			break;
 		case What::kWaits:

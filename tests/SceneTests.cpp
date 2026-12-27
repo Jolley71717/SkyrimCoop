@@ -47,6 +47,30 @@ namespace
 	}
 }
 
+TEST("scenes: one another game leads is known, played here or not, until it is over, lost or ours")
+{
+	using What = Protocol::SceneWhat;
+	SceneRules::Elsewhere elsewhere;
+	const auto            led = [&] { return elsewhere.Scenes().contains(AUDIENCE); };
+	elsewhere.Heard(AUDIENCE, What::kFollows);
+	CHECK(led());
+	elsewhere.Heard(OTHER, What::kOver);
+	elsewhere.Heard(AUDIENCE, What::kFollows);  // its next phase
+	CHECK(led());
+	for (const auto end : { What::kOver, What::kLost, What::kLeads, What::kRefused }) {
+		elsewhere.Heard(AUDIENCE, What::kWaits);  // on another way through the quest: led all the same
+		CHECK(led());
+		elsewhere.Heard(AUDIENCE, end);
+		CHECK(!led());
+	}
+	for (std::uint32_t id = 1; id <= 100; ++id) {
+		elsewhere.Heard(id, What::kFollows);
+	}
+	CHECK(elsewhere.Scenes().size() == SceneRules::Elsewhere::MOST);
+	elsewhere.Clear();
+	CHECK(elsewhere.Scenes().empty());
+}
+
 TEST("scenes: the first game to play one leads it with its cast, and a second follows")
 {
 	SceneBook::Book book;
@@ -93,6 +117,46 @@ TEST("scenes: whoever still plays one leads it once its leader fell silent")
 	CHECK((bob.given == Keys{ GUEST }));
 	CHECK(book.Say(ANN, AUDIENCE, { 1, 2 }, { GUEST }, ANYONE, TOGETHER, T0 + 7s).answer == Answer::kFollows);  // back from its load
 	CHECK(book.Size() == 1);
+}
+
+TEST("scenes: the lead passes to a game further on whose walks wait for a leader who gets no further")
+{
+	SceneBook::Book book;
+	const auto say = [&](std::uint32_t a_player, Place a_at, SceneBook::Clock::duration a_when, const auto& a_together) {
+		return book.Say(a_player, AUDIENCE, a_at, { GUEST }, ANYONE, a_together, T0 + a_when).answer;
+	};
+	// Ann's scene waits for a word of hers, and she left the PC; Bob said his own, and the walk after it is Ann's guest's.
+	for (auto when = 0s; when < 30s; when += 2s) {
+		CHECK(say(ANN, { 3, 2 }, when, TOGETHER) == Answer::kLeads);
+		CHECK(say(BOB, { 1, 3 }, when, TOGETHER) == Answer::kFollows);
+	}
+	CHECK(say(ANN, { 3, 2 }, 30s, TOGETHER) == Answer::kLeads);
+	CHECK(say(BOB, { 1, 3 }, 30s, TOGETHER) == Answer::kLeads);
+	CHECK(book.HeldBy(GUEST, T0 + 30s) == BOB);
+	CHECK(say(ANN, { 3, 2 }, 32s, TOGETHER) == Answer::kFollows);  // behind him: it does not come back to her
+	CHECK(say(BOB, { 1, 3 }, 62s, TOGETHER) == Answer::kLeads);
+	CHECK(say(ANN, { 3, 2 }, 63s, TOGETHER) == Answer::kFollows);
+}
+
+TEST("scenes: a leader who gets on keeps the lead, and one on another way is passed by nobody")
+{
+	SceneBook::Book book;
+	const auto say = [&](std::uint32_t a_player, Place a_at, SceneBook::Clock::duration a_when, const auto& a_together) {
+		return book.Say(a_player, AUDIENCE, a_at, { GUEST }, ANYONE, a_together, T0 + a_when).answer;
+	};
+	for (auto when = 0s; when < 90s; when += 2s) {
+		CHECK(say(ANN, { 1, static_cast<std::uint32_t>(when / 20s) }, when, TOGETHER) == Answer::kLeads);
+		CHECK(say(BOB, { 1, 9 }, when, TOGETHER) == Answer::kFollows);
+	}
+	for (auto when = 90s; when < 180s; when += 2s) {
+		CHECK(say(ANN, { 1, 5 }, when, APART) == Answer::kLeads);
+		CHECK(say(BOB, { 1, 9 }, when, APART) == Answer::kWaits);
+	}
+	// Bob got on himself, or is level with her: he waits for nobody.
+	for (auto when = 180s; when < 270s; when += 2s) {
+		CHECK(say(ANN, { 1, 5 }, when, TOGETHER) == Answer::kLeads);
+		CHECK(say(BOB, { 1, when < 220s ? 10 + static_cast<std::uint32_t>(when / 20s) : 5 }, when, TOGETHER) == Answer::kFollows);
+	}
 }
 
 TEST("scenes: one refused of the cast is not held, and is given once it is free")
@@ -180,6 +244,67 @@ TEST("scenes: a copy's walk is done here once the leader is past it, not before"
 	CHECK(SceneRules::Completes(Walk(2, 2), 2, play));
 	play.Heard({ 2, 0 });  // the leader's began again, so the round ours goes with is over
 	CHECK(SceneRules::Completes(Walk(3, 11), 11, play));
+}
+
+TEST("scenes: another leader's word counts from the first, whatever round the last one was in")
+{
+	SceneRules::Play play;
+	play.Answered(Answer::kFollows);
+	play.Heard({ 4, 7 }, ANN);
+	play.Answered(Answer::kFollows);  // Bob leads now, and no word came that Ann does not
+	play.Heard({ 1, 3 }, BOB);
+	CHECK(!SceneRules::Completes(Walk(3, 3), 3, play));  // Ann was past it, and it is Bob's to walk now
+	play.Heard({ 1, 4 }, BOB);
+	CHECK(SceneRules::Completes(Walk(3, 3), 3, play));
+	CHECK(!SceneRules::Completes(Walk(8, 8), 8, play));
+	play.Heard({ 1, 9 }, BOB);
+	CHECK(SceneRules::Completes(Walk(8, 8), 8, play));
+}
+
+TEST("scenes: a lead of ours that lapsed is ours no more, till we are given it again")
+{
+	SceneRules::Play play;
+	play.Answered(Answer::kLeads);
+	play.Lost();  // a menu, or our player left the room
+	CHECK(play.Who() == Lead::kNobody);
+	CHECK(play.Asks());
+	play.Answered(Answer::kLeads);
+	CHECK(play.Who() == Lead::kOurs);
+}
+
+TEST("scenes: a player whose controls the scene took does not wait for one of the cast who was left behind")
+{
+	SceneRules::Play alone;
+	alone.Answered(Answer::kLeads);
+	SceneRules::Step step{ .package = true, .away = true, .firstPhase = 2, .lastPhase = 4, .stood = 90s, .locked = true };
+	CHECK(SceneRules::Completes(step, 4, alone));
+	CHECK(!SceneRules::Completes(step, 1, alone));
+	CHECK(!SceneRules::Completes(step, 5, alone));
+	step.stood = 89s;
+	CHECK(!SceneRules::Completes(step, 4, alone));
+	step.stood = 10min;
+	step.locked = false;  // the engine walks it here, as it does alone
+	CHECK(!SceneRules::Completes(step, 4, alone));
+	step.locked = true;
+	step.away = false;  // here, and ours: its own walk ends the step
+	CHECK(!SceneRules::Completes(step, 4, alone));
+}
+
+TEST("scenes: one of the cast who went away is away, ours to run or nobody's, and holds no locked player for good")
+{
+	const auto ends = [](std::uint32_t a_runner, bool a_here) {
+		SceneRules::Play play;
+		play.Answered(Answer::kLeads);
+		SceneRules::Step step{ .package = true, .lastPhase = 4, .stood = 90s, .locked = true };
+		SceneRules::RunBy(step, a_runner, ANN, a_here);
+		return SceneRules::Completes(step, 4, play);
+	};
+	CHECK(ends(ANN, false));  // kept as ours though it left
+	CHECK(ends(0, false));
+	CHECK(!ends(ANN, true));  // here and ours: its own walk ends the step
+	CHECK(!ends(0, true));
+	CHECK(ends(BOB, true));   // a friend's, wherever it is
+	CHECK(ends(BOB, false));
 }
 
 TEST("scenes: only a copy's walk in its own phases is ever marked done")
