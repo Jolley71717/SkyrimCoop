@@ -45,6 +45,8 @@ namespace WorldRecord
 	void Made(const Protocol::PuzzleGroup& a_group);
 	bool Owe(const Protocol::PuzzleGroup& a_group);
 	void DropPuzzle(std::uint32_t a_ref);
+	void PuzzleUsed(std::uint32_t a_ref);  // by anyone: what was kept of its group waits for the word that follows
+	void DropPuzzles();                    // every one, as they are no longer kept (PuzzleStates::Keeps)
 	// A trap's word can't be made here: no longer owed.
 	void CantMake(std::uint32_t a_trap);
 	// ... or those parts of a piece a use moved: can't be made here, or are a quest's now.
@@ -101,7 +103,7 @@ namespace WorldRecord
 	[[nodiscard]] bool NewGame();
 
 	inline constexpr std::uint32_t COSAVE_WORLD = 0x44574B53;  // "SKWD"
-	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 4;  // WorldRecordRules::Record::VERSION; versions 1 to 3 are read too
+	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 4;  // WorldRecordRules::Record::VERSION; versions 1 to 3 are read too, and 3 is written while there is no puzzle
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

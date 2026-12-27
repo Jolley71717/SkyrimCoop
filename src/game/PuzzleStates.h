@@ -22,6 +22,12 @@ namespace PuzzleStates
 
 	// Our player used a_ref, a mechanism whose use is shared: its group is read until it is at rest.
 	void Used(std::uint32_t a_ref);
+	// A friend did: what is known of its group waits for their word, as it does after a use of ours.
+	void UsedByFriend(std::uint32_t a_ref);
+
+	// Whether this world's record keeps them: only while they are written too (bWritePuzzles), for what is kept now would be written
+	// later, by a version that writes, over what was done since.
+	[[nodiscard]] bool Keeps();
 
 	// Once a tick in a session and let in, after WorldObjects; Alone outside one: our own uses go into the world's record.
 	void Frame(const SendFn& a_send);

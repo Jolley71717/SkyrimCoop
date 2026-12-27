@@ -34,6 +34,7 @@ namespace PuzzleStates
 		Following           following;
 		std::optional<bool> writeAnyway;  // the developer channel's
 		bool                saidUnknown = false;
+		Pace                pace;
 
 		struct Counts
 		{
@@ -91,7 +92,7 @@ namespace PuzzleStates
 		// Whether how it stands is nobody else's word: a door's, a trap's, a trigger area's and an altar's are.
 		bool May(RE::TESObjectREFR* a_ref)
 		{
-			return a_ref && RefRules::Shareable(a_ref->GetFormID()) && Loaded(a_ref) && a_ref->GetBaseObject() && !a_ref->Is(RE::FormType::ActorCharacter) &&
+			return a_ref && RefRules::Shareable(a_ref->GetFormID()) && !a_ref->IsDeleted() && a_ref->GetBaseObject() && !a_ref->Is(RE::FormType::ActorCharacter) &&
 			       !a_ref->GetBaseObject()->Is(RE::FormType::Door) && !a_ref->extraList.HasType(RE::ExtraDataType::kPrimitive) && !Traps::IsTrap(a_ref) &&
 			       WorldObjects::AltarOf(a_ref).named.empty();
 		}
@@ -151,14 +152,34 @@ namespace PuzzleStates
 			}
 		}
 
-		// The thing used and what lies one step from it: what it is linked to, and the references its scripts' variables name.
-		std::vector<RE::TESObjectREFR*> Members(RE::TESObjectREFR* a_ref)
+		bool Scripted(RE::TESObjectREFR* a_ref)
+		{
+			const auto bound = Handles({ a_ref });
+			if (bound.empty()) {
+				return false;
+			}
+			bool                any = false;
+			RE::BSSpinLockGuard guard{ Machine()->attachedScriptsLock };
+			EachScript(*Machine(), bound[0].handle, [&](RE::BSScript::Object&) { any = true; });
+			return any;
+		}
+
+		// The thing used and what lies one step from it: what it is linked to, and the references its scripts' variables name. None while
+		// one of them that has scripts is not loaded.
+		std::vector<RE::TESObjectREFR*> Members(RE::TESObjectREFR* a_ref, bool& a_notNow)
 		{
 			std::vector<RE::TESObjectREFR*> out;
 			const auto                      add = [&](RE::TESObjectREFR* a_one) {
-				if (std::ranges::find(out, a_one) == out.end() && May(a_one)) {
+				if (!a_one || std::ranges::find(out, a_one) != out.end()) {
+					return;
+				}
+				Facts facts{ .may = May(a_one), .loaded = Loaded(a_one) };
+				facts.scripted = facts.may && !facts.loaded && Scripted(a_one);
+				const auto member = MemberOf(facts);
+				if (member == Member::kIn) {
 					out.push_back(a_one);
 				}
+				a_notNow = a_notNow || member == Member::kNotNow;
 			};
 			add(a_ref);
 			if (out.empty()) {
@@ -237,8 +258,8 @@ namespace PuzzleStates
 		Here HereOf(RE::BSScript::Object& a_object)
 		{
 			Here out;
-			out.now.type = a_object.GetTypeInfo()->GetName();
-			out.now.state = a_object.currentState.empty() ? "" : a_object.currentState.c_str();
+			out.now.type = Protocol::PuzzleName(a_object.GetTypeInfo()->GetName());
+			out.now.state = a_object.currentState.empty() ? std::string{} : Protocol::PuzzleName(a_object.currentState.c_str());
 			for (auto type = a_object.GetTypeInfo(); type; type = type->GetParent()) {
 				const auto states = type->GetNamedStateIter();
 				for (std::uint32_t i = 0; states && i < type->GetNumNamedStates(); ++i) {
@@ -248,7 +269,7 @@ namespace PuzzleStates
 				}
 			}
 			EachVariable(a_object, [&](std::string_view a_name, RE::BSScript::Variable& a_value) {
-				std::string name{ a_name };
+				auto name = Protocol::PuzzleName(a_name);
 				if (a_value.IsBool()) {
 					out.now.values.push_back(PuzzleValue::Of(std::move(name), a_value.GetBool()));
 				} else if (a_value.IsInt()) {
@@ -268,8 +289,9 @@ namespace PuzzleStates
 		};
 		const char* ReadingName(Reading a_r) { return a_r == Reading::kRead ? "read" : a_r == Reading::kAtWork ? "atwork" : "none"; }
 
-		// What is shared of each script of a_here (PuzzleScripts), by its own code and that of the others with it.
-		Reading Sort(std::vector<HerePart>& a_here)
+		// What is shared of each script of a_here (PuzzleScripts), by its own code and that of the others with it. a_used stays, with
+		// nothing of it shared too: the session takes a word only from one who used a thing of it.
+		Reading Sort(std::vector<HerePart>& a_here, std::uint32_t a_used = 0)
 		{
 			std::vector<const Shape*> all;
 			bool                      reading = false;
@@ -283,20 +305,24 @@ namespace PuzzleStates
 			if (reading) {
 				return Reading::kAtWork;
 			}
-			if (std::ranges::any_of(all, [](const Shape* a_s) { return !a_s->readable || a_s->keeps; })) {
+			if (std::ranges::any_of(all, [](const Shape* a_s) { return !a_s->readable || a_s->keeps || a_s->acts; })) {
 				return Reading::kNone;  // the others may go by it: a part of a group is wrong
 			}
 			std::size_t at = 0;
+			bool        any = false;
 			for (auto& part : a_here) {
 				for (auto& script : part.scripts) {
 					script.shared = PuzzleScripts::SharedOf(*all[at], all);
 					script.starts = all[at]->starts;
+					any = any || !script.shared.empty() || !script.states.empty();
 					++at;
 				}
-				std::erase_if(part.scripts, [](const Here& a_s) { return a_s.shared.empty() && a_s.states.empty(); });
+				if (part.ref != a_used) {
+					std::erase_if(part.scripts, [](const Here& a_s) { return a_s.shared.empty() && a_s.states.empty(); });
+				}
 			}
 			std::erase_if(a_here, [](const HerePart& a_part) { return a_part.scripts.empty(); });
-			return a_here.empty() ? Reading::kNone : Reading::kRead;
+			return any ? Reading::kRead : Reading::kNone;
 		}
 
 		std::vector<HerePart> HereUnderLock(RE::BSScript::Internal::VirtualMachine& a_vm, const std::vector<Bound>& a_bound)
@@ -315,7 +341,11 @@ namespace PuzzleStates
 		// The group of a thing our player used, as it stands. a_rest: only while it is at rest.
 		Reading ReadGroup(RE::TESObjectREFR* a_ref, PuzzleGroup& a_group, bool a_rest = true)
 		{
-			const auto members = Members(a_ref);
+			bool       notNow = false;
+			const auto members = Members(a_ref, notNow);
+			if (notNow) {
+				return Reading::kAtWork;
+			}
 			const auto bound = Handles(members);
 			if (bound.empty() || !RE::SkyrimVM::GetSingleton()) {
 				return Reading::kNone;
@@ -332,7 +362,10 @@ namespace PuzzleStates
 				}
 				here = HereUnderLock(vm, bound);
 			}
-			if (const auto sorted = Sort(here); sorted != Reading::kRead) {
+			if (std::ranges::find(here, a_ref->GetFormID(), &HerePart::ref) == here.end()) {
+				return Reading::kNone;  // no script of its own: no word can be told to follow its use
+			}
+			if (const auto sorted = Sort(here, a_ref->GetFormID()); sorted != Reading::kRead) {
 				return sorted;
 			}
 			a_group.parts.clear();
@@ -387,7 +420,7 @@ namespace PuzzleStates
 			std::vector<RE::TESObjectREFR*> refs;
 			for (const auto& part : a_word.parts) {
 				const auto ref = Find(part.ref);
-				if (!May(ref)) {
+				if (!May(ref) || !Loaded(ref)) {
 					return Verdict::kNever;
 				}
 				refs.push_back(ref);
@@ -465,16 +498,31 @@ namespace PuzzleStates
 		void MakeWords(Clock::time_point a_now)
 		{
 			following.See([](std::uint32_t a_ref) { return Loaded(Find(a_ref)); }, a_now);
-			for (const auto& word : following.Due(a_now)) {
+			for (auto& [word, again] : following.Due(a_now)) {
 				if (std::ranges::any_of(word.parts, [](const PuzzlePart& a_part) { return settling.Watches(a_part.ref); })) {
 					continue;  // our player is at it: their word comes after
+				}
+				const auto first = word.parts.front().ref;
+				if (again) {
+					bool reading = false;
+					word = OnlyResets(std::move(word), [&](const std::string& a_type) {
+						const auto shape = ShapeOf(a_type);
+						reading = reading || !shape;
+						return shape && shape->resets;
+					});
+					if (reading) {
+						continue;
+					}
+					if (word.parts.empty()) {
+						following.Done(first, true);  // none of them sets itself back
+						continue;
+					}
 				}
 				const auto verdict = Make(word);
 				if (!verdict) {
 					continue;
 				}
-				const auto first = word.parts.front().ref;
-				following.Done(first);
+				following.Done(first, *verdict == Verdict::kSame || (*verdict == Verdict::kWrite && Writes()));
 				if (*verdict == Verdict::kNever) {
 					++counts.never;
 					WorldRecord::DropPuzzle(first);
@@ -493,10 +541,18 @@ namespace PuzzleStates
 		}
 	}
 
+	bool Keeps() { return Writes(); }
+
+	void UsedByFriend(std::uint32_t a_ref)
+	{
+		following.Used(a_ref);
+		WorldRecord::PuzzleUsed(a_ref);
+	}
+
 	void Used(std::uint32_t a_ref)
 	{
+		UsedByFriend(a_ref);  // the same: only the word that follows says how it stands
 		if (Known()) {
-			following.Used(a_ref);
 			settling.Used(a_ref, Clock::now());
 		}
 	}
@@ -513,14 +569,17 @@ namespace PuzzleStates
 			return;
 		}
 		const auto now = Clock::now();
+		if (!pace.Go(now)) {
+			return;
+		}
 		SayUses(&a_send, now);
 		MakeWords(now);
 	}
 
 	void Alone()
 	{
-		if (settling.Any() && LocalPlayer::InWorld() && Machine()) {
-			SayUses(nullptr, Clock::now());
+		if (const auto now = Clock::now(); settling.Any() && LocalPlayer::InWorld() && Machine() && pace.Go(now)) {
+			SayUses(nullptr, now);
 		}
 	}
 
@@ -572,7 +631,7 @@ namespace PuzzleStates
 		if (words.size() == 2 && words[0] == "type") {
 			const auto shape = ShapeOf(words[1]);
 			return !shape ? "error: being read; ask again" :
-			                std::format("readable={} keeps={} states={} changes={} sets={} starts={}", shape->readable ? 1 : 0, shape->keeps ? 1 : 0, shape->states ? 1 : 0, list(shape->changes),
+			                std::format("readable={} keeps={} acts={} resets={} states={} changes={} sets={} starts={}", shape->readable ? 1 : 0, shape->keeps ? 1 : 0, shape->acts ? 1 : 0, shape->resets ? 1 : 0, shape->states ? 1 : 0, list(shape->changes),
 								list(shape->sets), list(shape->starts));
 		}
 		const auto id = words.size() == 2 && words[0] == "ref" ? DevLine::Hex(words[1]) : std::nullopt;

@@ -4,9 +4,11 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -27,6 +29,9 @@
 // thing are one: the pillar said with its lever, then the next pillar with the same lever, and the lever's newest word is the
 // group's, a value at a time: a use of the lever alone doesn't say how many pillars have counted themselves in. The server keeps one book for the session, and the host's game one in its world's record. Free of the game and of the
 // transports: tests/PuzzleBookTests.cpp.
+//
+// As one of a group's things is used, the group waits: how it stands is no longer known, so it is neither told nor given out until a word
+// on that very thing comes (a use whose scripts are at work too long, or whose place goes away first, is never said).
 class PuzzleBook
 {
 public:
@@ -35,17 +40,25 @@ public:
 		kNews,     // kept, and something of it new
 		kSame,
 		kRefused,  // no group, or one that names what no other game has
-		kFull,     // a new group, and the book holds its most
-		kTooBig,   // it grew past what one message holds: forgotten whole, for a part of it would be wrong
+		kWaits,    // kept, and of its group another thing was used of which nothing has been said since
+		kFull,     // the book holds its most, or its player has their share of it
+		kTooBig,   // the group would grow past what one message holds: the word is not taken, what was kept stays
 	};
 
-	explicit PuzzleBook(std::size_t a_max = Protocol::MAX_PUZZLES) :
-		max(a_max)
+	// One player's fair share of the book: the groups they said last.
+	static constexpr std::size_t MAX_EACH = Protocol::MAX_PUZZLES / 4;
+	static constexpr std::size_t MAX_EACH_BYTES = 512 * 1024;
+
+	explicit PuzzleBook(std::size_t a_max = Protocol::MAX_PUZZLES, std::size_t a_each = MAX_EACH, std::size_t a_eachBytes = MAX_EACH_BYTES) :
+		max(a_max),
+		each(a_each),
+		eachBytes(a_eachBytes)
 	{}
 
 	// The newest word on a_group's things: each replaces the one kept, in one group with all that were kept with any of them.
-	// a_whole: that group as it stands now, when something of it is new.
-	Take Add(const Protocol::PuzzleGroup& a_group, Protocol::PuzzleGroup& a_whole)
+	// a_whole: that group as it stands now, when something of it is new. a_player: whose word it is, 0 for one with no share to keep
+	// to (a world's own record, the host's).
+	Take Add(const Protocol::PuzzleGroup& a_group, Protocol::PuzzleGroup& a_whole, std::uint32_t a_player = 0)
 	{
 		if (!Keeps(a_group)) {
 			return Take::kRefused;
@@ -54,30 +67,49 @@ public:
 		if (ids.empty() && groups.size() >= max) {
 			return Take::kFull;
 		}
-		auto merged = a_group;
+		auto                    merged = a_group;
+		std::set<std::uint32_t> waits;
 		for (const auto id : ids) {
-			for (const auto& part : groups.at(id).group.parts) {
+			const auto& kept = groups.at(id);
+			for (const auto& part : kept.group.parts) {
 				Join(merged, part);
 			}
+			waits.insert(kept.waits.begin(), kept.waits.end());
 		}
 		Sort(merged);
-		if (ids.size() == 1 && merged == groups.at(ids.front()).group) {
+		if (waits.empty() && ids.size() == 1 && merged == groups.at(ids.front()).group) {
 			groups.at(ids.front()).order = ++last;
 			return Take::kSame;
 		}
-		for (const auto id : ids) {
-			Erase(id);
-		}
 		if (!Protocol::PuzzleFits(merged)) {
 			return Take::kTooBig;
+		}
+		const auto bytes = Protocol::PuzzleBytes(merged);
+		if (a_player != 0 && !HasRoom(a_player, ids, bytes)) {
+			return Take::kFull;
+		}
+		for (const auto& part : a_group.parts) {
+			waits.erase(part.ref);
+		}
+		for (const auto id : ids) {
+			Erase(id);
 		}
 		const auto id = ++last;
 		for (const auto& part : merged.parts) {
 			groupOf[part.ref] = id;
 		}
-		groups.emplace(id, Kept{ merged, id });
+		const bool waiting = !waits.empty();
+		groups.emplace(id, Kept{ merged, id, std::move(waits), a_player, bytes });
 		a_whole = std::move(merged);
-		return Take::kNews;
+		return waiting ? Take::kWaits : Take::kNews;
+	}
+
+	// a_ref is used: its group waits for a word on it.
+	void Unsay(std::uint32_t a_ref)
+	{
+		if (const auto it = groupOf.find(a_ref); it != groupOf.end()) {
+			groups.at(it->second).waits.insert(a_ref);
+		}
 	}
 
 	// A group of the host's record: only one the session has no word on, of any of its things.
@@ -87,7 +119,7 @@ public:
 			return Take::kRefused;
 		}
 		Protocol::PuzzleGroup whole;
-		return Of(a_group).empty() ? Add(a_group, whole) : Take::kSame;
+		return Of(a_group).empty() ? Add(a_group, whole) : Take::kSame;  // one that waits is the session's too
 	}
 
 	// Its game put a_ref back as it was made: the group it is in is no word any more, whole.
@@ -101,19 +133,56 @@ public:
 		return true;
 	}
 
+	// Every group a_which says, one that waits too: forgotten. Their things.
+	template <class Which>
+	std::vector<std::uint32_t> ForgetEach(Which a_which)
+	{
+		std::vector<std::uint64_t> ids;
+		std::vector<std::uint32_t> gone;
+		for (const auto& [id, kept] : groups) {
+			if (a_which(kept.group)) {
+				ids.push_back(id);
+				for (const auto& part : kept.group.parts) {
+					gone.push_back(part.ref);
+				}
+			}
+		}
+		for (const auto id : ids) {
+			Erase(id);
+		}
+		return gone;
+	}
+
+	// The group a thing is in. None too while it waits.
 	[[nodiscard]] const Protocol::PuzzleGroup* Find(std::uint32_t a_ref) const
 	{
 		const auto it = groupOf.find(a_ref);
-		return it != groupOf.end() ? &groups.at(it->second).group : nullptr;
+		const auto kept = it != groupOf.end() ? &groups.at(it->second) : nullptr;
+		return kept && kept->waits.empty() ? &kept->group : nullptr;
+	}
+	// Whether a group has it, one that waits too.
+	[[nodiscard]] bool Has(std::uint32_t a_ref) const { return groupOf.contains(a_ref); }
+
+	// a_do with each that does not wait, where it is kept, in no order.
+	template <class Do>
+	void Each(Do a_do) const
+	{
+		for (const auto& [id, kept] : groups) {
+			if (kept.waits.empty()) {
+				a_do(kept.group);
+			}
+		}
 	}
 
-	// Every one, the one said longest ago first.
+	// Every one that does not wait, the one said longest ago first.
 	[[nodiscard]] std::vector<Protocol::PuzzleGroup> All() const
 	{
 		std::vector<const Kept*> ordered;
 		ordered.reserve(groups.size());
 		for (const auto& [id, kept] : groups) {
-			ordered.push_back(&kept);
+			if (kept.waits.empty()) {
+				ordered.push_back(&kept);
+			}
 		}
 		std::ranges::sort(ordered, {}, &Kept::order);
 		std::vector<Protocol::PuzzleGroup> out;
@@ -123,7 +192,10 @@ public:
 		}
 		return out;
 	}
-	[[nodiscard]] std::size_t Size() const { return groups.size(); }
+	[[nodiscard]] std::size_t Size() const
+	{
+		return static_cast<std::size_t>(std::ranges::count_if(groups, [](const auto& a_e) { return a_e.second.waits.empty(); }));
+	}
 	void                      Clear()
 	{
 		groups.clear();
@@ -133,9 +205,25 @@ public:
 private:
 	struct Kept
 	{
-		Protocol::PuzzleGroup group;
-		std::uint64_t         order = 0;
+		Protocol::PuzzleGroup   group;
+		std::uint64_t           order = 0;
+		std::set<std::uint32_t> waits;       // used, and nothing said of them since
+		std::uint32_t           player = 0;  // whose word it was last
+		std::size_t             bytes = 0;
 	};
+
+	// Whether a_player's share has room for a group of a_bytes in the place of a_ids.
+	[[nodiscard]] bool HasRoom(std::uint32_t a_player, const std::vector<std::uint64_t>& a_ids, std::size_t a_bytes) const
+	{
+		std::size_t count = 1;
+		for (const auto& [id, kept] : groups) {
+			if (kept.player == a_player && std::ranges::find(a_ids, id) == a_ids.end()) {
+				++count;
+				a_bytes += kept.bytes;
+			}
+		}
+		return count <= each && a_bytes <= eachBytes;
+	}
 
 	// What was kept of a thing, where the newer word on the group says nothing of it.
 	static void Join(Protocol::PuzzleGroup& a_newer, const Protocol::PuzzlePart& a_kept)
@@ -196,7 +284,36 @@ private:
 	}
 
 	std::size_t                                      max;
+	std::size_t                                      each;
+	std::size_t                                      eachBytes;
 	std::unordered_map<std::uint64_t, Kept>          groups;
 	std::unordered_map<std::uint32_t, std::uint64_t> groupOf;  // by thing
 	std::uint64_t                                    last = 0;
+};
+
+// What one player used lately: how a puzzle stands is taken from them only soon after a use of theirs of one of its things.
+class PuzzleUses
+{
+public:
+	using Clock = std::chrono::steady_clock;
+	static constexpr auto        WINDOW = std::chrono::seconds{ 35 };  // a game gives a use up after 30 (PuzzleShare::GIVE_UP), and its word is on the way a moment
+	static constexpr std::size_t MOST = 256;
+
+	void Used(std::uint32_t a_ref, Clock::time_point a_now)
+	{
+		std::erase_if(uses, [&](const auto& a_e) { return a_now - a_e.second > WINDOW; });
+		if (uses.size() < MOST || uses.contains(a_ref)) {
+			uses[a_ref] = a_now;
+		}
+	}
+	[[nodiscard]] bool Follows(const Protocol::PuzzleGroup& a_group, Clock::time_point a_now) const
+	{
+		return std::ranges::any_of(a_group.parts, [&](const Protocol::PuzzlePart& a_part) {
+			const auto it = uses.find(a_part.ref);
+			return it != uses.end() && a_now - it->second <= WINDOW;
+		});
+	}
+
+private:
+	std::unordered_map<std::uint32_t, Clock::time_point> uses;
 };

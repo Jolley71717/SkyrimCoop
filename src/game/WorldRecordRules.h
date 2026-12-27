@@ -440,11 +440,7 @@ namespace WorldRecordRules
 				for (const auto& part : a_group.parts) {
 					owedPuzzles.Forget(part.ref);
 				}
-			} else if (std::ranges::all_of(a_group.parts, [&](const Protocol::PuzzlePart& a_part) {
-						   const auto here = puzzles.Find(a_part.ref);
-						   const auto part = here ? here->Find(a_part.ref) : nullptr;
-						   return part && PuzzleHas(*part, a_part);
-					   })) {
+			} else if (HasPuzzle(a_group)) {
 				for (const auto& part : a_group.parts) {
 					owedPuzzles.Forget(part.ref);
 				}
@@ -453,6 +449,28 @@ namespace WorldRecordRules
 			Protocol::PuzzleGroup whole;
 			const auto            took = (a_owed ? owedPuzzles : puzzles).Add(a_group, whole);
 			return took == PuzzleBook::Take::kNews || took == PuzzleBook::Take::kSame;
+		}
+
+		// Whether this world has all of a group so.
+		[[nodiscard]] bool HasPuzzle(const Protocol::PuzzleGroup& a_group) const
+		{
+			return std::ranges::all_of(a_group.parts, [&](const Protocol::PuzzlePart& a_part) {
+				const auto here = puzzles.Find(a_part.ref);
+				const auto part = here ? here->Find(a_part.ref) : nullptr;
+				return part && PuzzleHas(*part, a_part);
+			});
+		}
+
+		// a_ref is used: how its group stands is not known until a word on it comes, and what was owed to it is no longer to be made.
+		void PuzzleUsed(std::uint32_t a_ref)
+		{
+			puzzles.Unsay(a_ref);
+			owedPuzzles.Forget(a_ref);
+		}
+		void DropPuzzles()
+		{
+			puzzles.Clear();
+			owedPuzzles.Clear();
 		}
 
 		// How the thing a_ref stands can't be made here: its group is no longer owed.
@@ -504,14 +522,8 @@ namespace WorldRecordRules
 				gone.push_back(mark.ref);
 				DropMark(mark);
 			}
-			for (const auto& group : puzzles.All()) {
-				if (In(group, a_cell)) {
-					for (const auto& part : group.parts) {
-						gone.push_back(part.ref);
-					}
-					puzzles.Forget(group.parts.front().ref);
-				}
-			}
+			const auto things = puzzles.ForgetEach([&](const Protocol::PuzzleGroup& a_group) { return In(a_group, a_cell); });
+			gone.insert(gone.end(), things.begin(), things.end());
 			return gone;
 		}
 
@@ -738,7 +750,8 @@ namespace WorldRecordRules
 		// uses switched or moved (ref, cell, on, which parts are owed, the event's length and its bytes), then (since
 		// version 4) a count and how puzzles stand (owed, the group's length and its bytes as a message has them, Protocol::WriteGroup), each
 		// oldest first; whole numbers of 4 bytes and bytes, little-endian. One of version 1 knows of no area, none before 3 of a piece, and none
-		// before 4 of a puzzle.
+		// before 4 of a puzzle. It is one of version 3 while there is no puzzle (SaveVersion): an older mod skips the whole record of a version
+		// it doesn't know.
 		static constexpr std::size_t DOOR_BYTES = 12;
 		static constexpr std::size_t TRAP_BYTES = 15;
 		static constexpr std::size_t MARK_BYTES = 11;  // and the event's
@@ -748,7 +761,9 @@ namespace WorldRecordRules
 		                                         4 + 2 * Protocol::MAX_PUZZLES * (PUZZLE_BYTES + Protocol::MAX_PUZZLE_BYTES);
 		static constexpr std::uint32_t VERSION = 4;
 
-		[[nodiscard]] std::vector<std::uint8_t> Save() const
+		[[nodiscard]] std::uint32_t SaveVersion() const { return Puzzles() != 0 ? VERSION : 3; }
+
+		[[nodiscard]] std::vector<std::uint8_t> Save(std::uint32_t a_version = VERSION) const
 		{
 			std::vector<std::uint8_t> out;
 			out.reserve(24 + doors.size() * DOOR_BYTES + traps.size() * TRAP_BYTES + areas.size() * AREA_BYTES + marks.size() * (MARK_BYTES + 16));
@@ -779,6 +794,9 @@ namespace WorldRecordRules
 				Put(out, moved->mark.cell);
 				out.insert(out.end(), { moved->mark.on, moved->owed, static_cast<std::uint8_t>(length) });
 				out.insert(out.end(), moved->mark.event.begin(), moved->mark.event.begin() + static_cast<std::ptrdiff_t>(length));
+			}
+			if (a_version < 4) {
+				return out;
 			}
 			Put(out, static_cast<std::uint32_t>(Puzzles()));
 			for (const bool owed : { false, true }) {

@@ -294,6 +294,8 @@ namespace
 		// of 16 then 4 a second (a use's go out every half second for 10 s, a few uses at once); past it dropped (said
 		// once, counted): the other games keep what their own stand-in's use did.
 		TokenBucket   useEffectBudget{ 16.0, 4.0 };
+		PuzzleUses    puzzleUses;
+		bool          toldNoUse = false;
 		TokenBucket   puzzleBudget{ 16.0, 2.0 };  // how puzzles stand after its uses: a group a use, and each group said again as it comes to rest
 		TokenBucket   pieceBudget{ 160.0, 2.0 };  // kept pieces that changed since; the host says up to the book's most after a load
 		std::uint64_t effectsDropped = 0;
@@ -591,7 +593,7 @@ void Server::Run()
 	// (its first player in) starts it again with the table.
 	UseMarkBook marks;  // the pieces uses switched or moved (docs/DESIGN.md, "What a use did")
 	bool        marksFullSaid = false;
-	PuzzleBook  puzzles;  // how puzzles stand (docs/DESIGN.md, "Puzzles")
+	PuzzleBook  puzzles{ Protocol::MAX_PUZZLES, options.puzzlesEach };  // how puzzles stand (docs/DESIGN.md, "Puzzles")
 	bool        puzzlesFullSaid = false;
 	RefBook refs;
 	bool    refsFullSaid = false;
@@ -2156,6 +2158,10 @@ void Server::Run()
 				}
 				auto passed = *use;  // its number and the items it lends go with it
 				passed.playerId = a_peer.playerId;
+				if (passed.kind == Protocol::Activation::kUse) {
+					a_peer.puzzleUses.Used(passed.refId, Clock::now());
+					puzzles.Unsay(passed.refId);  // how its puzzle stands is not known till a word on it comes
+				}
 				if (passed.kind == Protocol::Activation::kTrigger) {
 					if (a_peer.worldResetsOwed != 0) {
 						break;  // walked into before their game heard that the host is in another world: it is none of that world's
@@ -2211,7 +2217,8 @@ void Server::Run()
 			break;
 		case MT::kPuzzles:
 			// How a puzzle's things stand after a player's use: kept, one group with all that were said with any of them, and that
-			// group, whole, goes to the others. The host's world's record fills in what the session has no word on, as its doors do.
+			// group, whole, goes to the others. A puzzle's state follows a use, and the book has a fair share for each player. The host's
+			// world's record fills in what the session has no word on, as its doors do.
 			if (const auto said = Protocol::DecodePuzzles(a_data)) {
 				if (said->record && (a_peer.playerId != hostId || hostId == 0)) {
 					if (!std::exchange(a_peer.toldNotRecordHost, true)) {
@@ -2225,12 +2232,18 @@ void Server::Run()
 					}
 					break;
 				}
+				if (!said->record && !a_peer.puzzleUses.Follows(said->group, Clock::now())) {
+					if (!std::exchange(a_peer.toldNoUse, true)) {
+						log(std::format("server: player {} says how a puzzle stands with no use of it before; not kept (said once)", a_peer.playerId));
+					}
+					break;
+				}
 				Protocol::Puzzles word{ .playerId = said->record ? 0 : a_peer.playerId, .group = said->group };
-				const auto        take = said->record ? puzzles.Fill(said->group) : puzzles.Add(said->group, word.group);
+				const auto        take = said->record ? puzzles.Fill(said->group) : puzzles.Add(said->group, word.group, a_peer.playerId);
 				if (take == PuzzleBook::Take::kNews) {
 					broadcast(Protocol::Encode(word, MT::kPuzzleWords), true, &a_key);
 				} else if (take == PuzzleBook::Take::kFull && !std::exchange(puzzlesFullSaid, true)) {
-					log(std::format("server: the session keeps how {} puzzles stand, its most; a new one is not kept", puzzles.Size()));
+					log(std::format("server: the session keeps how {} puzzles stand, its most or a player's share of it; a new one is not kept", puzzles.Size()));
 				} else if (take == PuzzleBook::Take::kTooBig) {
 					log("server: a puzzle's things are more than one message holds; how it stands is not kept");
 				}

@@ -1309,12 +1309,37 @@ namespace Protocol
 	inline constexpr std::size_t MAX_PUZZLE_NAME = 64;       // bytes of a script's, a state's or a variable's name
 	inline constexpr std::size_t MAX_PUZZLE_BYTES = 8192;    // of a group in a message
 
-	// A name as the script machine has them: letters, digits, _ and : alone.
+	// A name in small letters. The script machine takes no notice of case and gives whichever spelling it met first (doOnce, DoOnce,
+	// DOONCE), so another game, or this one started anew, may spell it otherwise: said, kept and compared in small letters alone.
+	[[nodiscard]] inline std::string PuzzleName(std::string_view a_name)
+	{
+		std::string out{ a_name };
+		std::ranges::transform(out, out.begin(), [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; });
+		return out;
+	}
+
+	// A name as the script machine has them: letters, digits, _ and : alone; small letters (PuzzleName).
 	[[nodiscard]] inline bool PuzzleNameFits(std::string_view a_name)
 	{
 		return a_name.size() <= MAX_PUZZLE_NAME && std::ranges::all_of(a_name, [](char a_c) {
-			return (a_c >= 'a' && a_c <= 'z') || (a_c >= 'A' && a_c <= 'Z') || (a_c >= '0' && a_c <= '9') || a_c == '_' || a_c == ':';
+			return (a_c >= 'a' && a_c <= 'z') || (a_c >= '0' && a_c <= '9') || a_c == '_' || a_c == ':';
 		});
+	}
+
+	// The most bytes a group takes in a message.
+	[[nodiscard]] inline std::size_t PuzzleBytes(const PuzzleGroup& a_group)
+	{
+		std::size_t bytes = 16;
+		for (const auto& part : a_group.parts) {
+			bytes += 9;
+			for (const auto& script : part.scripts) {
+				bytes += 3 + script.type.size() + script.state.size();
+				for (const auto& value : script.values) {
+					bytes += 6 + value.name.size();
+				}
+			}
+		}
+		return bytes;
 	}
 
 	// Whether a group is one a message holds: each thing, script and value named once and in bounds, and nothing in it unsaid.
@@ -1331,28 +1356,24 @@ namespace Protocol
 		if (a_group.parts.empty() || a_group.parts.size() > MAX_PUZZLE_PARTS || !once(a_group.parts, &PuzzlePart::ref)) {
 			return false;
 		}
-		std::size_t bytes = 16;
 		for (const auto& part : a_group.parts) {
 			if (part.ref == 0 || part.scripts.empty() || part.scripts.size() > MAX_PUZZLE_SCRIPTS || !once(part.scripts, &PuzzleScript::type)) {
 				return false;
 			}
-			bytes += 9;
 			for (const auto& script : part.scripts) {
 				if (script.type.empty() || !PuzzleNameFits(script.type) || !PuzzleNameFits(script.state) || script.values.size() > MAX_PUZZLE_VALUES ||
 					!once(script.values, &PuzzleValue::name)) {
 					return false;
 				}
-				bytes += 3 + script.type.size() + script.state.size();
 				for (const auto& value : script.values) {
 					if (value.name.empty() || !PuzzleNameFits(value.name) || value.kind > PuzzleValue::kFloat || (value.kind == PuzzleValue::kBool && value.whole != 0 && value.whole != 1) ||
 						(value.kind == PuzzleValue::kFloat && !std::isfinite(value.real))) {
 						return false;
 					}
-					bytes += 6 + value.name.size();
 				}
 			}
 		}
-		return bytes <= MAX_PUZZLE_BYTES;
+		return PuzzleBytes(a_group) <= MAX_PUZZLE_BYTES;
 	}
 
 	struct UseMarks
@@ -4900,15 +4921,15 @@ namespace Protocol
 			}
 			for (std::uint8_t s = 0; s < scripts && a_r.Ok(); ++s) {
 				PuzzleScript script;
-				script.type = a_r.Str(MAX_PUZZLE_NAME);
-				script.state = a_r.Str(MAX_PUZZLE_NAME);
+				script.type = PuzzleName(a_r.Str(MAX_PUZZLE_NAME));
+				script.state = PuzzleName(a_r.Str(MAX_PUZZLE_NAME));
 				const auto values = a_r.U8();
 				if (values > MAX_PUZZLE_VALUES) {
 					return std::nullopt;
 				}
 				for (std::uint8_t v = 0; v < values && a_r.Ok(); ++v) {
 					PuzzleValue value;
-					value.name = a_r.Str(MAX_PUZZLE_NAME);
+					value.name = PuzzleName(a_r.Str(MAX_PUZZLE_NAME));
 					value.kind = a_r.U8();
 					if (value.kind == PuzzleValue::kFloat) {
 						value.real = a_r.F32();

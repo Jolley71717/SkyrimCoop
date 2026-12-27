@@ -2752,6 +2752,9 @@ namespace WorldObjects
 
 	void Used(const Protocol::Activation& a_use)
 	{
+		if (a_use.kind == Protocol::Activation::kUse) {
+			PuzzleStates::UsedByFriend(a_use.refId);
+		}
 		Use(a_use, std::nullopt);
 	}
 

@@ -292,14 +292,25 @@ namespace WorldRecord
 
 	void Made(const Protocol::PuzzleGroup& a_group)
 	{
-		if (hooked) {
+		if (hooked && PuzzleStates::Keeps()) {
 			kept.With([&](Record& a_record) { a_record.Note(a_group); });
 		}
 	}
 
 	bool Owe(const Protocol::PuzzleGroup& a_group)
 	{
-		return !hooked || !IsHost() || kept.With([&](Record& a_record) { return a_record.Note(a_group, true); });
+		// A friend's world owes the session nothing, but one that has it so already is not made to stand so again.
+		return !hooked || !PuzzleStates::Keeps() || kept.With([&](Record& a_record) { return IsHost() ? a_record.Note(a_group, true) : !a_record.HasPuzzle(a_group); });
+	}
+
+	void PuzzleUsed(std::uint32_t a_ref)
+	{
+		kept.With([&](Record& a_record) { a_record.PuzzleUsed(a_ref); });
+	}
+
+	void DropPuzzles()
+	{
+		kept.With([](Record& a_record) { a_record.DropPuzzles(); });
 	}
 
 	void DropPuzzle(std::uint32_t a_ref)
@@ -690,10 +701,13 @@ namespace WorldRecord
 			}
 		}
 		World();
-		const auto [bytes, doors, traps, areas, pieces, puzzles] = kept.With([](Record& a_record) {
-			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps(), a_record.Areas(), a_record.Marks(), a_record.Puzzles() };
+		if (!PuzzleStates::Keeps()) {
+			DropPuzzles();  // switched off since they were kept
+		}
+		const auto [version, bytes, doors, traps, areas, pieces, puzzles] = kept.With([](Record& a_record) {
+			return std::tuple{ a_record.SaveVersion(), a_record.Save(a_record.SaveVersion()), a_record.Doors(), a_record.Traps(), a_record.Areas(), a_record.Marks(), a_record.Puzzles() };
 		});
-		if (!a_intf->OpenRecord(COSAVE_WORLD, COSAVE_WORLD_VERSION)) {
+		if (!a_intf->OpenRecord(COSAVE_WORLD, version)) {
 			logs::warn("Co-save: could not open the world's record");
 			return;
 		}
@@ -725,6 +739,9 @@ namespace WorldRecord
 			return;
 		}
 		loaded->OnlyOpens();
+		if (!PuzzleStates::Keeps()) {
+			loaded->DropPuzzles();  // of a run that kept them: this one doesn't follow them, and they would be old by the next that does
+		}
 		logs::info("Co-save: the world's record read ({} door(s), {} trap(s), {} trigger area(s), {} piece(s) uses moved, {} puzzle(s))", loaded->Doors(), loaded->Traps(), loaded->Areas(), loaded->Marks(), loaded->Puzzles());
 		{
 			std::lock_guard guard{ lock };

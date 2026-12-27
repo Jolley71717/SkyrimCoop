@@ -31,7 +31,42 @@ namespace PuzzleShare
 
 	inline constexpr auto        SETTLE = std::chrono::seconds{ 1 };  // between the two readings that are the same
 	inline constexpr auto        GIVE_UP = std::chrono::seconds{ 30 };
+	inline constexpr auto        EVERY = std::chrono::milliseconds{ 250 };  // between two looks at what is due, for each takes the scripts' locks
 	inline constexpr std::size_t MAX_WATCHED = 32;
+
+	class Pace
+	{
+	public:
+		[[nodiscard]] bool Go(Clock::time_point a_now)
+		{
+			if (a_now < next) {
+				return false;
+			}
+			next = a_now + EVERY;
+			return true;
+		}
+
+	private:
+		Clock::time_point next{};
+	};
+
+	// Whether a thing one step from the one used is of its group.
+	enum class Member : std::uint8_t
+	{
+		kIn,
+		kOut,
+		kNotNow,  // it is, and it isn't loaded: the group would be read without it (a pillar without the lever that counts it)
+	};
+	struct Facts
+	{
+		bool may = false;     // it is a thing whose scripts nothing else speaks for (PuzzleStates::May)
+		bool loaded = false;
+		bool scripted = false;
+	};
+	[[nodiscard]] constexpr Member MemberOf(const Facts& a_facts)
+	{
+		return !a_facts.may ? Member::kOut : a_facts.loaded ? Member::kIn : a_facts.scripted ? Member::kNotNow : Member::kOut;
+	}
 
 	// A script at work names its state so, in the game's own puzzles: a word made of it would leave the thing busy for good.
 	[[nodiscard]] inline bool Busy(std::string_view a_state) { return PexRead::Same(a_state, "busy"); }
@@ -179,11 +214,29 @@ namespace PuzzleShare
 		return same ? Verdict::kSame : notYet ? Verdict::kNotYet : Verdict::kWrite;
 	}
 
+	// What of a word is written again as its things load, once it was made here: only the scripts a_resets says set themselves back
+	// as they load (PuzzleScripts::Shape::resets). The others may have gone on since with no use at all, and that would be undone.
+	template <class Resets>
+	[[nodiscard]] PuzzleGroup OnlyResets(PuzzleGroup a_word, Resets a_resets)
+	{
+		for (auto& part : a_word.parts) {
+			std::erase_if(part.scripts, [&](const PuzzleScript& a_script) { return !a_resets(a_script.type); });
+		}
+		std::erase_if(a_word.parts, [](const PuzzlePart& a_part) { return a_part.scripts.empty(); });
+		return a_word;
+	}
+
 	// The session's words, and which of them are to be looked at here: one just heard, and every one again as its things load, for
 	// some set themselves back each time they do (Karthspire's pillars, a lever from its place).
 	class Following
 	{
 	public:
+		struct Look
+		{
+			PuzzleGroup word;
+			bool        again = false;  // it was made here before: OnlyResets
+		};
+
 		// a_ours: this world stands so already, as our player's use left it.
 		void Heard(const PuzzleGroup& a_group, bool a_ours, Clock::time_point a_now)
 		{
@@ -192,11 +245,23 @@ namespace PuzzleShare
 			if (took != PuzzleBook::Take::kNews && took != PuzzleBook::Take::kSame) {
 				return;
 			}
-			for (const auto& part : book.Find(a_group.parts.front().ref)->parts) {
+			const auto& kept = *book.Find(a_group.parts.front().ref);
+			for (const auto& part : kept.parts) {
 				looks.erase(part.ref);
 			}
-			if (!a_ours) {
-				looks[KeyOf(a_group.parts.front().ref)] = a_now;
+			if (a_ours) {
+				for (const auto& part : a_group.parts) {
+					made.insert(part.ref);
+				}
+				return;
+			}
+			if (took == PuzzleBook::Take::kNews) {
+				for (const auto& part : a_group.parts) {
+					made.erase(part.ref);
+				}
+			}
+			if (!IsMade(kept)) {
+				looks[kept.parts.front().ref] = { a_now, false };
 			}
 		}
 
@@ -204,53 +269,66 @@ namespace PuzzleShare
 		template <class Loaded>
 		void See(Loaded a_loaded, Clock::time_point a_now)
 		{
-			for (const auto& group : book.All()) {
-				const auto key = KeyOf(group.parts.front().ref);
+			book.Each([&](const PuzzleGroup& group) {
+				const auto key = group.parts.front().ref;
 				const bool here = std::ranges::all_of(group.parts, [&](const PuzzlePart& a_part) { return a_loaded(a_part.ref); });
 				if (!here) {
 					in.erase(key);
 				} else if (in.insert(key).second) {
-					looks[key] = a_now;
+					looks[key] = { a_now, IsMade(group) };
 				}
-			}
+			});
 			std::erase_if(looks, [&](const auto& a_e) { return !book.Find(a_e.first); });
 			std::erase_if(in, [&](std::uint32_t a_key) { return !book.Find(a_key); });
 		}
 
 		// The groups to be looked at now: all of their things in, a second ago or more.
-		[[nodiscard]] std::vector<PuzzleGroup> Due(Clock::time_point a_now)
+		[[nodiscard]] std::vector<Look> Due(Clock::time_point a_now)
 		{
-			std::vector<PuzzleGroup> out;
+			std::vector<Look> out;
 			for (auto it = looks.begin(); it != looks.end();) {
-				if (!in.contains(it->first) || a_now - it->second < SETTLE) {
+				const auto word = in.contains(it->first) ? book.Find(it->first) : nullptr;
+				if (!word || a_now - it->second.since < SETTLE) {
 					++it;
-				} else if (a_now - it->second >= GIVE_UP) {
+				} else if (a_now - it->second.since >= GIVE_UP) {
 					++gaveUp;
 					it = looks.erase(it);  // looked at again as its things next load
 				} else {
-					out.push_back(*book.Find(it->first));
+					out.push_back({ *word, it->second.again });
 					++it;
 				}
 			}
 			return out;
 		}
 
-		// It stands so here, or can't.
-		void Done(std::uint32_t a_ref)
+		// It has been looked at. a_stands: it stands so here, and else it can't, or isn't written.
+		void Done(std::uint32_t a_ref, bool a_stands)
 		{
-			if (book.Find(a_ref)) {
-				looks.erase(KeyOf(a_ref));
+			if (const auto group = book.Find(a_ref)) {
+				looks.erase(group->parts.front().ref);
+				if (a_stands) {
+					for (const auto& part : group->parts) {
+						made.insert(part.ref);
+					}
+				}
 			}
 		}
-		// Our player uses one of its things: what the session said before is no longer to be made.
-		void Used(std::uint32_t a_ref) { Done(a_ref); }
+		// Anyone uses one of its things: what the session said before is no longer to be made, now or as they load, until the word that
+		// follows the use.
+		void Used(std::uint32_t a_ref) { book.Unsay(a_ref); }
 
-		void Forget(std::uint32_t a_ref) { book.Forget(a_ref); }
+		void Forget(std::uint32_t a_ref)
+		{
+			for (const auto ref : book.ForgetEach([&](const PuzzleGroup& a_group) { return a_group.Find(a_ref) != nullptr; })) {
+				made.erase(ref);
+			}
+		}
 		void Clear()
 		{
 			book.Clear();
 			looks.clear();
 			in.clear();
+			made.clear();
 		}
 		[[nodiscard]] const PuzzleGroup* Find(std::uint32_t a_ref) const { return book.Find(a_ref); }
 		[[nodiscard]] std::size_t        Size() const { return book.Size(); }
@@ -258,12 +336,22 @@ namespace PuzzleShare
 		[[nodiscard]] std::uint64_t      GaveUp() const { return gaveUp; }
 
 	private:
-		// A group's first thing, by id: it changes as the group grows, and the looks of the old one go with it (Heard).
-		[[nodiscard]] std::uint32_t KeyOf(std::uint32_t a_ref) const { return book.Find(a_ref)->parts.front().ref; }
+		struct Waits
+		{
+			Clock::time_point since;
+			bool              again = false;
+		};
 
-		PuzzleBook                                           book;
-		std::unordered_map<std::uint32_t, Clock::time_point> looks;  // by key: since when
-		std::set<std::uint32_t>                              in;     // by key: all loaded
-		std::uint64_t                                        gaveUp = 0;
+		[[nodiscard]] bool IsMade(const PuzzleGroup& a_group) const
+		{
+			return std::ranges::all_of(a_group.parts, [&](const PuzzlePart& a_part) { return made.contains(a_part.ref); });
+		}
+
+		// By a group's first thing, by id: it changes as the group grows, and the looks of the old one go with it (Heard).
+		PuzzleBook                               book;
+		std::unordered_map<std::uint32_t, Waits> looks;
+		std::set<std::uint32_t>                  in;    // all loaded
+		std::set<std::uint32_t>                  made;  // the things that have stood here as the session's word has them
+		std::uint64_t                            gaveUp = 0;
 	};
 }

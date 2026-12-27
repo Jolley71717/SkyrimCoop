@@ -40,7 +40,7 @@ dev puzzle ref 000AA8CB
 expect reply '^group=read rest=1 word=same '
 set IS 'puzzle ref 000AA8CB' '000AA8CB [^ :]+:([^ ]+)'
 dev record ref 000AA8CB
-expect reply 'kept=puzzle things=[0-9]+ owed=0'
+expect reply '^(?!.*kept=puzzle)' -- while nothing is written, the world's record keeps none
 bot joiner --server 127.0.0.1:7780 --seconds 10
 wait until bot:joiner 'puzzle [0-9]+ thing\(s\).* 000AA8CB' 15 -- one who joins after hears of it
 expect exit bot:joiner 0
@@ -70,6 +70,8 @@ dev script 000AA8C3
 
 step saved
 need game
+dev record ref 000AA8CB
+expect reply 'kept=puzzle things=[0-9]+ owed=0' -- the writing is on, and so is the keeping
 dev console save SkyrimCoopLanePuzzleAfter
 wait until game 'Co-save: the world.s record written' 15
 wait 5
