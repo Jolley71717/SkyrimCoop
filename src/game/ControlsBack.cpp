@@ -153,6 +153,24 @@ namespace ControlsBack
 			return a_player->IsOnMount() || (state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal);
 		}
 
+		// Read from the engine at each look (ControlsRule::Acts).
+		bool CanAct(RE::PlayerCharacter* a_player, const RE::ControlMap& a_map)
+		{
+			const auto         controls = RE::PlayerControls::GetSingleton();
+			const auto         handler = controls ? controls->GetActivateHandler() : nullptr;
+			ControlsRule::Acts acts{ .map = a_map.IsActivateControlsEnabled(), .handler = !handler || !handler->disabled };
+			const auto         target = !acts.handler && a_player ? a_player->AsMagicTarget() : nullptr;
+			if (const auto list = target ? target->GetActiveEffectList() : nullptr) {
+				using Archetype = RE::EffectArchetypes::ArchetypeID;
+				for (auto* live : *list) {
+					const auto effect = live ? live->GetBaseObject() : nullptr;
+					acts.werewolf = acts.werewolf || (effect && effect->HasArchetype(Archetype::kWerewolf));
+					acts.lord = acts.lord || (effect && effect->HasArchetype(Archetype::kVampireLord));
+				}
+			}
+			return ControlsRule::CanAct(acts);
+		}
+
 		bool Call(const char* a_function, RE::BSScript::IFunctionArguments* a_arguments)
 		{
 			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
@@ -213,7 +231,7 @@ namespace ControlsBack
 			return watch.Look(ours, heres, now);
 		}();
 		if (!back) {
-			ControlsRule::Net::Now all{ .canMove = ours.canMove, .canAct = map->IsActivateControlsEnabled() };
+			ControlsRule::Net::Now all{ .canMove = ours.canMove, .canAct = CanAct(player, *map) };
 			const auto             temple = QuestSync::StagesHere("DLC1_BF_DunTempleQST", 700, 810);
 			all.takes = temple && temple->first;
 			if (!all.canMove || !all.canAct) {
@@ -352,8 +370,9 @@ namespace ControlsBack
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		using Flag = RE::PlayerCharacter::ByCharGenFlag;
 		const auto held = [&](Flag a_flag) { return player && player->GetGameStatsData().byCharGenFlag.any(a_flag) ? 0 : 1; };
+		const int  acts = map && player ? (CanAct(player, *map) ? 1 : 0) : -1;
 		std::lock_guard guard{ lock };
-		return std::format("movement={} saving={} waiting={} off={} given={} last={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1, held(Flag::kDisableSaving), held(Flag::kDisableWaiting),
-			std::chrono::duration_cast<std::chrono::seconds>(watch.Off()).count(), given, last);
+		return std::format("movement={} saving={} waiting={} off={} given={} last={} activating={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1, held(Flag::kDisableSaving), held(Flag::kDisableWaiting),
+			std::chrono::duration_cast<std::chrono::seconds>(watch.Off()).count(), given, last, acts);
 	}
 }

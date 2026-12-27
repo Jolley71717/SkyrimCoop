@@ -917,6 +917,53 @@ TEST("controls net: taken again soon after they were given back, or never come, 
 	CHECK(later.left == 0);
 }
 
+TEST("controls net: activating is off by the handler's own switch, and a werewolf's or a vampire lord's form is no such hold")
+{
+	using ControlsRule::Acts;
+	using ControlsRule::CanAct;
+	CHECK(CanAct(Acts{}));
+	// BREAK: a script's take moves the handler's switch alone, and the net looked at the map's bit
+	CHECK(!CanAct(Acts{ .handler = false }));
+	CHECK(!CanAct(Acts{ .map = false }));
+	CHECK(CanAct(Acts{ .handler = false, .werewolf = true }));
+	CHECK(CanAct(Acts{ .handler = false, .lord = true }));
+	CHECK(!CanAct(Acts{ .map = false, .werewolf = true }));
+	// a whole night in the form
+	for (const auto& form : { Acts{ .handler = false, .werewolf = true }, Acts{ .handler = false, .lord = true } }) {
+		Caught beast;
+		beast.now.canAct = CanAct(form);
+		CHECK(beast.Run(5000) == -1);
+		CHECK(beast.left == 0);
+	}
+	// taken from one who walks: after the long while, but not in a talk or a down; a seat, a ride and a scene count as any hold
+	Caught walks;
+	walks.now.canAct = CanAct(Acts{ .handler = false });
+	CHECK(walks.Run(5000) == LONG);
+	Caught down;
+	down.now.canAct = false;
+	down.now.busy = true;
+	CHECK(down.Run(5000) == -1);
+	Caught seat;
+	seat.now.canAct = false;
+	seat.now.held = true;
+	CHECK(seat.Run(LONG - 1) == -1);
+}
+
+TEST("controls net: what another plugin took and gave back does not keep the net from what a quest takes next")
+{
+	Caught next;
+	next.now.canMove = false;
+	next.now.foreign = true;
+	CHECK(next.Run(60) == -1);
+	CHECK(next.left == 1);
+	next.now.canMove = true;
+	next.now.foreign = false;
+	next.Run(10);
+	CHECK(!next.net.Left());
+	next.now.canMove = false;
+	CHECK(next.Run(1000) == FREE);
+}
+
 TEST("controls net: a script of the game's own that takes them again, and hangs too, is given back once more after a long while")
 {
 	// BREAK: a second scene took them soon after the first one's were given back, and the net never helped again
@@ -987,17 +1034,19 @@ TEST("controls net: the game's own files are told from a mod's, however they are
 
 TEST("controls net: the Chantry's last hall takes all but movement: given back a minute later where a friend's stage came first")
 {
-	const auto hall = [](bool a_gives) {
+	const auto hall = [](bool a_gives, int a_after = 1) {
 		Caught one;
 		one.Run(10);
 		one.now.takes = true;
-		one.Run(1);
+		one.Run(a_after);
 		one.now.canAct = false;
 		one.now.gives = a_gives;
 		return one;
 	};
 	auto late = hall(true);
 	CHECK(late.Run(1000) == 60);
+	auto slow = hall(true, 10);  // BREAK: the stage's script takes them seconds after the stage is done
+	CHECK(slow.Run(1000) == 60);
 	CHECK(hall(false).Run(LONG - 1) == -1);  // its own scenes bring that stage
 	auto plays = hall(true);
 	plays.now.held = true;
@@ -1018,6 +1067,10 @@ TEST("controls wiring: the net is asked what holds our player, and the rows come
 	CHECK(code.contains("all.busy = Busy(player, ui) || NewGame::InOpening();"));
 	CHECK(code.contains("all.held = Moved(player, ui) || Seated(player) || AnyScenePlays();"));
 	CHECK(code.contains("all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);"));
+	CHECK(code.contains(".canAct = CanAct(player, *map) };"));
+	CHECK(code.contains(".map = a_map.IsActivateControlsEnabled(), .handler = !handler || !handler->disabled };"));
+	CHECK(code.contains("HasArchetype(Archetype::kWerewolf)"));
+	CHECK(code.contains("HasArchetype(Archetype::kVampireLord)"));
 	CHECK(code.contains("net.Given();"));
 	CHECK(code.contains("net.Forget();"));
 	CHECK(code.contains("shared = shared || inSession;"));

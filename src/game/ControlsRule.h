@@ -337,6 +337,23 @@ namespace ControlsRule
 		return same("skyrim.esm") || same("update.esm") || same("dawnguard.esm") || same("hearthfires.esm") || same("dragonborn.esm");
 	}
 
+	// Whether our player can activate things, as the engine keeps it. Two places say no: the control map's bit, and the activate
+	// handler's own switch (ActivateHandler::disabled). Game.DisablePlayerControls (+A23EE0) and the console's word (+358320) move only
+	// the second (+7AE150); so do the werewolf's and the vampire lord's effect, off as the form begins (+5E7B80, +5C7AC0) and on again as it
+	// ends (+5E7C60, +5C7BA0): that is the form's, and nothing to give back. These, a save's load (+7AF9B0) and a reset (+7AFCB0) and nobody else move it: a jail,
+	// a seat, a mount, a workbench, a bleedout and our own holds leave it on.
+	struct Acts
+	{
+		bool map = true;       // the control map's bit is on
+		bool handler = true;   // the handler is not switched off
+		bool werewolf = false; // our player has such an effect on them
+		bool lord = false;
+	};
+	[[nodiscard]] constexpr bool CanAct(const Acts& a_now)
+	{
+		return a_now.map && (a_now.handler || a_now.werewolf || a_now.lord);
+	}
+
 	// The net under the rows: controls off for long, held by nothing that can be seen, are given back. It names no quest, so it covers
 	// one of the game's nobody thought of. Everything of the game's own that holds a player rightly shows: a talk or a down (busy), a
 	// scene that plays, a seat, a fade, the game walking them, a row that waits for its quest. Those that go on without our player (a
@@ -354,6 +371,7 @@ namespace ControlsRule
 		static constexpr auto FREE = std::chrono::minutes{ 2 };   // no movement, and nothing to be seen that holds them
 		static constexpr auto LONG = std::chrono::minutes{ 15 };  // something goes on; or they can walk, as in a dream that has the rest
 		static constexpr auto LATE = std::chrono::seconds{ 60 };
+		static constexpr auto ITS_SCRIPT = std::chrono::seconds{ 20 };  // 700's script waits 2 s and does more before it takes them
 		static constexpr auto COMES = std::chrono::seconds{ 5 };  // the script engine takes the call a moment later
 
 		enum class Do : std::uint8_t
@@ -387,7 +405,7 @@ namespace ControlsRule
 				tookAt = a_at;
 			}
 			took = a_now.takes;
-			if (last && !on && !off && tookAt && a_at - *tookAt <= JUST_TAKEN) {
+			if (last && !on && !off && tookAt && a_at - *tookAt <= ITS_SCRIPT) {
 				late = true;
 			}
 			late = late && !on;
@@ -396,6 +414,9 @@ namespace ControlsRule
 			lasts = on ? lasts + step : Clock::duration{ 0 };
 			if (lasts >= LASTING) {
 				gave = came = left = theirs = false;
+			}
+			if (on && !a_now.foreign && theirs) {
+				left = theirs = false;  // that plugin gave them back: what takes them next is another matter
 			}
 			came = came || (gave && on);
 			if (on || a_now.busy) {
