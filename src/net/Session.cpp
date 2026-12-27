@@ -15,6 +15,7 @@
 #include "Server.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "game/Apocrypha.h"
 #include "game/Changes.h"
 #include "game/Chat.h"
 #include "TokenBucket.h"
@@ -600,6 +601,7 @@ namespace Session
 			Beasts::Clear();
 			Scenes::Clear();
 			Guards::Clear();
+			Apocrypha::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
 			Duels::Clear();
@@ -1901,6 +1903,8 @@ namespace Session
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();
+		GameThread::Stage("Apocrypha::Frame");
+		Apocrypha::Frame(welcomed && !door.Shut());
 		OutOfSight::Frame();  // 3D made anew since the last frame
 		GameThread::Stage("Crossings::Frame");
 		Crossings::Frame();  // the way home is there alone too

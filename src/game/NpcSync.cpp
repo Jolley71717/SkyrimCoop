@@ -1,3 +1,4 @@
+#include "game/ApocryphaRules.h"
 #include "game/NpcSync.h"
 
 #include "ActionLog.h"
@@ -3998,6 +3999,7 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  deathsHeldEssential{ 0 };  // kills no blow explains of copies essential here: refused, owing nothing
 		std::atomic<std::uint64_t>  scriptKillsRefused{ 0 };   // a friend's such kill of an NPC we run, essential here, refused
 		std::atomic<std::uint64_t>  killsLeftAlive{ 0 };       // a friend's killing blow on an NPC we run that left it alive here
+		std::atomic<std::uint64_t>  hitsThrough{ 0 };          // a friend's blows on a ghost we run
 		std::atomic<std::uint64_t>  killsOutlived{ 0 };        // a friend's blow that killed their copy, less than the NPC's health here
 		// The base record the engine reads whether the NPC is essential from (+673F30): the one its extra data names, else its own.
 		RE::TESActorBase* EssentialBase(RE::Actor* a_actor)
@@ -5558,6 +5560,16 @@ namespace NpcSync
 				if (scriptKillsRefused.fetch_add(1) < 20) {
 					logs::info("NPCs: player {}'s script kill of {:08X} refused: it is essential here, and {}", a_msg.hitter, hit.key.id,
 						storyKill == StoryLives::Word::kLeaves ? "a story of two sides holds it, which not everybody is on one side of" : "no script there is known to have taken its protection off");
+				}
+				answer.verdict = Protocol::HitVerdict::kApplied;
+				answer.share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));
+				answersOwed.answers.push_back(answer);
+				continue;
+			}
+			// A ghost here: it goes through, as our own player's does. The answer gives their copy its health back.
+			if (ApocryphaRules::PassesThrough(actor->IsGhost(), script)) {
+				if (hitsThrough.fetch_add(1) < 20) {
+					logs::info("NPCs: player {}'s hit {} on {:08X} goes through it: it is a ghost here", a_msg.hitter, hit.seq, hit.key.id);
 				}
 				answer.verdict = Protocol::HitVerdict::kApplied;
 				answer.share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));

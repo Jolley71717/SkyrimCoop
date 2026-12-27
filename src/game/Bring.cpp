@@ -1,3 +1,4 @@
+#include "game/Apocrypha.h"
 #include "game/Bring.h"
 
 #include "ActionLog.h"
@@ -252,6 +253,7 @@ namespace Bring
 		if (answer != Answer::kCame) {
 			return answer;
 		}
+		Apocrypha::BeforeMove();
 		if (standIn) {
 			ActionLog::Did("move to a reference", player);
 			player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>

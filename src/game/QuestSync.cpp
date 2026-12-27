@@ -1,3 +1,4 @@
+#include "game/Apocrypha.h"
 #include "game/QuestSync.h"
 
 #include "ActionLog.h"
@@ -1932,6 +1933,7 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
+				here.hold = here.hold || Apocrypha::WaitsTillLeft(EditorId(quest), a_entry.index);  // what a friend's leaving ends there
 				here.otherEnd = !here.has && EndsAnotherWay(quest, a_entry.index);
 				{
 					const auto row = RowNow(quest, a_entry.index);
@@ -2822,6 +2824,8 @@ namespace QuestSync
 		};
 		return TwoStages{ Runs(quest), done(a_first), done(a_second), Current(quest) };
 	}
+
+	bool SetStageHere(std::string_view a_editorId, std::uint16_t a_stage) { return Run(std::format("setstage {} {}", a_editorId, a_stage)); }
 
 	bool HearsOthers() { return !QuestRules::OfAWorldGone(AwaitsReset(), worldChanged); }
 

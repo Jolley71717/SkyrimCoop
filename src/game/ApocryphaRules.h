@@ -1,0 +1,224 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+// Miraak's end for more than one player (docs/DESIGN.md, "Miraak's end"), the rules, free of the game: tests/ApocryphaTests.cpp.
+// What reads and changes the game is src/game/Apocrypha.cpp.
+namespace ApocryphaRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	inline constexpr std::string_view QUEST = "DLC2MQ06";
+	inline constexpr std::uint16_t    RIDES = 330;    // the dragon carries its rider to him: the books' reader is let go of on purpose
+	inline constexpr std::uint16_t    FIGHT = 400;    // he and his dragons fight
+	inline constexpr std::uint16_t    DIES = 550;     // his death is called for, in every game
+	inline constexpr std::uint16_t    RISES = 580;    // his book rises, and the quest makes our player its reader
+	inline constexpr std::uint16_t    LEFT = 600;     // a player left Apocrypha: his body and the dragons are switched off, the quest stops
+	inline constexpr std::size_t      DRAGONS = 3;
+
+	// ---- the count of his dragons ----
+
+	// How long a dragon has been dead before the count is mended: his script counts it as its death begins, and heals him then.
+	inline constexpr auto SETTLE = 10s;
+
+	// His script counts a dragon only while its own game's player is in Apocrypha, once they are near its body otherwise, and
+	// dies only at exactly three. A game that comes to lead him may have missed one (its player came late), or count one again as
+	// its player walks by the body: he would never die. So the count is the dragons that are dead.
+	class Count
+	{
+	public:
+		// What the count is to be: nothing while it is right, or a death is fresh. Never sooner, a session's end or not: the dragon is
+		// dead before his script has counted it, and one put right in between is counted twice.
+		std::optional<std::uint32_t> Look(std::uint32_t a_counted, std::uint32_t a_dead, Clock::time_point a_now)
+		{
+			if (a_counted == a_dead) {
+				wrong.reset();
+				return std::nullopt;
+			}
+			if (!wrong || wrongDead != a_dead) {
+				wrong = a_now;
+				wrongDead = a_dead;
+			}
+			if (a_now - *wrong < SETTLE) {
+				return std::nullopt;
+			}
+			wrong.reset();
+			return a_dead;
+		}
+		void Forget() { wrong.reset(); }
+
+	private:
+		std::optional<Clock::time_point> wrong;  // since when it is, with so many dead
+		std::uint32_t                    wrongDead = 0;
+	};
+
+	// ---- the souls he gives back ----
+
+	inline constexpr std::uint32_t SOULS = 3;  // his own script's, besides those he stole and one for each dragon
+
+	[[nodiscard]] constexpr std::uint32_t SoulsDue(float a_stolen, std::uint32_t a_dragons)
+	{
+		return SOULS + (a_stolen > 0.0f ? static_cast<std::uint32_t>(a_stolen) : 0u) + a_dragons;
+	}
+
+	// Where his fight script is, as this world's save keeps it.
+	enum class Script : std::uint8_t
+	{
+		kNone,   // not found
+		kFight,  // it has not come to his death
+		kDying,  // it leads his death here, and pays our player itself
+		kDone,   // it paid, or was put here as our player was paid
+	};
+	[[nodiscard]] constexpr Script ScriptOf(bool a_found, std::string_view a_state)
+	{
+		// The engine keeps a state's name as it met it first, in any case.
+		constexpr auto same = [](std::string_view a_a, std::string_view a_b) {
+			if (a_a.size() != a_b.size()) {
+				return false;
+			}
+			for (std::size_t i = 0; i < a_a.size(); ++i) {
+				const auto lower = [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; };
+				if (lower(a_a[i]) != lower(a_b[i])) {
+					return false;
+				}
+			}
+			return true;
+		};
+		return !a_found ? Script::kNone : same(a_state, "done") ? Script::kDone : same(a_state, "runningMiraakDeathState") ? Script::kDying : Script::kFight;
+	}
+
+	enum class Do : std::uint8_t
+	{
+		kNothing,
+		kEnd,  // put his script at its end
+		kPay,  // it is: our player gets their souls
+	};
+
+	// The script that leads his death pays its own game's player alone. Whoever was in the fight is paid here where this world's
+	// script does not. That script's end is the receipt: the save keeps it, so no load pays twice, and it is there before the souls are.
+	class Souls
+	{
+	public:
+		// a_there: our player is in Apocrypha, in a session.
+		Do Look(bool a_fight, bool a_dies, bool a_there, Script a_script)
+		{
+			if (!a_dies) {
+				fought = fought || (a_fight && a_there);
+				asked = paid = false;
+				return Do::kNothing;
+			}
+			if (!fought || a_script == Script::kNone || a_script == Script::kDying) {
+				return Do::kNothing;
+			}
+			if (a_script == Script::kDone) {
+				if (!asked || paid) {
+					return Do::kNothing;
+				}
+				paid = true;
+				return Do::kPay;
+			}
+			asked = true;
+			return Do::kEnd;  // again, paid or not: a call of its own that was still under way may have put it back
+		}
+		// A load: that our player was in the fight stays so for the session; what was paid is in the save.
+		void NewWorld() { asked = paid = false; }
+		void Clear() { *this = {}; }
+
+		[[nodiscard]] bool Fought() const { return fought; }
+		[[nodiscard]] bool Paid() const { return paid; }
+
+	private:
+		bool fought = false;
+		bool asked = false;
+		bool paid = false;
+	};
+
+	// ---- what the first to leave would end for the others ----
+
+	// Whether a stage of the session's word waits here till our own player has left Apocrypha, which sets it in their own game too.
+	[[nodiscard]] constexpr bool WaitsTillLeft(std::string_view a_quest, std::uint16_t a_stage, bool a_there)
+	{
+		return a_there && a_stage >= LEFT && a_quest == QUEST;
+	}
+
+	// ---- the way home ----
+
+	// The marker a Black Book puts where its reader stands, and sends them back to. In the game of one who never read, it lies in
+	// a cell of markers nobody can leave. Whether a move to a friend puts it where our player stands: they are not in
+	// Apocrypha (there it is already the place they came from).
+	[[nodiscard]] constexpr bool PlacesWayHome(bool a_there) { return !a_there; }
+
+	// Miraak's quest holds no reader from the ride to him until his book rises, so that who goes down at his summit is not taken home
+	// out of the fight. A friend's game may never have made the ride's stage. By this game's own quest, not the session's: its own
+	// book rises by it, and makes our player the reader. Only at his summit: another Black Book read meanwhile is as ever.
+	[[nodiscard]] constexpr bool ReaderLeftOut(bool a_atSummit, bool a_rides, bool a_fight, bool a_rises) { return a_atSummit && (a_rides || a_fight) && !a_rises; }
+
+	enum class Hold : std::uint8_t
+	{
+		kNothing,
+		kHold,   // our player is to be its reader
+		kLetGo,  // it is to hold nobody
+	};
+
+	// The Black Books' own quest sends home only whom it holds as its reader, and it takes no friend who came another way: the book
+	// would take their controls and leave them there. Whether to have it hold our player now, or nobody (ReaderLeftOut).
+	class Reader
+	{
+	public:
+		static constexpr auto AGAIN = 5s;  // the script machine answers later
+
+		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now)
+		{
+			if (!a_there || a_held != a_leftOut || (asked && a_now - *asked < AGAIN)) {
+				return Hold::kNothing;
+			}
+			asked = a_now;
+			return a_leftOut ? Hold::kLetGo : Hold::kHold;
+		}
+		void Forget() { asked.reset(); }
+
+	private:
+		std::optional<Clock::time_point> asked;
+	};
+
+	// The stage that raises his book is his death scene's, or a friend's word. A game that has neither (its friend was lost in the
+	// middle, its own scene never came to its end) would leave our player on the summit with no way out: past RISES_AFTER of play
+	// with him at his end, the stage is set here.
+	inline constexpr auto RISES_AFTER = 120s;
+	class Shut
+	{
+	public:
+		// a_over: his death is called for, or he is dead. a_paused: the game stands still, and the scene with it.
+		bool Look(bool a_atSummit, bool a_over, bool a_rises, bool a_paused, Clock::time_point a_now)
+		{
+			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
+			last = a_now;
+			if (!a_atSummit || !a_over || a_rises) {
+				waited = {};
+				return false;
+			}
+			waited += step;
+			if (waited < RISES_AFTER) {
+				return false;
+			}
+			waited = {};
+			return true;
+		}
+		void Forget() { *this = {}; }
+
+	private:
+		std::optional<Clock::time_point> last;
+		Clock::duration                  waited{};
+	};
+
+	// Whether a friend's blow on an NPC we run takes nothing: a ghost, whom no blow, shot or spell touches in the engine
+	// (+6CD2F0 ID 38627, +6CCC50 ID 38626, +6D7B90 ID 38786 ask +6756B0 ID 37275 first). Their copy may be none for a moment.
+	// A kill of a script's goes through, as in the engine (+A0E5A0).
+	[[nodiscard]] constexpr bool PassesThrough(bool a_ghost, bool a_scriptKill) { return a_ghost && !a_scriptKill; }
+}
