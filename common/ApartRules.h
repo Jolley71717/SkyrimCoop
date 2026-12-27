@@ -55,6 +55,12 @@ namespace ApartRules
 		}
 	}
 
+	// What the server passes on of what a player in their opening is like (Protocol::OpeningPart): only what is shown.
+	[[nodiscard]] constexpr bool ShownInOpening(Protocol::MessageType a_said)
+	{
+		return a_said == Protocol::MessageType::kPlayerState || a_said == Protocol::MessageType::kPlayerLooks;
+	}
+
 	// Our game's side: what to do as its opening begins and ends. The server's word that we are back (the same turn as our
 	// last ask) comes before the world it sends, so nothing said before it is taken into ours, and an answer to an ask
 	// taken back since (a save from inside the opening loaded meanwhile) opens nothing.

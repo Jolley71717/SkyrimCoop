@@ -519,6 +519,11 @@ TEST("apart server: what a player in their opening is like goes to the others in
 	CHECK((Protocol::DecodeOpeningPart(*heard) == OpeningPart{ ada->playerId, OpeningPart::kRiding, state }));
 	CHECK(!f.fake->WaitFor(3, Fixture::Type(MT::kOpening), 200ms));  // in the world
 	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kOpening), 200ms));  // its own
+	// Only what is shown is sent: a player's actions are not, yet.
+	const auto acts = Protocol::Encode(Protocol::PlayerActions{ .actions = { { .event = "attackStart" } } });
+	REQUIRE(Protocol::OpeningCarries(acts));
+	f.fake->Deliver(1, Protocol::Encode(OpeningPart{ 0, OpeningPart::kOnFoot, acts }));
+	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kOpening), 200ms));
 	// One in the world says none, and one whose opening began later is sent none from before.
 	say(3);
 	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kOpening), 200ms));

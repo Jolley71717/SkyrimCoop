@@ -56,7 +56,8 @@ namespace OpeningGhosts
 			Clock::time_point                     placedAt{};
 			Clock::time_point                     placeAfter{};
 			GhostRules::Solid                     solid;
-			const void*                           root = nullptr;  // the 3D that is attached and posed
+			const void*                           root = nullptr;      // the 3D that is attached and posed
+			const void*                           cartRoot = nullptr;  // and the cart's, which it is attached to
 			bool                                  dressed = false;
 			bool                                  drawn = false;
 			std::uint64_t                         drawnFrames = 0;
@@ -236,6 +237,10 @@ namespace OpeningGhosts
 				a_figure.root = root;
 				a_figure.sitsSince.reset();
 				a_figure.posedAt = {};
+				a_figure.cartRoot = nullptr;
+			}
+			if (a_cart->Get3D() != a_figure.cartRoot) {
+				a_figure.cartRoot = a_cart->Get3D();
 				Attach(a_actor, a_cart, a_figure.seat.value_or(GhostRules::Seat{}));
 			}
 			if (!a_figure.dressed) {

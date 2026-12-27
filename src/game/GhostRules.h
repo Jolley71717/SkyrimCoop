@@ -105,7 +105,7 @@ namespace GhostRules
 	[[nodiscard]] inline std::optional<Seat> FreeSeat(const Vec& a_own, std::span<const Vec> a_taken, float a_from, float a_to)
 	{
 		std::optional<Seat> best;
-		float               bestFar = 0.0f;
+		float               bestAway = 0.0f;
 		for (const bool across : { false, true }) {
 			const float side = across ? -a_own.x : a_own.x;
 			float       low = a_own.y, high = a_own.y;
@@ -123,15 +123,15 @@ namespace GhostRules
 			const int steps = static_cast<int>((high - low + 2.0f * SEAT) / STEP + 0.5f);
 			for (int i = 0; i <= steps; ++i) {
 				const Vec  hips{ side, low - SEAT + STEP * static_cast<float>(i), a_own.z };
-				const auto near = [&](const Vec& a_at) { return Flat(hips, a_at) < SEAT - 0.01f; };
-				if (hips.y < a_from + EDGE || hips.y > a_to - EDGE || near(a_own) || std::ranges::any_of(a_taken, near)) {
+				const auto tooNear = [&](const Vec& a_at) { return Flat(hips, a_at) < SEAT - 0.01f; };
+				if (hips.y < a_from + EDGE || hips.y > a_to - EDGE || tooNear(a_own) || std::ranges::any_of(a_taken, tooNear)) {
 					continue;
 				}
-				if (const float far = Flat(hips, a_own); !best || far < bestFar) {
+				if (const float away = Flat(hips, a_own); !best || away < bestAway) {
 					const float turn = across ? 3.14159265f : 0.0f;
 					const auto  own = Turned(a_own, turn);
 					best = Seat{ { hips.x - own.x, hips.y - own.y, 0.0f }, turn, hips };
-					bestFar = far;
+					bestAway = away;
 				}
 			}
 		}

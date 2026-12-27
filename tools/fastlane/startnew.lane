@@ -58,14 +58,17 @@ wait 3
 dev 'newgame friends'
 expect reply 'ready=1 .*figures=1 shown=1 ' -- drawn (engine state)
 expect reply ' drawn=1 .* off=[0-9]\.[0-9] ' -- on its place in the cart
+set FIGURE 'newgame friends' ' id=([0-9A-F]{8}) ' -- the figure
+dev 'lookat $FIGURE' -- our player looks at it, for whoever watches or takes a picture
 wait 20
+dev 'lookat stop'
 dev 'newgame friends'
 expect reply 'figures=1 shown=1 ' -- still, with the cart rolling on
 expect reply ' drawn=1 .* off=[0-9]\.[0-9] ' -- on the same place
-expect reply ' solidFrames=0 ' -- and in no frame anything another could bump into
+expect reply ' solidFrames=0 ' -- never in any frame a thing another could bump into
 wait until game 'goes \(they ride no more\): drawn for [1-9][0-9]* frames, solid in 0,' 60 -- off the cart in the friend's game: gone here
 dev 'newgame friends'
-expect reply 'figures=0 .* solidFrames=0 '
+expect reply 'figures=0 .* solidFrames=0 ' -- never solid as it went either
 expect game none 'is solid \(' -- no figure had a body
 expect game none 'stand-in [0-9A-F]{8} placed'
 expect game none 'NewGame: our player is (out of) the opening' -- the opening goes on
