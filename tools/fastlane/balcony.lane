@@ -19,7 +19,8 @@ dev session leave
 wait 2
 expect engine 14 3d == 1 60
 dev console tgm -- set-up: what lives in the valley does our player no harm
-expect engine 0200D093 disabled == 0 -- scene: the roof is there
+dev pickups ref 0200D093
+need reply '^ref=0200D093 found=1 .* disabled=0 ' -- scene: the roof is there
 dev console startquest DLC1VQ07 -- set-up
 wait 3
 dev console setstage DLC1VQ07 140 -- set-up: the story is past the balcony
@@ -34,8 +35,10 @@ expect engine 14 world ~ ':000BB5$' 60
 expect engine 14 3d == 1 60
 wait until game 'Keeps: the hall before the balcony is opened: DLC1VQ07 140 is done' 60
 expect game none 'the hall before the balcony is opened without that animation' -- its graph took it
-expect engine 0200D093 disabled == 1 -- the roof is gone (engine state)
-expect engine 020144F0 disabled == 1 -- and what the fight's own end switches off
+dev pickups ref 0200D093
+expect reply '^ref=0200D093 found=1 .* disabled=1 ' -- the roof is gone (engine state)
+dev pickups ref 020144F0
+expect reply '^ref=020144F0 found=1 .* disabled=1 ' -- and what the fight's own end switches off
 wait 5
 dev pathto 0200505F 1 400 90
 wait until game 'PathTo: pathto arrived to 0200505F ' 95 -- through the hall to the pedestal
@@ -52,7 +55,8 @@ wait 4
 dev console load SkyrimCoopLaneBalcony
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
-expect engine 0200D093 disabled == 1
+dev pickups ref 0200D093
+expect reply '^ref=0200D093 found=1 .* disabled=1 '
 wait 5
 dev pathto 020144EF 1 600 90
 wait until game 'PathTo: pathto arrived to 020144EF ' 95 -- and back out by it, after a load

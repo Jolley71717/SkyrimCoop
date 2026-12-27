@@ -108,7 +108,7 @@ bot's flag left out, before it counts.
 
 | Directive | Dev commands |
 |---|---|
-| `expect engine <ref> <field> ...` | `describe <ref>`: one `key=value` word a field |
+| `expect engine <ref> <field> ...` | `describe <ref>`: one `key=value` word a field. Actors only: of any other reference (a door, a ship, a marker) `dev pickups ref <ref>` and `expect reply` tell whether it is there and switched on |
 | `expect smooth <ref> ...` | `describe <ref>` as fast as it answers, its `3dx` `3dy` |
 | `expect rules <ref> <table> ...` | `describe <ref>` as fast as it answers, all its fields ([below](#expect-rules-a-bodys-states-against-a-table)) |
 | `expect passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value> ...]` | `describe <ref>` as fast as it answers (about once a frame): the field goes through these values, each right after the one before, with the other fields so in every reading on the way |
