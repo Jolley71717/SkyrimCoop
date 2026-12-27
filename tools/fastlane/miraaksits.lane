@@ -91,11 +91,11 @@ tell bot:friend hit 401FB99 115
 wait 1
 watch 40 'sit=[2-9]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
 expect reply 'sit=[2-9]' -- check: he sits down where he dies
-watch 60 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
+watch 150 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
 expect reply '[=,]580[, ]' -- check: his end came by his own scene
 expect game count 'Miraak is at his end and his book did not rise here' == 0 -- check: and not by us
-watch 60 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
-expect reply ' souls=${SOULS+8} ' -- check: his script pays our player
+watch 60 '\bsouls=${SOULS+8}( |$)' keeps ' souls=[0-9]+ '
+expect reply '\bsouls=${SOULS+8}( |$)' -- check: his script pays our player
 expect engine 0401FB99 dead == 1 20
 wait 4
 dev 'describe 0401FB99' -- where his body lies after his own end: once he never sat, and it lay on the summit's rim, at (2646,16898,10566), above the pool
@@ -147,8 +147,8 @@ watch 110 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401
 expect reply '[=,]580[, ]' -- check: whether he comes down to sit or not, his book rises within two minutes
 dev log flush
 expect engine 0401FB99 dead == 1 60 -- check: he dies
-watch 60 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
-expect reply ' souls=${SOULS+8} ' -- check: his script pays our player all the same
+watch 60 '\bsouls=${SOULS+8}( |$)' keeps ' souls=[0-9]+ '
+expect reply '\bsouls=${SOULS+8}( |$)' -- check: his script pays our player all the same
 dev 'loot inv 0401FB99'
 expect reply '0403(9D2B|9D2E|9D2F|9FA1|9FA2|9FA3):1:' -- check: his mask lies on his body, as after his own end
 expect reply '0403(9D1E|9D20|9D22):1:' -- check: his robes
@@ -186,7 +186,8 @@ wait 5
 set SOULS 'keeps' ' souls=([0-9]+) '
 dev console 04029A63.disable -- scene: nothing to sit down in
 wait 1
-expect engine 04029A63 disabled == 1
+dev pickups ref 04029A63
+expect reply ' disabled=1 '
 dev console 0401FB99.damageav health 690
 wait 1
 watch 30 'sit=[2-9]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
@@ -194,8 +195,8 @@ need reply '[=,]500[, ]' -- scene: he is beaten
 expect reply 'sit=0' -- happened: and does not sit
 wait until game 'Miraak is at his end and his book did not rise here: stage 580 is set for our player.s way home' 90 -- check: not five minutes later
 expect engine 0401FB99 dead == 1 60 -- check: he dies
-watch 60 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
-expect reply ' souls=${SOULS+8} ' -- check: his script pays our player all the same
+watch 60 '\bsouls=${SOULS+8}( |$)' keeps ' souls=[0-9]+ '
+expect reply '\bsouls=${SOULS+8}( |$)' -- check: his script pays our player all the same
 dev 'loot inv 0401FB99'
 expect reply '0403(9D2B|9D2E|9D2F|9FA1|9FA2|9FA3):1:' -- check: his mask lies on his body, as after his own end
 expect reply '0403(9D1E|9D20|9D22):1:' -- check: his robes

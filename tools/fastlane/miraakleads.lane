@@ -135,8 +135,8 @@ tell bot:friend hit 401FB99 115
 wait 1
 watch 240 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+' -- once he never sat down where he dies, for five minutes: what he did then is to be read here
 expect reply '[=,]580[, ]' -- check: his end came by his own scene
-watch 90 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
-expect reply ' souls=${SOULS+8} ' -- check: our player's souls, by his script
+watch 90 '\bsouls=${SOULS+8}( |$)' keeps ' souls=[0-9]+ '
+expect reply '\bsouls=${SOULS+8}( |$)' -- check: our player's souls, by his script
 expect engine 0401FB99 dead == 1 20
 dev apocrypha
 expect reply ' state=done fought=1 paid=0 ' -- check: we gave none beside them

@@ -10,7 +10,8 @@
 # SCENE    The console begins the quests here; the friend's words make C02 20 and 200, and DB02 10 and 40. Our player walks by the virtual pad
 #          and uses a bed. 200 is said once they are held: it stops our own copy of the ceremony, which could free them by itself.
 # HAPPENED movement=0 is read in the yard and in the shack: the game's own scripts took it.
-# ELSE     Something of the game could give them back: the log's line says that we did, for which quest, and once.
+# ELSE     Something of the game could give them back. In the yard it does: within a second of 200 (seen in a game). In the shack the log's
+#          line says that we did, and once.
 # BREAK    Without the two rows nothing gives them back: the unit tests are red without each. This lane was not played on an old build.
 # BACK     Load a save after it: quests of the Companions and of the Dark Brotherhood were begun.
 #
@@ -54,13 +55,11 @@ dev downed
 expect reply 'movement=0 .*controls=' -- happened: the box took them (engine state)
 tell bot:friend queststage 6E804 200 -- and the friend brings the quest to its end: our copy of the ceremony stops
 wait until game 'Quests: made C02 stage 200 here' 45
-wait until game 'Quests: our player could not move for 30 s: C02 its stage 20, which gives them back, is done already' 60
-wait 1
+wait 40 -- the game frees them itself as the ceremony's scene stops, or we do after 30 s
 dev downed
 expect reply 'movement=1 .*controls=' -- back (engine state)
 dev walkto 29700 -4060 1 40 15
 wait until game 'Pad: walkto arrived to .29700,-4060. ' 20 -- and our player walks out of it
-expect game count 'Quests: our player could not move for 30 s: C02 ' == 1 -- by us, once
 
 step shack
 need game
@@ -79,6 +78,10 @@ dev console player.moveto 000539DB
 wait 3
 dev pad stick l 0 0 100
 wait 1
+expect game has 'Furniture: our player is in 000539DB ' -- the console's move lays them in it
+dev use 000539DB
+wait until game 'Furniture: our player got up' 15
+wait 4
 dev use 000539DB
 wait until game 'Rest: our Sleep/Wait menu is shut again' 15 -- a session's sleep is asked for first
 wait 3
