@@ -82,6 +82,10 @@ namespace DragonSeatRules
 		                            No::kNone;
 	}
 
+	// Whether a dragon still carries the friend shown on it. If not, they are got off it at once and shown at their friend's place, not
+	// when their friend's game says so: that word may come late, and meanwhile they would lie with it, or hang where it was last loaded.
+	[[nodiscard]] constexpr bool Carries(bool a_dead, bool a_gone, bool a_loaded) { return !a_dead && !a_gone && a_loaded; }
+
 	// The mount flag of one dragon we kept it on.
 	enum class Flag : std::uint8_t
 	{

@@ -367,6 +367,9 @@ namespace Riding
 					mount.reset();
 				}
 			}
+			if (mount && DragonSeat::Takes(mount.get()) && !DragonSeat::Carries(mount.get())) {
+				mount.reset();
+			}
 			a_wanted.riderActor = rider ? rider->GetFormID() : 0;
 			a_wanted.mountActor = mount ? mount->GetFormID() : 0;
 			if (!rider) {
@@ -401,6 +404,7 @@ namespace Riding
 			}
 			facts.busy = GettingOnOrOff(rider.get());
 			const bool dragon = mount && DragonSeat::Takes(mount.get());
+			facts.direct = on && DragonSeat::Takes(on.get());
 			if (dragon && ready) {
 				DragonSeat::Pair(rider.get(), mount.get());  // before anything is tried, and for the whole ride
 				facts.direct = true;
@@ -450,10 +454,10 @@ namespace Riding
 				}
 				break;
 			case RideRules::Act::kFree:
-				logs::info("Riding: {} still climbs on the dragon {} after {} s: ended", RiderText(a_rider), KeyText(a_wanted.mount),
+				logs::info("Riding: {} still climbs on or off the dragon {} after {} s: ended", RiderText(a_rider), KeyText(a_wanted.mount),
 					std::chrono::duration_cast<std::chrono::seconds>(RideRules::BUSY_MAX).count());
-				DragonSeat::Free(rider.get(), mount.get());
-				a_wanted.toFinish = facts.onWanted;  // linked already: into the saddle
+				DragonSeat::Free(rider.get(), on ? on.get() : mount.get());
+				a_wanted.toFinish = facts.wanted && facts.onWanted;  // linked already: into the saddle
 				break;
 			case RideRules::Act::kDismount:
 				++counts.dismounts;

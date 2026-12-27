@@ -181,7 +181,15 @@ namespace RideRules
 			const bool jumping = a_facts.jumping && a_now - *jumpSince < JUMP_WAIT;
 			seated = a_facts.wanted && a_facts.onWanted;
 			if (a_facts.onOther || (!a_facts.wanted && a_facts.onWanted)) {
+				const auto climbs = busySince;
 				Reset();
+				if (a_facts.busy && a_facts.direct) {  // a climb that hangs would keep it on for good
+					busySince = climbs.value_or(a_now);
+					if (a_now - *busySince >= BUSY_MAX) {
+						busySince = a_now;
+						return Act::kFree;
+					}
+				}
 				if (a_facts.busy || (lastDismount && a_now - *lastDismount < DISMOUNT_EVERY)) {
 					return Act::kNone;
 				}

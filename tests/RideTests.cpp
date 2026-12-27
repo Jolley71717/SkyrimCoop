@@ -1035,6 +1035,34 @@ TEST("ride seat: a climb onto a dragon that hangs is ended, then the seat withou
 	CHECK(!horse.GivenUp());
 }
 
+TEST("ride seat: off a dragon at once; a climb that hangs doesn't keep it on, and a horse's is waited for as before")
+{
+	const auto           t = Steady::now();
+	RideRules::Seat      seat;
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .onWanted = true, .direct = true };
+	CHECK(seat.Step(facts, t) == Act::kNone);
+	CHECK(seat.Seated());
+	facts.wanted = facts.ready = false;
+	CHECK(seat.Step(facts, t + 100ms) == Act::kDismount);
+	CHECK(!seat.Seated());  // its friend's place from this tick on
+	CHECK(!seat.Boarding());
+
+	RideRules::Seat hangs;
+	facts.busy = true;
+	CHECK(hangs.Step(facts, t) == Act::kNone);
+	CHECK(hangs.Step(facts, t + RideRules::BUSY_MAX - 100ms) == Act::kNone);
+	CHECK(hangs.Step(facts, t + RideRules::BUSY_MAX) == Act::kFree);
+	CHECK(hangs.Step(facts, t + RideRules::BUSY_MAX + 100ms) == Act::kNone);
+	facts.busy = false;
+	CHECK(hangs.Step(facts, t + RideRules::BUSY_MAX + 200ms) == Act::kDismount);
+
+	RideRules::Seat horse;
+	facts.busy = true;
+	facts.direct = false;
+	CHECK(horse.Step(facts, t) == Act::kNone);
+	CHECK(horse.Step(facts, t + 1min) == Act::kNone);
+}
+
 TEST("ride seat: in the air the seat without the climb at once, in rounds, the rider never left to fall; anew as the dragon lands or takes off")
 {
 	RideRules::Seat      seat;

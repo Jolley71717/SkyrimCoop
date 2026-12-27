@@ -60,6 +60,14 @@ TEST("dragon seat: what passes by itself doesn't keep a rider from being brought
 	CHECK(DragonSeatRules::WhyNotAtCheck({ .knocked = true }, true) == No::kKnocked);
 }
 
+TEST("dragon seat: a dead dragon, or one that is unloaded or out of the world, carries nobody")
+{
+	CHECK(DragonSeatRules::Carries(false, false, true));
+	CHECK(!DragonSeatRules::Carries(true, false, true));
+	CHECK(!DragonSeatRules::Carries(false, true, true));
+	CHECK(!DragonSeatRules::Carries(false, false, false));
+}
+
 TEST("dragon seat: a dragon is a mount while a friend's game says so or somebody is linked to it, and is written only when it differs")
 {
 	CHECK(DragonSeatRules::FlagOf(true, false, false) == Flag::kSet);

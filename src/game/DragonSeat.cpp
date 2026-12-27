@@ -191,6 +191,11 @@ namespace DragonSeat
 
 	bool Takes(RE::Actor* a_mount) { return installed && Flies(a_mount) && NpcSync::OthersCopy(a_mount); }
 
+	bool Carries(const RE::Actor* a_mount)
+	{
+		return DragonSeatRules::Carries(a_mount->IsDead(), a_mount->IsDisabled() || a_mount->IsDeleted(), a_mount->Is3DLoaded());
+	}
+
 	void Pair(RE::Actor* a_rider, RE::Actor* a_mount)
 	{
 		auto&      one = kept[a_mount->GetFormID()];

@@ -1,5 +1,5 @@
 # Whose a dragon is that a player tames with Bend Will (docs/DESIGN.md, "Riding dragons"): one a friend's game runs is ours to
-# tame, at first asking, and nobody else's while it is ours; one a friend has tamed is not. About eight minutes.
+# tame, at first asking, and nobody else's while it is ours; one a friend has tamed is not. About nine minutes.
 #   tools\fastlane\fastlane.ps1 tames
 # Needs Dragonborn. Load a save where this burial mound never opened, the main quest is not at it, the third word's quest is not under
 # way and no dragon is tamed. Load the save again after: the mound is left open and the dragon tamed. Our player shouts for real, by a
@@ -84,6 +84,18 @@ expect engine 000FDBAF rider ~ '^standin:' 5 -- that dragon
 wait until bot:dan 'do dismount' 25
 expect engine $RIDER mounted == 0 15 -- off it
 expect exit bot:dan 0
+
+step falls
+need game
+bot eve --relative 1 --at 0,300,0 --seconds 50 --do 5:claim:FDBAF:tame;9:dragonup:FDBAF:ground;14:mount:FDBAF:air
+wait until game 'Riding: player [0-9]+ is on the dragon .*, by: direct' 35
+set RIDER 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $RIDER mounted == 1 5
+expect exit bot:eve 0 -- its game goes with the ride on: no word that it got off
+expect engine 000FDBAF rider == none 10 -- nobody is left on it
+wait 3
+dev ride
+expect reply 'dragons hooked=1 kept=0' -- and it is no mount any more
 
 step ours
 need game
