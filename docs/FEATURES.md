@@ -273,7 +273,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. Since 0.3.3, one that nobody took is in your own saves, where it lay. If the friend who dropped it leaves before you have saved, you may each have one.
 
-*How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. Items a player made at run time (their own enchanted gear) are sent whole, since only their game has them.
+*How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. An enchantment a player made is sent by what it does, since only their game has it, and the other game makes one that does the same (since 0.7.0; seen in a game with a scripted friend).
 
 **Plants, ore and fish.** A flower, a mushroom or a nest picked by one player is picked for everyone; an ore vein mined out is mined out. They grow back on the host's schedule.
 
@@ -369,7 +369,7 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 *How:* the sister mod's opening rule (its Vault 111), with Skyrim's Helgen quest and the start room of the alternate-start mods most players use.
 
-**Starting together.** Friends can also start a new game together from the main menu: a waiting room, and the host's start in every game at once. Each player then plays the Helgen opening in their own game, as the game plays it alone, and everyone meets once they are out of Helgen. The menu says who is still inside. One who joins late, or whose game fell over, can begin their own opening from the same room.
+**Starting together.** Friends can also start a new game together from the main menu: a waiting room, and the host's start in every game at once. Each player then plays the Helgen opening in their own game, as the game plays it alone; friends who ride at the same time are shown in the wagon, and a line says when one is in the keep and in the cave. Everyone meets once they are out of Helgen. The menu says who is still inside. One who joins late, or whose game fell over, can begin their own opening from the same room.
 
 *How:* [DESIGN.md](DESIGN.md), "Start new with friends": gathering points as data, each game's scene phase held by the engine's own end check, never another game's stage set. Written for the room, the cart and the gate; not seen in a game yet.
 
@@ -377,7 +377,7 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 *How:* Skyrim's menus are Flash files in ActionScript 2, built from source by the workflows; no compiled file is committed.
 
-**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone: a tap for "look here", two for "enemy here", a hold for "going here". An arrow by a friend's marker on the compass says they are above or below.
+**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone: a tap for "look here", two for "enemy here", a hold for "going here". Since protocol 52 a hold opens a small wheel to choose from, and a tap on a friend's ping answers it with "on my way" (both seen in a game with a scripted friend). An arrow by a friend's marker on the compass says they are above or below.
 
 *How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings and the arrow were seen in a game with scripted friends; each other's own marker on the map (shared unless its owner turns that off) was tried in a game with a scripted friend, but setting it by hand on the map wasn't ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
 

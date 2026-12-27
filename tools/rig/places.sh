@@ -42,6 +42,7 @@ HonningbrewMeadery02 0003D35A - -
 Irkngthand02 0007614C - -
 Irkngthand04 000466CB - -
 SnowVeilSanctum02 00025E24 - -
+NightingaleHall01 00039850 - -
 Avanchnzel03 0004C6DD - -
 HighGateRuins03 0002F83D - -
 Folgunthur01 00015280 - -
@@ -49,6 +50,7 @@ HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
 ccKRTSSE001QPInterior01 01002FD6 - -
 ccKRTSSE001QPInterior03 01002FD4 - -
+SolitudeBluePalace 00016A04 - -
 FalkreathWatchtowerExterior 00009BFD 0000003C -9,-18
 '
 place_row() { awk -v n="$1" 'NF == 4 && tolower($1) == tolower(n) { print $2, $3, $4; exit }' <<<"$PLACES"; }

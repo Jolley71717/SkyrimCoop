@@ -176,6 +176,10 @@ function Test-Line([string[]]$t) {
 			if ($n -eq 5 -and $t[1] -eq 'until' -and $t[2] -match $SOURCE_RE -and $t[4] -match '^[0-9]+$') { return '' }
 			if ($n -ne 2 -or $t[1] -notmatch '^[0-9]+(\.[0-9]+)?$') { return 'wait wants <seconds> or until <game|server|bot:name> <regex> <seconds>' }
 		}
+		'watch' {
+			if ($n -ge 5 -and $n % 2 -eq 1 -and $t[1] -match '^[1-9][0-9]*$' -and '' -notmatch $t[2]) { return '' }
+			return 'watch wants <seconds> <regex that ends it> then pairs of <dev command | server | bot:name> <regex of what to keep>'
+		}
 		'waitfor' { if ($n -ne 4 -or $t[1] -notmatch $SOURCE_RE -or $t[3] -notmatch '^[0-9]+$') { return 'waitfor wants <game|server|bot:name> <regex> <seconds>' } }
 		'aim' { if ($n -lt 2 -or $n -gt 3 -or $t[1] -notmatch $AIM_RE -or ($n -eq 3 -and $t[2] -notmatch '^[1-9][0-9]*$')) { return 'aim wants <refHex|$NAME|name:text> [tries]' } }
 		'press' { if ($n -lt 3 -or $t[1] -notmatch $AIM_RE) { return 'press wants <refHex|$NAME|name:text> <dev command...>' } }
@@ -403,8 +407,8 @@ $saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path
 # any other, whatever its capitals), nor when the folder cannot be looked at.
 $willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match "^dc console save ($laneSave)$") { $Matches[1] } } | Select-Object -Unique)
 # `dev savenow auto|quick` has the game write its own Autosave or Quicksave over the oldest: only where there is none yet.
-# `savenow on` has it autosave as our player travels, `savenow menu` write a save as the pause menu's New Save does.
-$gameSaves = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc savenow (auto|quick|on|menu)$') { switch ($Matches[1]) { 'on' { 'autosave' } 'menu' { 'save\d+_' } default { "$($_)save" } } } } | Select-Object -Unique) -join '|'
+# `savenow on` has it autosave as our player travels, `savenow menu` write a save as the pause menu's New Save does, `savenow script` one as a quest's script does.
+$gameSaves = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc savenow (auto|quick|on|menu|script)$') { switch ($Matches[1]) { 'on' { 'autosave' } { $_ -in 'menu', 'script' } { 'save\d+_' } default { "$($_)save" } } } } | Select-Object -Unique) -join '|'
 if (($willSave.Count -or $gameSaves) -and -not $NoGame) {
 	$there = ''
 	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] -or ($gameSaves -and $_.Name -match "^($gameSaves)") }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
@@ -669,7 +673,7 @@ try {
 		$text = $t -join ' '
 		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
-		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press', 'plant', 'place', 'placed' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
+		$needsGame = $t[0] -in 'need', 'dc', 'set', 'watch', 'aim', 'press', 'plant', 'place', 'placed' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
 		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples', 'report') { $needsGame = $true }
 		if ($needsGame -and -not $gameUp) {
 			if ($t[0] -eq 'need') { Say 'SKIP' "step $step" 'no game: the rest of the step needs one'; $stopped = 'no game'; continue }
@@ -801,6 +805,36 @@ try {
 			}
 			'line' { $wire.Down = $t[1] -eq 'down'; Write-Host "        the line to the server is $($t[1]) ($($wire.Passed) packets passed, $($wire.Lost) lost)" }
 			'wait' { Start-Sleep -Milliseconds ([int]([double]$t[1] * 1000)) }
+			'watch' {
+				# What the engine says of several things once a second, one line a reading: of a dev command's answer every match of
+				# its regex, of a program's log the newest line in the step's window that matches. A line is shown when it differs from
+				# the one before, all are kept in the run's folder. It judges nothing: the last line is the reply for an expect reply.
+				$script:samplings++
+				$file = Join-Path $logDir ("watch-{0:00}-{1}.txt" -f $script:samplings, $step)
+				$clock = [Diagnostics.Stopwatch]::StartNew(); $was = $null
+				do {
+					$began = $clock.Elapsed.TotalSeconds
+					$now = @(for ($i = 3; $i -lt $t.Count; $i += 2) {
+						if ($t[$i] -match $SOURCE_RE) {
+							$ls = Lines-Of $t[$i]
+							$found = @($ls | Select-Object -Skip $windowFrom[$t[$i]] | Where-Object { $_ -match $t[$i + 1] }) | Select-Object -Last 1
+							if ($found) { $found.Trim() } else { '-' }
+						} else {
+							$got = Dev $t[$i]
+							$kept = @([regex]::Matches($got, $t[$i + 1]) | ForEach-Object { $_.Value.Trim() })
+							if ($kept.Count) { $kept -join ' ' } elseif ($got -like 'error*') { $got } else { '-' }
+						}
+					}) -join ' | '
+					$line1 = "$($began.ToString('000.0', [Globalization.CultureInfo]::InvariantCulture)) $now"
+					[IO.File]::AppendAllText($file, "$line1`r`n")
+					if ($now -ne $was) { Write-Host "        $line1"; $was = $now }
+					$lastReply = $now
+					$over = $now -match $t[2]
+					$left = 1000 - ($clock.Elapsed.TotalSeconds - $began) * 1000
+					if (-not $over -and $left -gt 0) { Start-Sleep -Milliseconds ([int]$left) }
+				} while (-not $over -and $clock.Elapsed.TotalSeconds -lt [int]$t[1])
+				Write-Host "        watched for $([int]$clock.Elapsed.TotalSeconds) s, $(if ($over) { "until /$($t[2])/" } else { "and /$($t[2])/ never came" }) ($file)"
+			}
 			'waitfor' {
 				$src = $t[1]; $deadline = (Get-Date).AddSeconds([int]$t[3]); $hit = $null
 				do {

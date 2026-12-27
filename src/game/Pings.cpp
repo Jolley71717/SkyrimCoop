@@ -4,16 +4,21 @@
 #include "MainThread.h"
 #include "Text.h"
 #include "game/FriendMarkers.h"
+#include "game/Downed.h"
 #include "game/LocalPlayer.h"
+#include "game/LookHold.h"
 #include "game/MapRules.h"
 #include "game/MarkerRules.h"
 #include "game/Menu.h"
 #include "game/PingRules.h"
+#include "game/PingWheel.h"
+#include "game/PingWheelHud.h"
 #include "game/RemotePlayers.h"
 #include "game/TravelRules.h"
 #include "game/Water.h"
 
 #include <algorithm>
+#include <atomic>
 #include <format>
 #include <mutex>
 #include <optional>
@@ -41,7 +46,22 @@ namespace Pings
 		PingRules::Waypoints waypoints;
 		PingRules::Ours      ours;
 		MapRules::Feed       notices;
-		std::uint64_t        wordsSent = 0, wordsHeard = 0;
+		std::uint64_t        wordsSent = 0, wordsHeard = 0, answersSent = 0, answersHeard = 0;
+
+		// The wheel a held key opens. What the mouse and the right stick do while it is open, for the frame:
+		struct Turn
+		{
+			bool  stick = false;
+			float x = 0, y = 0;
+		};
+		std::vector<Turn>            turns;             // under strokeLock
+		std::atomic<bool>            wheelUp = false;   // the sink listens to them
+		PingWheel::Wheel             wheel;
+		LookHold                     lookHeld;            // the view stands still meanwhile
+		std::optional<Protocol::Ping> aimed;            // what the crosshair was on as it opened
+		std::optional<std::uint32_t> toAnswer;          // whose ping "on my way" is to
+		Clock::time_point            keyHeard{};        // the last stroke of the key
+		std::uint64_t                wheels = 0;
 		std::uint64_t        sent = 0, heard = 0, elsewhere = 0, tooFar = 0, turnedAway = 0, pointsSent = 0, pointsHeard = 0;
 
 		void Struck(const Stroke& a_stroke)
@@ -53,6 +73,14 @@ namespace Pings
 		{
 			const std::scoped_lock held{ strokeLock };
 			return std::exchange(strokes, {});
+		}
+
+		void Turned(const Turn& a_turn)
+		{
+			const std::scoped_lock held{ strokeLock };
+			if (turns.size() < 256) {
+				turns.push_back(a_turn);
+			}
 		}
 
 		// Whether the game's window has the keyboard. Out of it the engine reads no key and goes on saying that the last one is
@@ -73,6 +101,13 @@ namespace Pings
 			{
 				const auto key = Config::Get().pingKey;
 				for (auto event = a_event ? *a_event : nullptr; key != 0 && event; event = event->next) {
+					if (wheelUp) {
+						if (const auto mouse = event->AsMouseMoveEvent()) {
+							Turned({ false, static_cast<float>(mouse->mouseInputX), static_cast<float>(mouse->mouseInputY) });
+						} else if (const auto stick = event->AsThumbstickEvent(); stick && stick->IsRight()) {
+							Turned({ true, stick->xValue, stick->yValue });
+						}
+					}
 					if (event->GetEventType() != RE::INPUT_EVENT_TYPE::kButton || event->GetDevice() != RE::INPUT_DEVICE::kKeyboard) {
 						continue;
 					}
@@ -237,19 +272,44 @@ namespace Pings
 			++wordsSent;
 		}
 
+		std::string_view ChoiceName(PingWheel::Choice a_choice)
+		{
+			using PingWheel::Choice;
+			return a_choice == Choice::kEnemy ? "enemy" : a_choice == Choice::kLook ? "look" : a_choice == Choice::kAnswer ? "answer" : "going";
+		}
+
 		std::string MeaningName(PingGestures::Meaning a_meaning, std::string_view a_before)
 		{
 			using PingGestures::Meaning;
 			return a_meaning == Meaning::kLook ? std::string{} : std::format("{}{}", a_before, a_meaning == Meaning::kEnemy ? "an enemy here" : "where they go");
 		}
 
+		RE::NiPointer<RE::TESObjectREFR> TargetOf(const Protocol::Ping& a_ping, RE::PlayerCharacter* a_player);
+
+		// A mark goes with what was pinged (PingRules::Follow).
+		void Track(Protocol::Ping& a_ping, RE::PlayerCharacter* a_player)
+		{
+			if (const auto ref = TargetOf(a_ping, a_player)) {
+				const auto cell = ref->GetParentCell();
+				const auto world = ref->GetWorldspace();
+				const bool inside = cell && cell->IsInteriorCell();
+				PingRules::Follow(a_ping, inside ? cell->GetFormID() : 0, inside || !world ? 0 : world->GetFormID(), ToVec(MiddleOf(ref.get())));
+			}
+		}
+
 		// The look a touch asked for (PingGestures::Do::kPlace), and the ping it comes to. Asked again each frame while the
-		// engine turns our ray away.
+		// engine turns our ray away. The wheel's was made as it opened.
 		void LookNow(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
 		{
 			const auto     cell = a_player->GetParentCell();
 			Protocol::Ping ping;
-			const auto     look = cell ? LookedAt(a_player, cell, ping) : Look::kNothing;
+			auto           look = Look::kFound;
+			if (const auto from = std::exchange(aimed, std::nullopt)) {
+				ping = *from;
+				Track(ping, a_player);
+			} else {
+				look = cell ? LookedAt(a_player, cell, ping) : Look::kNothing;
+			}
 			if (look == Look::kLater && ++tries < PICK_TRIES) {
 				return;
 			}
@@ -367,7 +427,19 @@ namespace Pings
 			return std::format("done {}", MarkerNow(a_player));
 		}
 
-		// Whether the crosshair is on our own ping, by where it is drawn: what it names counts with its size.
+		// A ping's mark as the crosshair may be on it, by where it is drawn: what it names counts with its size. None for one
+		// that is not drawn where our player is.
+		std::optional<PingRules::Candidate> Drawn(const Protocol::Ping& a_ping, RE::PlayerCharacter* a_player)
+		{
+			const MarkerRules::MarkPlace place{ a_ping.cell, FriendMarkers::MapWorldOf(a_ping.worldspace), a_ping.x, a_ping.y, a_ping.z };
+			if (!MarkerRules::Where(MarkerRules::View::kCompass, FriendMarkers::HereNow(), place)) {
+				return std::nullopt;
+			}
+			const auto actor = TargetOf(a_ping, a_player);
+			const auto size = actor && actor->As<RE::Actor>() ? actor->GetHeight() / 2.0f : 0.0f;
+			return PingRules::Candidate{ { a_ping.x, a_ping.y, a_ping.z }, (std::max)(size, 20.0f) };
+		}
+
 		bool OnOurs(RE::PlayerCharacter* a_player)
 		{
 			const auto it = board.Marks().find(us);
@@ -375,17 +447,48 @@ namespace Pings
 			if (it == board.Marks().end() || !camera) {
 				return false;
 			}
-			const auto&                  p = it->second.ping;
-			const MarkerRules::MarkPlace place{ p.cell, FriendMarkers::MapWorldOf(p.worldspace), p.x, p.y, p.z };
-			const auto                   actor = TargetOf(p, a_player);
-			const auto                   size = actor && actor->As<RE::Actor>() ? actor->GetHeight() / 2.0f : 0.0f;
-			return MarkerRules::Where(MarkerRules::View::kCompass, FriendMarkers::HereNow(), place) && PingRules::IsOn(RayOf(camera), { p.x, p.y, p.z }, (std::max)(size, 20.0f));
+			const auto mark = Drawn(it->second.ping, a_player);
+			return mark && PingRules::IsOn(RayOf(camera), mark->middle, mark->radius);
 		}
 
-		void Touched(const PingGestures::Touch& a_touch, RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
+		// Whose ping's mark the crosshair is on, of the friends' that are shown and have no answer of ours: the one nearest its middle.
+		std::optional<std::uint32_t> OnFriends(RE::PlayerCharacter* a_player)
+		{
+			const auto camera = RE::Main::WorldRootCamera();
+			if (!camera || !Config::Get().showPings) {
+				return std::nullopt;
+			}
+			std::vector<std::uint32_t>        whose;
+			std::vector<PingRules::Candidate> marks;
+			for (const auto& [id, mark] : board.Marks()) {
+				if (const auto drawn = board.MayAnswer(us, id) ? Drawn(mark.ping, a_player) : std::nullopt) {
+					whose.push_back(id);
+					marks.push_back(*drawn);
+				}
+			}
+			const auto on = PingRules::ChooseTarget(RayOf(camera), PingRules::OWN_BODY, std::nullopt, marks);
+			return on ? std::optional{ whose[*on] } : std::nullopt;
+		}
+
+		// We are on our way to a friend's ping. Shown once the server has said it to everybody, us too (Heard), so one that
+		// crosses with that ping's end is nowhere.
+		void Answer(std::uint32_t a_pinger, const SendFn& a_send)
+		{
+			if (!board.MayAnswer(us, a_pinger)) {
+				return;
+			}
+			a_send(Protocol::Encode(Protocol::PingWord{ .word = Protocol::PingWord::kOnMyWay, .about = a_pinger }), true);
+			++wordsSent;
+			++answersSent;
+			logs::info("Pings: our player answers the ping of player {}", a_pinger);
+		}
+
+		// a_wheel: chosen on the wheel, which says what is meant: no mark is taken away or answered by it.
+		void Touched(const PingGestures::Touch& a_touch, RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send, bool a_wheel = false)
 		{
 			using PingGestures::Do;
-			switch (ourPing.Touched(a_touch, a_now, OnOurs(a_player), wordsGo)) {
+			const auto friends = a_wheel ? std::nullopt : OnFriends(a_player);
+			switch (ourPing.Touched(a_touch, a_now, !a_wheel && OnOurs(a_player), wordsGo, friends.has_value())) {
 			case Do::kNothing:
 				break;
 			case Do::kPlace:
@@ -404,25 +507,140 @@ namespace Pings
 				board.Forget(us);
 				logs::info("Pings: our player took their ping away");
 				break;
+			case Do::kAnswer:
+				Answer(*friends, a_send);
+				break;
+			}
+		}
+
+		// ---- the wheel ----------------------------------------------------------------------------------------------
+
+		// Down or dead there is no wheel, nor where the HUD can't show it: a hold is "going here" at once then.
+		bool WheelMay(const RE::PlayerCharacter* a_player)
+		{
+			const auto state = a_player->AsActorState();
+			return PingWheelHud::Ready() && GameInFront() && !a_player->IsDead() && !(state && state->IsBleedingOut()) && !Downed::OursIsDown();
+		}
+
+		// Every way out of the wheel goes through here: the look goes back to the player.
+		void CloseWheel()
+		{
+			wheelUp = false;
+			wheel.Close();
+			lookHeld.GiveBack();
+			aimed.reset();
+			toAnswer.reset();
+			PingWheelHud::Show(wheel);
+		}
+
+		void OpenWheel(RE::PlayerCharacter* a_player, Clock::time_point a_now)
+		{
+			// "On my way" is to the mark the crosshair is on, else to the newest one that has no answer of ours yet.
+			toAnswer = OnFriends(a_player);
+			if (!toAnswer || board.Answered(us, *toAnswer)) {
+				toAnswer = Config::Get().showPings ? board.ToAnswer(us, a_now) : std::nullopt;
+			}
+			wheel.Open(wordsGo && toAnswer);
+			{
+				const std::scoped_lock held{ strokeLock };
+				turns.clear();
+			}
+			wheelUp = true;
+			++wheels;
+			// Looking alone stands still (LookHold.h): the camera's handler, of the game's input handlers (PlayerControls, +178).
+			if (const auto controls = RE::PlayerControls::GetSingleton(); controls && controls->lookHandler) {
+				lookHeld.Take(&controls->lookHandler->inputEventHandlingEnabled);
+			}
+			tries = 0;
+			aimed.reset();
+		}
+
+		// What the crosshair was on as the wheel opened, asked again while the engine turns our ray away. With nothing there, or
+		// no answer in time, it is looked at as the key is let go.
+		void AimWheel(RE::PlayerCharacter* a_player)
+		{
+			if (aimed || tries >= PICK_TRIES) {
+				return;
+			}
+			Protocol::Ping ping;
+			const auto     cell = a_player->GetParentCell();
+			const auto     found = cell ? LookedAt(a_player, cell, ping) : Look::kNothing;
+			tries = found == Look::kLater ? tries + 1 : PICK_TRIES;
+			if (found == Look::kFound) {
+				aimed = ping;
+			}
+		}
+
+		void SayWheel(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
+		{
+			const auto chosen = wheel.Chosen();
+			const auto from = aimed;
+			const auto friends = toAnswer;
+			CloseWheel();
+			if (const auto meaning = PingWheel::MeaningOf(chosen)) {
+				aimed = from;
+				Touched({ *meaning, false }, a_player, a_now, a_send, true);
+				aimed.reset();
+			} else if (friends) {
+				Answer(*friends, a_send);
 			}
 		}
 
 		// The key's strokes since the last frame, and a look still under way.
 		void Keys(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
 		{
-			const auto struck = TakeStrokes();
+			const auto        struck = TakeStrokes();
+			std::vector<Turn> turned;
+			{
+				const std::scoped_lock held{ strokeLock };
+				turned.swap(turns);
+			}
 			if (!PingRules::KeyCounts(Now())) {
 				touches.Cancel();
 				ourPing.Missed();
+				CloseWheel();
 				return;
 			}
 			if (ourPing.Looking()) {
 				LookNow(a_player, a_now, a_send);
 			}
-			for (const auto& stroke : struck) {
-				if (const auto touch = PingRules::Feel(touches, stroke)) {
-					Touched(*touch, a_player, a_now, a_send);
+			for (const auto& turn : turned) {
+				if (turn.stick) {
+					wheel.Stick(turn.x, turn.y);
+				} else {
+					wheel.Mouse(turn.x, turn.y);
 				}
+			}
+			const bool may = WheelMay(a_player);
+			for (const auto& stroke : struck) {
+				keyHeard = stroke.at;
+				const auto touch = PingRules::Feel(touches, stroke);
+				switch (PingRules::StepOf(wheel.IsOpen(), may, stroke, touch)) {
+				case PingRules::WheelStep::kNothing:
+					break;
+				case PingRules::WheelStep::kTouch:
+					Touched(*touch, a_player, a_now, a_send);
+					break;
+				case PingRules::WheelStep::kOpen:
+					OpenWheel(a_player, a_now);
+					AimWheel(a_player);
+					break;
+				case PingRules::WheelStep::kSay:
+					SayWheel(a_player, a_now, a_send);
+					break;
+				case PingRules::WheelStep::kCallOff:
+					CloseWheel();
+					break;
+				}
+			}
+			if (wheel.IsOpen()) {
+				if (!may || PingRules::KeyIsSilent(keyHeard, a_now)) {
+					touches.Cancel();
+					CloseWheel();
+					return;
+				}
+				AimWheel(a_player);
+				PingWheelHud::Show(wheel);
 			}
 		}
 
@@ -494,18 +712,12 @@ namespace Pings
 		board.Expire(now);
 		if (!player || !LocalPlayer::InWorld()) {
 			(void)TakeStrokes();  // a key pressed on a loading screen is no ping
-			touches.Cancel();
-			ourPing.Missed();
+			CallOff();
 			return;  // and our marker is not read: a world going away has none, and that is no news
 		}
 		Keys(player, now, a_send);
 		for (auto& [id, mark] : board.Marks()) {
-			if (const auto ref = TargetOf(mark.ping, player)) {
-				const auto cell = ref->GetParentCell();
-				const auto world = ref->GetWorldspace();
-				const bool inside = cell && cell->IsInteriorCell();
-				PingRules::Follow(mark.ping, inside ? cell->GetFormID() : 0, inside || !world ? 0 : world->GetFormID(), ToVec(MiddleOf(ref.get())));
-			}
+			Track(mark.ping, player);
 		}
 		if (ours.Due(now)) {
 			if (const auto news = ours.News(ReadOurs(player), Config::Get().shareWaypoint)) {
@@ -514,6 +726,13 @@ namespace Pings
 				logs::info("Pings: our player's own map marker {}: said to the others", news->worldspace == 0 ? "is gone or kept private" : "was placed");
 			}
 		}
+	}
+
+	void CallOff()
+	{
+		touches.Cancel();
+		ourPing.Missed();
+		CloseWheel();
 	}
 
 	void Heard(const Protocol::Ping& a_ping)
@@ -542,6 +761,25 @@ namespace Pings
 			return;
 		}
 		++wordsHeard;
+		if (a_word.about != 0) {
+			++answersHeard;
+			const auto now = Clock::now();
+			if (!board.Hear(a_word, now)) {
+				return;  // that ping is over here
+			}
+			logs::info("Pings: player {} is on their way to the ping of player {}", a_word.playerId, a_word.about);
+			const bool ofUs = a_word.playerId == us || a_word.about == us;
+			if (!LocalPlayer::InWorld() || !(ofUs || (Config::Get().showPings && notices.Take(now)))) {
+				return;
+			}
+			const auto who = RemotePlayers::NameOf(a_word.playerId);
+			const auto whose = RemotePlayers::NameOf(a_word.about);
+			const auto line = a_word.playerId == us ? Text::Format("ping.answer_ours", { { "other", whose } }) :
+			                  a_word.about == us    ? Text::Format("ping.answer_to_us", { { "player", who } }) :
+			                                          Text::Format("ping.answer", { { "player", who }, { "other", whose } });
+			RE::SendHUDMessage::ShowHUDMessage(line.c_str());
+			return;
+		}
 		board.Hear(a_word, Clock::now());
 		logs::info("Pings: player {}'s last ping {}{}", a_word.playerId, a_word.word == Protocol::PingWord::kGone ? "is taken away" : "means",
 			a_word.word == Protocol::PingWord::kGone ? "" : MeaningName(PingGestures::MeaningOf(a_word.word), " "));
@@ -567,6 +805,7 @@ namespace Pings
 		ours.Started();
 		ourPing.Reset();
 		touches.Cancel();
+		CloseWheel();
 		(void)TakeStrokes();
 		wordsGo = false;
 		tries = 0;
@@ -581,7 +820,10 @@ namespace Pings
 			if (PingRules::ShowsPing(id, us, wants.showPings)) {
 				const auto& p = mark.ping;
 				auto        words = Words(id, mark);
-				out.push_back({ id, false, std::move(words.first), words.second, p.cell, p.worldspace, p.x, p.y, p.z });
+				if (!mark.coming.empty()) {
+					words.first = Text::Format("ping.coming", { { "mark", words.first }, { "count", mark.coming.size() } });
+				}
+				out.push_back({ id, false, std::move(words.first), words.second, p.cell, p.worldspace, p.x, p.y, p.z, mark.coming.size() });
 			}
 		}
 		if (wants.showWaypoints) {
@@ -620,8 +862,9 @@ namespace Pings
 		}
 		const auto& said = ours.Said();
 		std::string out = std::format(
-			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} words={} wordsSent={} wordsHeard={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) {}",
-			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, wordsGo ? 1 : 0, wordsSent, wordsHeard, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x,
+			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} words={} wordsSent={} wordsHeard={} answersSent={} answersHeard={} wheels={} wheel={} lookHeld={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) {}",
+			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, wordsGo ? 1 : 0, wordsSent, wordsHeard, answersSent, answersHeard, wheels,
+			!wheel.IsOpen() ? "closed" : ChoiceName(wheel.Chosen()), lookHeld.Holds() ? 1 : 0, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x,
 			said.y, said.z, MarkerNow(player));
 		const auto marks = Marks();
 		out += std::format(" marks={}", marks.size());
@@ -631,6 +874,7 @@ namespace Pings
 			if (!mark.waypoint) {
 				using PingGestures::Reading;
 				out += mark.reading == Reading::kEnemy ? " means=enemy" : mark.reading == Reading::kGoing ? " means=going" : mark.reading == Reading::kLoot ? " means=loot" : " means=look";
+				out += std::format(" coming={}", mark.coming);
 				out += std::format(" says=\"{}\"", mark.name);
 			}
 		}

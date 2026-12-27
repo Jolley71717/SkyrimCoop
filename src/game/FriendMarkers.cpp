@@ -4,6 +4,7 @@
 #include "game/Chat.h"
 #include "game/MarkerRules.h"
 #include "game/Party.h"
+#include "game/PingWheelHud.h"
 #include "game/Pings.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
@@ -662,12 +663,13 @@ namespace FriendMarkers
 			return true;
 		}
 
-		// The one hook of the HUD menu's advance: ours to draw, then the chat's lines.
+		// The one hook of the HUD menu's advance: ours to draw, then the chat's lines and the ping wheel.
 		void HudAdvance(RE::IMenu* a_this, float a_interval, std::uint32_t a_time)
 		{
 			originalHud(a_this, a_interval, a_time);
 			const bool drawn = DrawOnHud(static_cast<RE::HUDMenu*>(a_this));
 			Chat::OnHud(*a_this);
+			PingWheelHud::OnHud(*a_this);
 			if (drawn) {
 				NoteShown(static_cast<RE::HUDMenu*>(a_this));
 			}

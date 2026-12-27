@@ -342,6 +342,8 @@ namespace ProtocolSamples
 		add("npc race", Encode(NpcRace{ 2, NPC, RACE }), D(DecodeNpcRace));
 		add("npc up", Encode(NpcUp{ 2, NPC, UpWhat::kUp, 0.5f, UpEnd::kFell }), D(DecodeNpcUp));
 		add("npc changed", Encode(NpcChanged{ 2, NPC, true }), D(DecodeNpcChanged));
+		add("scene", Encode(Scene{ 2, REF, QUEST, SceneWhat::kPlays, 1, 3, { NPC, SPAWN } }), D(DecodeScene));
+		add("npc guard", Encode(NpcGuard{ 2, NPC, Guard::kInvulnerable, false }), D(DecodeNpcGuard));
 		add("npc minds", Encode(NpcMinds{ 2, true, { { NPC, { { MAGIC_ITEM, 0, EFFECT, 10.0f, 0, 1, 1, 1, 60.0f, 30.0f, 2 } }, false, false } } }), D(DecodeNpcMinds));
 		add("allies", Encode(Allies{ 2, { NPC, SPAWN } }), D(DecodeAllies));
 		add("horses", Encode(Horses{ { REF, 0xFF001234 }, true }), D(DecodeHorses));
@@ -396,6 +398,7 @@ namespace ProtocolSamples
 		add("bring", Encode(Bring{ Bring::kAsk, 2, 0, 0, 0, WORLD, 1000.0f, -2000.0f, 100.0f, 1.0f }), D(DecodeBring));
 		add("ping", Encode(Ping{ 2, PingKind::kThing, REF, 0, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodePing));
 		add("ping word", Encode(PingWord{ 2, 1 }), D(DecodePingWord));
+		add("ping answer", Encode(PingWord{ 2, PingWord::kOnMyWay, 3 }), D(DecodePingWord));
 		add("waypoint", Encode(Waypoint{ 2, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodeWaypoint));
 		for (const auto& [kind, bytes] : ModLookRuns()) {
 			add("mod look " + std::to_string(static_cast<int>(kind)), Encode(ModLookPart{ 2, kind, 0, 1, bytes }), D(DecodeModLookPart));
@@ -423,6 +426,7 @@ namespace ProtocolSamples
 		add("room", Encode(Room{ true, false, 1, { { 1, true, true, "Host" }, { 2, false, false, "Lydia" } } }), D(DecodeRoom));
 		add("room start", Encode(RoomStart{ 1 }), D(DecodeRoomStart));
 		add("apart", Encode(Apart{ 2, true, 1 }), D(DecodeApart));
+		add("opening part", Encode(OpeningPart{ 2, OpeningPart::kRiding, Encode(PlayerState{ .sequence = 1, .worldspace = WORLD, .x = 1000.0f }) }), D(DecodeOpeningPart));
 		add("rest ask", Encode(RestAsk{ 8 }), D(DecodeRestAsk));
 		add("rest answer", Encode(RestAnswer{ 1, RestWord::kYesRest }), D(DecodeRestAnswer));
 		add("rest self", Encode(RestSelf{ RestBlock::kMenu }), D(DecodeRestSelf));

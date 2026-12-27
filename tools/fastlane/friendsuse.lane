@@ -1,10 +1,10 @@
 # A door that takes weapons from "the player" takes none of ours when a friend uses it (docs/DESIGN.md, "Never our player's
 # own"): the ceremonial axe and sword the door of Volunruud asks for. Our own use of it takes them as ever. The counts are the
-# engine's inventory. About two minutes.
+# engine's inventory. Then the Companions' blood font ("A friend's choice stays theirs"). About four minutes.
 #   tools\fastlane\fastlane.ps1 friendsuse
 # Stand anywhere, in a game that has not opened that door. It writes and loads a save of its own, SkyrimCoopLaneFriendsUse, and
 # no other. Load a save after it.
-title a friend's use of Volunruud's door leaves our player's ceremonial weapons alone
+title a friend's use of Volunruud's door leaves our player's ceremonial weapons alone, and the blood font's night is the drinker's
 
 step setup
 need game
@@ -63,6 +63,109 @@ dev drops count $ONE
 expect reply 'count=0$' -- takes them as the game does
 dev drops count $TWO
 expect reply 'count=0$'
+
+step font
+need game
+dev session join 127.0.0.1:$PORT -- our own use of the door was alone
+wait until game 'Session: in the session as player' 30
+dev quest 0001CEF4
+need reply 'quest=C03 .*completed=0 failed=0 ' -- "The Silver Hand" is not over in this save
+dev quest 000AEBFE
+need reply 'quest=C03Rampage .*enabled=0 '
+dev console setstage C03 20 -- set-up: the Circle waits at the font
+wait 5
+dev quest 0001CEF4
+need reply 'quest=C03 .* current=20 ' -- the font does nothing at any other stage
+dev console player.moveto 000EC1A0 -- set-up: into the Underforge (a move to the font's own marker would have our player drink)
+wait 6
+dev console player.moveto 000EC1A0
+wait 1
+dev console player.setpos x -130 -- some steps from the font
+dev console player.setpos y 1232
+dev console player.setpos z -250
+wait 4
+expect engine 14 3d == 1 60
+dev keeps
+dev console player.addspell 00092C48 -- the power put on and taken off again: what is wanted to be nothing below is seen to be something
+wait 3
+dev 'keeps spell 00092C48'
+expect reply 'has=1' -- it is seen when they have it
+dev 'keeps blood'
+expect reply 'blood=1 ' -- and so is the blood
+dev console player.removespell 00092C48
+wait 3
+dev 'keeps spell 00092C48'
+expect reply 'has=0' -- gone again before the friend comes
+dev console setpqv C00 PlayerIsWerewolfVirgin true -- set-up: as joining the Companions leaves it, which this character never did
+set RACE 'keeps' 'race=([0-9A-F]{8})' -- what our player is
+dev where
+bot drinker --cell 000165A6 --worldspace 0 --x 16 --y 1232 --z -272 --identity B077 --do 5:sit:107A6B:102010 --seconds 60 -- a friend at the font, who drinks: their game says they are in its furniture
+wait until game 'Furniture: .* is put in 00107A6B ' 30 -- as the engine has anyone drink, so the font's script runs
+wait until game 'Keeps: the object 00107A6B, used by a friend, would begin C03Rampage' 15
+wait 15
+dev quest 000AEBFE
+expect reply 'quest=C03Rampage .*enabled=0 ' -- no night of ours (engine state)
+dev keeps
+expect reply 'race=$RACE ' -- we are what we were
+dev 'keeps spell 00092C48'
+expect reply 'has=0' -- without the power
+dev 'keeps blood'
+expect reply 'aela=00013746 gearPut=0' -- and Aela is herself, with her things (engine state)
+dev console setstage C03 25 -- the story goes on for everybody
+watch 5 'saysBlood=1 saysWerewolf=1 firstChange=1 ' 'keeps blood' 'blood=[01] .*'
+expect reply 'saysBlood=1 saysWerewolf=1 firstChange=1 ' -- its own script takes our player for a werewolf, as in the game alone
+wait 15
+dev 'keeps blood'
+expect reply 'blood=0 drank=[01] saysBlood=0 saysWerewolf=0 firstChange=0 ' -- and that is put right: they are none
+expect reply 'night=0 .*aela=00013746 ' -- nor did the night begin here since (the friend's use that would have begun it is in the log above)
+expect game none 'Quests: our player moved'
+# To see by hand, on a full save: after C03 200 Aela offers our player the gift, and their first change ends by itself.
+
+step root
+need game
+dev console cow EldergleamSanctuaryWorld 29 -5 -- set-up: its world first: the root is no reference the game holds from afar
+wait 6
+expect engine 14 3d == 1 60
+dev console player.moveto 0010E990 -- set-up: to the game's own marker by a root that shuts the Eldergleam (a move to the root itself ends anywhere on it)
+wait 6
+dev console player.moveto 0010E990
+wait 4
+expect engine 14 3d == 1 60
+dev console player.additem 0001C492 1 -- set-up: Nettlebane
+dev console player.equipitem 0001C492
+wait 2
+bot onlooker --identity B079 --relative 1 --at 0,-150,0 --seconds 60 -- a friend who watches
+dev 'lookat 119048 -19319' -- the root's middle, where it lies across the way
+wait 2
+dev pad button x 100 -- the blade out (the pad: once it is plugged in the game takes no key and no mouse)
+wait 3
+dev pad stick l 0 1 900 -- up to it
+wait 1.5
+dev where
+dev pad trigger r 1 150 -- a swing
+wait 0.4
+dev actions
+wait 1.5
+dev 'lookat 119075 -19368' -- and at both its sides, should one miss
+wait 1
+dev pad trigger r 1 150
+wait 2
+dev 'lookat 119010 -19250'
+wait 1
+dev pad trigger r 1 150
+wait 2
+dev 'lookat 00015CB2 aim' -- low, to its foot
+wait 1
+dev pad trigger r 1 150
+wait 2
+dev where
+dev anims 00015CB2
+wait until game 'World: our player hit 00015CB2 .*whose script answers hits' 10
+wait 12
+dev refs
+expect reply 'effects=[1-9][0-9]*/[0-9]+/[1-9]' -- the root's opening was read, and sent to the others
+dev 'lookat stop'
+# To see by hand, with two players: the root opens for the friend who has no Nettlebane, and for one who joins after.
 
 step out
 need game

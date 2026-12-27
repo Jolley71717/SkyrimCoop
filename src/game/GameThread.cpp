@@ -3,6 +3,7 @@
 #include "MainThread.h"
 #include "game/CallHook.h"
 #include "game/HookTarget.h"
+#include "game/Pings.h"
 
 #include <Windows.h>
 
@@ -50,15 +51,18 @@ namespace GameThread
 
 		void GuardedTick()
 		{
-			// An exception must never escape into the game's update.
+			// An exception must never escape into the game's update. A tick that fails each time may never come to the pings' part:
+			// the wheel is closed here then, or our player could not look round any more.
 			try {
 				RunTick();
 			} catch (const std::exception& e) {
 				runningSince = 0;
 				logs::error("Game thread: the tick failed: {}", e.what());
+				Pings::CallOff();
 			} catch (...) {
 				runningSince = 0;
 				logs::error("Game thread: the tick failed");
+				Pings::CallOff();
 			}
 		}
 

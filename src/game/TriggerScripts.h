@@ -531,6 +531,9 @@ namespace TriggerScripts
 	// Whether a script type answers a walk in: it, or a type it extends, has code for it.
 	[[nodiscard]] inline bool AnswersEnter(std::string_view a_type, const Lookup& a_lookup) { return detail::Walk{ a_lookup }.Answers(a_type, ENTER); }
 
+	// ... or a hit.
+	[[nodiscard]] inline bool AnswersHit(std::string_view a_type, const Lookup& a_lookup) { return detail::Walk{ a_lookup }.Answers(a_type, "OnHit"); }
+
 	// What a script type's answer to a walk in does (Does).
 	[[nodiscard]] inline std::uint32_t Of(std::string_view a_type, const Lookup& a_lookup)
 	{

@@ -207,6 +207,7 @@ namespace MarkerRules
 		kMarksDepth = 1040000,
 		kChatDepth,
 		kNamesDepth,
+		kWheelDepth,
 	};
 
 	// The game's compass, as its HUD movie draws it (HUDMenu.UpdateCompassMarkers, read in 1.7.104's hudmenu.gfx). A mask

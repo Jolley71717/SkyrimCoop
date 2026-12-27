@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <utility>
 
 // Boxes and plain text drawn in a movie of the game: the mod's menu (Menu.cpp) and the chat's lines on the HUD (Chat.cpp).
 // Every text goes in a field of its own that reads no HTML, as its `text`: what a player typed is never markup.
@@ -26,6 +27,21 @@ public:
 
 	[[nodiscard]] bool          Ready() const { return ready; }
 	[[nodiscard]] RE::GFxValue& Clip() { return clip; }
+
+	// A point of the movie's stage in the clip's own units.
+	std::pair<float, float> FromStage(float a_x, float a_y)
+	{
+		RE::GFxValue point;
+		movie.CreateObject(&point);
+		point.SetMember("x", RE::GFxValue{ static_cast<double>(a_x) });
+		point.SetMember("y", RE::GFxValue{ static_cast<double>(a_y) });
+		clip.Invoke("globalToLocal", nullptr, &point, 1);
+		RE::GFxValue x, y;
+		if (point.GetMember("x", &x) && x.IsNumber() && point.GetMember("y", &y) && y.IsNumber()) {
+			return { static_cast<float>(x.GetNumber()), static_cast<float>(y.GetNumber()) };
+		}
+		return { a_x, a_y };
+	}
 
 	void Box(float a_left, float a_top, float a_right, float a_bottom, std::uint32_t a_color, int a_alpha)
 	{

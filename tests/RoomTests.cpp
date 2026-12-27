@@ -358,6 +358,7 @@ TEST("menu: a new game together is offered at the main menu; its room lists ever
 	const auto ready = Select(friendModel, friendWorld, "ready");
 	REQUIRE(ready);
 	CHECK(ready->kind == Command::Kind::kReady && ready->value == "true");
+	CHECK(view.body == Text::Get("menu.room.body") + "\n" + Text::Get("menu.room.intro"));  // what friends see of each other before they meet
 	friendWorld.room.members[1].ready = true;
 	const auto unready = Select(friendModel, friendWorld, "ready");
 	REQUIRE(unready);
@@ -367,7 +368,7 @@ TEST("menu: a new game together is offered at the main menu; its room lists ever
 	friendWorld.room.started = true;
 	view = friendModel.Show(friendWorld);
 	CHECK(!has(view, "ready") && !has(view, "start") && !has(view, "begin") && has(view, "back"));
-	CHECK(view.body == Text::Get("menu.room.started"));
+	CHECK(view.body == Text::Get("menu.room.started") + "\n" + Text::Get("menu.room.intro"));
 
 	// One who came after the start, at the main menu: their own new game, from the room's page.
 	Model late;

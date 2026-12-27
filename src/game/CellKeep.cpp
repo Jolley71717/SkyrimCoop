@@ -18,7 +18,7 @@ namespace CellKeep
 		{
 			using func_t = void(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&, const RE::NiPoint3&);
 			static REL::Relocation<func_t> func{ RELOCATION_ID(56227, 56626) };  // +A5D370; SE +9AE5C0
-			func(a_ref, RE::ObjectRefHandle{}, a_cell, a_world, a_position, a_angle);
+			func(a_ref, RE::ObjectRefHandle{}, a_cell, a_world, Numbers::Point(a_position, a_ref->GetPosition(), "an actor's place in its cell"), Numbers::Turn(a_angle, RE::NiPoint3{}, "an actor's turn in its cell"));
 		}
 
 		std::optional<Moved> Recell(RE::Actor* a_actor, bool* a_waits)
@@ -74,5 +74,28 @@ namespace CellKeep
 			return std::nullopt;
 		}
 		return std::nullopt;
+	}
+
+	bool PutInto(RE::Actor* a_actor, std::uint32_t a_cell, std::uint32_t a_world, const RE::NiPoint3& a_position, float a_heading)
+	{
+		const auto world = a_world != 0 ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_world) : nullptr;
+		const auto inside = !world && a_cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(a_cell) : nullptr;
+		if (!a_actor || (!world && !(inside && inside->IsInteriorCell()))) {
+			return false;
+		}
+		// The cell under a place outside, when that is of our player's own worldspace: the only one with cells attached.
+		const auto tes = RE::TES::GetSingleton();
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto to = inside ? inside : tes && player && player->GetWorldspace() == world ? tes->GetCell(a_position) : nullptr;
+		const auto from = a_actor->GetParentCell();
+		const auto settled = [](const RE::TESObjectCELL* a_one) { return !a_one || !a_one->IsAttached() || CellLists::AttachedTicks(a_one) >= CellRules::SETTLE_TICKS; };
+		if (!settled(from) || !settled(to)) {
+			return false;
+		}
+		CellLists::Note(a_actor, from);  // should the move leave it in the old one's list
+		// For an actor it ends its furniture (+6D2A40) and moves it whole, 3D and process too (+677370).
+		MoveInto(a_actor, inside, world, a_position, RE::NiPoint3{ 0.0f, 0.0f, a_heading });
+		CellLists::Note(a_actor, a_actor->GetParentCell());
+		return true;
 	}
 }

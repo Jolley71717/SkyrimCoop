@@ -246,7 +246,7 @@ public class FakeSkyrimGame
 		case "godmode": File.AppendAllText(Path.Combine(saves, "..", "godmode"), c + "\n"); return "godmode=" + (c == "godmode on" ? "1 was=0" : "0 was=1");
 		case "use": menus = "ContainerMenu,HUD_Menu"; return "used";
 		case "pad": if (c == "pad button b" && menus != "HUD_Menu") { menus = "HUD_Menu"; File.AppendAllText(Path.Combine(saves, "..", "shut"), c + "\n"); } return "ok";
-		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
+		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" || c == "savenow script" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } if (quitLine != "") { Log(quitLine); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
 			if (c == "console set WEEnabled to 0" && !stuckSwitch) { weOn = "0"; }
@@ -904,6 +904,15 @@ dev savenow menu
 wait 1
 "@
 	Test-Case 'a lane that saves as the pause menu does: the save moved aside' @($menu) 0 @('own save Save7_0A\.ess moved to .*skyrimcoop-fastlane-')
+	$script = Write-Lane 'scriptedsave' @"
+title a lane that saves as a quest's script does
+step one
+need game
+expect engine 14 3d == 1
+dev savenow script
+wait 1
+"@
+	Test-Case 'a lane that saves as a script does: the save moved aside' @($script) 0 @('own save Save7_0A\.ess moved to .*skyrimcoop-fastlane-')
 	if (-not $ReadOnly) { Set-Content -Path (Join-Path $saveDir 'Quicksave3.ess') -Value 'the user''s' }
 	Test-Case 'a lane that quicksaves, a quicksave there already: refused, exit 2' @($quick) 2 @('own name is there already \(Quicksave3\.ess\)') @('  PASS  ', 'server on')
 	if (-not $ReadOnly) { Remove-Item (Join-Path $saveDir 'Quicksave3.ess') }
@@ -1339,6 +1348,25 @@ $upright
 	Test-Case 'swim.lane''s drawn upright again: PASS at 88 degrees, FAIL on a recording that ends lying at 28' @($drawn) 1 @('PASS +drawn upright again.*bodyRise=88', 'FAIL +drawn upright again.*the last is .*bodyRise=28')
 
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
+
+	# watch: once a second, several things on one line, until its regex; the last reading is the reply.
+	$watch = Write-Lane 'watch' @"
+title several things watched
+step one
+need game
+dev 'fake body off' -- no recording of an earlier case plays over what is set here
+dev 'fake set sit 0'
+watch 3 'sit=3' 'describe standin' ' sit=\S+| life=\S+' 'where' 'cell=\S+' server 'listening on UDP port'
+expect reply 'sit=0 .*cell=\S+ .*listening on UDP' -- its last reading
+dev 'fake set sit 3'
+watch 30 'sit=3' 'describe standin' ' sit=\S+' 'where' 'nothing like it'
+expect reply 'sit=3 \| -$' -- ended by its regex
+"@
+	Test-Case 'watch: readings until its regex or its time, the last one judged' @($watch) 0 @('watched for [34] s, and /sit=3/ never came', 'PASS +its last reading', 'watched for [01] s, until /sit=3/', 'PASS +ended by its regex') @('  FAIL  ')
+	foreach ($case in @(@('no pair', "watch 5 'x=1' 'where'"), @('an end that matches nothing at all', "watch 5 'x*' 'where' 'cell'"))) {
+		$bad = Write-Lane 'watch-unread' "title one that does not read`nstep one`n$($case[1])"
+		Test-Case "watch, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @('watch wants <seconds>', 'does not read')
+	}
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
 			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
