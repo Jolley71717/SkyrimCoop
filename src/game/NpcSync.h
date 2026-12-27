@@ -51,7 +51,7 @@ namespace NpcSync
 	// in memory, its cell is settled and nothing holds it. Who is still owed is in the co-save.
 	void TendHomes();
 	// Our NPCs whose day stands still (PlaceRules::Word::Rests) are awake while a save is written: BeforeSave does it, and
-	// SaveCall for a way of saving that has no kSaveGame. LetRest(false), as at first: none ever rests.
+	// SaveCall before it, should SKSE not tell of one. LetRest(false), as at first: none ever rests.
 	void WakeForSave();
 	void LetRest(bool a_may);
 	// A quest's stage was made here (any thread): its script may move an NPC (PlaceRules::Word::StoryMoved).

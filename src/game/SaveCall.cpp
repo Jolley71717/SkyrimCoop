@@ -2,10 +2,9 @@
 
 #include "MainThread.h"
 #include "game/HookTarget.h"
+#include "game/SaveRound.h"
 
 #include <Windows.h>
-
-#include <atomic>
 
 namespace SaveCall
 {
@@ -13,12 +12,30 @@ namespace SaveCall
 	{
 		using WriteFn = std::uintptr_t (*)(void*, void*);
 
-		WriteFn          next = nullptr;  // what the call went to before: SKSE's hook, or the game's function
-		Fn               after = nullptr;
-		std::atomic<int> depth{ 0 };
+		WriteFn   next = nullptr;       // what each call went to before: SKSE's hook, or the game's function
+		WriteFn   nextOther = nullptr;  // 1.5.97's other call
+		Fn        before = nullptr;
+		Fn        after = nullptr;
+		SaveRound round;
 
+		void Before()
+		{
+			if (!before) {
+				return;
+			}
+			try {
+				before();
+			} catch (const std::exception& e) {
+				logs::error("Save: what must not be in the save could not all be taken out: {}", e.what());
+			} catch (...) {
+				logs::error("Save: what must not be in the save could not all be taken out");
+			}
+		}
 		void After()
 		{
+			if (!after) {
+				return;
+			}
 			try {
 				after();
 			} catch (const std::exception& e) {
@@ -28,21 +45,15 @@ namespace SaveCall
 			}
 		}
 
-		std::uintptr_t Write(void* a_game, void* a_file)
+		std::uintptr_t Through(WriteFn a_next, void* a_game, void* a_file)
 		{
-			// Whatever way the call ends: what was placed for it goes, and the next save starts as this one did.
-			struct Inner
-			{
-				Inner() { ++depth; }
-				~Inner()
-				{
-					if (depth.load() == 1) {
-						After();
-					}
-					--depth;
-				}
-			} inner;
-			return next(a_game, a_file);
+			return round.Around(Before, [&] { return a_next(a_game, a_file); }, After);
+		}
+		std::uintptr_t Write(void* a_game, void* a_file) { return Through(next, a_game, a_file); }
+		std::uintptr_t WriteOther(void* a_game, void* a_file)
+		{
+			logs::info("Save: the game writes this one from its other call");
+			return Through(nextOther, a_game, a_file);
 		}
 	}
 
@@ -76,21 +87,6 @@ namespace SaveCall
 	namespace
 	{
 		constexpr bool AllKnown(std::uintptr_t a_call, std::uintptr_t a_site, std::uintptr_t a_other) { return a_call == a_site || a_call == a_other; }
-
-		WriteFn nextOther = nullptr;
-		Fn      before = nullptr;
-
-		std::uintptr_t WriteOther(void* a_game, void* a_file)
-		{
-			try {
-				before();
-			} catch (const std::exception& e) {
-				logs::error("Save: what must not be in the save could not all be taken out: {}", e.what());
-			} catch (...) {
-				logs::error("Save: what must not be in the save could not all be taken out");
-			}
-			return nextOther(a_game, a_file);
-		}
 	}
 
 	bool InstallOther(Fn a_before)
@@ -102,6 +98,7 @@ namespace SaveCall
 		const auto     write = REL::RelocationID(34676, 35599).address();                                          // +618260; SE +57CCC0
 		std::uintptr_t other = 0;
 		std::uintptr_t target = 0;
+		bool           chained = false;
 		if (REL::Module::IsSE()) {
 			other = site - SITE_SE + OTHER_SITE_SE;  // SE +587728, in +5875F0 (34823), which no other version has
 			std::uint8_t code[5]{};
@@ -110,7 +107,9 @@ namespace SaveCall
 			MEMORY_BASIC_INFORMATION info{};
 			const bool               queried = target != 0 && ::VirtualQuery(reinterpret_cast<void*>(target), &info, sizeof(info)) != 0;
 			const bool               inGame = queried && info.AllocationBase == ::GetModuleHandleW(nullptr);
-			if (HookTarget::JudgeCall(target, write, queried, queried ? info.State : 0, queried ? info.Protect : 0, inGame) == HookTarget::CallVerdict::kNotTheCall) {
+			const auto               verdict = HookTarget::JudgeCall(target, write, queried, queried ? info.State : 0, queried ? info.Protect : 0, inGame);
+			chained = verdict == HookTarget::CallVerdict::kChained;
+			if (verdict == HookTarget::CallVerdict::kNotTheCall) {
 				logs::warn("Save: the game's other way of saving is not where it was read (game+{:X}: {:02X}): not hooked", other - REL::Module::get().base(), code[0]);
 				return false;
 			}
@@ -127,12 +126,12 @@ namespace SaveCall
 			nextOther = reinterpret_cast<WriteFn>(target);
 			SKSE::GetTrampoline().write_call<5>(other, &WriteOther);
 		}
-		logs::info("Save: every way the game writes the world into a save is known{}", other != 0 ? ", and its other one is hooked" : "");
+		logs::info("Save: every way the game writes the world into a save is known{}{}", other != 0 ? ", and its other one is hooked" : "", chained ? ", around SKSE's hook of it" : "");
 		return true;
 	}
 
 	bool Inside()
 	{
-		return depth.load() > 0 && MainThread::IsMain();
+		return after && round.Inside() && MainThread::IsMain();
 	}
 }
