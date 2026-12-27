@@ -1,0 +1,96 @@
+#pragma once
+
+#include "game/StashRows.h"
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+
+// What a player puts by in a holder a stage opens for them (docs/DESIGN.md, "What was put by for the embassy"). A later stage
+// moves it on into a chest they come to, once. In a session that stage may be done here before the holder is filled: a friend was
+// ahead, or the container opened as our player joined. Nothing empties it then, and nobody can reach it. So the same move is made
+// again. Free of the game; the rows are the scan's (LootRules::LENT).
+namespace PutByRules
+{
+	using namespace std::chrono_literals;
+
+	// The way to the container at Delphine's: the door of her room under the inn, which only her key opens. The first quest at
+	// the inn gives the key (MQ106 200), and the embassy's own stages put it into that container with all else the player carries.
+	inline constexpr std::uint32_t HOMES_DOOR = 0x00093BCD;
+
+	enum class To
+	{
+		kNone,
+		kChest,  // where the quest's own stage moves it
+		kHome,   // our player has left there: with the rest of their things
+		kBag,    // ... and cannot get at those
+	};
+
+	struct Facts
+	{
+		bool          emptied = false;  // the stage that empties the holder is done here
+		bool          done = false;     // ... and the one that sends them to the rest of their things
+		bool          container = false;  // a container is on screen: this one, or one of the others
+		bool          barred = false;   // the door to the rest is locked, and our player has no key to it
+		std::uint32_t held = 0;         // things in the holder, without quest items
+		std::uint32_t home = 0;         // ... with the rest of their things
+	};
+
+	[[nodiscard]] constexpr To Where(const Facts& a_facts)
+	{
+		if (a_facts.container || (!a_facts.emptied && !a_facts.done)) {
+			return To::kNone;
+		}
+		if (a_facts.done && a_facts.barred) {
+			return a_facts.held != 0 || a_facts.home != 0 ? To::kBag : To::kNone;
+		}
+		return a_facts.held == 0 ? To::kNone : a_facts.done ? To::kHome : To::kChest;
+	}
+
+	inline constexpr auto SETTLES = 5s;  // the stage's own fragment may be at it
+	inline constexpr int  TRIES = 6;
+
+	struct Look
+	{
+		To move = To::kNone;   // to be moved there now
+		To moved = To::kNone;  // what was asked for before is done: say so, once
+	};
+
+	// Asked for once the same has been wanted for SETTLES, again after as long, TRIES times at most. A move empties the holder, so
+	// nothing is moved twice.
+	class Mover
+	{
+	public:
+		[[nodiscard]] Look Next(const Facts& a_facts, std::chrono::steady_clock::time_point a_now)
+		{
+			Look       out;
+			const auto now = Where(a_facts);
+			if (asked != To::kNone && a_facts.held == 0 && (asked != To::kBag || a_facts.home == 0)) {
+				out.moved = asked;
+				asked = To::kNone;
+			}
+			if (now != want || !since) {
+				want = now;
+				since = a_now;
+				tries = 0;
+				return out;
+			}
+			if (want == To::kNone || GaveUp() || a_now - *since < SETTLES) {
+				return out;
+			}
+			since = a_now;
+			++tries;
+			asked = want;
+			out.move = want;
+			return out;
+		}
+		[[nodiscard]] bool GaveUp() const { return tries >= TRIES; }
+		void               Clear() { *this = {}; }
+
+	private:
+		To                                                   want = To::kNone;
+		To                                                   asked = To::kNone;
+		std::optional<std::chrono::steady_clock::time_point> since;
+		int                                                  tries = 0;
+	};
+}

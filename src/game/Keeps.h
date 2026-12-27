@@ -66,6 +66,8 @@ namespace Keeps
 	bool GiveRace(RE::Actor* a_actor, RE::TESRace* a_race);
 	bool GiveBack(RE::TESObjectREFR* a_from, RE::Actor* a_to, RE::BGSOutfit* a_outfit);
 	bool SetGlobal(RE::TESGlobal* a_global, float a_value);
+	// For PutBy, so too: all a container holds but quest items, whoever owns it, to another one or our player.
+	bool MoveAll(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to);
 
 	// Teaches our player a spell by the script engine's Actor.AddSpell. False: it took no call. Main thread.
 	bool AddSpell(RE::SpellItem* a_spell);

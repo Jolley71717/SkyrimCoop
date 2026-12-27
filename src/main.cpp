@@ -60,6 +60,7 @@
 #include "game/QuitPairs.h"
 #include "game/QuitSearches.h"
 #include "game/QuestSync.h"
+#include "game/PutBy.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Rest.h"
@@ -222,6 +223,7 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld(false);
 		ControlsBack::ForgetWorld();
+		PutBy::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -294,6 +296,7 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		PutBy::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -425,6 +428,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("PutBy::Frame");
+		PutBy::Frame();  // so too
 		GameThread::Stage("NpcSync::TendHomes");
 		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");
@@ -760,6 +765,7 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		PutBy::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();

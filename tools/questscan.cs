@@ -1519,10 +1519,17 @@ public static class MoveScan
     // (OpenInventory: what they put by for the embassy). A container is named by a property's form or by the reference its
     // quest's record forces into an alias. What keeps loot out of the session there: LootRules::Scope::kStash.
     public class Stash { public uint Form; public string Why; }
+    // A holder a stage opens for the player (Holder), the stage that moves what lies in it on into a chest of its quest's (Emptied, Chest),
+    // the container the same quest puts all the player carries into (Home), and the stage that sends them there: the first that
+    // starts a quest about that container (Done).
+    public class Lent { public string Quest; public int Opens, Emptied, Done; public uint Holder, Chest, Home; }
+    static readonly List<Lent> lent = new List<Lent>();
     public static List<Stash> Stashes(string a_data)
     {
         Game.Load(a_data);
-        var opened = new HashSet<uint>();
+        var opened = new Dictionary<uint, int>();
+        lent.Clear();
+        var homes = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         var found = new SortedDictionary<uint, string>();
         for (int pass = 0; pass < 2; pass++)
             foreach (var s in Game.scripts.Values)
@@ -1559,17 +1566,50 @@ public static class MoveScan
                             if (quest != null && quest.AliasRefs.TryGetValue(alias, out r)) refs[dst] = r; else refs.Remove(dst);
                             continue;
                         }
-                        if (pass == 0 && Is(name, "OpenInventory") && reference(self) != 0) opened.Add(reference(self));
-                        if (pass == 1 && Is(name, "RemoveAllItems") && i.Args.Count > 3 && (player(self) || opened.Contains(reference(self))) && !Is(i.Args[3], "None") && !player(i.Args[3]))
+                        if (pass == 0 && Is(name, "OpenInventory") && reference(self) != 0) opened[reference(self)] = StageOf(quest, f.Name);
+                        if (pass == 1 && Is(name, "RemoveAllItems") && i.Args.Count > 3 && (player(self) || opened.ContainsKey(reference(self))) && !Is(i.Args[3], "None") && !player(i.Args[3]))
                         {
                             var to = reference(i.Args[3]);
                             if (to == 0) throw new Exception(f.Obj + "." + f.Name + " moves all the player carries into a container the scan cannot name: " + i.Args[3]);
                             if (!found.ContainsKey(to)) found[to] = f.Obj + "." + f.Name + ": " + (player(self) ? "all the player carries" : "what they put by in " + reference(self).ToString("X8"));
+                            if (quest != null && player(self)) homes[quest.Edid] = to;
+                            if (quest != null && !player(self)) lent.Add(new Lent { Quest = quest.Edid, Opens = opened[reference(self)], Emptied = StageOf(quest, f.Name), Holder = reference(self), Chest = to });
                         }
                         players.Remove(dst); refs.Remove(dst);
                     }
                 }
+        foreach (var l in lent)
+        {
+            if (l.Opens < 0 || l.Emptied < 0 || !homes.TryGetValue(l.Quest, out l.Home)) throw new Exception(l.Quest + ": " + l.Holder.ToString("X8") + " is lent to the player by no stage, or its quest puts nothing by for them");
+            l.Done = SendsTo(Game.byEdid[l.Quest], l.Home);
+            if (l.Done < 0) throw new Exception(l.Quest + ": no stage starts a quest about " + l.Home.ToString("X8"));
+        }
         return found.Select(k => new Stash { Form = k.Key, Why = k.Value }).ToList();
+    }
+
+    static int StageOf(SkyrimFiles.Quest a_quest, string a_function)
+    {
+        if (a_quest != null) foreach (var kv in a_quest.Fragments.OrderBy(k => k.Key)) if (kv.Value.Any(n => Is(n, a_function))) return kv.Key;
+        return -1;
+    }
+
+    // The first stage whose fragment sets a stage of another quest that has the container in an alias.
+    static int SendsTo(SkyrimFiles.Quest a_quest, uint a_container)
+    {
+        Game.Script script; SkyrimFiles.Func f;
+        if (!Game.scripts.TryGetValue(a_quest.FragmentScript, out script)) return -1;
+        foreach (var kv in a_quest.Fragments.OrderBy(k => k.Key))
+            foreach (var name in kv.Value)
+            {
+                if (!script.Funcs.TryGetValue(name, out f)) continue;
+                foreach (var i in f.Code)
+                {
+                    if (i.Op != SkyrimFiles.CALLMETHOD || !(Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID"))) continue;
+                    var q = QuestOf(i.Args[1], a_quest);
+                    if (q != null && q != a_quest && q.AliasRefs.Values.Contains(a_container)) return kv.Key;
+                }
+            }
+        return -1;
     }
 
     // src/game/StashRows.h: those containers (ASCII, LF).
@@ -1587,6 +1627,17 @@ public static class MoveScan
         {
             if (s.Form >> 24 != 0) throw new Exception(s.Form.ToString("X8") + ": a container of an add-on, which the rows cannot name");
             sb.Append(string.Format("\t\t0x{0:X8},  // {1}\n", s.Form, s.Why));
+        }
+        sb.Append("\t} };\n\n");
+        sb.Append("\t// A holder a stage opens for the player to put things by in, the stage that moves them on into a chest they come to, and, for\n");
+        sb.Append("\t// what is put in after that: the container the same quest puts all the player carries into, and the stage that sends them there\n");
+        sb.Append("\t// (src/game/PutByRules.h).\n");
+        sb.Append("\tstruct Lent\n\t{\n\t\tconst char*   quest;\n\t\tstd::uint16_t opens, emptied, done;\n\t\tstd::uint32_t holder, chest, home;\n\t};\n");
+        sb.Append("\tinline constexpr std::array<Lent, " + lent.Count + "> LENT{ {\n");
+        foreach (var l in lent.OrderBy(x => x.Holder))
+        {
+            if (l.Holder >> 24 != 0 || l.Chest >> 24 != 0 || l.Home >> 24 != 0) throw new Exception(l.Holder.ToString("X8") + ": a holder of an add-on, which the rows cannot name");
+            sb.Append(string.Format("\t\t{{ \"{0}\", {1}, {2}, {3}, 0x{4:X8}, 0x{5:X8}, 0x{6:X8} }},\n", l.Quest, l.Opens, l.Emptied, l.Done, l.Holder, l.Chest, l.Home));
         }
         sb.Append("\t} };\n}\n");
         return sb.ToString();

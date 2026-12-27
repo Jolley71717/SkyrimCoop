@@ -1137,6 +1137,18 @@ namespace Keeps
 		       vm->DispatchMethodCall1(to, "SetOutfit", RE::MakeFunctionArguments(static_cast<RE::BGSOutfit*>(a_outfit), false), none);
 	}
 
+	bool MoveAll(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       from = ObjectOf(a_from, a_from && a_from->Is(RE::FormType::ActorCharacter) ? "Actor" : "ObjectReference");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		if (!vm || !from || !a_to) {
+			return false;
+		}
+		ActionLog::Did("move all of", a_from);
+		return vm->DispatchMethodCall1(from, "RemoveAllItems", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to), true, false), none);  // the owners kept, the quest items left: as MQ201's stage 90
+	}
+
 	bool SetGlobal(RE::TESGlobal* a_global, float a_value)
 	{
 		const auto vm = VM::GetSingleton();

@@ -444,3 +444,6 @@ drops.bare = {item} vuelve a ser tuyo, pero esta partida ya no guarda su encanta
 drops.pack = Ya no hay lugar donde estaba: {item} vuelve a tu inventario.
 
 loot.own_back = Tus propios objetos vuelven a tu inventario. Este cuerpo no durará.
+putby.chest = Lo que le diste a Malborn está en el cofre de la cocina de la embajada.
+putby.home = Lo que le diste a Malborn está en tu cofre, con Delphine.
+putby.bag = Lo que guardaste para la embajada volvió a tu inventario.

@@ -1,0 +1,179 @@
+#include "Test.h"
+
+#include "SourceTree.h"
+#include "game/LootRules.h"
+#include "game/PutByRules.h"
+
+#include <chrono>
+#include <set>
+
+using namespace PutByRules;
+
+namespace
+{
+	const auto T0 = std::chrono::steady_clock::time_point{} + 1h;
+
+	// A holder, the chest of its quest, the container with the rest and the bag, as the game's moves change them.
+	struct World
+	{
+		Facts         facts;
+		std::uint32_t chest = 0, bag = 0;
+		int           moves = 0, said = 0;
+		To            last = To::kNone;
+		Mover         mover;
+
+		void Second(int a_second, bool a_moves = true)
+		{
+			const auto look = mover.Next(facts, T0 + std::chrono::seconds(a_second));
+			if (look.moved != To::kNone) {
+				++said;
+				last = look.moved;
+			}
+			if (look.move == To::kNone) {
+				return;
+			}
+			++moves;
+			if (!a_moves) {
+				return;
+			}
+			if (look.move == To::kBag) {
+				bag += facts.held + facts.home;
+				facts.home = 0;
+			} else {
+				(look.move == To::kHome ? facts.home : chest) += facts.held;
+			}
+			facts.held = 0;
+		}
+	};
+}
+
+TEST("put by: the scan's row is the embassy's, and all but the holder are each player's own")
+{
+	REQUIRE(LootRules::LENT.size() == 1);
+	const auto& row = LootRules::LENT[0];
+	CHECK(std::string_view{ row.quest } == "MQ201");
+	CHECK(row.opens == 70 && row.emptied == 90 && row.done == 230);
+	CHECK(row.holder == 0x00039F1E && row.chest == 0x00039CF1 && row.home == 0x000539EF);
+	const std::set<std::uint32_t> none;
+	CHECK(LootRules::IsStash(row.chest, none, none));
+	CHECK(LootRules::IsStash(row.home, none, none));
+}
+
+TEST("put by: before the quest's own stage nothing is moved, after it to its chest, and after the embassy to the rest")
+{
+	CHECK(Where({ .held = 3 }) == To::kNone);  // stage 90 will do it
+	CHECK(Where({ .emptied = true, .held = 3 }) == To::kChest);
+	CHECK(Where({ .emptied = true, .done = true, .held = 3 }) == To::kHome);
+	CHECK(Where({ .done = true, .held = 3 }) == To::kHome);  // stage 90 was left out here
+	CHECK(Where({ .emptied = true, .done = true, .home = 9 }) == To::kNone);
+	CHECK(Where({ .emptied = true }) == To::kNone);
+}
+
+TEST("put by: with the way to the rest locked and no key, all of it comes into the bag")
+{
+	CHECK(Where({ .emptied = true, .done = true, .barred = true, .held = 3 }) == To::kBag);
+	CHECK(Where({ .emptied = true, .done = true, .barred = true, .home = 9 }) == To::kBag);  // the key itself is in there
+	CHECK(Where({ .emptied = true, .done = true, .barred = true }) == To::kNone);
+	CHECK(Where({ .emptied = true, .barred = true, .held = 3, .home = 9 }) == To::kChest);  // they are at the embassy still
+}
+
+TEST("put by: nothing is moved while a container is on screen")
+{
+	CHECK(Where({ .emptied = true, .container = true, .held = 3 }) == To::kNone);
+	CHECK(Where({ .emptied = true, .done = true, .container = true, .barred = true, .held = 3, .home = 1 }) == To::kNone);
+	World world{ .facts = { .emptied = true, .container = true, .held = 1 } };
+	for (int s = 0; s < 60; ++s) {
+		world.Second(s);
+	}
+	CHECK(world.moves == 0);
+	world.facts.container = false;
+	world.facts.held = 4;
+	for (int s = 60; s < 65; ++s) {
+		world.Second(s);
+	}
+	CHECK(world.moves == 0);  // it has just been shut
+	world.Second(65);
+	CHECK(world.moves == 1 && world.chest == 4);
+}
+
+TEST("put by: moved once and said once, whatever is looked at afterwards")
+{
+	for (const bool done : { false, true }) {
+		for (const bool barred : { false, true }) {
+			World world{ .facts = { .emptied = true, .done = done, .barred = barred, .held = 5, .home = 7 } };
+			for (int s = 0; s < 300; ++s) {
+				world.Second(s);
+			}
+			CHECK(world.moves == 1);
+			CHECK(world.said == 1);
+			CHECK(world.last == (!done ? To::kChest : barred ? To::kBag : To::kHome));
+			CHECK(world.facts.held == 0);
+			CHECK(world.facts.home + world.chest + world.bag == 12);
+			CHECK(world.bag == (done && barred ? 12u : 0u));
+		}
+	}
+}
+
+TEST("put by: the quest's own stage is left to do it when it is only a moment behind")
+{
+	World world{ .facts = { .emptied = true, .held = 5 } };
+	for (int s = 0; s < 3; ++s) {
+		world.Second(s);
+	}
+	world.facts.held = 0;  // its fragment came to it
+	for (int s = 3; s < 60; ++s) {
+		world.Second(s);
+	}
+	CHECK(world.moves == 0 && world.said == 0);
+}
+
+TEST("put by: a move that does nothing is tried six times, and nothing is said of it")
+{
+	World world{ .facts = { .emptied = true, .held = 5 } };
+	for (int s = 0; s < 600; ++s) {
+		world.Second(s, false);
+	}
+	CHECK(world.moves == TRIES);
+	CHECK(world.mover.GaveUp());
+	CHECK(world.said == 0);
+}
+
+TEST("put by: a second lot is moved and said too")
+{
+	World world{ .facts = { .emptied = true, .held = 5 } };
+	int   s = 0;
+	for (; s < 30; ++s) {
+		world.Second(s);
+	}
+	world.facts.held = 2;
+	for (; s < 60; ++s) {
+		world.Second(s);
+	}
+	CHECK(world.moves == 2 && world.said == 2 && world.chest == 7);
+}
+
+TEST("put by: it is looked at each tick, forgotten at each load, and leaves quest items and owners as the quest does")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto flat = [&](const char* a_file) {
+		auto code = SourceTree::WithoutComments(SourceTree::Read(*root / a_file));
+		std::erase_if(code, [](char a_c) { return a_c == ' ' || a_c == '\t' || a_c == '\n' || a_c == '\r'; });
+		return code;
+	};
+	const auto main = flat("src/main.cpp");
+	CHECK(main.contains("PutBy::Frame();"));
+	std::size_t forgets = 0, others = 0;
+	for (auto at = main.find("PutBy::ForgetWorld();"); at != std::string::npos; at = main.find("PutBy::ForgetWorld();", at + 1)) {
+		++forgets;
+	}
+	for (auto at = main.find("ControlsBack::ForgetWorld();"); at != std::string::npos; at = main.find("ControlsBack::ForgetWorld();", at + 1)) {
+		++others;
+	}
+	CHECK(forgets == 3 && forgets == others);
+	const auto keeps = flat("src/game/Keeps.cpp");
+	CHECK(keeps.contains("\"RemoveAllItems\",RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to),true,false),none);"));
+	const auto code = flat("src/game/PutBy.cpp");
+	CHECK(code.contains("!(value.second&&value.second->IsQuestObject())"));
+	CHECK(code.contains(".container=ui&&ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME)"));
+}

@@ -488,6 +488,9 @@ namespace Text
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---
 		{ "loot.own_back", "Your own things are back in your bag. This body won't last." },
+		{ "putby.chest", "What you gave Malborn is in the chest in the embassy's kitchen." },
+		{ "putby.home", "What you gave Malborn is in your chest at Delphine's." },
+		{ "putby.bag", "What you put by for the embassy is back in your bag." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a

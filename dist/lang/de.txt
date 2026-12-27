@@ -444,3 +444,6 @@ drops.bare = {item} gehört wieder dir, aber die Verzauberung fehlt in diesem Sp
 drops.pack = Kein Platz mehr, wo es lag: {item} ist wieder in deinem Gepäck.
 
 loot.own_back = Deine eigenen Sachen sind wieder in deinem Gepäck. Dieser Leichnam bleibt nicht.
+putby.chest = Was du Malborn gegeben hast, liegt in der Truhe in der Küche der Botschaft.
+putby.home = Was du Malborn gegeben hast, liegt in deiner Truhe bei Delphine.
+putby.bag = Was du für die Botschaft weggelegt hattest, ist wieder in deinem Gepäck.

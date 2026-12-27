@@ -444,3 +444,6 @@ drops.bare = {item} 已归还给你，但此存档中已没有它的附魔。
 drops.pack = 原来的位置已无法放置：{item}已回到你的物品栏。
 
 loot.own_back = 你自己的物品已回到你的物品栏。这具尸体不会一直留在这里。
+putby.chest = 你交给 Malborn 的物品在大使馆厨房的箱子里。
+putby.home = 你交给 Malborn 的物品在 Delphine 那里你的箱子里。
+putby.bag = 你为大使馆之行存放的物品已回到你的物品栏。
