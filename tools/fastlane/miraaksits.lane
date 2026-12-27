@@ -1,15 +1,16 @@
 # How Miraak's fight ends (DLC2MQ06) once he is beaten: he sits down where he dies, and if he never does, our player gets out all the same
-# (docs/DESIGN.md, "Miraak's end"). About seven minutes.
+# (docs/DESIGN.md, "Miraak's end"). About twelve minutes.
 #   tools\fastlane\fastlane.ps1 miraaksits
 #
 # CLAIM    Brought down by blows of an ordinary size, a friend beside us, he sits down within seconds, dies by his own scene and pays once.
+#          Beaten and set on the rim of the summit, where he stood the one time he never sat: his book rises within two minutes either way.
 #          Kept from sitting, his scene stands in its first step for good: then the stage that raises his book is set here, and he dies.
 # COVERS   ApocryphaRules' Shut, Apocrypha's LookShut.
 # ENGINE   Read in the game's data: the first step of the scene of his death waits until he sits in the furniture of his end (04029A63),
 #          and nothing else ends that step. Seen once, for five minutes, with nothing done to the furniture.
-# SCENE    The console starts the quest, sets it to the fight (400) and kills one dragon far off. A save made then is loaded for the second
-#          part, played with nobody connected (a session would give our game the first part's stages): there the furniture is switched off.
-# HAPPENED sit=2 or more in the first part; in the second the furniture is disabled, stage 500 is done, and he does not sit.
+# SCENE    The console starts the quest, sets it to the fight (400) and kills one dragon far off. A save made then is loaded for the other
+#          two parts, played with nobody connected (a session would give our game the first part's stages): in the last the furniture is switched off.
+# HAPPENED sit=2 or more in the first part; in the last the furniture is disabled, stage 500 is done, and he does not sit.
 # ELSE     Stage 580 by his own scene would raise the book too: the log's line says that it was set for our player's way home.
 # BACK     Dragonborn's story is at its end and a save of its own is written: load a save after it, one with the quest not begun.
 title Miraak sits down where he dies, and one who never does shuts nobody in
@@ -98,7 +99,12 @@ expect reply ' souls=${SOULS+8} ' -- check: his script pays our player
 expect engine 0401FB99 dead == 1 20
 wait 4
 dev 'describe 0401FB99' -- where his body lies after his own end: once he never sat, and it lay on the summit's rim, at (2646,16898,10566), above the pool
-step never
+dev 'loot inv 0401FB99'
+expect reply '0403(9D2B|9D2E|9D2F|9FA1|9FA2|9FA3):1:' -- check: his mask lies on his body, as after his own end
+expect reply '0403(9D1E|9D20|9D22):1:' -- check: his robes
+expect reply '0403(97F6|9FB1|9FB4):1:' -- check: his sword
+expect reply '0403(9FA6|9FAC|9FAD):1:' -- check: his staff
+step rim
 need game
 tell bot:friend quit
 expect exit bot:friend 0
@@ -127,6 +133,57 @@ expect engine 0401FB99 ghost == 1 25
 expect engine 0401D572 dead == 1 90 -- scene: he drank from it
 expect engine 0401FB99 ghost == 0 90
 wait 5
+set SOULS 'keeps' ' souls=([0-9]+) '
+dev console 0401FB99.damageav health 690
+wait 1
+watch 30 '[=,]500[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ '
+need reply '[=,]500[, ]' -- scene: he is beaten, and was moved into the pool by his scene's own jump
+dev console 0401FB99.setpos z 10590 -- scene: where he stood the one time he never sat, on the rim, before the scene of his death asks him to sit
+dev console 0401FB99.setpos x 2646
+dev console 0401FB99.setpos y 16898
+wait 1
+dev 'describe 0401FB99' -- where he is
+watch 110 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
+expect reply '[=,]580[, ]' -- check: whether he comes down to sit or not, his book rises within two minutes
+dev log flush
+expect engine 0401FB99 dead == 1 60 -- check: he dies
+watch 60 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
+expect reply ' souls=${SOULS+8} ' -- check: his script pays our player all the same
+dev 'loot inv 0401FB99'
+expect reply '0403(9D2B|9D2E|9D2F|9FA1|9FA2|9FA3):1:' -- check: his mask lies on his body, as after his own end
+expect reply '0403(9D1E|9D20|9D22):1:' -- check: his robes
+expect reply '0403(97F6|9FB1|9FB4):1:' -- check: his sword
+expect reply '0403(9FA6|9FAC|9FAD):1:' -- check: his staff
+dev apocrypha
+expect reply '^there=1 .* reader=1 .* frees=1 ' -- check: the way home knows our player and gives their controls back
+dev downed
+expect reply 'movement=1 .*controls=' -- check
+step never
+need game
+dev console load SkyrimCoopLaneMiraakSits
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console player.moveto 04027600 -- scene: his summit
+wait 6
+expect engine 14 3d == 1 60
+expect engine 0401FB99 combat == 1 60
+expect engine 0401FB99 health >= 740 -- scene: whole, at a low level: the blows below are counted for it
+expect engine 0401FB99 health <= 760
+wait 3
+dev console 0401FB99.damageav health 570
+wait 1
+expect engine 0401FB99 ghost == 1 25
+expect engine 0401D573 dead == 1 90 -- scene: he drank from it
+expect engine 0401FB99 ghost == 0 90
+wait 5
+dev console 0401FB99.damageav health 570
+wait 1
+expect engine 0401FB99 ghost == 1 25
+expect engine 0401D572 dead == 1 90 -- scene: he drank from it
+expect engine 0401FB99 ghost == 0 90
+wait 5
+set SOULS 'keeps' ' souls=([0-9]+) '
 dev console 04029A63.disable -- scene: nothing to sit down in
 wait 1
 expect engine 04029A63 disabled == 1
@@ -137,6 +194,13 @@ need reply '[=,]500[, ]' -- scene: he is beaten
 expect reply 'sit=0' -- happened: and does not sit
 wait until game 'Miraak is at his end and his book did not rise here: stage 580 is set for our player.s way home' 90 -- check: not five minutes later
 expect engine 0401FB99 dead == 1 60 -- check: he dies
+watch 60 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
+expect reply ' souls=${SOULS+8} ' -- check: his script pays our player all the same
+dev 'loot inv 0401FB99'
+expect reply '0403(9D2B|9D2E|9D2F|9FA1|9FA2|9FA3):1:' -- check: his mask lies on his body, as after his own end
+expect reply '0403(9D1E|9D20|9D22):1:' -- check: his robes
+expect reply '0403(97F6|9FB1|9FB4):1:' -- check: his sword
+expect reply '0403(9FA6|9FAC|9FAD):1:' -- check: his staff
 dev apocrypha
 expect reply '^there=1 .* reader=1 .* frees=1 ' -- check: the way home knows our player and gives their controls back
 dev downed

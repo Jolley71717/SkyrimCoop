@@ -95,14 +95,28 @@ dev npcs 0200EC8B
 expect reply ' role=run ' -- check: our game runs him
 dev npcs
 expect reply ' copies=0 ' -- check: and no copy of him is left beside him
+dev guards 0200EC8B -- whether a script guards him from blows: read beside the blows below
+place 14 2775 1860 8978 270 -- he flies about the hall: he is put before our player for each blow
+dev console player.setav attackdamagemult 20 -- he heals about a point a second, and a dagger takes four
 set HP 'describe 0200EC8B' ' health=([0-9]+)'
+dev console 0200EC8B.moveto player -75 0 0
 dev 'lookat 0200EC8B aim'
 wait 1
 dev pad trigger r 1 300
-wait 2
+wait 1
+dev 'describe 0200EC8B' -- where he was at our blow
+dev console 0200EC8B.moveto player -75 0 0
+dev 'lookat 0200EC8B aim'
+wait 1
 dev pad trigger r 1 300
-wait 2
+wait 1
+dev 'describe 0200EC8B' -- where he was at our blow
+dev console 0200EC8B.moveto player -75 0 0
+dev 'lookat 0200EC8B aim'
+wait 1
 dev pad trigger r 1 300
-wait 2
+wait 1
+dev 'describe 0200EC8B' -- where he was at our blow
 expect engine 0200EC8B health < ${HP} 4 -- check: and our player can hit him
+dev console player.setav attackdamagemult 1
 dev 'lookat stop'
