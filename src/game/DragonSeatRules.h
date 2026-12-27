@@ -87,6 +87,10 @@ namespace DragonSeatRules
 	// when their friend's game says so: that word may come late, and meanwhile they would lie with it, or hang where it was last loaded.
 	[[nodiscard]] constexpr bool Carries(bool a_dead, bool a_gone, bool a_loaded) { return !a_dead && !a_gone && a_loaded; }
 
+	// Whether our own player is kept off a dragon: one that has a tamed one's keyword here only for the friend on it (or about to be). With
+	// the tame quest's perk the engine would offer them the ride, and take them on it before the friend is. A dead one is searched as any.
+	[[nodiscard]] constexpr bool KeepsOff(bool a_ourPlayer, bool a_marked, bool a_dead = false) { return a_ourPlayer && a_marked && !a_dead; }
+
 	// Whether a dragon we know has the keyword of a tamed one for the engine, and by that its mount flag. a_said: another game says that
 	// somebody shown here rides it. a_linked: the engine has it as somebody's mount, or its last rider on one: without the keyword the engine
 	// wouldn't find that mount, nor play the getting off, so it stays till the link is gone, whatever the other game says. a_saving: a save

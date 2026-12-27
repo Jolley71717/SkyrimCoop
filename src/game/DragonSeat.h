@@ -15,6 +15,8 @@ namespace DragonSeat
 	[[nodiscard]] bool Takes(RE::Actor* a_mount);
 	// Whether it can carry anybody now (DragonSeatRules::Carries).
 	[[nodiscard]] bool Carries(const RE::Actor* a_mount);
+	// Whether a_mount has the keyword here only for a friend who rides it, so our own player is kept off it (DragonSeatRules::KeepsOff). Any thread.
+	[[nodiscard]] bool Marked(RE::FormID a_mount);
 	// Another game says a_rider rides a_mount, both here with their 3D: said every tick for as long as it does.
 	void Pair(RE::Actor* a_rider, RE::Actor* a_mount);
 	// Whether a_mount flies, or sits on a perch: said with a ride of ours (Protocol::Ride::air).

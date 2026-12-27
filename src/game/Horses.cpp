@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "Numbers.h"
 #include "game/ActorEngine.h"
+#include "game/DragonSeat.h"
 #include "game/FollowerRules.h"
 #include "game/Followers.h"
 #include "game/HorseRules.h"
@@ -313,6 +314,10 @@ namespace Horses
 			// An NPC of our world that wants a mount leaves a friend's alone; the stand-in or the copy that rides it there gets on. Their
 			// packages get on by another way as well (+6ABE40 itself): KeepOpen has those off.
 			if (a_target && a_by && a_by != player && open.Contains(a_target->GetFormID()) && !RemotePlayers::IsStandInId(a_by->GetFormID()) && !NpcSync::OthersCopy(a_by->As<RE::Actor>())) {
+				return false;
+			}
+			// A dragon a friend rides, or is about to: the engine would offer it to our player, and does something to it when it is taken.
+			if (const auto dragon = a_target ? a_target->As<RE::Actor>() : nullptr; dragon && DragonSeatRules::KeepsOff(player && a_by == player, DragonSeat::Marked(dragon->GetFormID()), dragon->IsDead())) {
 				return false;
 			}
 			if (player && a_by == player && a_target && MainThread::IsMain() && active) {

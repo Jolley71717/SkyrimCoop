@@ -102,12 +102,10 @@ namespace DragonSeat
 				if (Original(a_this, a_keyword)) {
 					return true;
 				}
-				if (!a_keyword || a_keyword != keyword.load(std::memory_order_relaxed) || !anyMarked.load(std::memory_order_acquire)) {
+				if (!a_keyword || a_keyword != keyword.load(std::memory_order_relaxed)) {
 					return false;
 				}
-				const auto       id = a_this->GetFormID();
-				std::scoped_lock l{ pairsLock };
-				return std::ranges::find(marked, id) != marked.end();
+				return Marked(a_this->GetFormID());
 			}
 			static inline REL::Relocation<decltype(Thunk)> Original;
 		};
@@ -165,6 +163,9 @@ namespace DragonSeat
 
 		bool MayMount(RE::Actor* a_rider, RE::Actor* a_mount)
 		{
+			if (a_rider && a_mount && DragonSeatRules::KeepsOff(a_rider->IsPlayerRef(), Marked(a_mount->GetFormID()))) {
+				return false;  // asked for the prompt too
+			}
 			if (originalMayMount(a_rider, a_mount)) {
 				return true;
 			}
@@ -207,6 +208,15 @@ namespace DragonSeat
 	}
 
 	bool Takes(RE::Actor* a_mount) { return installed && keyword.load() && Flies(a_mount) && NpcSync::OthersCopy(a_mount); }
+
+	bool Marked(RE::FormID a_mount)
+	{
+		if (!anyMarked.load(std::memory_order_acquire)) {
+			return false;
+		}
+		std::scoped_lock l{ pairsLock };
+		return std::ranges::find(marked, a_mount) != marked.end();
+	}
 
 	bool Carries(const RE::Actor* a_mount)
 	{

@@ -55,13 +55,19 @@ step rider
 need game
 bot cal --relative 1 --at 0,300,0 --seconds 60 --do 5:claim:FDBAF:tame;9:dragonup:FDBAF:ground;14:mount:FDBAF;42:dismount;52:claim:FDBAF:letgo
 wait until bot:cal 'owner 000FDBAF player [0-9]+ \(ours\)' 20 -- the friend has it, tamed
+dev console player.addperk 0401CAEA -- set-up: the tame quest's perk, by which the engine offers our player the ride
 wait until bot:cal 'do mount FDBAF' 16
+dev use 000FDBAF -- our player presses it as the friend is about to sit on it
+expect reply 'the game refused it'
 wait until game 'Riding: player [0-9]+ is on the dragon .*, by: (activate|console|direct)' 25 -- and by which way
 set RIDER 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
 expect engine $RIDER mounted == 1 5 -- on a mount (engine state)
 expect engine 000FDBAF rider ~ '^standin:' 5 -- that dragon
+dev use 000FDBAF -- ... and once they do
+expect reply 'the game refused it'
 wait 5
 expect engine $RIDER mounted == 1 -- and stays
+expect engine 00000014 mounted == 0 -- our player got on neither time
 dev ride
 expect reply 'dragons hooked=1 kept=1'
 wait until bot:cal 'do dismount' 30
@@ -70,6 +76,7 @@ expect engine 000FDBAF rider == none 5
 wait 3
 dev ride
 expect reply 'dragons hooked=1 kept=0' -- and it is no mount any more
+dev console player.removeperk 0401CAEA -- set-up
 expect exit bot:cal 0
 
 step air

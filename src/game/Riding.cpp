@@ -432,6 +432,10 @@ namespace Riding
 			a_wanted.onOther = facts.onOther;
 			a_wanted.busy = facts.busy;
 			const auto act = a_wanted.seat.Step(facts, a_now);
+			if (a_wanted.seat.TellJump(a_now)) {
+				logs::warn("Riding: {} is not seated on {} in the air: its graph has been in a jump for {} s, and the seat asks for none; it waits", RiderText(a_rider),
+					KeyText(a_wanted.mount), std::chrono::duration_cast<std::chrono::seconds>(RideRules::JUMP_STUCK).count());
+			}
 			switch (act) {
 			case RideRules::Act::kActivate:
 				++counts.activates;

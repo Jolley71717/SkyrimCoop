@@ -77,6 +77,21 @@ TEST("dragon seat: a dragon has a tamed one's keyword while a friend's game says
 	CHECK(DragonSeatRules::HasKeyword(false, true, true));
 }
 
+TEST("dragon seat: our own player is kept off a dragon that is a mount here only for a friend; a dead one is searched")
+{
+	CHECK(DragonSeatRules::KeepsOff(true, true));
+	CHECK(!DragonSeatRules::KeepsOff(true, false));  // their own tamed one
+	CHECK(!DragonSeatRules::KeepsOff(false, true));  // the friend's stand-in
+	CHECK(!DragonSeatRules::KeepsOff(true, true, true));
+	const auto root = *SourceTree::Root();
+	const auto seat = SourceTree::WithoutComments(SourceTree::Read(root / "src/game/DragonSeat.cpp"));
+	const auto check = seat.substr(seat.find("bool MayMount(RE::Actor* a_rider"));
+	CHECK(check.find("KeepsOff(") < check.find("originalMayMount("));  // before the engine is asked, whose yes would stand
+	const auto horses = SourceTree::WithoutComments(SourceTree::Read(root / "src/game/Horses.cpp"));
+	const auto press = horses.substr(horses.find("bool ActivateHook("));
+	CHECK(press.find("KeepsOff(") < press.find("originalActivate("));
+}
+
 TEST("dragon seat: a save is written after the stand-ins are off, so no dragon of theirs is a mount in it")
 {
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*SourceTree::Root() / "src/main.cpp"));

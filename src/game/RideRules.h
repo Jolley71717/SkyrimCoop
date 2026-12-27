@@ -39,6 +39,7 @@ namespace RideRules
 	inline constexpr auto DIRECT_AFTER = 4s;  // a dragon only: the engine's seat without the climb, this long after the first try
 	inline constexpr auto BUSY_MAX = 9s;  // a dragon only: a climb still on then hangs (the engine gives one up after 8 s itself)
 	inline constexpr auto ROUND_LENGTH = 6s;
+	inline constexpr auto JUMP_STUCK = 10s;  // in the air, where it waits with no end: said in the log (Seat::TellJump)
 	inline constexpr auto JUMP_WAIT = 3s;  // a try held for its rider's graph's landing at most (Seat)
 	inline constexpr auto ROUND_GAP = 5s;
 	inline constexpr int  MAX_ROUNDS = 3;
@@ -168,13 +169,23 @@ namespace RideRules
 		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last try before it was seen seated (none: it was on already)
 		[[nodiscard]] std::uint32_t Dismounts() const { return dismounts; }
 		[[nodiscard]] std::uint32_t UnreadyRounds() const { return unreadyRounds; }  // rounds in which rider or mount lost readiness
+		// In the air, its graph in a jump for JUMP_STUCK: true once, for the log. It is not tried until that ends, and it may not.
+		[[nodiscard]] bool TellJump(Clock::time_point a_now)
+		{
+			if (jumpTold || !waitsForJump || !jumpSince || a_now - *jumpSince < JUMP_STUCK) {
+				return false;
+			}
+			return jumpTold = true;
+		}
 		[[nodiscard]] std::uint64_t JumpWaits() const { return jumpWaits; }  // ticks a try waited for its graph's landing
 
 	private:
 		Act Next(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
+			waitsForJump = false;
 			if (!a_facts.jumping) {
 				jumpSince.reset();
+				jumpTold = false;
 			} else {
 				jumpSince = jumpSince.value_or(a_now);
 			}
@@ -253,6 +264,7 @@ namespace RideRules
 				}
 				if (jumping || (air && a_facts.jumping)) {  // in the air for as long as it takes: the seat there asks for no jump, and takes no other way
 					++jumpWaits;
+					waitsForJump = true;
 					return Act::kNone;
 				}
 				roundStart = a_now;
@@ -329,6 +341,8 @@ namespace RideRules
 		std::uint32_t                    unreadyRounds = 0;
 		std::uint64_t                    jumpWaits = 0;
 		std::optional<Clock::time_point> jumpSince;
+		bool                             jumpTold = false;
+		bool                             waitsForJump = false;  // at the last tick
 	};
 
 	// A seated rider far from its saddle: SADDLE_FAR from its mount for SADDLE_HOLD_AFTER, it is finished onto it by the
