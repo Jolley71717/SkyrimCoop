@@ -985,7 +985,13 @@ TEST("controls wiring: the net is asked what holds our player, and the rows come
 	CHECK(code.contains("all.shared = shared;"));
 	CHECK(code.contains("all.foreign = !foreign.empty();"));
 	CHECK(code.contains("net.Loaded((world & 2) != 0);"));
-	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("ControlsBack::ReadShared(a_intf, version, length);"));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(main.contains("ControlsBack::ReadShared(a_intf, version, length);"));
+	// a save from before that record: the loot record is written only for a world that was in a session
+	const auto loot = main.find("type == LootSync::COSAVE_LOOT)");
+	const auto was = main.find("ControlsBack::WasShared();");
+	CHECK(loot < was);
+	CHECK(was < main.find("type == LootSync::COSAVE_HOUSES)"));
 	CHECK(SourceTree::Read(*root / "src" / "game" / "Keeps.cpp").contains("ControlsBack::Taken(ForeignPlugin(a_stack));"));
 	// BREAK: a load on another thread forgets the net while it is looked at
 	const auto look = code.find("net.Look(all, now)");

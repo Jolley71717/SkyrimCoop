@@ -324,6 +324,12 @@ namespace ControlsBack
 		logs::info("Co-save: a quest held our player's controls as this was saved; should it not give them back, we do");
 	}
 
+	void WasShared()
+	{
+		std::lock_guard guard{ lock };
+		shared = true;
+	}
+
 	void ReadShared(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
 		std::uint8_t world = 0;

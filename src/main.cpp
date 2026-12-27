@@ -740,6 +740,7 @@ namespace
 			if (type == RemotePlayers::COSAVE_STANDINS) {
 				RemotePlayers::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_LOOT) {
+				ControlsBack::WasShared();  // written only for a world that was in a session, by older versions too
 				LootSync::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_HOUSES) {
 				LootSync::ReadCoSaveHouses(a_intf, version, length);
