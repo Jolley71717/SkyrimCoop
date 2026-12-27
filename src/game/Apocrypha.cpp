@@ -225,10 +225,11 @@ namespace Apocrypha
 		// Our player is in Apocrypha and came by no book: the books' quest is told who its reader is, as it tells itself. Running or not:
 		// the game begins that quest as its player first comes to Solstheim, where a friend's guest may never have been, and Miraak's own
 		// quest names the reader without asking either.
-		void LookReader(RE::PlayerCharacter* a_player)
+		void LookReader(RE::PlayerCharacter* a_player, bool a_session)
 		{
 			const auto quest = FormOf<RE::TESQuest>(BOOKS_QUEST);
-			if (!There(a_player) || !quest) {
+			const bool there = There(a_player);
+			if (!quest) {
 				return;
 			}
 			const auto ride = QuestSync::StagesHere(QUEST, RIDES, RISES);
@@ -236,7 +237,8 @@ namespace Apocrypha
 			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second);
 			const auto bound = BoundOf(quest, READER_SCRIPT);
 			const auto now = Clock::now();
-			const auto ask = bound.alias ? reader.Look(true, bound.alias->GetReference() != nullptr, leftOut, now) : Hold::kNothing;
+			const auto ui = RE::UI::GetSingleton();
+			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_session, ui && ui->GameIsPaused()) : Hold::kNothing;
 			if (ask == Hold::kNothing) {
 				return;
 			}
@@ -249,7 +251,8 @@ namespace Apocrypha
 			} else {
 				did = vm->DispatchMethodCall2(bound.handle, READER_SCRIPT, "Clear", RE::MakeFunctionArguments(), none);
 			}
-			logs::info("Apocrypha: {}{}", ask == Hold::kHold ? "our player came here by no book: the books' quest is told to send them home" : "the fight with Miraak is on: the books' quest takes nobody home from his summit",
+			logs::info("Apocrypha: {}{}", ask == Hold::kHold ? "our player came here by no book: the books' quest is told to send them home" :
+				!there ? "our player left by no book: the books' quest lets go of them" : "the fight with Miraak is on: the books' quest takes nobody home from his summit",
 				did ? "" : " (the script machine refused)");
 		}
 
@@ -313,9 +316,7 @@ namespace Apocrypha
 		looked = now;
 		Look(a_session);
 		LookBook(RE::PlayerCharacter::GetSingleton());
-		if (a_session) {
-			LookReader(RE::PlayerCharacter::GetSingleton());
-		}
+		LookReader(RE::PlayerCharacter::GetSingleton(), a_session);
 	}
 
 	void Clear()

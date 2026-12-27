@@ -440,6 +440,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("Fights::Alone");
+		Fights::Alone();  // with no session only
 		GameThread::Stage("PutBy::Frame");
 		PutBy::Frame();  // so too
 		GameThread::Stage("ShutIn::Frame");
@@ -705,7 +707,7 @@ namespace
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
 	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
 	// take armor or weapons, and whose it is (Altars); where our own NPCs stood that a session moved (NpcSync); which quest
-	// holds our player's controls (ControlsBack); and that
+	// holds our player's controls (ControlsBack); which boss is still to be told of his fight (Fights); and that
 	// the chest at Delphine's is our player's own again (PutBy). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
@@ -722,6 +724,7 @@ namespace
 		Altars::WriteCoSave(a_intf);
 		Crossings::WriteCoSave(a_intf);
 		ControlsBack::WriteCoSave(a_intf);
+		Fights::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
 		NpcSync::WriteCoSave(a_intf);
@@ -770,6 +773,8 @@ namespace
 				Crossings::ReadCoSave(a_intf, version, length);
 			} else if (type == ControlsBack::COSAVE_CONTROLS) {
 				ControlsBack::ReadCoSave(a_intf, version, length);
+			} else if (type == Fights::COSAVE_FIGHTS) {
+				Fights::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {

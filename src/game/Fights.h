@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -13,8 +14,15 @@ namespace Fights
 	void Started(std::uint32_t a_ourId);
 	// Once a tick in a session after the welcome, after NpcSync's: the fights whose NPC turned out to be ours are told.
 	void Frame();
-	// The session ended: whoever waits is told, for there is no other game to lead it.
+	// The session ended: whoever waits and stands here is told, for there is no other game to lead it. The others are as they come.
 	void Clear();
+	// Once a tick with no session: whoever still waits is told as it stands here.
+	void Alone();
+	// Who still waits, in the save: the engine says a fight's beginning once.
+	inline constexpr std::uint32_t COSAVE_FIGHTS = 0x57464B53;  // "SKFW"
+	inline constexpr std::uint32_t COSAVE_FIGHTS_VERSION = 1;
+	void WriteCoSave(SKSE::SerializationInterface* a_intf);
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	// A load or a new game took the world: nobody of it fights any more.
 	void ForgetWorld();
 
