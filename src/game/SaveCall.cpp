@@ -103,7 +103,7 @@ namespace SaveCall
 		std::uintptr_t other = 0;
 		std::uintptr_t target = 0;
 		if (REL::Module::IsSE()) {
-			other = REL::ID(34823).address() + OTHER_SITE_SE;  // SE +5875F0
+			other = site - SITE_SE + OTHER_SITE_SE;  // SE +587728, in +5875F0 (34823), which no other version has
 			std::uint8_t code[5]{};
 			std::memcpy(code, reinterpret_cast<const void*>(other), sizeof(code));
 			target = HookTarget::CallTarget(other, code);

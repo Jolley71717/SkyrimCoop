@@ -123,12 +123,12 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | OutOfSight | three entries: 5, 5 and 6 bytes, and 28 each; a call | 33 + 33 + 34 + 14 = 114 |
 | Followers | a call | 14 |
 | Pairs | five calls | 70 |
-| SaveCall | a call | 14 |
+| SaveCall | a call | 14 + 14 (the other one only on 1.5.97) = 28 |
 | LoadCall | a call | 14 |
 | Sneaking | five calls | 70 |
 | LootSync | two calls | 28 |
 | ArrowLandings | one entry: 15 + 28 | 43 |
 | MemoryGuard | in test runs only, four entries: 5, 5, 6 and 6 bytes, and 28 each; with `sMemoryGuard = page` one more of 7 | 33 + 33 + 34 + 34 + 35 = 169 |
-| **All** | | **1216** |
+| **All** | | **1230** |
 
 Each is the most either version of the game takes. Every call is counted, though calls that go to the same function of ours share one jump: the log can say a little less.

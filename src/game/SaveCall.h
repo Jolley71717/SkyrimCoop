@@ -27,7 +27,7 @@ namespace SaveCall
 	// Once, at data loaded: a_before is run before the world is written by the other way of saving (1.5.97's). True when every call
 	// of the game's that writes the world is known then, this one or Install's: the game's code is looked through for others, so
 	// a version nobody read says so by itself.
-	inline constexpr std::uintptr_t OTHER_SITE_SE = 0x138;  // of +5875F0
+	inline constexpr std::uintptr_t OTHER_SITE_SE = 0x948;  // from Save's start, SE +586DE0: +587728, in the function behind it
 	bool                            InstallOther(Fn a_before);
 
 	// Whether we are in that call now, with a_after still to come: only then may a thing be placed for the save.
