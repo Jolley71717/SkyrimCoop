@@ -99,6 +99,28 @@ expect reply 'blood=0 saysBlood=0 saysWerewolf=0 firstChange=0 night=0 ' -- and 
 expect game none 'Quests: our player moved'
 # To see by hand, on a full save: after C03 200 Aela offers our player the gift, and their first change ends by itself.
 
+step root
+need game
+dev console player.moveto 00015CB2 -- set-up: to a root that shuts the Eldergleam
+wait 6
+dev console player.moveto 00015CB2
+wait 4
+expect engine 14 3d == 1 60
+dev console player.additem 0001C492 1 -- set-up: Nettlebane
+dev console player.equipitem 0001C492
+wait 2
+bot onlooker --identity B079 --relative 1 --at 0,-150,0 --seconds 60 -- a friend who watches
+dev 'lookat 00015CB2 aim'
+dev 'keys press r 80' -- the blade out
+wait 3
+dev 'keys press lmb 80' -- and one swing
+wait until game 'World: our player hit 00015CB2 .*whose script answers hits' 10
+wait 12
+dev refs
+expect reply 'effects=[1-9]' -- the root's opening was read, for the others
+dev 'lookat stop'
+# To see by hand, with two players: the root opens for the friend who has no Nettlebane, and for one who joins after.
+
 step out
 need game
 dev console tgm -- god mode off again

@@ -55,6 +55,7 @@ namespace WorldObjects
 				kLock,
 				kUse,
 				kTrigger,  // our player walked into a trigger volume (TriggerRules)
+				kHit,      // our player hit a thing whose script answers hits (UseRules::HitBegins)
 			};
 			Kind        kind = Kind::kOpenClose;
 			RE::FormID  ref = 0;
@@ -579,6 +580,7 @@ namespace WorldObjects
 		{
 			bool          answers = false;
 			std::uint32_t does = TriggerScripts::kNothing;
+			bool          hit = false;  // it has code for a hit (OnHit)
 		};
 		std::mutex                                                    scriptsLock;
 		std::unordered_map<std::string, std::optional<PexRead::Script>> scriptFiles;
@@ -647,6 +649,7 @@ namespace WorldObjects
 			} else if (TriggerScripts::AnswersEnter(a_type, lookup)) {
 				answer = { .answers = true, .does = TriggerScripts::Of(a_type, lookup) };
 			}
+			answer.hit = TriggerScripts::AnswersHit(a_type, lookup);
 			++(a_ahead ? readAhead : readInGame);
 			std::lock_guard guard{ scriptsLock };
 			return scriptAnswers.try_emplace(std::move(key), answer).first->second;
@@ -780,6 +783,12 @@ namespace WorldObjects
 				}
 			}
 			return all;
+		}
+
+		// Whether a script of a_ref's own has code for a hit on it. Any thread.
+		bool AnswersHit(RE::TESObjectREFR* a_ref)
+		{
+			return std::ranges::any_of(ScriptsOf(a_ref), [](const Bound& a_script) { return !a_script.alias && AnswerOf(a_script.type).hit; });
 		}
 
 		// What a reference that sent a trigger event is (TriggerRules::Of reads it).
@@ -1795,6 +1804,26 @@ namespace WorldObjects
 			logs::info("World: our player walked into trigger {:08X}, use {}; the others set it off too", a_event.ref, use.seq);
 		}
 
+		// Our player's hit, read in the hit event's sink: what it does near it is watched as a use's effects are. No use is said:
+		// the others' stand-ins hit nothing, and what the effects name is made there by itself.
+		void LookHit(const Event& a_event, RE::TESObjectREFR* a_ref, Clock::time_point a_now)
+		{
+			const bool watched = std::ranges::any_of(capture.Watched(a_now), [&](const auto& a_use) { return a_use.mechanism == a_event.ref; });
+			if (!Sharing() || !UseRules::HitBegins({ .shareable = true, .answers = a_event.read, .watched = watched })) {
+				return;
+			}
+			const auto seq = ++useSeq;
+			capture.Begin(seq, a_event.ref, a_event.at);
+			lastBegunAt = a_now;
+			listening.store(true, std::memory_order_relaxed);
+			for (const auto& [id, disabled] : a_event.baseline) {
+				enables.Baseline(id, disabled);
+			}
+			nextEnableScan = a_now + RefRules::SCAN_EVERY;
+			ScanEnables(a_now);  // what changed since the sink's read
+			logs::info("World: our player hit {:08X} ({}), whose script answers hits, use {}; what it does goes to the others", a_event.ref, RefRules::KindName(FactsOf(a_ref)), seq);
+		}
+
 		// A queued event, read now: the part of the reference it is about, reported if the session doesn't know it.
 		void Look(const Event& a_event, const SendFn& a_send, Clock::time_point a_now)
 		{
@@ -1816,6 +1845,10 @@ namespace WorldObjects
 			}
 			if (Traps::IsTrap(ref)) {
 				return;  // a trap's state and its use are its own word's (src/game/Traps.h): never a door's or a mechanism's
+			}
+			if (a_event.kind == Event::Kind::kHit) {
+				LookHit(a_event, ref, a_now);
+				return;
 			}
 			const auto facts = FactsOf(ref);
 			const auto shares = RefRules::Of(facts);
@@ -1956,6 +1989,21 @@ namespace WorldObjects
 			a_event.read = true;
 		}
 
+		// Our player's hit on a_ref, read as the game tells of it: its script gets its OnHit after. Whether it is one to watch.
+		bool ReadHit(RE::TESObjectREFR* a_ref, Event& a_event)
+		{
+			// (an actor is hit all the time: nothing is asked of one's scripts)
+			if (!a_ref || a_ref->Is(RE::FormType::ActorCharacter) || !inSession.load(std::memory_order_relaxed) || !a_ref->Is3DLoaded() ||
+				!UseRules::HitBegins({ .shareable = RefRules::Shareable(a_ref->GetFormID()), .trap = Traps::IsTrap(a_ref), .answers = AnswersHit(a_ref) })) {
+				return false;
+			}
+			a_event.at = Clock::now();
+			ownUseAt.store(a_event.at.time_since_epoch().count(), std::memory_order_relaxed);
+			a_event.baseline = EnableReads(a_ref);
+			a_event.read = true;
+			return true;
+		}
+
 		// A stand-in's move of an item: queued when it holds a loan of it (ReadLentMoves).
 		// Our player's own are asked for by the sinks that tell the session of them (LeftByUs, PutByUs).
 		void QueueLentMove(const RE::TESContainerChangedEvent& a_event)
@@ -2038,6 +2086,7 @@ namespace WorldObjects
 			public RE::BSTEventSink<RE::TESOpenCloseEvent>,
 			public RE::BSTEventSink<RE::TESLockChangedEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>,
+			public RE::BSTEventSink<RE::TESHitEvent>,
 			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
 			public RE::BSTEventSink<RE::TESQuestStageEvent>
 		{
@@ -2075,6 +2124,18 @@ namespace WorldObjects
 					Event use{ .kind = Event::Kind::kUse, .ref = ref ? ref->GetFormID() : 0, .byOurPlayer = true };
 					ReadUse(ref, use);
 					Queue(std::move(use));
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESHitEvent* a_event, RE::BSTEventSource<RE::TESHitEvent>*) override
+			{
+				if (a_event && a_event->target && IsOurPlayer(a_event->cause.get())) {
+					const auto ref = a_event->target.get();
+					Event      hit{ .kind = Event::Kind::kHit, .ref = ref->GetFormID(), .byOurPlayer = true };
+					if (ReadHit(ref, hit)) {
+						Queue(std::move(hit));
+					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -2171,6 +2232,7 @@ namespace WorldObjects
 		events->AddEventSink<RE::TESOpenCloseEvent>(&sinks);
 		events->AddEventSink<RE::TESLockChangedEvent>(&sinks);
 		events->AddEventSink<RE::TESActivateEvent>(&sinks);
+		events->AddEventSink<RE::TESHitEvent>(&sinks);
 		events->AddEventSink<RE::TESContainerChangedEvent>(&sinks);
 		events->AddEventSink<RE::TESQuestStageEvent>(&sinks);
 		installed = true;
@@ -2727,7 +2789,6 @@ namespace WorldObjects
 			.standIn = standIn != nullptr,
 			.standInDistance = standInDistance,
 			.trap = Traps::IsTrap(ref),
-			.usersAlone = ref && std::ranges::any_of(ScriptsOf(ref), [](const Bound& a_bound) { return RefRules::UsersAlone(a_bound.type); }),
 		});
 		// Its effects (what it did in the user's game) are timed from when it was first heard here, made or not: a use not
 		// made here is followed by its effects alone.

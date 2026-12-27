@@ -72,6 +72,17 @@ namespace
 
 // ---- the messages -------------------------------------------------------------------------------------------------
 
+TEST("use: a hit on a thing that answers hits begins a watch, once while it lasts")
+{
+	using UseRules::HitBegins;
+	CHECK(HitBegins({ .shareable = true, .answers = true }));
+	CHECK(!HitBegins({ .shareable = true }));  // a wall, a barrel
+	CHECK(!HitBegins({ .answers = true }));
+	CHECK(!HitBegins({ .shareable = true, .actor = true, .answers = true }));
+	CHECK(!HitBegins({ .shareable = true, .trap = true, .answers = true }));
+	CHECK(!HitBegins({ .shareable = true, .answers = true, .watched = true }));
+}
+
 TEST("use: a use goes with its number and the items it lends, and comes back naming who used it")
 {
 	CHECK(Protocol::VERSION >= 16);

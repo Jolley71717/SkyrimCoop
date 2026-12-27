@@ -6,7 +6,8 @@
 
 // The words of power and spells the talks and scenes of a quest teach the player who has them (docs/DESIGN.md, "Gifts of a
 // quest's objects"): only what the quest itself gives is given. By the plugin that has both and their IDs in it; read from every
-// script of a talk's line in the base game and its add-ons. Not here: what is bought (Nirya, MG01), and what makes a player
+// script of a talk's line in the base game and its add-ons. Not here: what is bought (Nirya, MG01), what a line teaches without
+// setting a stage (Tolfdir's ward, MG01: the talker's alone, and each can ask), and what makes a player
 // another kind of being. Free of the game: the server asks it too (GiftBook).
 namespace TaughtRows
 {
@@ -20,7 +21,6 @@ namespace TaughtRows
 	inline constexpr std::array ROWS{
 		Row{ "Skyrim.esm", 0x01EA54, 0x0618C6 },     // DB05, the Dark Brotherhood's reward
 		Row{ "Skyrim.esm", 0x01EA55, 0x0618C6 },     // DB06, which the same talk begins
-		Row{ "Skyrim.esm", 0x01F251, 0x013018 },     // MG01, Tolfdir's lesson
 		Row{ "Skyrim.esm", 0x026C4D, 0x05DD5D },     // MS06, Styrr's spell
 		Row{ "Dawnguard.esm", 0x00C73A, 0x007CB7 },  // DLC1VQDragon, Soul Tear's three words
 		Row{ "Dawnguard.esm", 0x00C73A, 0x007CB8 },

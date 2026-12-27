@@ -492,6 +492,18 @@ namespace UseRules
 
 	// The uses our player made, each watched WATCH_FOR: what happens near its mechanism is its effect (the newest use's,
 	// when two are watched; the game decides by reach). Said in batches every SEND_EVERY, the rest when the watch ends.
+	// Our player's hit on a thing whose own script answers hits (a root that opens to one blade alone): no stand-in makes it, for
+	// its script asks who hit with what; what it does near it is watched and said as a use's is.
+	struct HitFacts
+	{
+		bool shareable = false;  // a reference every game has
+		bool actor = false;
+		bool trap = false;       // a trap this game shares: its own word
+		bool answers = false;    // a script of its own has code for OnHit
+		bool watched = false;    // a use of it, or a hit on it, is watched now: this one is part of that
+	};
+	[[nodiscard]] constexpr bool HitBegins(const HitFacts& a_facts) { return a_facts.shareable && !a_facts.actor && !a_facts.trap && a_facts.answers && !a_facts.watched; }
+
 	class Capture
 	{
 	public:

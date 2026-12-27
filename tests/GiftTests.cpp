@@ -165,7 +165,8 @@ TEST("quest gifts: only what the quest itself teaches is taught")
 {
 	CHECK(TaughtRows::Teaches("Skyrim.esm", 0x026C4D, "skyrim.esm", 0x05DD5D));
 	CHECK(TaughtRows::Teaches("Dawnguard.esm", 0x00C73A, "Dawnguard.esm", 0x007CB9));
-	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x026C4D, "Skyrim.esm", 0x013018));  // another quest's
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x026C4D, "Skyrim.esm", 0x0618C6));  // another quest's
+	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x01F251, "Skyrim.esm", 0x013018));  // the ward: with no stage, the talker's
 	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x01F251, "Skyrim.esm", 0x043323));  // sold, not given
 	CHECK(!TaughtRows::Teaches("Skyrim.esm", 0x00C73A, "Skyrim.esm", 0x007CB7));  // the same numbers in another plugin
 	CHECK(!TaughtRows::Teaches("Dawnguard.esm", 0x00C73A, "Mod.esp", 0x007CB7));
