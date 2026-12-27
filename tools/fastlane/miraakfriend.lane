@@ -47,6 +47,8 @@ dev apocrypha
 expect reply '^there=0 .* reader=0 ' -- scene: our player read no book
 step brought
 need game
+dev 'quest DLC2BookDungeonController'
+expect reply 'quest=DLC2BookDungeonController id=04016E21 .*enabled=0 ' -- scene: the books' quest does not run: our player was never on Solstheim
 tell bot:friend bring
 wait until game 'Bring: player $F asked us to come: went to player' 10
 wait until bot:friend 'player [0-9]+ answers bring ' 5
