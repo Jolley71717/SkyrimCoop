@@ -361,6 +361,17 @@ namespace BossRules
 		return a_one.last == Last::kAtRefuge || a_one.ghost || a_one.hides ? TOO_LONG : UNCALLED;
 	}
 
+	// What is done to him as he is brought out. No ghost, wherever he goes: a runner's word can have made him one here (Guards) while our
+	// script, which had him elsewhere last, never did and so never ends it, and nobody could hit him again. In sight only where our own
+	// script hid him: one that moved him on has shown him itself.
+	struct Back
+	{
+		bool unghost = false;
+		bool show = false;
+		bool operator==(const Back&) const = default;
+	};
+	[[nodiscard]] constexpr Back BroughtOut(const Waiting& a_one) { return { .unghost = a_one.ghost, .show = a_one.last != Last::kElsewhere }; }
+
 	// The clock of one: true once he is to be brought out.
 	class Patient
 	{

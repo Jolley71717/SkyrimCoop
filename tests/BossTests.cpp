@@ -118,6 +118,14 @@ TEST("bosses: one at his refuge waits as long as something can have him back, an
 	CHECK(Patience({}) == UNCALLED);  // a world where it happened before, or loaded so
 }
 
+TEST("bosses: whoever is brought out can be hit again, and is shown where our script hid him")
+{
+	CHECK(BroughtOut({ .last = Last::kElsewhere, .ghost = true }) == Back{ .unghost = true, .show = false });  // a ghost by his last runner's word alone
+	CHECK(BroughtOut({ .last = Last::kElsewhere }) == Back{ .unghost = false, .show = false });
+	CHECK(BroughtOut({ .last = Last::kAtRefuge, .ghost = true }) == Back{ .unghost = true, .show = true });
+	CHECK(BroughtOut({}) == Back{ .unghost = false, .show = true });
+}
+
 TEST("bosses: his clock starts anew whenever what he waits for changes")
 {
 	const auto start = std::chrono::steady_clock::time_point{ 1h };
