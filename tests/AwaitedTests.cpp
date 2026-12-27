@@ -1,0 +1,136 @@
+#include "Test.h"
+
+#include "game/AwaitedRule.h"
+#include "game/QuestRules.h"
+
+#include <utility>
+
+// Who a quest has waiting for our player though a friend's game brought them (src/game/AwaitedRule.h). That he is really in the
+// trap and can be talked to is seen in a game only: tools/fastlane/trap.lane.
+
+namespace
+{
+	using AwaitedRule::Do;
+	using AwaitedRule::Missing;
+	using AwaitedRule::ROWS;
+	using AwaitedRule::Seen;
+	using std::chrono::seconds;
+
+	// A friend's world after the trap has sprung: only the stages came.
+	constexpr Seen OFF{ .from = true, .there = true, .off = true, .away = 14000.0f };
+}
+
+TEST("awaited: Odahviing is missing for a friend whose world has the trap's stages alone, until the ride begins")
+{
+	const auto& row = ROWS[0];
+	CHECK(Missing(row, OFF));
+	auto close = OFF;
+	close.away = 0.0f;
+	CHECK(Missing(row, close));
+	auto before = OFF;
+	before.from = false;  // he is to be off till he is called
+	CHECK(!Missing(row, before));
+	auto past = OFF;
+	past.past = true;  // flown away: off by the game's own doing
+	CHECK(!Missing(row, past));
+	auto dead = OFF;
+	dead.there = false;
+	CHECK(!Missing(row, dead));
+	auto copy = OFF;
+	copy.friends = true;  // a friend's is seen here, ours is off still
+	CHECK(Missing(row, copy));
+}
+
+TEST("awaited: one switched on by the next quest far from the trap is brought to it, and one who is there or a friend's game moves is left")
+{
+	const auto& row = ROWS[0];
+	Seen        on{ .from = true, .there = true, .away = 14000.0f };
+	CHECK(Missing(row, on));
+	on.friends = true;
+	CHECK(!Missing(row, on));
+	on.friends = false;
+	on.away = 2100.0f;  // let out, waiting to fly
+	CHECK(!Missing(row, on));
+	on.away.reset();
+	CHECK(Missing(row, on));
+	on.past = true;
+	CHECK(!Missing(row, on));
+}
+
+TEST("awaited: they are put there once and given time, seldom after a few times, and anew when they are missing again later")
+{
+	const auto&         row = ROWS[0];
+	AwaitedRule::Watch  watch;
+	const auto          start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
+	const Seen          there{ .from = true, .there = true, .away = 10.0f };
+	CHECK(watch.Look(row, there, start) == Do::kNothing);
+	CHECK(watch.Look(row, OFF, start) == Do::kPlace);
+	CHECK(watch.Look(row, OFF, start + seconds{ 9 }) == Do::kNothing);
+	CHECK(watch.Look(row, OFF, start + seconds{ 10 }) == Do::kPlace);
+	CHECK(watch.Look(row, there, start + seconds{ 11 }) == Do::kNothing);  // there for a moment: the tries still count
+	CHECK(watch.Look(row, OFF, start + seconds{ 20 }) == Do::kPlace);
+	CHECK(watch.Look(row, OFF, start + seconds{ 79 }) == Do::kNothing);  // not for ever so often
+	CHECK(watch.Look(row, OFF, start + seconds{ 80 }) == Do::kPlace);
+	CHECK(watch.Look(row, there, start + seconds{ 90 }) == Do::kNothing);
+	CHECK(watch.Look(row, OFF, start + seconds{ 91 }) == Do::kPlace);
+	CHECK(watch.Tries() == 1);
+}
+
+TEST("awaited: whoever had Odahviing in the trap is gone before the stage that says so: our game sets it, not while their scene may still")
+{
+	const auto&        row = ROWS[0];
+	const auto         start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
+	const Seen         sprung{ .there = true, .off = true, .away = 14000.0f, .brought = true };
+	const auto         after = [&](Seen a_seen, int a_looks) {
+		AwaitedRule::Watch watch;
+		for (int i = 1; i <= a_looks; ++i) {
+			if (const auto what = watch.Look(row, a_seen, start + seconds{ i }); what != Do::kNothing) {
+				return std::pair{ what, i };
+			}
+		}
+		return std::pair{ Do::kNothing, a_looks };
+	};
+	CHECK((after(sprung, 200) == std::pair{ Do::kSetStage, AwaitedRule::STAGE_LOOKS }));
+	auto ours = sprung;
+	ours.off = false;  // our player called him: the scene goes on here
+	CHECK(after(ours, 200).first == Do::kNothing);
+	auto called = sprung;
+	called.brought = false;  // not in the trap yet: he can be called anew
+	CHECK(after(called, 200).first == Do::kNothing);
+	auto flown = sprung;
+	flown.past = true;
+	CHECK(after(flown, 200).first == Do::kNothing);
+
+	AwaitedRule::Watch watch;  // their stage comes in time
+	for (int i = 1; i < AwaitedRule::STAGE_LOOKS; ++i) {
+		CHECK(watch.Look(row, sprung, start + seconds{ i }) == Do::kNothing);
+	}
+	auto done = sprung;
+	done.from = true;
+	CHECK(watch.Look(row, done, start + seconds{ 60 }) == Do::kPlace);
+}
+
+TEST("awaited: his scene, still before the step that ends in the stage though the stage is done, is ended after a while")
+{
+	const auto&        row = ROWS[0];
+	const auto         start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
+	Seen               held{ .from = true, .there = true, .away = 10.0f, .brought = true, .behind = true };
+	AwaitedRule::Watch watch;
+	for (int i = 1; i < AwaitedRule::SCENE_LOOKS; ++i) {
+		CHECK(watch.Look(row, held, start + seconds{ i }) == Do::kNothing);
+	}
+	CHECK(watch.Look(row, held, start + seconds{ 30 }) == Do::kEndScene);
+	held.behind = false;  // the plain game's: it is past that step, and waits for our player to talk
+	for (int i = 31; i < 200; ++i) {
+		CHECK(watch.Look(row, held, start + seconds{ i }) == Do::kNothing);
+	}
+}
+
+TEST("awaited: the stage each row waits for is made for a friend wherever they are, so the rule sees it")
+{
+	for (const auto& row : ROWS) {
+		CHECK(!QuestRules::StageRuleOf(QuestRules::STAGE_RULES, row.quest, row.from));
+		CHECK((row.ref >> 24) == 0);
+		CHECK(row.range > 0.0f);
+	}
+}
