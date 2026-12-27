@@ -145,7 +145,8 @@ namespace NpcSync
 		PlaceRules::Homes               homes;      // under homesLock; outlives the session until each is back, and is in the co-save
 		std::mutex                      homesLock;  // (a load reads its record on a thread of its own)
 		Clock::time_point               nextHomes{};
-		std::set<RE::FormID>            resting;  // ours whose day stands still (PlaceRules::Word::Rests)
+		std::set<RE::FormID>            resting;    // ours whose day stands still (PlaceRules::Word::Rests)
+		std::set<RE::FormID>            restAgain;  // those of them awake for a save being written
 		std::set<Key>                   placeOwed;  // to be put where its last runner had it, and not yet: not asked for from here meanwhile
 		NpcRules::LeftBehind  leftBehind;  // the load order's NPCs still in the engine's buffer, in a cell our player left
 		// Our own spawns (a summon of our player's) gone from `loaded` because our engine deleted them, not unloaded: their
@@ -2163,6 +2164,7 @@ namespace NpcSync
 		}
 		void WakeAll()
 		{
+			restAgain.clear();
 			while (!resting.empty()) {
 				SetRest(*resting.begin(), nullptr, false);
 			}
@@ -4850,6 +4852,9 @@ namespace NpcSync
 		if (!active) {
 			return;
 		}
+		for (const auto id : std::exchange(restAgain, {})) {
+			SetRest(id, nullptr, true);  // the save is written; at the next scan it would have walked out
+		}
 		NextLives();  // those this game rolled: before anything is done with one the session had dead
 		const auto now = Clock::now();
 		const auto here = LocalPlayer::Read();
@@ -6026,7 +6031,9 @@ namespace NpcSync
 
 	void BeforeSave()
 	{
-		WakeAll();  // until the next scan
+		const auto rested = resting;
+		WakeAll();  // for as long as the save is written
+		restAgain = rested;
 		// Our own body that shows a friend's raised one is saved as the body it is: loaded without them it lies dead. The bits
 		// alone, for as long as the save is written (the engine's setter would have its 3D and its process follow).
 		for (auto& [key, one] : stood) {

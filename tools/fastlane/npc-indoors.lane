@@ -63,6 +63,7 @@ dev console save SkyrimCoopLane
 wait until game 'Co-save: 1 of our own NPCs, elsewhere for the session, are noted' 10 -- happened (his place in it is looked at in the last step)
 wait 5
 expect engine 00013482 cell ~ 133C8$ -- check: in the session he is still in his house
+expect game count 'NPCs: our 00013482 goes from cell' == 1 -- check: nor did he come out for the save
 
 step press
 need game
