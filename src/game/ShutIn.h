@@ -2,14 +2,14 @@
 
 #include <string>
 
-// Our player shut in behind a friend who went on, brought to them, or outside when there is none (docs/DESIGN.md, "Shut in at the embassy"; the rules are
-// src/game/ShutInRules.h). Main thread.
+// Our player shut in behind a friend who went on, brought to them, or out when there is none (docs/DESIGN.md, "Shut in behind a
+// friend"; the rules are src/game/ShutInRules.h). Main thread.
 namespace ShutIn
 {
 	// Each tick, in a session or not: a save keeps them there.
 	void Frame();
-	// Into a session or out of it, a load, a new game.
-	void Clear();
+	// A load, a new game. Not at a session's end: that a friend was past the doors still counts.
+	void ForgetWorld();
 	// For the developer channel.
 	std::string Describe();
 }

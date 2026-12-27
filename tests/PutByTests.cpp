@@ -37,8 +37,8 @@ namespace
 				return;
 			}
 			if (look.move == To::kBag) {
-				bag += facts.held + facts.home;
-				facts.home = 0;
+				bag += facts.held + (facts.owed ? facts.home : 0);
+				facts.home = facts.owed ? 0 : facts.home;
 			} else {
 				(look.move == To::kHome ? facts.home : chest) += facts.held;
 			}
@@ -72,7 +72,8 @@ TEST("put by: before the quest's own stage nothing is moved, after it to its che
 TEST("put by: with the way to the rest locked and no key, all of it comes into the bag")
 {
 	CHECK(Where({ .emptied = true, .done = true, .barred = true, .held = 3 }) == To::kBag);
-	CHECK(Where({ .emptied = true, .done = true, .barred = true, .home = 9 }) == To::kBag);  // the key itself is in there
+	CHECK(Where({ .emptied = true, .done = true, .barred = true, .owed = true, .home = 9 }) == To::kBag);  // the key itself is in there
+	CHECK(Where({ .emptied = true, .done = true, .barred = true, .home = 9 }) == To::kNone);  // their own things, long after
 	CHECK(Where({ .emptied = true, .done = true, .barred = true }) == To::kNone);
 	CHECK(Where({ .emptied = true, .barred = true, .held = 3, .home = 9 }) == To::kChest);  // they are at the embassy still
 }
@@ -121,7 +122,7 @@ TEST("put by: moved once and said once, whatever is looked at afterwards")
 {
 	for (const bool done : { false, true }) {
 		for (const bool barred : { false, true }) {
-			World world{ .facts = { .emptied = true, .done = done, .barred = barred, .held = 5, .home = 7 } };
+			World world{ .facts = { .emptied = true, .done = done, .barred = barred, .owed = true, .held = 5, .home = 7 } };
 			for (int s = 0; s < 300; ++s) {
 				world.Second(s);
 			}
@@ -195,8 +196,42 @@ TEST("put by: it is looked at each tick, forgotten at each load, and leaves ques
 	const auto keeps = flat("src/game/Keeps.cpp");
 	CHECK(keeps.contains("\"RemoveAllItems\",RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_to),true,false),none);"));
 	const auto code = flat("src/game/PutBy.cpp");
+	CHECK(code.contains("if(look.move==To::kBag&&one.seen.owed&&one.seen.home!=0){"));
+	CHECK(code.contains("if(look.moved==To::kBag){settled=true;}"));
+	CHECK(code.contains("if(done&&stages->second&&!barred){settled=true;}"));
+	CHECK(main.contains("PutBy::WriteCoSave(a_intf);"));
+	CHECK(main.contains("type==PutBy::COSAVE_PUT_BY){PutBy::ReadCoSave(a_intf,version,length);}"));
+	CHECK(main.contains("PutBy::RevertCoSave();"));
+	const auto forget = code.find("voidForgetWorld()");
+	REQUIRE(forget != std::string::npos);
+	CHECK(!code.substr(forget, code.find('}', code.find('}', forget) + 1) - forget).contains("settled"));  // a load that failed goes on in the same world
 	CHECK(code.contains("!(value.second&&value.second->IsQuestObject())"));
 	CHECK(code.contains(".container=ui&&ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME)"));
+}
+
+TEST("put by: the rest at Delphine's comes into the bag once in a world, and is theirs from then on")
+{
+	CHECK(Owed(false, false, false));  // the group has just left
+	CHECK(Owed(false, true, true));    // an older save: the key to the door is behind it
+	CHECK(!Owed(false, true, false));  // an older save, a chest they use
+	CHECK(!Owed(true, false, true));
+	CHECK(!Owed(true, true, true));
+	// settled, and a late lot: that alone, and what they keep there stays
+	World world{ .facts = { .emptied = true, .done = true, .barred = true, .held = 2, .home = 40 } };
+	for (int s = 0; s < 120; ++s) {
+		world.Second(s);
+	}
+	CHECK(world.moves == 1 && world.said == 1 && world.bag == 2 && world.facts.home == 40);
+}
+
+TEST("put by: the chest is behind our player once the group has left, or shut off with nobody to end it for them")
+{
+	CHECK(Behind(true, true, true, false));
+	CHECK(!Behind(true, true, true, true));    // at the embassy still
+	CHECK(Behind(false, true, false, false));  // they never went in, and are alone now
+	CHECK(!Behind(false, true, true, false));  // the others may yet come out
+	CHECK(!Behind(false, true, false, true));
+	CHECK(!Behind(false, false, false, false));
 }
 
 TEST("put by: the stage that opens the holder is known, and no other step is made in its frame")

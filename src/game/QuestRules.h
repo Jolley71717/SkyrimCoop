@@ -994,6 +994,27 @@ namespace QuestRules
 		});
 	}
 
+	// A stage that takes the player home from a place nothing else leads out of, and after which the quest ends for all: made for
+	// whoever is still there, the friend who did it near or not, and as the session's past too. Left out as any other move, our
+	// player stayed in a place whose way home belongs to a quest that is over.
+	struct HomeStage
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+		std::uint32_t    world = 0;  // of Skyrim.esm
+		std::uint32_t    cell = 0;
+	};
+	inline constexpr std::array HOMES{
+		HomeStage{ "MQ305", 260, 0x0002EE41, 0x00095C44 },  // Sovngarde, and the Hall of Valor in it
+	};
+
+	[[nodiscard]] constexpr bool TakesHome(std::string_view a_editorId, std::uint16_t a_stage, std::uint32_t a_space)
+	{
+		return a_space != 0 && std::ranges::any_of(HOMES, [&](const HomeStage& a_row) {
+			return a_row.stage == a_stage && (a_row.world == a_space || a_row.cell == a_space) && CompareName(a_row.editorId, a_editorId) == 0;
+		});
+	}
+
 	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the
 	// player carries, or ENDINGS has it as a beginning. Such a stage is made as the friend does it, with them near, or not
 	// at all: made late, for a friend who comes up within FAR_WAIT, our player's scene would run behind the session's,

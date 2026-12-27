@@ -259,6 +259,12 @@ namespace Bring
 		return moved;
 	}
 
+	bool Reachable(std::uint32_t a_friend, const Spot& a_spot)
+	{
+		const auto standIn = StandInHere(a_friend);
+		return (standIn || PlaceOf(a_spot)) && !TooEarly(a_spot, standIn.get());
+	}
+
 	Answer MoveToSpot(const Spot& a_spot)
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();

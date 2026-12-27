@@ -493,6 +493,9 @@ namespace Text
 		{ "putby.bag", "What you put away for the embassy is back in your bag." },
 		{ "shutin.brought", "The doors behind {player} are locked for good. You are with them now." },
 		{ "shutin.outside", "The embassy is locked up for good. You are outside its front door now." },
+		{ "shutin.kitchen", "The doors to the party are locked for good. You are in the kitchen behind them now." },
+		{ "shutin.valor", "The doors of the hall are locked for good. You are outside them now." },
+		{ "shutin.home", "Your journey there is over. You are back on the mountain now." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a

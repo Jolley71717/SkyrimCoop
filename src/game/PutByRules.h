@@ -32,6 +32,19 @@ namespace PutByRules
 	inline constexpr std::uint32_t CHESTS_DOOR = 0x0003650E;
 	inline constexpr std::uint32_t CHESTS_PLACE = 0x00018C92;  // the embassy, as a location
 
+	// The stage that locks the party's side of the embassy off for good. Whoever is somewhere else after it, with nobody in the session
+	// to end the embassy for them, comes to the chest as little as after the end.
+	inline constexpr std::uint16_t SHUTS = 165;
+
+	// Whether the chest is behind our player: a_left, the group has left; a_shut, SHUTS is done; a_friends, somebody else is in the
+	// session; a_there, our player is at the embassy itself.
+	[[nodiscard]] constexpr bool Behind(bool a_left, bool a_shut, bool a_friends, bool a_there) { return !a_there && (a_left || (a_shut && !a_friends)); }
+
+	// Whether what lies at Delphine's is still what the quest put there. Settled once in a world, for good (a_settled): as the group has
+	// left and our player can get at it, or it was brought to them. From then on it is a chest of theirs like any other. In a save
+	// from long after the quest (a_over), which has no word of that, only with the key to its own door in it (a_key).
+	[[nodiscard]] constexpr bool Owed(bool a_settled, bool a_over, bool a_key) { return !a_settled && (!a_over || a_key); }
+
 	enum class To
 	{
 		kNone,
@@ -43,10 +56,11 @@ namespace PutByRules
 	struct Facts
 	{
 		bool          emptied = false;  // the stage that empties the holder is done here
-		bool          done = false;     // ... and the one that sends them to the rest of their things, and our player is not in the place itself
+		bool          done = false;     // ... and the chest is behind our player (Behind)
 		bool          container = false;  // a container is on screen: this one, or one of the others
 		bool          barred = false;   // the door to the rest is locked, and our player has no key to it
 		bool          cutOff = false;   // the way back to the chest is locked so too
+		bool          owed = false;     // what lies with the rest of their things is still the quest's doing (Owed)
 		std::uint32_t held = 0;         // things in the holder, without quest items
 		std::uint32_t chest = 0;        // ... in the chest
 		std::uint32_t home = 0;         // ... with the rest of their things
@@ -62,7 +76,7 @@ namespace PutByRules
 			return To::kNone;
 		}
 		if (a_facts.done && a_facts.barred) {
-			return lost != 0 || a_facts.home != 0 ? To::kBag : To::kNone;
+			return lost != 0 || (a_facts.owed && a_facts.home != 0) ? To::kBag : To::kNone;
 		}
 		return lost == 0 ? To::kNone : a_facts.done ? To::kHome : To::kChest;
 	}
@@ -85,7 +99,7 @@ namespace PutByRules
 		{
 			Look       out;
 			const auto now = Where(a_facts);
-			if (asked != To::kNone && Lost(a_facts) == 0 && (asked != To::kBag || a_facts.home == 0)) {
+			if (asked != To::kNone && Lost(a_facts) == 0 && (asked != To::kBag || !a_facts.owed || a_facts.home == 0)) {
 				out.moved = asked;
 				asked = To::kNone;
 			}

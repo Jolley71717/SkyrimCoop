@@ -3269,6 +3269,32 @@ TEST("quest rules: the switches are of stages that are left out, of the base gam
 	}
 }
 
+TEST("quests: the stage that takes everyone home from Sovngarde is made for whoever is still there, a friend near or not")
+{
+	constexpr std::uint32_t SOVNGARDE = 0x0002EE41, VALOR = 0x00095C44, TAMRIEL = 0x0000003C;
+	CHECK(QuestRules::TakesHome("MQ305", 260, SOVNGARDE));
+	CHECK(QuestRules::TakesHome("mq305", 260, VALOR));
+	CHECK(!QuestRules::TakesHome("MQ305", 260, TAMRIEL));
+	CHECK(!QuestRules::TakesHome("MQ305", 260, 0));
+	CHECK(!QuestRules::TakesHome("MQ305", 250, SOVNGARDE));  // its scene is not played late
+	CHECK(!QuestRules::TakesHome("MQ304", 260, SOVNGARDE));
+	// judged so: as the friend's word and as the session's past; without it, it was left out and the quest stopped (300)
+	for (const std::uint32_t reporter : { 0u, 2u }) {
+		QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 200 };
+		here.rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "MQ305", 260);
+		REQUIRE(here.rule);
+		const QuestRules::Entry home{ 0x00046EF2, QuestRules::Entry::kStage, 260, 0 };
+		CHECK(QuestRules::Judge(home, reporter, here) != QuestRules::Verdict::kMake);
+		here.reporterNear = QuestRules::TakesHome("MQ305", 260, VALOR);
+		CHECK(QuestRules::Judge(home, reporter, here) == QuestRules::Verdict::kMake);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(code.contains("here.reporterNear = here.rule && (Near(a_reporter) || TakesHome(quest, a_entry.index));"));
+	CHECK(code.contains("a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) ||"));  // and its move is not kept off them
+}
+
 TEST("quests: only a player who comes from the embassy says that they have left it")
 {
 	constexpr std::uint32_t EMBASSY = 0x00018C92, WHITERUN = 0x00018A56;

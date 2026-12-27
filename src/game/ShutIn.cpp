@@ -3,12 +3,14 @@
 #include "Text.h"
 #include "game/Bring.h"
 #include "game/BringRules.h"
+#include "game/ControlsBack.h"
 #include "game/LocalPlayer.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/ShutInRules.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <optional>
 #include <string>
@@ -19,14 +21,18 @@ namespace ShutIn
 	{
 		using ShutInRules::At;
 		using ShutInRules::Clock;
+		using ShutInRules::Row;
+		using ShutInRules::ROWS;
+		using ShutInRules::Told;
+		using ShutInRules::Way;
 
 		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
 
-		ShutInRules::Watch watch;
-		ShutInRules::Facts seen;
-		Clock::time_point  looked{};
-		std::uint32_t      moved = 0;
-		BringRules::Answer refused = BringRules::Answer::kCame;  // the last one said in the log
+		std::array<ShutInRules::Watch, ROWS.size()> watches;
+		std::array<ShutInRules::Facts, ROWS.size()> seen;
+		Clock::time_point                           looked{};
+		std::uint32_t                               moved = 0;
+		BringRules::Answer                          refused = BringRules::Answer::kCame;  // the last one said in the log
 
 		// Locked for a key our player can't have: no pick opens it.
 		bool Locked(std::uint32_t a_door)
@@ -35,35 +41,70 @@ namespace ShutIn
 			return door && !door->IsDisabled() && door->IsLocked() && door->GetLockLevel() == RE::LOCK_LEVEL::kRequiresKey;
 		}
 
+		bool Done(const char* a_quest, std::uint16_t a_stage)
+		{
+			const auto stages = a_stage != 0 ? QuestSync::StagesHere(a_quest, a_stage, a_stage) : std::nullopt;
+			return stages && stages->first;
+		}
+
 		void Show(const std::string& a_text)
 		{
 			RE::SendHUDMessage::ShowHUDMessage(a_text.c_str());
 		}
 
-		At Ours(const RE::PlayerCharacter* a_player)
+		At PlaceOf(const RE::TESObjectREFR* a_ref)
 		{
-			const auto cell = a_player->GetParentCell();
-			const auto world = a_player->GetWorldspace();
-			const auto at = a_player->GetPosition();
+			const auto cell = a_ref->GetParentCell();
+			const auto world = a_ref->GetWorldspace();
+			const auto at = a_ref->GetPosition();
 			const bool inside = cell && cell->IsInteriorCell();
 			return { .cell = inside ? cell->GetFormID() : 0, .world = !inside && world ? world->GetFormID() : 0, .x = at.x, .y = at.y, .z = at.z };
 		}
 
-		// Where the hall's front door leads, by its own marker: the front court.
-		std::optional<Bring::Spot> Outside()
+		ShutInRules::Facts Read(const Row& a_row, const At& a_at)
 		{
-			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(ShutInRules::FRONT);
-			const auto teleport = door ? door->extraList.GetByType<RE::ExtraTeleport>() : nullptr;
-			const auto data = teleport ? teleport->teleportData : nullptr;
-			if (!data) {
-				return std::nullopt;
+			ShutInRules::Facts out{ .inside = a_row.inside(a_at) };
+			if (out.inside) {
+				out.shut = Done(a_row.quest, a_row.shuts);
+				out.over = Done(a_row.quest, a_row.over);
+				out.locked = std::ranges::all_of(a_row.locks, [](std::uint32_t a_door) { return a_door == 0 || Locked(a_door); });
+				out.proven = a_row.proof[0] == 0 || std::ranges::any_of(a_row.proof, [&](std::uint16_t a_stage) { return Done(a_row.quest, a_stage); });
 			}
-			return Bring::Spot{ .world = ShutInRules::TAMRIEL, .x = data->position.x, .y = data->position.y, .z = data->position.z, .heading = data->rotation.z };
+			return out;
 		}
 
-		// The friend to be brought to: one past the doors; once the group has left, any.
-		std::optional<RemotePlayers::Friend> FriendOut(bool a_over)
+		// Where our player is put with no friend to go to.
+		std::optional<Bring::Spot> AloneTo(const Row& a_row)
 		{
+			if (a_row.door != 0) {
+				const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_row.door);
+				const auto teleport = door ? door->extraList.GetByType<RE::ExtraTeleport>() : nullptr;
+				const auto data = teleport ? teleport->teleportData : nullptr;
+				return data ? std::optional{ Bring::Spot{ .world = a_row.world, .x = data->position.x, .y = data->position.y, .z = data->position.z, .heading = data->rotation.z } } : std::nullopt;
+			}
+			if (a_row.marker != 0) {
+				const auto marker = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_row.marker);
+				if (!marker) {
+					return std::nullopt;
+				}
+				const auto at = PlaceOf(marker);
+				return Bring::Spot{ .cell = at.cell, .world = at.world, .x = at.x, .y = at.y, .z = at.z, .heading = marker->GetAngleZ() };
+			}
+			return Bring::Spot{ .cell = a_row.spot.cell, .world = a_row.spot.world, .x = a_row.spot.x, .y = a_row.spot.y, .z = a_row.spot.z };
+		}
+
+		Bring::Spot SpotOf(const RemotePlayers::Friend& a_friend)
+		{
+			const auto& state = *a_friend.state;
+			return { state.cell, state.worldspace, state.x, state.y, state.z, state.heading };
+		}
+
+		// The friend to be brought to. One in a place our player can't be brought to for good is passed over.
+		std::optional<RemotePlayers::Friend> FriendOut(const Row& a_row)
+		{
+			if (!a_row.friendOut) {
+				return std::nullopt;
+			}
 			for (auto& one : RemotePlayers::Friends()) {
 				if (!one.state || (one.state->flags & Protocol::kJumping) != 0) {
 					continue;
@@ -72,11 +113,68 @@ namespace ShutIn
 				const auto  cell = state.cell ? RE::TESForm::LookupByID<RE::TESObjectCELL>(state.cell) : nullptr;
 				const auto  location = cell ? cell->GetLocation() : nullptr;
 				const At    at{ .cell = state.cell, .world = state.worldspace, .x = state.x, .y = state.y, .z = state.z };
-				if (a_over ? !ShutInRules::PartySide(at) : ShutInRules::Beyond(at, location ? location->GetFormID() : 0)) {
+				if (a_row.friendOut(at, location ? location->GetFormID() : 0) && Bring::Reachable(one.id, SpotOf(one))) {
 					return std::move(one);
 				}
 			}
 			return std::nullopt;
+		}
+
+		std::string Line(Told a_told)
+		{
+			// each named in full: a test looks for the texts the code asks for
+			switch (a_told) {
+			case Told::kKitchen:
+				return std::string{ Text::Get("shutin.kitchen") };
+			case Told::kValor:
+				return std::string{ Text::Get("shutin.valor") };
+			case Told::kHome:
+				return std::string{ Text::Get("shutin.home") };
+			case Told::kOutside:
+				break;
+			}
+			return std::string{ Text::Get("shutin.outside") };
+		}
+
+		void Look(const Row& a_row, ShutInRules::Watch& a_watch, const ShutInRules::Facts& a_seen, Clock::time_point a_now)
+		{
+			const bool shutIn = ShutInRules::ShutIn(a_seen);
+			const auto to = shutIn ? FriendOut(a_row) : std::nullopt;
+			const auto way = a_watch.Look(shutIn, a_seen.proven, to.has_value(), a_now);
+			if (way == Way::kNone) {
+				return;
+			}
+			std::string        how = "put past its doors, with no friend to go to";
+			BringRules::Answer answer = BringRules::Answer::kPlace;
+			if (way == Way::kFriend) {
+				answer = Bring::Move(to->id, SpotOf(*to), how);
+			} else if (const auto spot = AloneTo(a_row)) {
+				answer = Bring::MoveToSpot(*spot);
+			}
+			if (answer != BringRules::Answer::kCame) {
+				if (answer != refused) {
+					refused = answer;
+					logs::info("ShutIn: our player is shut in at {} ({} {}), and can't be brought {} yet ({})", a_row.name, a_row.quest, a_row.shuts,
+						way == Way::kFriend ? std::format("to player {}", to->id) : "out", BringRules::AnswerName(answer));
+				}
+				return;
+			}
+			refused = BringRules::Answer::kCame;
+			a_watch.Moved(way, a_now);
+			++moved;
+			logs::info("ShutIn: our player was shut in at {} ({} {}): {}", a_row.name, a_row.quest, a_row.shuts, how);
+			if (way == Way::kAlone) {
+				if (a_row.controls) {
+					ControlsBack::GiveAll();
+				}
+				Show(Line(a_row.told));
+				return;
+			}
+			auto who = RemotePlayers::NameOf(to->id);
+			if (who.empty()) {
+				who = std::format("Player {}", to->id);
+			}
+			Show(Text::Format("shutin.brought", { { "player", who } }));
 		}
 	}
 
@@ -87,62 +185,28 @@ namespace ShutIn
 			return;
 		}
 		looked = now;
-		const auto player = RE::PlayerCharacter::GetSingleton();
-		const auto at = Ours(player);
-		seen = { .partySide = ShutInRules::PartySide(at), .inHall = at.cell != 0 };
-		if (seen.partySide) {
-			const auto stages = QuestSync::StagesHere(ShutInRules::QUEST, ShutInRules::SHUTS, ShutInRules::OVER);
-			seen.shut = stages && stages->first;
-			seen.over = stages && stages->second;
-			seen.doorLocked = Locked(ShutInRules::DOOR);
-			seen.gateLocked = Locked(ShutInRules::GATE);
-			seen.frontLocked = Locked(ShutInRules::FRONT);
+		const auto at = PlaceOf(RE::PlayerCharacter::GetSingleton());
+		for (std::size_t k = 0; k < ROWS.size(); ++k) {
+			seen[k] = Read(ROWS[k], at);
+			Look(ROWS[k], watches[k], seen[k], now);
 		}
-		const bool shutIn = ShutInRules::ShutIn(seen);
-		const auto to = shutIn ? FriendOut(seen.over) : std::nullopt;
-		const auto way = watch.Look(shutIn, seen.over, to.has_value(), now);
-		if (way == ShutInRules::Way::kNone) {
-			return;
-		}
-		std::string        how = "set outside its front door, with no friend to go to";
-		BringRules::Answer answer = BringRules::Answer::kPlace;
-		if (way == ShutInRules::Way::kFriend) {
-			const auto& state = *to->state;
-			answer = Bring::Move(to->id, { state.cell, state.worldspace, state.x, state.y, state.z, state.heading }, how);
-		} else if (const auto spot = Outside()) {
-			answer = Bring::MoveToSpot(*spot);
-		}
-		if (answer != BringRules::Answer::kCame) {
-			if (answer != refused) {
-				refused = answer;
-				logs::info("ShutIn: our player is shut in at the embassy, and can't be brought {} yet ({})", way == ShutInRules::Way::kFriend ? std::format("to player {}", to->id) : "outside", BringRules::AnswerName(answer));
-			}
-			return;
-		}
-		refused = BringRules::Answer::kCame;
-		watch.Moved(way, now);
-		++moved;
-		logs::info("ShutIn: our player was shut in at the embassy: {}", how);
-		if (way == ShutInRules::Way::kOutside) {
-			Show(std::string{ Text::Get("shutin.outside") });
-			return;
-		}
-		auto who = RemotePlayers::NameOf(to->id);
-		if (who.empty()) {
-			who = std::format("Player {}", to->id);
-		}
-		Show(Text::Format("shutin.brought", { { "player", who } }));
 	}
 
-	void Clear()
+	void ForgetWorld()
 	{
-		watch.Clear();
+		watches = {};
 		seen = {};
+		looked = {};
 		refused = BringRules::Answer::kCame;
 	}
 
 	std::string Describe()
 	{
-		return std::format("shut={} over={} door={} gate={} front={} partySide={} moved={}", seen.shut ? 1 : 0, seen.over ? 1 : 0, seen.doorLocked ? 1 : 0, seen.gateLocked ? 1 : 0, seen.frontLocked ? 1 : 0, seen.partySide ? 1 : 0, moved);
+		std::string out = std::format("moved={}", moved);
+		for (std::size_t k = 0; k < ROWS.size(); ++k) {
+			const auto& one = seen[k];
+			out += std::format(" {}:{} shut={} over={} inside={} locked={} proven={}", ROWS[k].quest, ROWS[k].shuts, one.shut ? 1 : 0, one.over ? 1 : 0, one.inside ? 1 : 0, one.locked ? 1 : 0, one.proven ? 1 : 0);
+		}
+		return out;
 	}
 }

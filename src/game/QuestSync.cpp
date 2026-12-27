@@ -1866,6 +1866,13 @@ namespace QuestSync
 			return a.space != 0 && a.space == b.space && std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= QuestRules::NEAR_FRIEND;
 		}
 
+		// Whether that stage takes our player home from where they are (QuestRules::HOMES).
+		bool TakesHome(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto player = Player();
+			return player && QuestRules::TakesHome(EditorId(a_quest), a_stage, PlaceOf(player).space);
+		}
+
 		// Whether a_playerId was near ours as their word came: now, or read so within NEAR_LATELY before (a stage that
 		// moves its doer has moved their stand-in by the time its word is read here).
 		bool NearLately(std::uint32_t a_playerId) { return Near(a_playerId) || friends.Lately(a_playerId); }
@@ -1929,7 +1936,7 @@ namespace QuestSync
 					const auto file = FileRule(quest, a_entry.index);
 					here.rule = ModRules::VerdictHere(file.treat, row ? std::optional{ row->verdict } : std::nullopt);
 					here.begins = row && here.rule && QuestRules::BeginsScene(EditorId(quest), a_entry.index, row->effect, !here.started && StartUpRowNow(quest));
-					here.reporterNear = here.rule && Near(a_reporter);
+					here.reporterNear = here.rule && (Near(a_reporter) || TakesHome(quest, a_entry.index));
 					if (const auto ending = here.rule && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr; ending && !StageDone(quest, ending->begin)) {
 						here.notBegun = ending->onlyBegun;
 					} else if (ending && here.started) {
@@ -2020,7 +2027,7 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				if (!MayTouch(quest, Keeps::BeforeStage(quest, a_entry.index, Withholds(quest->GetFormID(), a_reporter),
-										 a_nearAtStep || Near(a_reporter) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0)))) {  // what its fragment would take from our player stays theirs
+										 a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0)))) {  // what its fragment would take from our player stays theirs
 					return;  // each player's own from the next frame (LookAtGuard)
 				}
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());

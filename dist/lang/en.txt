@@ -460,3 +460,6 @@ putby.home = What you gave Malborn is in your chest at Delphine's.
 putby.bag = What you put away for the embassy is back in your bag.
 shutin.brought = The doors behind {player} are locked for good. You are with them now.
 shutin.outside = The embassy is locked up for good. You are outside its front door now.
+shutin.kitchen = The doors to the party are locked for good. You are in the kitchen behind them now.
+shutin.valor = The doors of the hall are locked for good. You are outside them now.
+shutin.home = Your journey there is over. You are back on the mountain now.

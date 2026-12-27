@@ -1,0 +1,77 @@
+# Nobody is left in the Hall of Valor, nor in Sovngarde once its story is over (docs/DESIGN.md, "Shut in behind a friend").
+#   tools\fastlane\fastlane.ps1 valor
+#
+# CLAIM    "Dragonslayer" (MQ305) locks the Hall's four doors for good as the heroes go out. One still inside is brought to the friend on
+#          the field, or, alone, set before the doors. The stage that takes everyone home (260) is made for whoever is still in
+#          Sovngarde, though the friend who ended it is far away.
+# COVERS   src/game/ShutInRules.h (the Hall's row), ShutIn, QuestRules::TakesHome.
+# SCENE    The Hall, by the console; the friend is a bot, which says the stages and stands on the field.
+# HAPPENED The log says who was moved; the place is read from the engine.
+# ELSE     The quest's own scenes: their people are not here, so they do not go on by themselves.
+# BREAK    0.7.0: our player stays in the Hall, and stage 260 is not made.
+# BACK     Load the save again afterwards, and do not save.
+# Not in the lane: a second real game, the fight and the farewell themselves, the row for older saves (MQ305 300 done without 260).
+title nobody is left in the Hall of Valor or in Sovngarde
+
+step setup
+need game
+dev console tgm
+dev console tcai -- nobody fights
+dev session leave
+wait 3
+dev quest MQ305
+need reply 'quest=MQ305 .*enabled=0 .*current=0 ' -- a save in which it is not begun
+dev console setstage MQ304 150 -- the way to the Hall is open
+dev console 0004FA24.disable -- as it is once the guardian lets a player pass
+dev console startquest MQ305
+wait 3
+dev console coc Sovngarde01
+wait 8
+expect engine 14 3d == 1 60 -- our player is in the Hall, drawn
+bot ben --radius 0 --live 1 --seconds 400
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'player [0-9]+ is here' 30
+
+step to-friend
+need game
+tell bot:ben place 0 2EE41 63008 93536 8872 0 -- on the field, before the main door
+tell bot:ben queststage 46EF2 100
+wait until game 'Quests: made MQ305 stage 100 here' 60
+wait 3
+dev downed
+need reply 'shutin: .*MQ305:100 shut=1 over=0 inside=1 locked=1 ' -- scene: every door is locked (engine state)
+wait until game 'ShutIn: our player was shut in at the Hall of Valor .MQ305 100.: went to player' 40 -- check
+wait 8
+expect engine 14 3d == 1 60
+dev downed
+expect reply 'shutin: moved=1 .*MQ305:100 shut=0 over=0 inside=0 ' -- check: out, once
+
+step alone
+need game
+tell bot:ben place 16203 0 0 0 0 0 -- the friend is far away
+dev console coc Sovngarde01
+wait 8
+expect engine 14 3d == 1 60
+wait until game 'ShutIn: our player was shut in at the Hall of Valor .MQ305 100.: put past its doors' 60 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x > 62000 -- check: where the main door leads (engine state)
+expect engine 14 x < 64000
+expect engine 14 y > 92500
+expect engine 14 y < 94500
+
+step home
+need game
+dev downed
+need reply 'shutin: .*MQ305:300 shut=[01] over=[01] inside=1 ' -- scene: our player is in Sovngarde (engine state)
+tell bot:ben queststage 46EF2 260 -- ended by the friend, far away
+wait until game 'Quests: made MQ305 stage 260 here' 60 -- check
+wait 12
+expect engine 14 3d == 1 60
+dev downed
+expect reply 'movement=1 .*controls=' -- check: our player can move
+expect reply 'shutin: .*MQ305:300 shut=[01] over=[01] inside=0 ' -- check: home from Sovngarde (engine state)
+expect engine 14 x < 62000
+dev quest MQ305
+expect reply 'quest=MQ305 .* done=([0-9]+,)*260'
+tell bot:ben quit

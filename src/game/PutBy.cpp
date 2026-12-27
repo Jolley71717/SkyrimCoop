@@ -5,8 +5,10 @@
 #include "game/LocalPlayer.h"
 #include "game/PutByRules.h"
 #include "game/QuestSync.h"
+#include "game/RemotePlayers.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -32,6 +34,8 @@ namespace PutBy
 		std::array<Kept, LootRules::LENT.size()> kept;
 		Clock::time_point                        looked{};
 		std::uint32_t                            moves = 0;
+		std::atomic<bool>                        settled{ false };  // PutByRules::Owed; kept in the co-save, which another thread may write
+		constexpr std::uint16_t                  ENDS = 250, ENDS_TOO = 255;  // the quest's last stages
 
 		// Things in it, without quest items: the engine leaves those behind in such a move.
 		std::uint32_t Things(RE::TESObjectREFR* a_ref)
@@ -56,6 +60,14 @@ namespace PutBy
 			}
 			const auto key = lock->key;
 			return !key || a_player->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == key; }).empty();
+		}
+
+		bool HoldsKeyOf(RE::TESObjectREFR* a_ref, std::uint32_t a_door)
+		{
+			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_door);
+			const auto lock = door ? door->GetLock() : nullptr;
+			const auto key = lock ? lock->key : nullptr;
+			return key && !a_ref->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == key; }).empty();
 		}
 
 		const char* Name(To a_to) { return a_to == To::kChest ? "chest" : a_to == To::kHome ? "home" : a_to == To::kBag ? "bag" : "none"; }
@@ -93,13 +105,20 @@ namespace PutBy
 				continue;  // a mod took one away
 			}
 			const auto place = player->GetCurrentLocation();
-			const bool done = stages->second && !(place && place->GetFormID() == PutByRules::CHESTS_PLACE);
+			const auto shut = QuestSync::StagesHere(row.quest, PutByRules::SHUTS, PutByRules::SHUTS);
+			const auto ended = QuestSync::StagesHere(row.quest, ENDS, ENDS_TOO);
+			const bool done = PutByRules::Behind(stages->second, shut && shut->first, !RemotePlayers::Friends().empty(), place && place->GetFormID() == PutByRules::CHESTS_PLACE);
+			const bool barred = done && Barred(player, PutByRules::HOMES_DOOR);
+			if (done && stages->second && !barred) {
+				settled = true;
+			}
 			one.seen = {
 				.emptied = stages->first,
 				.done = done,
 				.container = ui && ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME),
-				.barred = done && Barred(player, PutByRules::HOMES_DOOR),
+				.barred = barred,
 				.cutOff = done && Barred(player, PutByRules::CHESTS_DOOR),
+				.owed = PutByRules::Owed(settled, ended && (ended->first || ended->second), HoldsKeyOf(home, PutByRules::HOMES_DOOR)),
 				.held = Things(holder),
 				.chest = Things(chest),
 				.home = Things(home),
@@ -108,6 +127,9 @@ namespace PutBy
 			if (look.moved != To::kNone) {
 				logs::info("Quests: what our player put by for {} is moved ({})", row.quest, Name(look.moved));
 				Say(look.moved);
+				if (look.moved == To::kBag) {
+					settled = true;
+				}
 			}
 			if (one.mover.GaveUp() && !std::exchange(one.saidGaveUp, true)) {
 				logs::warn("Quests: {} thing(s) stay where our player can't get at them, put by in {:08X} for {}: moved {} times for nothing", PutByRules::Lost(one.seen), row.holder, row.quest, PutByRules::TRIES);
@@ -117,7 +139,7 @@ namespace PutBy
 			}
 			const auto to = look.move == To::kChest ? chest : look.move == To::kHome ? home : static_cast<RE::TESObjectREFR*>(player);
 			bool       asked = one.seen.held == 0 || Keeps::MoveAll(holder, to);
-			if (look.move == To::kBag && one.seen.home != 0) {
+			if (look.move == To::kBag && one.seen.owed && one.seen.home != 0) {
 				asked = Keeps::MoveAll(home, to) && asked;
 			}
 			const bool fromChest = look.move != To::kChest && one.seen.cutOff && one.seen.chest != 0;
@@ -136,12 +158,32 @@ namespace PutBy
 		looked = {};
 	}
 
+	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	{
+		constexpr std::uint8_t SETTLED = 1;
+		if (settled && (!a_intf->OpenRecord(COSAVE_PUT_BY, COSAVE_PUT_BY_VERSION) || !a_intf->WriteRecordData(&SETTLED, sizeof(SETTLED)))) {
+			logs::warn("Co-save: could not write that the chest at Delphine's is our player's own");
+		}
+	}
+
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::uint8_t value = 0;
+		if (a_version != COSAVE_PUT_BY_VERSION || a_length != sizeof(value) || a_intf->ReadRecordData(&value, sizeof(value)) != sizeof(value)) {
+			logs::warn("Co-save: a record of what was put by that can't be read (version {}, {} bytes)", a_version, a_length);
+			value = 1;  // it is there: the chest is theirs
+		}
+		settled = value != 0;
+	}
+
+	void RevertCoSave() { settled = false; }
+
 	std::string Describe()
 	{
-		std::string out = std::format("moves={}", moves);
+		std::string out = std::format("moves={} settled={}", moves, settled ? 1 : 0);
 		for (std::size_t k = 0; k < kept.size(); ++k) {
 			const auto& seen = kept[k].seen;
-			out += std::format(" {} emptied={} done={} held={} chest={} home={} barred={} cutOff={}", LootRules::LENT[k].quest, seen.emptied ? 1 : 0, seen.done ? 1 : 0, seen.held, seen.chest, seen.home, seen.barred ? 1 : 0, seen.cutOff ? 1 : 0);
+			out += std::format(" {} emptied={} done={} held={} chest={} home={} owed={} barred={} cutOff={}", LootRules::LENT[k].quest, seen.emptied ? 1 : 0, seen.done ? 1 : 0, seen.held, seen.chest, seen.home, seen.owed ? 1 : 0, seen.barred ? 1 : 0, seen.cutOff ? 1 : 0);
 		}
 		return out;
 	}

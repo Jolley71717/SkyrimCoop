@@ -449,3 +449,6 @@ putby.home = Lo que le diste a Malborn está en tu cofre, con Delphine.
 putby.bag = Lo que guardaste para la embajada volvió a tu inventario.
 shutin.brought = Las puertas quedaron cerradas detrás de {player}. Ahora estás a su lado.
 shutin.outside = La embajada quedó cerrada. Ahora estás afuera, frente a la puerta principal.
+shutin.kitchen = Las puertas de la fiesta quedaron cerradas. Ahora estás del otro lado, en la cocina.
+shutin.valor = Las puertas del salón quedaron cerradas. Ahora estás afuera.
+shutin.home = Tu viaje allá terminó. Volviste a la montaña.

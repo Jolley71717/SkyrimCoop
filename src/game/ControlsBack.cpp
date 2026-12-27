@@ -105,6 +105,11 @@ namespace ControlsBack
 		}
 	}
 
+	void GiveAll()
+	{
+		(void)Give(ControlsRule::Row{});
+	}
+
 	void Frame()
 	{
 		const auto now = Clock::now();

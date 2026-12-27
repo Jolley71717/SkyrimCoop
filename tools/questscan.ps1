@@ -1,4 +1,4 @@
-# questscan.ps1 [-Data <game Data folder>] [-Write [-Out <header>]] [-Audit] [-Owed] [-Handed] [-Order] [-Choices] [-Rewards] [-Items] [-Setters] [-Dump <editor ID>]
+# questscan.ps1 [-Data <game Data folder>] [-Write [-Out <header>]] [-Audit] [-Owed] [-Handed] [-Order] [-Choices] [-Rewards] [-Items] [-Setters] [-Locks] [-Dump <editor ID>]
 # Reads Skyrim Special Edition's own files (Skyrim.esm, Update.esm, Dawnguard.esm, HearthFires.esm, Dragonborn.esm and the
 # scripts in Skyrim - Misc.bsa, then the loose ones in Data\Scripts; nothing is written there) and lists every stage of a
 # quest a session may share (a journal type other than misc, or none and by what it does a story, and an editor ID) whose fragment moves the player, fades the
@@ -24,7 +24,10 @@
 # stage held for a far friend, OWN: each player's own), then the scripts of objects, scenes and talks. With -Setters: every
 # stage of every quest a session may share, and what sets it ("nothing found": only the console, or a number the scan can't
 # read), which tells a real step from a jump ahead for testing (-Owed asks it for the items a stage left out owes).
-param([string]$Data = 'F:\SteamLibrary\steamapps\common\Skyrim Special Edition\Data', [switch]$Write, [switch]$Audit, [switch]$Owed, [switch]$Handed, [switch]$Order, [switch]$Choices, [switch]$Rewards, [switch]$Items, [switch]$Setters, [string]$Dump,
+# With -Locks: every script function that locks a door for good, or blocks its use, with the doors out of that door's cell: ALL (each
+# way out is locked, by it or by its record), some, within (a door inside the cell: which part it shuts off is not told), outside.
+# A stage's fragment runs in every game of a session, also in that of a player still behind the door (src/game/ShutInRules.h).
+param([string]$Data = 'F:\SteamLibrary\steamapps\common\Skyrim Special Edition\Data', [switch]$Write, [switch]$Audit, [switch]$Owed, [switch]$Handed, [switch]$Order, [switch]$Choices, [switch]$Rewards, [switch]$Items, [switch]$Setters, [switch]$Locks, [string]$Dump,
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\StageRows.h'))
 $ErrorActionPreference = 'Stop'
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
@@ -35,6 +38,7 @@ if ($Handed) { [MoveScan]::Handed($Data); return }
 if ($Order) { [MoveScan]::Order($Data); return }
 if ($Choices) { [MoveScan]::Choices($Data); return }
 if ($Setters) { [MoveScan]::Setters($Data); return }
+if ($Locks) { [MoveScan]::Locks($Data); return }
 if ($Items) { [MoveScan]::Items($Data); return }
 if ($Rewards) { [MoveScan]::Rewards($Data); return }
 if ($Audit) {

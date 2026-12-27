@@ -449,3 +449,6 @@ putby.home = Was du Malborn gegeben hast, liegt in deiner Truhe bei Delphine.
 putby.bag = Was du für die Botschaft weggelegt hattest, ist wieder in deinem Gepäck.
 shutin.brought = Die Türen hinter {player} sind endgültig verschlossen. Du bist jetzt dort.
 shutin.outside = Die Botschaft ist endgültig verschlossen. Du stehst jetzt draußen vor dem Eingang.
+shutin.kitchen = Die Türen zur Feier sind endgültig verschlossen. Du bist jetzt dahinter in der Küche.
+shutin.valor = Die Türen der Halle sind endgültig verschlossen. Du stehst jetzt davor.
+shutin.home = Deine Reise dorthin ist zu Ende. Du bist wieder auf dem Berg.
