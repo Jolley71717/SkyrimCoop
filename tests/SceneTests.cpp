@@ -239,9 +239,24 @@ TEST("scenes: one is of one quest, and its leader is given so many actors in all
 
 TEST("scenes: one that ran to its end is over, and one cut off before it is lost, so a friend's goes on to its own")
 {
-	CHECK(SceneRules::WordAtEnd(true, true) == Protocol::SceneWhat::kOver);
-	CHECK(SceneRules::WordAtEnd(true, false) == Protocol::SceneWhat::kLost);
-	CHECK(SceneRules::WordAtEnd(false, false) == Protocol::SceneWhat::kOver);  // the engine's end is not seen: nobody can tell
+	using SceneRules::End;
+	using What = Protocol::SceneWhat;
+	// What the mark was each time the engine's call came for the scene, till it plays no more.
+	const auto word = [](std::initializer_list<int> a_closing, bool a_hooked = true) {
+		auto end = End::kNotSeen;
+		for (const auto mark : a_closing) {
+			end = SceneRules::Ending(end, static_cast<std::uint8_t>(mark));
+		}
+		return SceneRules::WordAtEnd(a_hooked, end);
+	};
+	CHECK(word({ 0 }) == What::kOver);
+	CHECK(word({ 0, 1, 1 }) == What::kOver);  // its quest runs: the call comes again to finish it
+	CHECK(word({ 1 }) == What::kLost);        // stopped, and finished by the same call
+	CHECK(word({ 1, 1 }) == What::kLost);
+	CHECK(word({}) == What::kLost);           // its quest was stopped: the call never comes
+	CHECK(word({ 7 }) == What::kOver);        // no mark at all in this version: nobody can tell
+	CHECK(word({ 7, 1 }) == What::kOver);
+	CHECK(word({}, false) == What::kOver);    // not hooked: nor here
 }
 
 TEST("scenes: one matters by what its quest and its fragments are, not by its name")

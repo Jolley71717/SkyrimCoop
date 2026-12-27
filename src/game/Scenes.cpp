@@ -9,6 +9,7 @@
 #include "game/WorldObjects.h"
 
 #include <atomic>
+#include <cstring>
 #include <format>
 #include <map>
 #include <memory>
@@ -66,25 +67,32 @@ namespace Scenes
 		};
 		Counts counts;
 
-		// The scenes that ran to their end since we last looked. The phase update may come from an actor's update too (+679D50,
+		// The scenes the engine ended by itself since we last looked, and how (SceneRules::Ending). The phase update may come from an
+		// actor's update too (+679D50,
 		// SE +5D6840).
-		std::atomic<bool>    seesEnds{ false };
-		std::mutex           endsLock;
-		std::set<RE::FormID> ends;  // under endsLock
+		std::atomic<bool>                     seesEnds{ false };
+		std::mutex                            endsLock;
+		std::map<RE::FormID, SceneRules::End> ends;  // under endsLock
 		using StopFn = std::uintptr_t (*)(RE::BGSScene*, bool);
 		StopFn stop = nullptr;
 		std::uintptr_t RanOut(RE::BGSScene* a_scene, bool a_now)
 		{
 			if (a_scene) {
+				std::uint8_t closing = 0;
+				std::memcpy(&closing, &a_scene->isShuttingDown, sizeof(closing));  // +B4, as it is before the call: any value, no bool's alone
 				std::scoped_lock l{ endsLock };
-				ends.insert(a_scene->GetFormID());
+				auto&            end = ends[a_scene->GetFormID()];
+				end = SceneRules::Ending(end, closing);
 			}
 			return stop(a_scene, a_now);
 		}
-		bool TakeEnd(RE::FormID a_scene)
+		SceneRules::End TakeEnd(RE::FormID a_scene)
 		{
 			std::scoped_lock l{ endsLock };
-			return ends.erase(a_scene) != 0;
+			const auto       it = ends.find(a_scene);
+			const auto       out = it != ends.end() ? it->second : SceneRules::End::kNotSeen;
+			ends.erase(a_scene);
+			return out;
 		}
 
 		// The scripts on a scene: those bound to it now, else those its record carries, as the engine keeps them until it plays
