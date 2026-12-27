@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -40,10 +41,15 @@ namespace GuardRules
 				return false;
 			}
 			it->second = { a_on, true };
+			owed.erase(a_of);
 			return true;
 		}
 
-		void Heard(const Of& a_of, bool a_on) { words[a_of] = { a_on, false }; }
+		void Heard(const Of& a_of, bool a_on)
+		{
+			words[a_of] = { a_on, false };
+			owed.erase(a_of);
+		}
 
 		// The words not made here yet. An NPC that is not here, or no shared quest's yet, waits for it.
 		[[nodiscard]] std::vector<Of> Waiting() const
@@ -69,11 +75,15 @@ namespace GuardRules
 		}
 
 		// A load: this world has what its save had. a_sessions: it is the host's, and so the session's world now: the words were
-		// of the one before, and a script that took a protection off there may not have run in this one. A friend's own load makes
-		// the session's words again in the older world.
+		// of the one before, and a script that took a protection off there may not have run in this one. The friends' worlds are as
+		// those words made them, so the host owes how each stands in its own (Stands). A friend's own load makes the session's
+		// words again in the older world.
 		void NewWorld(bool a_sessions)
 		{
 			if (a_sessions) {
+				for (const auto& [of, word] : words) {
+					owed.insert(of);
+				}
 				words.clear();
 				return;
 			}
@@ -81,7 +91,37 @@ namespace GuardRules
 				word.made = false;
 			}
 		}
-		void                      Clear() { words.clear(); }
+
+		// The host's: whose protection it has yet to say, and what to say of one it can find. Safe: at once. Not so: only of one
+		// who stands here, a shared quest's, for a script of the NPC's own may still make it safe as it loads. A body: nothing.
+		[[nodiscard]] std::vector<Of> Owed() const { return { owed.begin(), owed.end() }; }
+		std::optional<bool>           Stands(const Of& a_of, const Here& a_here)
+		{
+			if (!owed.contains(a_of) || (!a_here.dead && !a_here.on && !Judged(a_here))) {
+				return std::nullopt;
+			}
+			owed.erase(a_of);
+			if (a_here.dead) {
+				return std::nullopt;
+			}
+			words[a_of] = { a_here.on, true };
+			return a_here.on;
+		}
+
+		// Its next life: the server has forgotten what was said of the last one, so a script that does it again is news.
+		void Gone(const Protocol::NpcKey& a_key)
+		{
+			std::erase_if(words, [&](const auto& a_word) { return a_word.first.first == a_key; });
+			std::erase_if(owed, [&](const Of& a_of) { return a_of.first == a_key; });
+		}
+
+		// The session's words are over with the host's last world; what the host owes of its new one stays owed.
+		void Reset() { words.clear(); }
+		void Clear()
+		{
+			words.clear();
+			owed.clear();
+		}
 		[[nodiscard]] std::size_t Size() const { return words.size(); }
 
 	private:
@@ -91,5 +131,6 @@ namespace GuardRules
 			bool made = false;
 		};
 		std::map<Of, Word> words;
+		std::set<Of>       owed;
 	};
 }

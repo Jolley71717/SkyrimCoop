@@ -19,6 +19,7 @@
 // - the lead passes to a game that is further on and gets no further (AHEAD_WAITS): its walks wait for a leader whose own
 //   scene waits for that player, who may have left the PC. The one before follows, and its walks are done as the new one's;
 // - an actor in two scenes at once is in the cast of the one said first;
+// - a scene is of one quest, and its leader is given MAX_CAST actors in all, however its cast changes;
 // - a player on another way through that quest than the leader's is not led by them: they wait, and lead their own after.
 // No game and no network here: tests/SceneTests.cpp.
 namespace SceneBook
@@ -65,9 +66,13 @@ namespace SceneBook
 		// player's own spawn); asked each time, so one refused now is given once it is free. a_together: whether a_player and
 		// the leader go through the scene's quest as one.
 		Said Say(std::uint32_t a_player, std::uint32_t a_scene, Place a_at, const std::vector<Protocol::NpcKey>& a_cast,
-			const std::function<bool(const Protocol::NpcKey&)>& a_free, const std::function<bool(std::uint32_t)>& a_together, Clock::time_point a_now)
+			const std::function<bool(const Protocol::NpcKey&)>& a_free, const std::function<bool(std::uint32_t)>& a_together, Clock::time_point a_now,
+			std::uint32_t a_quest = 0)
 		{
 			auto it = rows.find(a_scene);
+			if (it != rows.end() && it->second.quest != a_quest && a_now - it->second.heard < LAPSE) {
+				return { it->second.leader == a_player ? Answer::kRefused : Answer::kWaits, it->second.leader == a_player ? 0 : it->second.leader, {} };
+			}
 			if (it != rows.end() && it->second.leader != a_player) {
 				if (a_now - it->second.heard < LAPSE && !(a_together(it->second.leader) && StuckAhead(it->second, a_player, a_at, a_now))) {
 					return { a_together(it->second.leader) ? Answer::kFollows : Answer::kWaits, it->second.leader, {} };
@@ -79,7 +84,7 @@ namespace SceneBook
 				if (std::ranges::count_if(rows, [&](const auto& a_row) { return a_row.second.leader == a_player; }) >= static_cast<std::ptrdiff_t>(MAX_ROWS_EACH)) {
 					return {};
 				}
-				it = rows.emplace(a_scene, Row{ .leader = a_player }).first;
+				it = rows.emplace(a_scene, Row{ .leader = a_player, .quest = a_quest }).first;
 			}
 			auto& row = it->second;
 			if (row.at != a_at) {
@@ -92,8 +97,12 @@ namespace SceneBook
 				if (row.cast.size() >= MAX_CAST) {
 					break;
 				}
-				if (std::ranges::find(row.cast, key) == row.cast.end() && !HeldElsewhere(a_scene, key, a_now) && a_free(key)) {
+				const bool known = std::ranges::find(row.named, key) != row.named.end();
+				if (std::ranges::find(row.cast, key) == row.cast.end() && (known || row.named.size() < MAX_CAST) && !HeldElsewhere(a_scene, key, a_now) && a_free(key)) {
 					row.cast.push_back(key);
+					if (!known) {
+						row.named.push_back(key);
+					}
 				}
 			}
 			return { Answer::kLeads, a_player, row.cast };
@@ -166,9 +175,11 @@ namespace SceneBook
 		struct Row
 		{
 			std::uint32_t                 leader = 0;
+			std::uint32_t                 quest = 0;
 			Place                         at;
 			Clock::time_point             heard{};
 			std::vector<Protocol::NpcKey> cast;
+			std::vector<Protocol::NpcKey> named;  // all it was ever given: its cast changes a little, and has an end
 			Ahead                         ahead;  // the first to be further on than the leader, and since when they stand there
 		};
 

@@ -5203,6 +5203,7 @@ namespace NpcSync
 			HeldDeadKey(key);
 			Minds::SpawnGone(key);
 			Bodies::NextLife(key);
+			Guards::NextLife(key);
 			{
 				// A copy we placed for it is the old one's, dead or owed as a body: it goes (not from under our player's open menu), and
 				// the new one gets its own. A body of our own stays where it lies.

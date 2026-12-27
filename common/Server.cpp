@@ -4177,9 +4177,9 @@ void Server::Run()
 				using What = Protocol::SceneWhat;
 				const auto now = Clock::now();
 				const auto player = a_peer.playerId;
-				if (msg->what == What::kOver) {
+				if (msg->what == What::kOver || msg->what == What::kLost) {  // played to its end, or cut off before it
 					if (scenes.End(player, msg->scene)) {
-						broadcast(Protocol::Encode(Protocol::Scene{ .player = player, .scene = msg->scene, .quest = msg->quest, .what = What::kOver }), true, &a_key);
+						broadcast(Protocol::Encode(Protocol::Scene{ .player = player, .scene = msg->scene, .quest = msg->quest, .what = msg->what }), true, &a_key);
 					}
 					break;
 				}
@@ -4203,7 +4203,7 @@ void Server::Run()
 					return sides.Judge(player, msg->quest) == Word::kTaken && sides.Judge(a_leader, msg->quest) == Word::kTaken;
 				};
 				const SceneBook::Place at{ msg->round, msg->phase };
-				const auto             said = scenes.Say(player, msg->scene, at, msg->cast, free, together, now);
+				const auto             said = scenes.Say(player, msg->scene, at, msg->cast, free, together, now, msg->quest);
 				Protocol::Scene        answer{ .player = said.leader, .scene = msg->scene, .quest = msg->quest, .what = What::kRefused };
 				if (said.answer == SceneBook::Answer::kLeads) {
 					Protocol::NpcOwners changes;
@@ -4248,7 +4248,9 @@ void Server::Run()
 			// A script in a game took an NPC's protection off, or put it on (common/GuardBook.h). Not one said before its game heard
 			// of the host's new world: it was of the last one, as its quest reports.
 			if (auto msg = Protocol::DecodeNpcGuard(a_data); msg && !msg->key.IsSpawn() && !FormIds::IsRuntime(msg->key.id) && a_peer.questResetsOwed == 0 && a_peer.guardBudget.Take(Clock::now())) {
-				const auto took = guards.Say(a_peer.playerId, *msg, npcs.Runs(a_peer.playerId, msg->key));
+				// How it stands in the host's world, whoever runs it: said after a load, of a word the reset ended.
+				const bool stands = hostId != 0 && a_peer.playerId == hostId && msg->player == hostId;
+				const auto took = guards.Say(a_peer.playerId, *msg, stands || npcs.Runs(a_peer.playerId, msg->key));
 				if (took == GuardBook::Took::kNews) {
 					msg->player = a_peer.playerId;
 					broadcast(Protocol::Encode(*msg), true, &a_key);

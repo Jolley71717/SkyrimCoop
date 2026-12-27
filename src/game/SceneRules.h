@@ -104,6 +104,16 @@ namespace SceneRules
 		return !a_member.player && a_member.here && !a_member.dead && !a_member.friendsSpawn && !a_member.friendFollows;
 	}
 
+	// What a leader's game says of a scene that plays no more. Played to its end: over, and the others' last walks are done as the
+	// leader's were. Cut off (its quest went on or ended, a fight, a script that stops it): lost, for a scene still playing in a friend's
+	// game has its rest before it, and that game leads it then. The engine ends a scene that ran past its last phase in one place alone
+	// (the phase update, +3A7970, ID 24126, calls the stop, +3A8060, ID 24140; SE +348490, ID 23669, and +348820, ID 23675).
+	// Where that call is not seen (another plugin's code there): over, as nobody can tell.
+	[[nodiscard]] constexpr Protocol::SceneWhat WordAtEnd(bool a_seen, bool a_toItsEnd)
+	{
+		return a_toItsEnd || !a_seen ? Protocol::SceneWhat::kOver : Protocol::SceneWhat::kLost;
+	}
+
 	// ---- how far the leader is ----
 
 	enum class Lead

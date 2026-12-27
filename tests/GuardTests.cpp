@@ -156,6 +156,80 @@ TEST("guards: the host's load of a save from before a script took it off makes n
 	CHECK(words.Ours(heard, false));  // the script runs again in that world: news once more
 }
 
+TEST("guards: the host says how each it knew of stands in the world it loaded, and a friend's load says nothing")
+{
+	using GuardRules::Here;
+	const GuardRules::Of safe{ ELF, Guard::kInvulnerable };
+	const GuardRules::Of mortal{ ELF, Guard::kEssential };
+	const GuardRules::Of body{ OTHER, Guard::kGhost };
+	GuardRules::Words    words;
+	words.Heard(safe, false);
+	CHECK(words.Ours(mortal, false));
+	words.Heard(body, false);
+	words.NewWorld(false);
+	CHECK(words.Owed().empty());  // a friend's: the session's words stand
+	words.NewWorld(true);
+	words.Reset();  // the reset is back
+	CHECK(words.Owed().size() == 3);
+	CHECK(words.Stands(safe, Here{ .on = true }) == std::optional{ true });  // wherever it is
+	CHECK(!words.Stands(safe, Here{ .on = true }));                          // once
+	CHECK(!words.Ours(safe, true));                                          // the session has that
+	CHECK(words.Ours(safe, false));
+	CHECK(!words.Stands(mortal, Here{ .ofQuest = true }));  // not here yet: its own script may still make it safe
+	CHECK(words.Stands(mortal, Here{ .shown = true, .ofQuest = true }) == std::optional{ false });
+	CHECK(!words.Stands(body, Here{ .shown = true, .ofQuest = true, .dead = true, .on = true }));
+	CHECK(words.Owed().empty());
+
+	words.NewWorld(true);
+	CHECK(words.Owed().size() == 2);
+	words.Heard(safe, false);  // a friend's script in the new world: that is the word now
+	CHECK(words.Ours(mortal, false));
+	CHECK(words.Owed().empty());
+}
+
+TEST("guards: an NPC's next life has none of the last one's words, and a script that does it again is said")
+{
+	GuardRules::Words    words;
+	const GuardRules::Of of{ ELF, Guard::kGhost };
+	CHECK(words.Ours(of, false));
+	words.Heard({ OTHER, Guard::kGhost }, false);
+	words.Gone(ELF);
+	CHECK(words.Size() == 1);
+	CHECK(words.Ours(of, false));
+	words.NewWorld(true);
+	words.Gone(ELF);
+	CHECK((words.Owed() == std::vector{ GuardRules::Of{ OTHER, Guard::kGhost } }));
+}
+
+TEST("guards server: how one stands in the host's world is the session's word, whoever runs it, unless a script did something since")
+{
+	Fixture f;
+	Join(f, 1);
+	Join(f, 2);
+	Join(f, 3);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcClaims{ .claims = { { ELF, Protocol::ClaimWhy::kHave } } }));
+	REQUIRE(f.fake->Settle());
+	(void)Words(f, 2);
+	auto stands = Word(true);
+	stands.player = 3;
+	f.fake->Deliver(3, Protocol::Encode(stands));  // not the host: a script's word, of an NPC it does not run
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 2).empty());
+	stands.player = 1;
+	f.fake->Deliver(1, Protocol::Encode(stands));
+	REQUIRE(f.fake->Settle());
+	CHECK((Words(f, 2) == std::vector{ stands }));
+	CHECK(Words(f, 3).size() == 1);
+
+	f.fake->Deliver(2, Protocol::Encode(Word(false)));
+	REQUIRE(f.fake->Settle());
+	(void)Words(f, 1);
+	f.fake->Deliver(1, Protocol::Encode(stands));
+	REQUIRE(f.fake->Settle());
+	CHECK((Words(f, 1) == std::vector{ Word(false) }));  // taken off since: the host hears that
+	CHECK(Words(f, 2).empty());
+}
+
 TEST("guards: what a script did is told wherever the NPC is, as long as it lives and a shared quest holds it")
 {
 	using GuardRules::Here;

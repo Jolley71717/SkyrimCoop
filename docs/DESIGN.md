@@ -1282,7 +1282,7 @@ No stage is set, nothing is given, and no friend's game is told. Of the interior
 
 **Who leads.** The first game to say it plays such a scene. It says every 2 s how far it is (the round, counted up each time the scene begins there, and the phase) and who its cast is, and the server gives it each of them it may have. While it leads, no fight, crime, effect or hire takes one of them away; a friend's blow still goes to the runner, as ever. A second game that begins the same scene follows: its own goes on, and nobody is run twice.
 
-**The end.** As the leader's scene ends, as they leave, or after 6 s with no word (a load), the row is gone and the cast stays with whoever runs each, under the usual rules ("NPCs").
+**The end.** A scene that ran past its last phase in the leader's game is over: the others play their last lines out. One that was cut off before that (its quest went on or stopped, a fight, a script's stop) is lost instead, and a friend's game still playing it leads its own on. The engine ends a scene that ran out in one place alone, and that call is watched; the phase does not tell, for the engine sets it past the last one as it stops any scene (+3A8060). Not seen in a game yet. As the leader's scene ends, as they leave, or after 6 s with no word (a load), the row is gone and the cast stays with whoever runs each, under the usual rules ("NPCs").
 
 **A follower's steps.** Once the leader is past a walk's last phase, or their scene is over, that step of a copy is marked done here, by the engine's own function for it, which sets the mark and does nothing else. The phase then ends by itself and its fragments run once, as ever. If the leader is lost in the middle, whoever still plays the scene asks for the cast and goes on from their own phase. A new leader's word counts from its first: each game counts its own rounds. The save keeps the phase and each step's marks (+3A8EB0, +3AAFA0), so a player who loads in the middle goes on from there, following.
 
@@ -1293,7 +1293,8 @@ No stage is set, nothing is given, and no friend's game is told. Of the interior
 - one who is down and can't die stays with the leader, and plays on once up;
 - one who died leaves the cast; the engine counts a body's steps as done itself;
 - a player in the cast is never in what is sent: each game has its own player play that part;
-- of an actor in two scenes at once, the one said first has them.
+- of an actor in two scenes at once, the one said first has them;
+- a scene is of one quest while it is led, and its leader is given 32 actors in all, however the cast changes.
 
 Two players on different ways through the quest do not follow each other: the second's walks wait, 30 s each at most, and they lead their own scene after.
 
@@ -1315,9 +1316,9 @@ A quest keeps an NPC safe until a script takes that off: a ghost (`SetGhost`), a
 - taken off by a script in any game, it is off in all of them;
 - it is put on again only by the game that took it off, or by the NPC's runner once that player left. Another game's script does so as its player walks in late: that game hears the session's word and takes it off again;
 - one never taken off is the runner's to put on;
-- whoever joins hears every word. An NPC's next life, the host's reset of the quests and a new world end them.
+- whoever joins hears every word. An NPC's next life, the host's reset of the quests and a new world end them, in the games as at the server, so a script that does it again is news.
 
-**A load.** A friend's own load makes the session's words again in the older world. The host's world is the session's: once the host has loaded, its game and the others forget the words with the server, so an older world keeps the protection its scripts have not taken off yet. What a friend's game had taken off by then stays off in that friend's world, as their quests stay where they were. The book keeps the newest 256 words, at most 64 of one player's.
+**A load.** A friend's own load makes the session's words again in the older world. The host's world is the session's: once the host has loaded, its game and the others forget the words with the server, so an older world keeps the protection its scripts have not taken off yet. Then the host's game says how each NPC it had a word of stands in the world it loaded, and that is the session's word, whoever runs the NPC: one still safe there is safe again in the friends' worlds. A protection that is off is said only once the NPC stands there, for its own script may put it on as it loads; and a script's word said since goes before it. One the host's game never heard of stays as it is in each world. The book keeps the newest 256 words, at most 64 of one player's.
 
 **In a game.** The calls are seen where the script engine makes them, so what the mod does itself is never said again. Only an NPC of the load order that a running, shared quest holds in an alias is judged, and alive: any other's protection is each game's own. What a script did is told wherever that NPC is: its own script may do it as it loads, before the session's list has it, and a quest's from afar. A word is made once as its NPC is there, and again after a load.
 

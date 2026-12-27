@@ -215,6 +215,35 @@ TEST("scenes: one game's rows and casts have an end")
 	CHECK(book.Say(BOB, 99, { 1, 0 }, many, ANYONE, TOGETHER, T0).given.size() == SceneBook::MAX_CAST);
 }
 
+TEST("scenes: one is of one quest, and its leader is given so many actors in all, however its cast changes")
+{
+	constexpr std::uint32_t QUEST_A = 0x00096000, QUEST_B = 0x00096001;
+	SceneBook::Book         book;
+	CHECK(book.Say(ANN, AUDIENCE, { 1, 0 }, { GUEST }, ANYONE, TOGETHER, T0, QUEST_A).answer == Answer::kLeads);
+	const auto other = book.Say(BOB, AUDIENCE, { 1, 5 }, { JARL }, ANYONE, TOGETHER, T0 + 1s, QUEST_B);
+	CHECK(other.answer == Answer::kWaits);
+	CHECK(other.leader == ANN);
+	CHECK(book.Say(ANN, AUDIENCE, { 1, 1 }, { JARL }, ANYONE, TOGETHER, T0 + 1s, QUEST_B).answer == Answer::kRefused);
+	CHECK(book.HeldBy(JARL, T0 + 1s) == 0);
+	CHECK(book.HeldBy(GUEST, T0 + 1s) == ANN);  // the row is as it was
+	CHECK(book.Say(BOB, AUDIENCE, { 1, 0 }, { GUEST }, ANYONE, TOGETHER, T0 + SceneBook::LAPSE, QUEST_B).answer == Answer::kLeads);  // a silent leader's row binds nobody
+
+	SceneBook::Book one;
+	std::size_t     given = 0;
+	for (std::uint32_t i = 0; i < 2 * SceneBook::MAX_CAST; ++i) {
+		given += one.Say(ANN, OTHER, { 1, 0 }, { { 0x1000 + i, 0 } }, ANYONE, TOGETHER, T0).given.size();
+	}
+	CHECK(given == SceneBook::MAX_CAST);
+	CHECK(one.Say(ANN, OTHER, { 1, 0 }, { { 0x1000, 0 } }, ANYONE, TOGETHER, T0).given.size() == 1);  // one of them comes back
+}
+
+TEST("scenes: one that ran to its end is over, and one cut off before it is lost, so a friend's goes on to its own")
+{
+	CHECK(SceneRules::WordAtEnd(true, true) == Protocol::SceneWhat::kOver);
+	CHECK(SceneRules::WordAtEnd(true, false) == Protocol::SceneWhat::kLost);
+	CHECK(SceneRules::WordAtEnd(false, false) == Protocol::SceneWhat::kOver);  // the engine's end is not seen: nobody can tell
+}
+
 TEST("scenes: one matters by what its quest and its fragments are, not by its name")
 {
 	using SceneRules::Look;
@@ -571,6 +600,26 @@ TEST("scene server: a second game follows, hears each phase, and leads once the 
 	REQUIRE(s.scenes[2].size() == 1);
 	CHECK(s.scenes[2][0].what == What::kLeads);
 	CHECK(s.Owns(2, GUEST, 2));
+}
+
+TEST("scene server: a leader's scene that was cut off is lost to the others, and one of them leads its own on")
+{
+	Session s;
+	s.Join(1);
+	s.Join(2);
+	s.Say(1, Plays(2, { GUEST }));
+	s.Say(2, Plays(1, { GUEST }));
+	s.Hear({ 1, 2 });
+	s.Say(2, Scene{ .scene = AUDIENCE, .what = What::kLost });  // not the one who leads
+	s.Hear({ 1, 2 });
+	CHECK(s.scenes[1].empty());
+	s.Say(1, Scene{ .scene = AUDIENCE, .what = What::kLost });
+	s.Say(2, Plays(1, { GUEST }));
+	s.Hear({ 1, 2 });
+	REQUIRE(s.scenes[2].size() == 2);
+	CHECK(s.scenes[2][0].what == What::kLost);
+	CHECK(s.scenes[2][1].what == What::kLeads);
+	CHECK(s.Owns(1, GUEST, 2));
 }
 
 TEST("scene server: a leader that says no more, as in a load, loses it by itself")

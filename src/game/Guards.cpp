@@ -37,12 +37,13 @@ namespace Guards
 		Clock::time_point nextLook{};
 		struct Counts
 		{
-			std::uint64_t said = 0, heard = 0, made = 0, notOurs = 0;
+			std::uint64_t said = 0, heard = 0, made = 0, notOurs = 0, stands = 0;
 		};
 		Counts counts;
 
 		constexpr std::string_view NAMES[]{ "ghost", "invulnerable", "essential" };
 		static_assert(std::size(NAMES) == Protocol::GUARDS);
+		std::uint32_t     ourId = 0;
 		std::string_view WordFor(Guard a_guard) { return NAMES[static_cast<std::size_t>(a_guard)]; }
 
 		// The base record the engine reads an NPC's protection from (+673F30): the one its extra data names, else its own.
@@ -178,9 +179,10 @@ namespace Guards
 		}
 	}
 
-	void Started()
+	void Started(std::uint32_t a_ourId)
 	{
 		Clear();
+		ourId = a_ourId;
 		active = true;
 	}
 
@@ -208,7 +210,12 @@ namespace Guards
 
 	void HostReset()
 	{
-		words.Clear();
+		words.Reset();
+	}
+
+	void NextLife(const Protocol::NpcKey& a_key)
+	{
+		words.Gone(a_key);
 	}
 
 	void Heard(const Protocol::NpcGuard& a_msg)
@@ -231,12 +238,14 @@ namespace Guards
 			now.swap(calls);
 		}
 		const auto time = Clock::now();
-		const bool look = time >= nextLook && words.Size() != 0;
+		// Not before the reset is back: until then the server's words are of the world before.
+		const auto owed = time >= nextLook && !QuestSync::AwaitsReset() ? words.Owed() : std::vector<GuardRules::Of>{};
+		const bool look = time >= nextLook && (words.Size() != 0 || !owed.empty());
 		const auto waiting = look ? words.Waiting() : std::vector<GuardRules::Of>{};
 		if (look) {
 			nextLook = time + LOOK_EVERY;
 		}
-		if (now.empty() && waiting.empty()) {
+		if (now.empty() && waiting.empty() && owed.empty()) {
 			return;
 		}
 		for (const auto& call : now) {
@@ -252,6 +261,17 @@ namespace Guards
 					logs::info("Guards: a script here has {:08X} {} {}: told to the others", key.id, call.on ? "made" : "no longer", WordFor(call.guard));
 					a_send(Protocol::Encode(Protocol::NpcGuard{ .key = key, .guard = call.guard, .on = call.on }), true);
 				}
+			}
+		}
+		for (const auto& of : owed) {
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(of.first.id);
+			if (!actor) {
+				continue;  // not in this world yet
+			}
+			if (const auto on = words.Stands(of, Read(actor, of.second))) {
+				++counts.stands;
+				logs::info("Guards: {:08X} is {} {} in the world we loaded: told to the others", of.first.id, *on ? "still" : "no longer", WordFor(of.second));
+				a_send(Protocol::Encode(Protocol::NpcGuard{ .player = ourId, .key = of.first, .guard = of.second, .on = *on }), true);
 			}
 		}
 		if (waiting.empty()) {
@@ -282,6 +302,7 @@ namespace Guards
 			return std::format("ghost={} invulnerable={} essential={} ofQuest={}", Has(actor, Guard::kGhost) ? 1 : 0, Has(actor, Guard::kInvulnerable) ? 1 : 0,
 				Has(actor, Guard::kEssential) ? 1 : 0, OfSharedQuest(actor) ? 1 : 0);
 		}
-		return std::format("said={} heard={} made={} notOurs={} words={} waiting={}", counts.said, counts.heard, counts.made, counts.notOurs, words.Size(), words.Waiting().size());
+		return std::format("said={} heard={} made={} notOurs={} words={} waiting={} stands={} owed={}", counts.said, counts.heard, counts.made, counts.notOurs, words.Size(), words.Waiting().size(),
+			counts.stands, words.Owed().size());
 	}
 }

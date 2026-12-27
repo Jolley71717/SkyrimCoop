@@ -532,6 +532,7 @@ namespace
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
+		Scenes::Install();  // whether a scene ran to its end or was cut off (says why if not)
 		Guards::Install();  // a script that makes an NPC a ghost, or takes it off, told to the others (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		ArrowLandings::Install();  // the game's own fault with many arrows landing at once (says why if not)

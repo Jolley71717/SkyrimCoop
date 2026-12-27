@@ -10074,7 +10074,7 @@ namespace Protocol
 		kFollows,  // server -> the game that said it, or everyone: another game leads it, and is this far
 		kWaits,    // server -> the game that said it: another game leads it, on another way through the quest
 		kRefused,  // server -> the game that said it: it leads as many scenes as one game does
-		kLost,     // server -> everyone: the game that led it left, or fell silent
+		kLost,     // server -> everyone: the game that led it left, or fell silent. Client -> server: it was cut off here before its end
 	};
 
 	// player: 0 from a game; the server names who leads. round counts the times it began in the leader's game.
@@ -10142,7 +10142,8 @@ namespace Protocol
 	};
 	inline constexpr std::uint8_t GUARDS = 3;
 
-	// player: 0 from a game, and from the server when it is the session's word and nobody's news.
+	// player: 0 from a game, and from the server when it is the session's word and nobody's news. The host's own number from its
+	// game: how the NPC stands in the world it loaded, not what a script just did.
 	struct NpcGuard
 	{
 		std::uint32_t player = 0;

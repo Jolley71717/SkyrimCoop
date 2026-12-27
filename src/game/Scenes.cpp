@@ -1,5 +1,6 @@
 #include "game/Scenes.h"
 
+#include "game/CallHook.h"
 #include "game/NpcSync.h"
 #include "game/PexRead.h"
 #include "game/QuestFlags.h"
@@ -7,6 +8,7 @@
 #include "game/SceneRules.h"
 #include "game/WorldObjects.h"
 
+#include <atomic>
 #include <format>
 #include <map>
 #include <memory>
@@ -60,9 +62,30 @@ namespace Scenes
 		std::set<RE::FormID>   asked;
 		struct Counts
 		{
-			std::uint64_t led = 0, followed = 0, waited = 0, lost = 0, marked = 0, markedLocked = 0;
+			std::uint64_t led = 0, followed = 0, waited = 0, lost = 0, marked = 0, markedLocked = 0, cut = 0;
 		};
 		Counts counts;
+
+		// The scenes that ran to their end since we last looked. The phase update may come from an actor's update too (+679D50,
+		// SE +5D6840).
+		std::atomic<bool>    seesEnds{ false };
+		std::mutex           endsLock;
+		std::set<RE::FormID> ends;  // under endsLock
+		using StopFn = std::uintptr_t (*)(RE::BGSScene*, bool);
+		StopFn stop = nullptr;
+		std::uintptr_t RanOut(RE::BGSScene* a_scene, bool a_now)
+		{
+			if (a_scene) {
+				std::scoped_lock l{ endsLock };
+				ends.insert(a_scene->GetFormID());
+			}
+			return stop(a_scene, a_now);
+		}
+		bool TakeEnd(RE::FormID a_scene)
+		{
+			std::scoped_lock l{ endsLock };
+			return ends.erase(a_scene) != 0;
+		}
 
 		// The scripts on a scene: those bound to it now, else those its record carries, as the engine keeps them until it plays
 		// (Beasts.cpp, BoundScript).
@@ -202,6 +225,18 @@ namespace Scenes
 		}
 	}
 
+	bool Install()
+	{
+		const auto update = REL::RelocationID(23669, 24126).address();
+		const auto sites = CallHook::Find(update, CallHook::SizeOf(update), REL::RelocationID(23675, 24140).address(), 1, "Scenes", "the end of a scene past its last phase");
+		if (sites.empty()) {
+			return false;
+		}
+		CallHook::Write(sites.front(), &RanOut, stop);
+		seesEnds = true;
+		return true;
+	}
+
 	void Started(std::uint32_t a_ourId)
 	{
 		Clear();
@@ -221,6 +256,8 @@ namespace Scenes
 		playing.clear();  // its row lapses at the server if we led
 		asked.clear();    // a quest may have other scripts bound now; what the files say stays
 		NpcSync::HoldCast({});
+		std::scoped_lock l{ endsLock };
+		ends.clear();
 	}
 
 	void Heard(const Protocol::Scene& a_msg)
@@ -304,6 +341,7 @@ namespace Scenes
 					if (!Matters(scene)) {
 						continue;
 					}
+					TakeEnd(id);  // of a round before
 					it = playing.emplace(id, Playing{ .at = { ++rounds[id], scene->currentPhaseIndex } }).first;
 					logs::info("Scenes: {:08X} plays here, round {}, phase {}", id, it->second.at.round, scene->currentPhaseIndex);
 				}
@@ -311,6 +349,7 @@ namespace Scenes
 				auto&      one = it->second;
 				const bool on = one.at.phase != scene->currentPhaseIndex;
 				if (scene->currentPhaseIndex < one.at.phase) {  // ended and begun again since the last look
+					TakeEnd(id);
 					one.at.round = ++rounds[id];
 					one.play = {};
 				}
@@ -337,9 +376,11 @@ namespace Scenes
 				++it;
 				continue;
 			}
-			logs::info("Scenes: {:08X} is over here, {} step(s) of copies counted done", it->first, it->second.marked);
+			const auto word = SceneRules::WordAtEnd(seesEnds, TakeEnd(it->first));
+			counts.cut += word == What::kLost ? 1 : 0;
+			logs::info("Scenes: {:08X} {} here, {} step(s) of copies counted done", it->first, word == What::kLost ? "was cut off before its end" : "is over", it->second.marked);
 			if (it->second.play.Who() == Lead::kOurs) {
-				a_send(Protocol::Encode(Protocol::Scene{ .scene = it->first, .what = What::kOver }), true);
+				a_send(Protocol::Encode(Protocol::Scene{ .scene = it->first, .what = word }), true);
 			}
 			it = playing.erase(it);
 			HoldCasts();
@@ -348,8 +389,8 @@ namespace Scenes
 
 	std::string Describe()
 	{
-		std::string out = std::format("playing={} led={} followed={} waited={} lost={} marked={} markedLocked={}", playing.size(), counts.led, counts.followed, counts.waited, counts.lost,
-			counts.marked, counts.markedLocked);
+		std::string out = std::format("playing={} led={} followed={} waited={} lost={} marked={} markedLocked={} cut={}", playing.size(), counts.led, counts.followed, counts.waited, counts.lost,
+			counts.marked, counts.markedLocked, counts.cut);
 		for (const auto& [id, one] : playing) {
 			const auto who = one.play.Who();
 			out += std::format(" | scene={:08X} lead={} leader={} round={} phase={} stood={} cast={} marked={}", id, who == Lead::kOurs ? "ours" : who == Lead::kTheirs ? "theirs" : "nobody",
