@@ -1,0 +1,141 @@
+# Things that hold an item (docs/DESIGN.md, "Things that hold an item"): a cube's pedestal in Nchardak, a gem's socket in the Forgotten Vale.
+#
+# CLAIM    A cube a friend lays fills the pedestal in our world too, by the pedestal's own script, though our player has none and
+#          loses none; our player takes it out and has one, and the friend hears it. Loaded back to before, the pedestal is brought
+#          to the session's word again. A gem a friend lays opens the portal here; ours in the bag stays ours, and when our player
+#          takes the friend's out they are given none. Their own, laid and taken, is theirs.
+# COVERS   src/game/Held.cpp, HeldRules.h, HeldScripts.h, the part of WorldObjects.cpp they use; HeldUses and ReportEach on the server.
+# ENGINE   `drops count` is the engine's inventory of our player, `refs is` whether the engine has the portal's door enabled. `held <ref>`:
+#          state= is the script's own state, as the script engine has it; here=, session= and owes= are the mod's own book.
+# SCENE    A save that never was in either place: both stand empty. The pedestal is the one that lowers the first hall's water; its
+#          quest does not run, so no objective moves. Our player before it, a friend beside them. A bot has no game: it says its use,
+#          then a moment later how the thing stands in its world.
+# HAPPENED `run once more for the session's word`, then state= turns over: the script ran and did its work.
+# ELSE     The pedestal's use by the stand-in could fill it: the log line `which holds an item` says that its script was not sent it.
+# BREAK    Unit tests with planted faults for the rules (tests/HeldTests.cpp). Not played yet.
+# BACK     It writes and loads a save of its own, SkyrimCoopLaneHeld: load another one after the lane.
+#
+# Not here, for eyes: no message or box may show while a run of ours goes on, and the water falls and rises as in one's own use.
+#   tools\fastlane\fastlane.ps1 held -KeepLogs
+# About six minutes.
+title a cube or a gem one player lays is there for the group, and nobody loses or gets one for it
+
+step setup
+need game
+dev godmode on
+dev held all
+expect reply 'things=[1-9][0-9]* ' -- check: the rule finds such things in this game's own data (each is in the log)
+set US 'session status' 'player=([0-9]+)'
+
+step cube
+need game
+dev console player.moveto 0401C717 -- scene: the pedestal by the first hall
+wait 8
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev held 0401C717
+need reply 'holds=040173BB .*state=empty' -- its script was read, and it is empty in this save; else nothing can be judged here
+dev drops count 040173BB
+need reply 'count=0$' -- our player has no cube
+bot friend --live 1 --cell 040142F1 --worldspace 0 --x 100 --y -2750 --z 608 --radius 0 --seconds 420 -- scene: a friend before the pedestal
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
+wait 3
+dev console save SkyrimCoopLaneHeld -- for step load: the pedestal still empty
+wait until game 'Save: saving .SkyrimCoopLaneHeld' 15
+wait 5
+tell bot:friend use 0401C717 040173BB:1
+wait until game 'World: player [0-9]+ used 0401C717, which holds an item' 20 -- happened: heard, and not sent to its script
+wait 5
+dev held 0401C717
+expect reply 'state=empty' -- check: the stand-in's use alone filled nothing
+tell bot:friend altar 0401C717 each 040173BB:1
+wait until game 'Held: 0401C717 is run once more for the session.s word: 040173BB lies in it' 40 -- happened
+wait 12
+dev held 0401C717
+expect reply 'state=full .*here=full .*session=full .*owes=0' -- check: it is full here, by its script's own state
+dev drops count 040173BB
+expect reply 'count=0$' -- check: and nothing was given to us or asked of us
+dev use 0401C717 -- our player takes it out
+wait until bot:friend 'altar 0401C717 player $US has nothing' 40 -- check: the friend's game hears it
+dev held 0401C717
+expect reply 'state=empty .*here=empty .*session=empty .*owes=0' -- happened: it is empty
+dev drops count 040173BB
+expect reply 'count=1$' -- check: a cube for our player, as each world has its own
+dev use 0401C717 -- and lays it again
+wait until bot:friend 'altar 0401C717 player $US has 040173BB:1' 40 -- check: the friend's game hears that too
+dev held 0401C717
+expect reply 'state=full .*here=full .*session=full .*owes=0' -- happened: full
+dev drops count 040173BB
+expect reply 'count=0$' -- check: out of our bag
+
+# A world from before any of it: the session's word is made there again.
+step load
+need game
+dev console load SkyrimCoopLaneHeld
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Held: 0401C717 is run once more for the session.s word: 040173BB lies in it' 60 -- happened: it was empty in that save
+wait 12
+dev held 0401C717
+expect reply 'state=full .*here=full .*session=full .*owes=0' -- check: full, as the group has it
+dev drops count 040173BB
+expect reply 'count=0$'
+tell bot:friend use 0401C717
+wait 5
+tell bot:friend altar 0401C717 each
+wait until game 'Held: 0401C717 is run once more for the session.s word: it is empty' 40 -- happened: the friend took it out
+wait 12
+dev held 0401C717
+expect reply 'state=empty .*here=empty .*session=empty .*owes=0' -- check: empty here
+dev drops count 040173BB
+expect reply 'count=0$' -- check: and theirs did not come to us
+tell bot:friend quit
+
+step gem
+need game
+dev console player.moveto 02011E02 -- scene: by the portal of the Forgotten Vale
+wait 10
+expect engine 14 3d == 1 90 -- scene: our player is there, drawn
+dev held 02019ABA
+need reply 'holds=[0-9A-F,]*02019ABB.* state=empty' -- the socket takes the blue gem, and is empty in this save
+dev refs is 02019AC3
+need reply 'here=1 enabled=0' -- the blue gem's door is not there yet
+dev console player.additem 02019ABB 1 -- scene: a blue gem of our player's own
+wait 1
+dev drops count 02019ABB
+need reply 'count=1$'
+bot second --live 1 --cell 02000CCD --worldspace 02000BB5 --x -2400 --y 16700 --z 2061 --radius 0 --seconds 420 -- scene: a friend before the socket
+wait until bot:second 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
+wait 3
+tell bot:second use 02019ABA 02019ABB:1
+wait 5
+tell bot:second altar 02019ABA each 02019ABB:1
+wait until game 'Held: 02019ABA is run once more for the session.s word: 02019ABB lies in it' 40 -- happened
+wait 12
+dev held 02019ABA
+expect reply 'state=full .*here=full own=0 session=full .*owes=0' -- check: full, and of a gem not ours
+dev refs is 02019AC3
+expect reply 'enabled=1' -- check: the way through is open here
+dev drops count 02019ABB
+expect reply 'count=1$' -- check: our own gem stayed with us
+dev console player.moveto 02019ACC -- scene: beside the socket and not in its portal
+wait 3
+dev use 02019ABA -- our player takes the friend's gem out
+wait until game 'Held: our player took 02019ABB out of 02019ABA, which a friend had laid' 20 -- happened
+wait until bot:second 'altar 02019ABA player $US has nothing' 40 -- check: the friend's game hears it
+dev held 02019ABA
+expect reply 'state=empty .*here=empty .*session=empty .*owes=0' -- check: empty
+dev refs is 02019AC3
+expect reply 'enabled=0' -- check: and the way is shut
+dev drops count 02019ABB
+expect reply 'count=1$' -- check: the friend's gem was not given to us
+dev use 02019ABA -- our own, laid
+wait until bot:second 'altar 02019ABA player $US has 02019ABB:1' 40
+dev drops count 02019ABB
+expect reply 'count=0$' -- happened: ours is in it
+wait 12
+dev use 02019ABA -- and taken out again
+wait until bot:second 'altar 02019ABA player $US has nothing' 40
+dev drops count 02019ABB
+expect reply 'count=1$' -- check: ours is ours again

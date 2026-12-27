@@ -482,8 +482,12 @@ TEST("held: a friend's filling of one that is full here means that something els
 	each.Heard(Word(0x100, false, 3), false, false, T0 + 11min);
 	each.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0 + 11min);
 	(void)each.Say(T0 + 11min + 5s);
-	each.Heard(Word(0x100, true, 4), false, false, T0 + 11min + 6s);
+	each.Heard(Word(0x100, true, 4), true, false, T0 + 11min + 6s);
+	each.Heard(Word(0x100, true, 5), false, false, T0 + 11min + 7s);
+	CHECK(each.Full(0x100) == true);
 	CHECK(!each.Owes(0x100));
+	each.Heard(Word(0x100, true, 6), false, false, T0 + 21min);
+	CHECK(!each.Full(0x100));
 }
 
 TEST("held: a friend's gem that is looked at anew is still the friend's, after a save and a load too")

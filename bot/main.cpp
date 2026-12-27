@@ -1052,7 +1052,7 @@ int main(int argc, char* argv[])
 			break;
 		case V::kAltar:
 			{
-				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .stamp = ++altarStamp };
+				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .stamp = a_action.on ? 0 : ++altarStamp, .each = a_action.on };
 				for (const auto& item : a_action.lent) {
 					altar.things.push_back({ .base = item.base, .count = item.count });
 				}

@@ -658,7 +658,13 @@ TEST("bot script: what it laid on an altar and took off it, and asking for it al
 	CHECK((p.actions[2].on && p.actions[2].count == 5));
 	CHECK(!p.actions[3].on);
 	CHECK(p.actions[3].verb == V::kAskAltars);
-	for (const auto* bad : { "0 altar F8486\n", "0 altar 61CAB:1\n", "0 altar F8486 -\n", "0 altar F8486 -F:1:x\n", "0 askaltars x\n", "0 askaltars now\n" }) {
+	CHECK(!p.actions[0].on);
+	const auto each = BotScript::Parse("0 altar 401C717 each 40173BB:1\n1 altar 401C717 each\n");
+	CHECK(each.error.empty());
+	REQUIRE(each.actions.size() == 2);
+	CHECK((each.actions[0].on && each.actions[0].lent.size() == 1 && each.actions[0].lent[0].base == 0x40173BB));
+	CHECK((each.actions[1].on && each.actions[1].ref == 0x401C717 && each.actions[1].lent.empty()));
+	for (const auto* bad : { "0 altar F8486 each F:1 61CAB:1\n", "0 altar F8486 each -F:1\n", "0 altar F8486\n", "0 altar 61CAB:1\n", "0 altar F8486 -\n", "0 altar F8486 -F:1:x\n", "0 askaltars x\n", "0 askaltars now\n" }) {
 		CHECK(!BotScript::Parse(bad).error.empty());
 	}
 }

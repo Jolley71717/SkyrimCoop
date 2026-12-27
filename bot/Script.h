@@ -116,6 +116,8 @@
 //   altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ...   says its player laid those on that altar, or (-) took them off, as a game does
 //                          after its player's use (kAltars), in the cell the bot is in. What is taken is the one the session has
 //                          there; own: one of the bot's own that it does not count
+//   altar HEX each [ITEM:COUNT]   says that thing, of whose item every world has its own (a cube's pedestal), is full now, of
+//                          ITEM, or without one empty, as a game does a moment after its player's use of it
 //   askaltars [N]          asks for all the session has on altars again, as a game does after a load: of a save from before its
 //                          player's last N changes to altars since it last asked, else of one that holds them all. The first ask
 //                          tells the bot which session it is in, so one goes before any with an N
@@ -874,7 +876,8 @@ namespace BotScript
 		} else if (verb == "altar") {
 			a.verb = Verb::kAltar;
 			bool ok = n >= 2 && n <= 1 + Protocol::MAX_ALTAR_THINGS && Hex(a_words[1], a.ref);
-			for (std::size_t i = 2; ok && i < a_words.size(); ++i) {
+			a.on = ok && a_words[2] == "each";
+			for (std::size_t i = a.on ? 3 : 2; ok && i < a_words.size(); ++i) {
 				std::string_view word = a_words[i];
 				if (!word.starts_with('-')) {
 					ok = Lent(word, a.lent.emplace_back());
@@ -891,8 +894,8 @@ namespace BotScript
 				took.base = item.base;
 				took.count = item.count;
 			}
-			if (!ok) {
-				return bad("altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ...");
+			if (!ok || (a.on && (a.lent.size() > 1 || !a.took.empty()))) {
+				return bad("altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ... | altar HEX each [ITEM:COUNT]");
 			}
 		} else if (verb == "askaltars") {
 			a.verb = Verb::kAskAltars;
