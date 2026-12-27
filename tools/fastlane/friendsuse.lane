@@ -78,6 +78,17 @@ dev console player.moveto 00107A6B
 wait 4
 expect engine 14 3d == 1 60
 dev keeps
+dev console player.addspell 00092C48 -- the power put on and taken off again: what is wanted to be nothing below is seen to be something
+wait 3
+dev 'keeps spell 00092C48'
+expect reply 'has=1' -- it is seen when they have it
+dev 'keeps blood'
+expect reply 'blood=1 ' -- and so is the blood
+dev console player.removespell 00092C48
+wait 3
+dev 'keeps spell 00092C48'
+expect reply 'has=0' -- gone again before the friend comes
+dev console setpqv C00 PlayerIsWerewolfVirgin true -- set-up: as joining the Companions leaves it, which this character never did
 set RACE 'keeps' 'race=([0-9A-F]{8})' -- what our player is
 dev where
 bot drinker --identity B077 --relative 1 --at 0,60,0 --use 00107A6B:5 --seconds 60 -- a friend beside us, who drinks
@@ -93,9 +104,12 @@ expect reply 'has=0' -- without the power
 dev 'keeps blood'
 expect reply 'aela=00013746 gearPut=0' -- and Aela is herself, with her things (engine state)
 dev console setstage C03 25 -- the story goes on for everybody
+watch 5 'saysBlood=1 saysWerewolf=1 firstChange=1 ' 'keeps blood' 'blood=[01] .*'
+expect reply 'saysBlood=1 saysWerewolf=1 firstChange=1 ' -- its own script takes our player for a werewolf, as in the game alone
 wait 15
 dev 'keeps blood'
-expect reply 'blood=0 saysBlood=0 saysWerewolf=0 firstChange=0 night=0 ' -- and does not take us for a werewolf
+expect reply 'blood=0 saysBlood=0 saysWerewolf=0 firstChange=0 ' -- and that is put right: they are none
+expect reply 'night=0 .*aela=00013746 ' -- nor did the night begin here since (the friend's use that would have begun it is in the log above)
 expect game none 'Quests: our player moved'
 # To see by hand, on a full save: after C03 200 Aela offers our player the gift, and their first change ends by itself.
 

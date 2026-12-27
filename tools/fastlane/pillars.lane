@@ -22,7 +22,7 @@ wait until game 'World: player [0-9]+ used 000AA8C3 \(lever\), use [0-9]+; their
 wait 12
 dev script 000AA8C3
 expect game none 'Furniture: .* 000AA8C3' -- nobody is put into it
-expect game none 'World: our player used 000AA8C3' -- and it is not taken for our press
+expect game none 'World: our player used .*000AA8C3' -- and it is not taken for our press
 
 step ours
 need game
@@ -31,7 +31,7 @@ wait 5
 dev use 000AA8C3 -- our own press
 wait until game 'World: our player used 000AA8C3 \(lever\)' 10
 wait 10
-expect game none 'Furniture: our player is in 000AA8C3'
+expect game none 'Furniture: our player is in .*000AA8C3'
 # To see by hand: the darts or the gate go once for one press, whoever presses.
 
 step children
