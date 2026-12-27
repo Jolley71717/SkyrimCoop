@@ -3,8 +3,8 @@
 # CLAIM    The Nightingales' oath (TG08AOathScene 00058EED) takes our player's controls at stage 55 and gives them back at 57, set by
 #          its end alone. A step of each of its two runs to the last phase. (theirs) The friend's game leads it and runs Brynjolf, ours
 #          runs Karliah: ours waits in its last phase, controls gone, until the friend says it is over, and then comes to its end.
-#          (silent) The friend never says so: 90 s later ours goes on by itself. (ours) The friend only runs Brynjolf and plays no
-#          scene: our game leads, is given him, keeps him from the friend's fight, and the scene ends by itself.
+#          (silent) The friend stays at phase 0: our game, further on, takes the lead and Brynjolf from them, and the scene
+#          ends by itself. (ours) The friend only runs Brynjolf and plays no scene: our game leads, is given him, keeps him from the friend's fight, and the scene ends by itself.
 #          (guards) The College's last quest makes Ancano a ghost as he loads (its own script): said to the session. A friend's
 #          word that he is none, and is essential no more, is made here.
 #          (older) Our game hosts. A friend's word takes his protections off, and our player loads a save from before it: he is
@@ -124,9 +124,11 @@ dev console setstage TG08A 55
 wait until game 'Scenes: 00058EED is led by player [0-9]+.s' 20
 dev downed
 expect reply 'movement=0 '
-wait until game 'Scenes: 00058EED, phase 11: the step of 00020545 .* counts as done here: nobody has said more for too long' 330 -- the way out, with the friend still at phase 0
-wait until game 'Scenes: 00058EED is over here' 10
+wait until game 'Scenes: 00058EED is led by our game, with 2 of its cast' 330 -- the way out, with the friend still at phase 0
+wait until game 'Scenes: 00058EED is over here' 60
 wait 3
+dev 'quest TG08A'
+expect reply 'quest=TG08A .*current=(57|done=([0-9]+,)*57' -- its own end set the stage (engine state)
 dev downed
 expect reply 'movement=1 '
 stop bot:friend
