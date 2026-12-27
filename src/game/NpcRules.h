@@ -109,6 +109,8 @@ namespace NpcRules
 		// game knows of the crime.
 		bool                             sought = false;
 		bool                             staged = false;      // a guard we run in a scene here: said, so no friend's crime calls it away
+		// In a fight where another game runs it, which a script there leads it through (FightRules::StaysInFight).
+		bool                             ledThere = false;
 		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
 		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
 		// A mount ridden here (docs/DESIGN.md, "Riding"): by our player or an NPC we run (ridden: it goes with its rider
@@ -209,6 +211,9 @@ namespace NpcRules
 			return a_facts.staged && a_facts.nearestFriend && since(FIGHT_EVERY) ? Ask::kScene : Ask::kNone;
 		case Owner::kOther:
 			if (a_facts.inPair) {
+				return Ask::kNone;
+			}
+			if (a_facts.ledThere) {
 				return Ask::kNone;
 			}
 			if (a_facts.fighting && !stands) {

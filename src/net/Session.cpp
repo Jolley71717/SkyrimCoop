@@ -31,6 +31,7 @@
 #include "game/Furniture.h"
 #include "ApartRules.h"
 #include "game/NewGame.h"
+#include "game/Fights.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
@@ -533,6 +534,7 @@ namespace Session
 			Pairs::Started(playerId);
 			Effects::Started(playerId);
 			Minds::Started(playerId);
+			Fights::Started(playerId);
 			Changes::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
@@ -583,6 +585,7 @@ namespace Session
 			Pairs::Clear();   // actors held by a pair let go first
 			Effects::Clear();
 			Minds::Clear();
+			Fights::Clear();
 			Changes::Clear();
 			Dragons::Clear();
 			Allies::Clear();
@@ -1970,6 +1973,8 @@ namespace Session
 			Horses::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Fights::Frame");  // after the NPCs that changed hands
+			Fights::Frame();
 			GameThread::Stage("Crime::Frame");
 			Crime::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");
