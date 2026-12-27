@@ -58,7 +58,7 @@ step phantom1
 need game
 tell bot:friend spawn 2F2DC
 wait 3
-set PHANTOM1 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=0' -- scene: the friend's phantom
+set PHANTOM1 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=[0]' -- scene: the friend's phantom
 expect engine $PHANTOM1 3d == 1 10
 expect engine $PHANTOM1 dead == 0
 expect engine $PHANTOM1 health > 20 -- scene: the shout's own harm can't kill it
@@ -74,7 +74,7 @@ step phantom2
 need game
 tell bot:friend spawn 2F2DC
 wait 3
-set PHANTOM2 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=0' -- scene: the friend's phantom
+set PHANTOM2 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=[0]' -- scene: the friend's phantom
 expect engine $PHANTOM2 3d == 1 10
 expect engine $PHANTOM2 dead == 0
 expect engine $PHANTOM2 health > 20 -- scene: the shout's own harm can't kill it
@@ -90,7 +90,7 @@ step phantom3
 need game
 tell bot:friend spawn 2F2DC
 wait 3
-set PHANTOM3 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=0' -- scene: the friend's phantom
+set PHANTOM3 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy kind=human at=[^ ]+ dead=[0]' -- scene: the friend's phantom
 expect engine $PHANTOM3 3d == 1 10
 expect engine $PHANTOM3 dead == 0
 expect engine $PHANTOM3 health > 20 -- scene: the shout's own harm can't kill it
