@@ -292,7 +292,9 @@ namespace Protocol
 	//    which quests make a story with two sides (kSideRows), each game says which side its own world took (kOwnSides), and
 	//    the server says which is the group's and who stands apart from it (kSides); who is about to choose is said to
 	//    everyone (kSideAsk).
-	inline constexpr std::uint16_t VERSION = 51;
+	// 52: an NPC's state says whether it is landing (NpcGraph::landing), so a copy that is down before its runner is not told to
+	//    take off again.
+	inline constexpr std::uint16_t VERSION = 52;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -2165,13 +2167,14 @@ namespace Protocol
 	// diving, flapping or gliding: docs/DESIGN.md, "Dragons"). TurnDelta and PitchDelta in thousandths (the graph's own
 	// units), TargetSpeed in whole units per second; all 0 for an NPC whose race does not fly (its copy's graph keeps the
 	// engine's). crash: the NPC died flying and its body still falls or slides (NpcRules::Crash): its runner goes on
-	// sending where it is, and every copy follows it there before it dies.
+	// sending where it is, and every copy follows it there before it dies. landing: a flyer whose landing has begun and is not over.
 	struct NpcGraph
 	{
 		std::int16_t turnDelta = 0;
 		std::int16_t pitchDelta = 0;
 		std::int16_t targetSpeed = 0;
 		bool         crash = false;
+		bool         landing = false;
 
 		bool operator==(const NpcGraph&) const = default;
 	};
@@ -6210,7 +6213,7 @@ namespace Protocol
 			w.U16(static_cast<std::uint16_t>(graph.turnDelta));
 			w.U16(static_cast<std::uint16_t>(graph.pitchDelta));
 			w.U16(static_cast<std::uint16_t>(graph.targetSpeed));
-			w.U8(graph.crash ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>((graph.crash ? 1 : 0) | (graph.landing ? 2 : 0)));
 		}
 		return w.Data();
 	}
@@ -6235,7 +6238,9 @@ namespace Protocol
 			npc.graph.turnDelta = static_cast<std::int16_t>(r.U16());
 			npc.graph.pitchDelta = static_cast<std::int16_t>(r.U16());
 			npc.graph.targetSpeed = static_cast<std::int16_t>(r.U16());
-			npc.graph.crash = r.U8() != 0;
+			const auto bits = r.U8();
+			npc.graph.crash = (bits & 1) != 0;
+			npc.graph.landing = (bits & 2) != 0;
 			if (r.Ok() && (npc.key.id == 0 || !npc.state.IsFinite())) {
 				return std::nullopt;
 			}

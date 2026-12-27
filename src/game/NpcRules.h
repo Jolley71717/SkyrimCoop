@@ -774,6 +774,19 @@ namespace NpcRules
 		Step                             told = Step::kNone;
 	};
 
+	// An NPC's fly state, as the engine numbers them (+6AE9C0).
+	enum class Fly : std::uint8_t
+	{
+		kNone,
+		kTakeOff,
+		kCruising,
+		kHovering,
+		kLanding,
+		kPerching,
+		kAction,
+	};
+	[[nodiscard]] constexpr bool InTheAir(Fly a_fly) { return a_fly != Fly::kNone && a_fly != Fly::kPerching; }
+
 	// An NPC this game took over while it landed as a copy. The engine's AI ends a landing nowhere (it takes off from
 	// standing, hovering and perching: +722E10): only the graph's own word of it does, and a graph cut short never says it.
 	// Given this long, then its flight is ended.
@@ -788,6 +801,40 @@ namespace NpcRules
 	{
 		return !a_landing || a_copyAgain ? Landing::kOver : a_since < LANDING_LASTS ? Landing::kWait : Landing::kEnd;
 	}
+
+	// A copy's flight beside its runner's, each tick: whether it missed a landing or a take-off, and what it is told.
+	//
+	// A copy may be down before its runner: seen in a game, it was told to take off as its runner touched down, and flew on
+	// the spot for 12 s. So a runner that is landing asks for no take-off, nor does one whose copy landed this short a time
+	// ago (LANDING_LASTS): the runner, who began the same landing, is about to be down too.
+	class FlightMend
+	{
+	public:
+		struct Told
+		{
+			Grounding::Step land = Grounding::Step::kNone;
+			TakingOff::Step rise = TakingOff::Step::kNone;
+		};
+
+		// a_held: something else has it now.
+		[[nodiscard]] Told Next(bool a_runnerStands, bool a_runnerLands, Fly a_copy, bool a_held, Clock::time_point a_now)
+		{
+			if (a_copy == Fly::kLanding) {
+				landedAt = a_now;
+			}
+			const bool flies = InTheAir(a_copy);
+			const bool lands = a_runnerLands || (landedAt && a_now - *landedAt < LANDING_LASTS);
+			return { grounding.Next(a_runnerStands, flies, a_held, a_now), takingOff.Next(!a_runnerStands && !lands, !flies, a_held, a_now) };
+		}
+
+		// Its graph turned a take-off away.
+		void TurnedAway(Clock::time_point a_now) { takingOff.TurnedAway(a_now); }
+
+	private:
+		Grounding                        grounding;
+		TakingOff                        takingOff;
+		std::optional<Clock::time_point> landedAt;
+	};
 
 	// Whether this game kills now an NPC alive here that the session has dead (CopyHealth::KillsOnLoad): not while it is in
 	// a kill move (the move kills it), nor while it is a copy whose runner's body crashes (HoldsDeath: it follows that body
