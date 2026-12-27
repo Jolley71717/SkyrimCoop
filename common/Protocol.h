@@ -11074,6 +11074,9 @@ namespace Protocol
 		{
 			kOnFoot = 0,
 			kRiding = 1,  // on the cart; one this version doesn't know passes, and is shown nowhere
+			kMaking = 2,  // on foot, as the rest: their character is being made
+			kKeep = 3,    // in Helgen Keep
+			kCave = 4,    // in the cave under it
 		};
 		std::uint32_t             playerId = 0;
 		std::uint8_t              place = kOnFoot;

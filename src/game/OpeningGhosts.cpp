@@ -72,7 +72,8 @@ namespace OpeningGhosts
 			bool                                  full = false;  // the cart has no place for it
 			float                                 off = 0.0f;    // its hips from where they should be, as last looked
 		};
-		std::map<std::uint32_t, Figure> figures;
+		std::map<std::uint32_t, Figure>       figures;
+		std::map<std::uint32_t, std::uint8_t> farthest;  // the place last told of each (GhostRules::News); stays through a load
 		Clock::time_point               nextSay{};
 		Clock::time_point               nextLooks{};
 		std::uint32_t                   sequence = 0;
@@ -375,7 +376,7 @@ namespace OpeningGhosts
 			return;
 		}
 		const auto cart = CartOf(ours);
-		const auto place = cart ? Protocol::OpeningPart::kRiding : Protocol::OpeningPart::kOnFoot;
+		const auto place = GhostRules::PlaceAt(cart != nullptr, NewGame::Stage());
 		if (now >= nextLooks) {
 			nextLooks = now + GhostRules::LOOKS_EVERY;
 			if (const auto looks = LocalPlayer::Looks()) {
@@ -398,7 +399,7 @@ namespace OpeningGhosts
 		}
 	}
 
-	void Heard(const Protocol::OpeningPart& a_part)
+	std::string_view Heard(const Protocol::OpeningPart& a_part)
 	{
 		using MT = Protocol::MessageType;
 		const auto type = Protocol::PeekType(a_part.said);
@@ -407,11 +408,15 @@ namespace OpeningGhosts
 				auto& figure = figures[a_part.playerId];
 				// The channel can reorder: an older one says nothing.
 				if (figure.state && static_cast<std::int32_t>(state->sequence - figure.state->sequence) <= 0 && figure.heardAt && Clock::now() - *figure.heardAt < GhostRules::SILENT_AFTER) {
-					return;
+					return {};
 				}
 				figure.state = *state;
 				figure.place = a_part.place;
 				figure.heardAt = Clock::now();
+				if (const auto news = GhostRules::News(a_part.place, farthest[a_part.playerId]); !news.empty()) {
+					logs::info("Opening: player {} has come to place {} ({})", a_part.playerId, a_part.place, news);
+					return news;
+				}
 			}
 		} else if (type == MT::kPlayerLooks) {
 			if (const auto looks = Protocol::DecodePlayerLooks(a_part.said)) {
@@ -426,10 +431,12 @@ namespace OpeningGhosts
 			}
 		}
 		// The rest (a face, actions) is for one on foot: not shown yet.
+		return {};
 	}
 
 	void Left(std::uint32_t a_playerId)
 	{
+		farthest.erase(a_playerId);
 		if (const auto it = figures.find(a_playerId); it != figures.end()) {
 			Remove(it->first, it->second, "they are out of their opening");
 			figures.erase(it);
@@ -442,6 +449,7 @@ namespace OpeningGhosts
 			Remove(player, figure, "our own opening is over, or the session");
 		}
 		figures.clear();
+		farthest.clear();
 		nextSay = nextLooks = {};
 	}
 
