@@ -24,4 +24,9 @@ namespace CellKeep
 	// moved, or none. a_waits: whether another cell is under it that it could not be moved into yet (not attached, or a cell
 	// concerned only just): to be asked again in a moment.
 	std::optional<Moved> Keep(RE::Actor* a_actor, bool* a_waits = nullptr);
+
+	// Puts an actor into another space, loaded here or not, as a script's MoveTo does: inside (a_cell) or outside (a_world, the
+	// cell found by the place). It is taken out of its furniture, its 3D goes or comes with the cell it is in, and its AI goes on
+	// from there. False: this game lacks the place, or a cell concerned was attached only just (ask again in a moment).
+	bool PutInto(RE::Actor* a_actor, std::uint32_t a_cell, std::uint32_t a_world, const RE::NiPoint3& a_position, float a_heading);
 }

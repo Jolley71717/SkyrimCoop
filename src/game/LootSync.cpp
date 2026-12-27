@@ -6,6 +6,7 @@
 #include "Text.h"
 
 #include "DevLine.h"
+#include "game/MadeThings.h"
 #include "game/BodyThings.h"
 #include "game/CallHook.h"
 #include "game/DropSync.h"
@@ -871,27 +872,17 @@ namespace LootSync
 			return text;
 		}
 
-		// The enchantment a stack gets: its form, or for one made as the game ran the engine's own maker's, which gives the one with
-		// the same effects while there is one, and counts who has it (+63F130, ID 36165, weapons; +63F1D0, ID 36166, armor; SE IDs 35263, 35264).
+		// The enchantment a stack gets: its form, or for one made as the game ran one that does the same (MadeThings::Make).
 		RE::FormID EnchantmentOf(const BodyThings::Kind& a_kind, RE::TESBoundObject* a_item)
 		{
 			if (a_kind.effects.empty()) {
 				return a_kind.enchantment;
 			}
-			const auto               manager = RE::BGSCreatedObjectManager::GetSingleton();
-			RE::BSTArray<RE::Effect> effects;
+			std::vector<Protocol::MadePart> parts;
 			for (const auto& one : a_kind.effects) {
-				const auto base = RE::TESForm::LookupByID<RE::EffectSetting>(one.id);
-				if (!base) {
-					return 0;
-				}
-				auto& effect = effects.emplace_back();
-				effect.effectItem.magnitude = Numbers::Or(one.magnitude, 0.0f, "an enchantment's size");
-				effect.effectItem.area = one.area;
-				effect.effectItem.duration = one.duration;
-				effect.baseEffect = base;
+				parts.push_back({ .effect = one.id, .magnitude = one.magnitude, .area = one.area, .duration = one.duration });
 			}
-			const auto made = !manager ? nullptr : a_item->Is(RE::FormType::Armor) ? manager->AddArmorEnchantment(effects) : manager->AddWeaponEnchantment(effects);
+			const auto made = MadeThings::Make(a_item, parts);
 			return made ? made->GetFormID() : 0;
 		}
 

@@ -440,7 +440,8 @@ private:
 	static bool Same(const Protocol::DroppedItem& a_old, const Protocol::DroppedItem& a_new)
 	{
 		return a_old.base == a_new.base && a_old.count <= a_new.count && std::abs(a_old.health - a_new.health) < 0.005f && a_old.enchantment == a_new.enchantment &&
-		       a_old.enchantmentMax == a_new.enchantmentMax && a_old.soul == a_new.soul && a_old.name == a_new.name;
+		       a_old.enchantmentMax == a_new.enchantmentMax && a_old.soul == a_new.soul && a_old.name == a_new.name &&
+		       a_old.made == a_new.made;
 	}
 
 	// a_drop goes to its taker. Where its dropper had it from that same player, straight or by others in between, the item is

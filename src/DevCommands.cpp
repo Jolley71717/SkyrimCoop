@@ -26,11 +26,14 @@
 #include "game/FaceRules.h"
 #include "game/FriendMarkers.h"
 #include "game/Beasts.h"
+#include "game/Guards.h"
+#include "game/Scenes.h"
 #include "game/Altars.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
 #include "game/LooksTry.h"
 #include "game/NewGame.h"
+#include "game/OpeningGhosts.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/HelpBoxes.h"
@@ -640,9 +643,12 @@ namespace DevCommands
 		}
 
 		// newgame [together | ready [off] | start | begin | racemenu close]: the waiting room, our own new game and the opening
-		// (NewGame::Command).
+		// (NewGame::Command). newgame friends: the figures of friends in our opening (OpeningGhosts::Describe).
 		std::string NewGameCommand(std::string_view a_args)
 		{
+			if (a_args == "friends") {
+				return OpeningGhosts::Describe();
+			}
 			return NewGame::Command(a_args);
 		}
 		// bring [status]: `bring` asks every other player to come to ours, as the bring key does; `bring status` says asks
@@ -773,6 +779,18 @@ namespace DevCommands
 		std::string BeastsCommand(std::string_view)
 		{
 			return Beasts::Describe();
+		}
+
+		// scenes: the scenes a quest waits for that play here, and who leads each (Scenes::Describe).
+		std::string ScenesCommand(std::string_view)
+		{
+			return Scenes::Describe();
+		}
+
+		// guards [form id]: what scripts did of NPCs' protection, or what one NPC has here (Guards::Command).
+		std::string GuardsCommand(std::string_view a_args)
+		{
+			return Guards::Command(a_args);
 		}
 
 		// playerhits [last | find | skill <spell hex>]: what NPCs did to players by the one pipe (PlayerHits::Command).
@@ -1725,6 +1743,9 @@ namespace DevCommands
 			add("ccSpeed", speeds.now ? speed(*speeds.now) : "none");
 			add("ccSpeedMax", speeds.now ? speed(speeds.most) : "none");
 			add("stepSpeedMax", speeds.now ? speed(speeds.step) : "none");
+			// of one we place: its path's speed as its last step was given it, and its controller's after that step
+			add("pathSpeed", speeds.now ? speed(speeds.path) : "none");
+			add("ccSpeedAfter", speeds.now ? speed(speeds.after) : "none");
 			add("airborne", flag(charState == 1 || charState == 2));
 			bool inJump = false;
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");
@@ -2059,6 +2080,9 @@ namespace DevCommands
 			// what a quest can hold it by (a dragon in its mound): the engine's own answer to whether blows pass through it, its
 			// life state restrained, and whether it may fly
 			add("ghost", flag(actor->IsGhost()));
+			// whether blows and spells take nothing from it, by the engine's own answer (Alduin, until Dragonrend is on him)
+			add("invulnerable", flag(actor->AsMagicTarget()->IsInvulnerable()));
+			add("dragonrend", mind(RE::ActorValue::kDragonRend));
 			if (const auto state = actor->AsActorState()) {
 				add("restrained", flag(state->GetLifeState() == RE::ACTOR_LIFE_STATE::kRestrained));
 				add("mayFly", flag(state->actorState2.allowFlying != 0));
@@ -2264,6 +2288,8 @@ namespace DevCommands
 			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
 			{ "duel", Duels::Command },
 			{ "beasts", BeastsCommand },
+			{ "scenes", ScenesCommand },
+			{ "guards", GuardsCommand },
 			{ "followers", FollowersCommand },
 			{ "horses", HorsesCommand },
 			{ "playerhits", PlayerHitsCommand },

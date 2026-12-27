@@ -8,6 +8,7 @@
 
 namespace RE
 {
+	class SpellItem;
 	class TESForm;
 	class TESObjectREFR;
 	class TESQuest;
@@ -56,9 +57,18 @@ namespace Keeps
 	bool HandOver(RE::TESObjectREFR* a_thing);
 
 	// ... one of a kind (or drawn from a list), and takes a_instead back for it; or only puts a disabled reference in the
-	// world. False: it took no call. Main thread.
+	// world, or takes one out. False: it took no call. Main thread.
 	bool Hand(RE::TESForm* a_thing, std::uint32_t a_count, RE::TESForm* a_instead);
 	bool Enable(RE::TESObjectREFR* a_thing);
+	bool Disable(RE::TESObjectREFR* a_thing);
+	// For BeastBlood, by the script engine as the story's own scripts do: a race for an actor; all a container holds and an outfit;
+	// a global's value. Each true once asked, not once done.
+	bool GiveRace(RE::Actor* a_actor, RE::TESRace* a_race);
+	bool GiveBack(RE::TESObjectREFR* a_from, RE::Actor* a_to, RE::BGSOutfit* a_outfit);
+	bool SetGlobal(RE::TESGlobal* a_global, float a_value);
+
+	// Teaches our player a spell by the script engine's Actor.AddSpell. False: it took no call. Main thread.
+	bool AddSpell(RE::SpellItem* a_spell);
 
 	// The co-save: what each quest gave our player (KeepRules::Ledger).
 	inline constexpr std::uint32_t COSAVE_KEEPS = 0x504B4B53;  // "SKKP"

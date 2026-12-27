@@ -34,7 +34,7 @@
 #include <thread>
 #include <utility>
 
-// windows.h names GetObject a macro (GetObjectA); a Papyrus variable's GetObject is CommonLib's own.
+// windows.h names GetObject a macro (GetObjectA); a Papyrus variable's GetObject is CommonLib's own, and the default objects'.
 #ifdef GetObject
 #	undef GetObject
 #endif
@@ -55,9 +55,12 @@ namespace WorldObjects
 				kLock,
 				kUse,
 				kTrigger,  // our player walked into a trigger volume (TriggerRules)
+				kHit,      // our player hit a thing whose script answers hits (UseRules::HitBegins)
+				kChild,    // a lever a friend pressed activated `child` in turn (UseRules::ChildStarts)
 			};
 			Kind        kind = Kind::kOpenClose;
 			RE::FormID  ref = 0;
+			RE::FormID  child = 0;  // kChild
 			bool        byOurPlayer = false;
 			TriggerRules::Telling telling = TriggerRules::Telling::kNow;  // kTrigger: when it is said (a load's: TriggerRules::Said)
 			bool        shared = false;  // kTrigger: a shared one ...
@@ -138,6 +141,9 @@ namespace WorldObjects
 		// ---- what a use did (UseRules; docs/DESIGN.md, "What a use did") ----
 		std::uint32_t         useSeq = 0;  // our player's uses of a mechanism, numbered from 1
 		UseRules::Capture     capture;     // what our player's uses did near their mechanisms
+		UseRules::ChildStarts childStarts;  // the levers friends pressed whose activate children may need a start
+		std::atomic<bool>     watchesLevers{ false };  // ... any: the activate event's sink looks for their children's
+		Clock::time_point     leversSeen{};
 		UseRules::EnableWatch enables;     // ... the references near them enabled or not, read every scan
 		// What friends' uses did, made here where our stand-in's use did not: from the tick, and from the animation hook
 		// (on whichever thread sends an event: a script's, the main one), which holds back this game's own repeat of an
@@ -488,6 +494,15 @@ namespace WorldObjects
 			return a_a->GetPosition().GetDistance(a_b->GetPosition());
 		}
 
+		// Furniture its player presses and never gets into: the game says so by a keyword, one of its default objects, and skips
+		// the seating for it. The pillar levers of Bleak Falls Barrow and Yngol Barrow are such, though their markers say a seat.
+		bool PressedOnly(const RE::TESFurniture* a_base)
+		{
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			const auto keyword = objects ? objects->GetObject<RE::BGSKeyword>(RE::DEFAULT_OBJECT::kKeywordActivatorFurnitureNoPlayer) : nullptr;
+			return a_base && keyword && a_base->HasKeyword(keyword);
+		}
+
 		RefRules::Facts FactsOf(RE::TESObjectREFR* a_ref)
 		{
 			RefRules::Facts facts;
@@ -515,6 +530,10 @@ namespace WorldObjects
 				}
 			case RE::FormType::Container:
 				facts.base = RefRules::Base::kContainer;
+				break;
+			case RE::FormType::Furniture:
+				facts.base = RefRules::Base::kFurniture;
+				facts.pressed = PressedOnly(base->As<RE::TESFurniture>());
 				break;
 			default:
 				break;
@@ -579,6 +598,7 @@ namespace WorldObjects
 		{
 			bool          answers = false;
 			std::uint32_t does = TriggerScripts::kNothing;
+			bool          hit = false;  // it has code for a hit (OnHit)
 		};
 		std::mutex                                                    scriptsLock;
 		std::unordered_map<std::string, std::optional<PexRead::Script>> scriptFiles;
@@ -647,6 +667,7 @@ namespace WorldObjects
 			} else if (TriggerScripts::AnswersEnter(a_type, lookup)) {
 				answer = { .answers = true, .does = TriggerScripts::Of(a_type, lookup) };
 			}
+			answer.hit = TriggerScripts::AnswersHit(a_type, lookup);
 			++(a_ahead ? readAhead : readInGame);
 			std::lock_guard guard{ scriptsLock };
 			return scriptAnswers.try_emplace(std::move(key), answer).first->second;
@@ -782,6 +803,12 @@ namespace WorldObjects
 			return all;
 		}
 
+		// Whether a script of a_ref's own has code for a hit on it. Any thread.
+		bool AnswersHit(RE::TESObjectREFR* a_ref)
+		{
+			return std::ranges::any_of(ScriptsOf(a_ref), [](const Bound& a_script) { return !a_script.alias && AnswerOf(a_script.type).hit; });
+		}
+
 		// What a reference that sent a trigger event is (TriggerRules::Of reads it).
 		TriggerRules::Class TriggerClassOf(RE::TESObjectREFR* a_ref, const AreaAnswer& a_answer)
 		{
@@ -840,27 +867,31 @@ namespace WorldObjects
 			return VtableHook::Slot(vtable, 0x1, StandInTriggerHook<E>::Thunk, StandInTriggerHook<E>::Original, "World"sv, a_what);
 		}
 
-		// A friend's set-off, made here: OnTriggerEnter sent to the trigger's scripts and relayed to its aliases with
-		// a_actor as the one who walked in, as the game's own sink does (+9E01A0: SendEvent, then RelayEvent +9E3580). The
-		// script machine copies the argument as it sends (the game's sink passes one on its stack), so it is ours to keep.
-		bool SetOff(RE::TESObjectREFR* a_trigger, RE::TESObjectREFR* a_actor)
+		// A script event with a_actor as the one who did it, sent to a_ref's scripts and relayed to its aliases, as the game's
+		// own sinks do (a trigger's at +9E01A0: SendEvent, then RelayEvent +9E3580). The script machine copies the argument as it
+		// sends (the game's sink passes one on its stack), so it is ours to keep.
+		bool SendTo(RE::TESObjectREFR* a_ref, std::string_view a_event, RE::TESObjectREFR* a_actor)
 		{
 			using namespace RE::BSScript;
 			const auto skyrimVM = RE::SkyrimVM::GetSingleton();
 			const auto vm = Internal::VirtualMachine::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			if (!skyrimVM || !policy || !a_trigger || !a_actor) {
+			if (!skyrimVM || !policy || !a_ref || !a_actor) {
 				return false;
 			}
-			const auto handle = policy->GetHandleForObject(a_trigger->GetFormType(), a_trigger);
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
 			if (handle == policy->EmptyHandle()) {
 				return false;
 			}
-			RE::BSFixedString                               name{ TriggerRules::ENTER_EVENT.data() };
+			RE::BSFixedString                               name{ a_event.data() };
 			RE::FunctionArguments<RE::TESObjectREFR*> args{ std::move(a_actor) };
 			skyrimVM->SendAndRelayEvent(handle, &name, &args, nullptr);
 			return true;
 		}
+
+		// A friend's set-off, made here: OnTriggerEnter with a_actor as the one who walked in.
+		bool SetOff(RE::TESObjectREFR* a_trigger, RE::TESObjectREFR* a_actor) { return SendTo(a_trigger, TriggerRules::ENTER_EVENT, a_actor); }
+
 
 		// The game writes here (the lock, the open state, a stand-in's use) are the main thread's: each asserts it
 		// (MainThread::Assert: off it, logged once and counted, `refs` offmain=).
@@ -1294,6 +1325,16 @@ namespace WorldObjects
 			return !held->aliases.empty();
 		}
 
+		// ... and so what a use did to it is remembered nowhere (UseRules::KEPT_THOUGH_HELD: but for a few, while their quest needs them).
+		bool Unkept(RE::TESObjectREFR* a_ref, std::uint8_t a_what)
+		{
+			if (!QuestHolds(a_ref)) {
+				return false;
+			}
+			const auto row = UseRules::KeptBy(a_ref->GetFormID(), a_what);
+			return !row || !QuestSync::RunsWithNone(row->quest, row->ends);
+		}
+
 		// This world has it so now: it goes in the world's record, and no older word on it waits. A quest's is remembered nowhere.
 		void Stands(const Protocol::UseMark& a_mark, bool a_quest)
 		{
@@ -1320,7 +1361,7 @@ namespace WorldObjects
 			Protocol::UseEffect effect{ .ref = a_ref->GetFormID(), .what = a_what };
 			effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
 			effect.cell = WorldRecord::CellOf(a_ref);
-			effect.quest = QuestHolds(a_ref);
+			effect.quest = Unkept(a_ref, a_what);
 			if (!capture.Add(a_seq, effect.ref, a_what, a_event, a_at, effect.cell, effect.quest)) {
 				return false;
 			}
@@ -1369,7 +1410,7 @@ namespace WorldObjects
 		void PieceChanged(RE::TESObjectREFR* a_ref, Protocol::UseEffect a_effect, bool a_session, Clock::time_point a_now)
 		{
 			a_effect.cell = WorldRecord::CellOf(a_ref);
-			a_effect.quest = QuestHolds(a_ref);
+			a_effect.quest = Unkept(a_ref, a_effect.what);
 			Stands(Protocol::MarkOf(a_effect), a_effect.quest);
 			logs::info("World: {:08X}, which a use moved before, {} now", a_effect.ref,
 				a_effect.what == Protocol::UseEffect::kAnim ? std::format("played '{}'", a_effect.event) : a_effect.what == Protocol::UseEffect::kDisable ? "is disabled" : "is enabled");
@@ -1480,7 +1521,7 @@ namespace WorldObjects
 				}
 				const auto ref = Find(id);
 				logs::info("World: {:08X}, switched back and forth before, rests {}; said so", id, disabled ? "disabled" : "enabled");
-				pieceSays.Add({ .ref = id, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, .cell = WorldRecord::CellOf(ref), .quest = QuestHolds(ref) }, a_now);
+				pieceSays.Add({ .ref = id, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, .cell = WorldRecord::CellOf(ref), .quest = Unkept(ref, disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable) }, a_now);
 			}
 		}
 
@@ -1552,7 +1593,7 @@ namespace WorldObjects
 				due.push_back(std::move(make));
 			}
 			for (const auto& effect : mirror.TakeMatched()) {
-				Stands(Protocol::MarkOf(effect), effect.quest || QuestHolds(Find(effect.ref)));
+				Stands(Protocol::MarkOf(effect), effect.quest || Unkept(Find(effect.ref), effect.what));
 			}
 			for (const auto& make : due) {
 				const auto& effect = make.effect;
@@ -1564,7 +1605,7 @@ namespace WorldObjects
 					continue;
 				}
 				const auto mark = Protocol::MarkOf(effect);
-				const bool quest = effect.quest || QuestHolds(ref);
+				const bool quest = effect.quest || Unkept(ref, effect.what);
 				if (Traps::IsTrap(ref)) {
 					++useCounts.refusedKind;  // a trap is made by its own word (src/game/Traps.h), never by a use's effect
 					continue;
@@ -1642,7 +1683,7 @@ namespace WorldObjects
 				}
 				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
 			};
-			if (Traps::IsTrap(ref) || QuestHolds(ref)) {
+			if (Traps::IsTrap(ref) || Unkept(ref, a_mark.on == Protocol::UseMark::kEnabled ? Protocol::UseEffect::kEnable : Protocol::UseEffect::kDisable)) {
 				cant(a_mark);
 				return a_mark;
 			}
@@ -1795,9 +1836,35 @@ namespace WorldObjects
 			logs::info("World: our player walked into trigger {:08X}, use {}; the others set it off too", a_event.ref, use.seq);
 		}
 
+		// Our player's hit, read in the hit event's sink: what it does near it is watched as a use's effects are. No use is said:
+		// the others' stand-ins hit nothing, and what the effects name is made there by itself.
+		void LookHit(const Event& a_event, RE::TESObjectREFR* a_ref, Clock::time_point a_now)
+		{
+			const bool watched = std::ranges::any_of(capture.Watched(a_now), [&](const auto& a_use) { return a_use.mechanism == a_event.ref; });
+			if (!Sharing() || !UseRules::HitBegins({ .shareable = true, .answers = a_event.read, .watched = watched })) {
+				return;
+			}
+			const auto seq = ++useSeq;
+			capture.Begin(seq, a_event.ref, a_event.at);
+			lastBegunAt = a_now;
+			listening.store(true, std::memory_order_relaxed);
+			for (const auto& [id, disabled] : a_event.baseline) {
+				enables.Baseline(id, disabled);
+			}
+			nextEnableScan = a_now + RefRules::SCAN_EVERY;
+			ScanEnables(a_now);  // what changed since the sink's read
+			logs::info("World: our player hit {:08X} ({}), whose script answers hits, use {}; what it does goes to the others", a_event.ref, RefRules::KindName(FactsOf(a_ref)), seq);
+		}
+
 		// A queued event, read now: the part of the reference it is about, reported if the session doesn't know it.
 		void Look(const Event& a_event, const SendFn& a_send, Clock::time_point a_now)
 		{
+			if (a_event.kind == Event::Kind::kChild) {
+				if (childStarts.Started(a_event.ref)) {
+					logs::info("World: the lever {:08X} a friend pressed activated {:08X} here", a_event.ref, a_event.child);
+				}
+				return;
+			}
 			if (!RefRules::Shareable(a_event.ref)) {
 				return;
 			}
@@ -1816,6 +1883,10 @@ namespace WorldObjects
 			}
 			if (Traps::IsTrap(ref)) {
 				return;  // a trap's state and its use are its own word's (src/game/Traps.h): never a door's or a mechanism's
+			}
+			if (a_event.kind == Event::Kind::kHit) {
+				LookHit(a_event, ref, a_now);
+				return;
 			}
 			const auto facts = FactsOf(ref);
 			const auto shares = RefRules::Of(facts);
@@ -1956,6 +2027,21 @@ namespace WorldObjects
 			a_event.read = true;
 		}
 
+		// Our player's hit on a_ref, read as the game tells of it: its script gets its OnHit after. Whether it is one to watch.
+		bool ReadHit(RE::TESObjectREFR* a_ref, Event& a_event)
+		{
+			// (an actor is hit all the time: nothing is asked of one's scripts)
+			if (!a_ref || a_ref->Is(RE::FormType::ActorCharacter) || !inSession.load(std::memory_order_relaxed) || !a_ref->Is3DLoaded() ||
+				!UseRules::HitBegins({ .shareable = RefRules::Shareable(a_ref->GetFormID()), .trap = Traps::IsTrap(a_ref), .answers = AnswersHit(a_ref) })) {
+				return false;
+			}
+			a_event.at = Clock::now();
+			ownUseAt.store(a_event.at.time_since_epoch().count(), std::memory_order_relaxed);
+			a_event.baseline = EnableReads(a_ref);
+			a_event.read = true;
+			return true;
+		}
+
 		// A stand-in's move of an item: queued when it holds a loan of it (ReadLentMoves).
 		// Our player's own are asked for by the sinks that tell the session of them (LeftByUs, PutByUs).
 		void QueueLentMove(const RE::TESContainerChangedEvent& a_event)
@@ -2038,6 +2124,7 @@ namespace WorldObjects
 			public RE::BSTEventSink<RE::TESOpenCloseEvent>,
 			public RE::BSTEventSink<RE::TESLockChangedEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>,
+			public RE::BSTEventSink<RE::TESHitEvent>,
 			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
 			public RE::BSTEventSink<RE::TESQuestStageEvent>
 		{
@@ -2069,12 +2156,28 @@ namespace WorldObjects
 
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
 			{
+				// What a lever a friend pressed activates in turn comes with the lever as the user.
+				if (a_event && watchesLevers.load(std::memory_order_relaxed) && a_event->objectActivated && a_event->actionRef && !a_event->actionRef->Is(RE::FormType::ActorCharacter)) {
+					Queue({ .kind = Event::Kind::kChild, .ref = a_event->actionRef->GetFormID(), .child = a_event->objectActivated->GetFormID() });
+				}
 				// Only our player's uses: a stand-in's use (a friend's, made here) or an NPC's is not reported.
 				if (a_event && a_event->objectActivated && IsOurPlayer(a_event->actionRef.get())) {
 					const auto ref = a_event->objectActivated.get();
 					Event use{ .kind = Event::Kind::kUse, .ref = ref ? ref->GetFormID() : 0, .byOurPlayer = true };
 					ReadUse(ref, use);
 					Queue(std::move(use));
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESHitEvent* a_event, RE::BSTEventSource<RE::TESHitEvent>*) override
+			{
+				if (a_event && a_event->target && IsOurPlayer(a_event->cause.get())) {
+					const auto ref = a_event->target.get();
+					Event      hit{ .kind = Event::Kind::kHit, .ref = ref->GetFormID(), .byOurPlayer = true };
+					if (ReadHit(ref, hit)) {
+						Queue(std::move(hit));
+					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -2171,6 +2274,7 @@ namespace WorldObjects
 		events->AddEventSink<RE::TESOpenCloseEvent>(&sinks);
 		events->AddEventSink<RE::TESLockChangedEvent>(&sinks);
 		events->AddEventSink<RE::TESActivateEvent>(&sinks);
+		events->AddEventSink<RE::TESHitEvent>(&sinks);
 		events->AddEventSink<RE::TESContainerChangedEvent>(&sinks);
 		events->AddEventSink<RE::TESQuestStageEvent>(&sinks);
 		installed = true;
@@ -2235,6 +2339,8 @@ namespace WorldObjects
 			followed.Set({});
 			heldForRide.clear();
 			heldUses.clear();
+			childStarts.Clear();
+			watchesLevers.store(false, std::memory_order_relaxed);
 			loans.Clear();
 			{
 				std::lock_guard guard{ movesLock };
@@ -2270,6 +2376,48 @@ namespace WorldObjects
 		words.Clear();
 		bookBefore.Clear();
 		askAgain = ownLoad = false;
+	}
+
+	namespace
+	{
+		// The engine's own word on whether a reference's activate children are on their way (its timer is past 0), and its start
+		// of them, as an animation event of the reference makes it: each after its delay, with the parent as the user, saved.
+		bool ChildrenRun(RE::TESObjectREFR* a_ref)
+		{
+			using Func = bool (*)(RE::TESObjectREFR*);
+			static const REL::Relocation<Func> run{ REL::RelocationID(19856, 20263) };  // SE +2A8C90, AE +302BC0
+			return a_ref && a_ref->extraList.HasType(RE::ExtraDataType::kActivateRefChildren) && run(a_ref);
+		}
+		void RunChildren(RE::TESObjectREFR* a_ref)
+		{
+			using Func = void (*)(RE::TESObjectREFR*, RE::TESObjectREFR*);
+			static const REL::Relocation<Func> start{ REL::RelocationID(19857, 20264) };  // SE +2A8CC0, AE +302BF0
+			start(a_ref, nullptr);
+		}
+
+		// The levers friends pressed: their activate children started by us where nothing did (UseRules::ChildStarts).
+		void StartChildren(Clock::time_point a_now)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto since = std::exchange(leversSeen, a_now);
+			if (childStarts.Size() == 0) {
+				return;
+			}
+			const auto ran = ui && ui->GameIsPaused() ? Clock::duration{} : (std::min)(a_now - since, Clock::duration{ std::chrono::milliseconds(250) });
+			const auto start = childStarts.Look(ran, [](std::uint32_t a_ref) { return ChildrenRun(Find(a_ref)); }, [](std::uint32_t a_ref) { return mirror.Awaits(a_ref); });
+			for (const auto id : start) {
+				const auto ref = Find(id);
+				if (!Sharing() || !ref || ref->IsDisabled() || ref->IsDeleted() || !ref->Is3DLoaded()) {
+					logs::info("World: what {:08X} activates in turn is not started here: it is not in this world now", id);
+					continue;
+				}
+				NoteThread("a pressed lever's activate children started");
+				ActionLog::Did("use", ref);
+				RunChildren(ref);
+				logs::info("World: what {:08X} activates in turn was started by no animation of its; started here", id);
+			}
+			watchesLevers.store(childStarts.Size() != 0, std::memory_order_relaxed);
+		}
 	}
 
 	void Frame(const SendFn& a_send)
@@ -2334,6 +2482,7 @@ namespace WorldObjects
 		for (const auto& held : std::exchange(heldUses, {})) {
 			Use(held.use, held.since);
 		}
+		StartChildren(now);
 		MakeEffects(now);
 		if (now >= nextMarkTry && waitingMarks.Size() != 0) {
 			nextMarkTry = now + RefRules::RETRY_EVERY;
@@ -2764,11 +2913,20 @@ namespace WorldObjects
 		Lend(standIn, a_use.lent);
 		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
 		ActionLog::Did("use", ref);
-		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
+		// A lever that is furniture: its own activation turns away whoever is not the player (+26F340; SE +21A4B0, ID 17034),
+		// so its scripts are sent the use, once, and what it activates in turn is seen to after (StartChildren).
+		const bool made = facts.pressed ? SendTo(ref, "OnActivate"sv, standIn) : ref->ActivateRef(standIn, 0, nullptr, 0, false);
+		if (!made) {
 			++counts.usesRefused;
 			lastRefused = "the game refused it";
 			logs::info("World: player {} used {:08X} ({}); the game refused their stand-in's use", a_use.playerId, a_use.refId, RefRules::KindName(facts));
 			return;
+		}
+		if (facts.pressed) {
+			if (ref->extraList.HasType(RE::ExtraDataType::kActivateRefChildren)) {
+				childStarts.Pressed(ref->GetFormID());
+				watchesLevers.store(true, std::memory_order_relaxed);
+			}
 		}
 		settle.Used(Clock::now());
 		mirror.MadeHere(a_use.playerId, a_use.seq);  // its own run does what the use did, as a rule: its effects wait longer

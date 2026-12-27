@@ -1,7 +1,7 @@
 # A named NPC a friend's game runs beside our player, while this game has it at home far away (docs/DESIGN.md, "NPCs", "One of
-# ours that is elsewhere"): a follower, a quest's or a road encounter's. Published 0.3.2 showed nothing there: it only ever moved
+# ours that is elsewhere" and "One place for each NPC"): a follower, a quest's or a road encounter's. Published 0.3.2 showed nothing there: it only ever moved
 # this game's own reference, and only once that was drawn. Now a copy stands in: it moves, draws, dies as theirs does, goes when
-# it is let go of, is in no save, and this game's own NPC is still at home, alive and untouched.
+# it is let go of, is in no save, and this game's own NPC is still at home, alive and untouched, until it is its turn to run him.
 #   tools\fastlane\fastlane.ps1 bringnpc
 # Stand anywhere: the lane jumps to a test hall and to Riverwood's inn. It writes and loads a save of its own, SkyrimCoopLane, and
 # no other. An NPC killed in the inn just after our player left it is told to the friend; one the friend runs, only if a script killed him. Load a save after it. About six minutes.
@@ -15,7 +15,7 @@ expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 dev console pcb -- set-up: the cells we came from are let go of, with their people
 dev console set timescale to 1 -- set-up
 expect engine 00013486 3d == 0 10 -- the innkeeper's man is at home in Riverwood, not in memory with his 3D
-bot friend --radius 60 --seconds 110 --do '7:claim:13486;7.5:keep:13486:13479;22:draw:on;24:circle:400;90:release:13486'
+bot friend --radius 60 --seconds 110 --do '7:claim:13486;7.5:keep:13486:13479;22:draw:on;24:circle:400;87:place:A0359:0:2164:1324:13348;90:release:13486' -- back on the hall's floor before he is let go of: the circle leads through its walls
 wait until bot:friend 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'owner 00013486 player $FRIEND .ours.' 20
@@ -60,21 +60,24 @@ step let-go
 need game
 expect engine $AGAIN 3d == 1
 wait until bot:friend 'do release 13486' 60
-wait 2
+# Nobody runs him now, and he stood beside our player: ours takes his place there (docs/DESIGN.md, "One place for each NPC").
+wait until game 'NPCs: our 00013486 goes from cell .* to where its last runner had it' 15
+wait until game 'of 00013486 taken away .our own is here now' 10 -- never two of him
+expect engine 00013486 3d == 1 10
+expect engine 00013486 life == 0 -- alive (0 is a living one)
+expect engine 00013486 z > 13000 -- on the hall's floor
+wait 8
 dev npcs 00013486
-expect reply ' owner=0 ' -- nobody runs him now, and our game, which has only a copy, does not ask to
-wait until game 'of 00013486 taken away' 40 -- nobody runs him: the copy goes
+expect reply ' local=00013486 .* role=run ' -- and run here, no copy left
 expect exit bot:friend 0
 wait until game 'Players: player $FRIEND left' 10
 dev console set gamehour to 21.1
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60
-expect engine 00013486 3d == 1 20 -- our own is at home, drawn
-expect engine 00013486 life == 0 -- alive (0 is a living one)
+dev console 00013491.moveto player -- set-up: the inn's bard, wherever his day has him
+expect engine 00013491 3d == 1 20
 wait 3
-dev npcs 00013486
-expect reply ' local=00013486 .* role=run ' -- and run here, no copy left
 
 step ours-comes
 need game
@@ -189,6 +192,5 @@ wait 6 -- time enough for a wrong word of the third
 expect bot:heir count 'npc 0003550C died' == 1 -- each once
 expect bot:heir count 'npc 00013482 died' == 1
 expect bot:heir count 'npc 0001348[A] died killer ' == 0 -- and the third never: he lives in the friend's game
-dev npcs 0001348A
-expect reply ' owner=$HEIR ' -- which still runs him
+expect bot:heir count 'owner 0001348A player' == 1 -- which still runs him: nobody has taken him since
 expect exit bot:heir 0

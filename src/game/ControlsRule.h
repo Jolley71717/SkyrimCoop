@@ -31,6 +31,7 @@ namespace ControlsRule
 		bool                 saving = false;   // its taking stage also takes saving and waiting (SetInChargen), and its giving one gives them
 		bool                 loadOnly = false; // only for a save made without the controls; its quest may have stopped since
 		std::uint16_t        past = 0;         // the quest at this stage or a higher one went past its giving stage; 0: not told so
+		bool                 scenes = false;   // its scenes hold the controls wherever they play: as a hall, for a place that is not one cell
 	};
 	inline constexpr std::array ROWS{
 		// Mercer, in Irkngthand: TG08BEncounterTrigger01Script takes the controls and sets 35 at whatever stage the quest is;
@@ -44,6 +45,9 @@ namespace ControlsRule
 		// Odahviing: 40 starts the scene that sets 55
 		Row{ .quest = "MQ303", .take = 50, .give = 100 },
 		Row{ .quest = "MQ303", .take = 55, .give = 100 },
+		// the Nightingales' oath: 55 starts the scene that sets 57. The Skaal's rite: 320, and its scene's end 330
+		Row{ .quest = "TG08A", .take = 55, .give = 57, .scenes = true },
+		Row{ .quest = "DLC2MQ05", .take = 320, .give = 330, .scenes = true },
 		// a dragon tamed by the scene that sets 330
 		Row{ .quest = "DLC2MQ06", .take = 330, .give = 335, .all = false },
 		// "A Dying Wish", shared by a build before OWN_QUESTS named it: a save made with the controls gone. Its 7 and 40 stay done
@@ -66,7 +70,7 @@ namespace ControlsRule
 		bool past = false;       // the quest went past its giving stage (Row::past), done or not
 		bool atTrigger = false;  // our player is by its trigger
 		bool inHall = true;      // our player is in its hall (true when it has none, or the cell is not known)
-		bool scene = false;      // a scene of the quest plays here (read for a row with a hall)
+		bool scene = false;      // a scene of the quest plays here (read for a row with a hall or with scenes)
 		std::uint16_t current = 0;  // the quest's stage
 	};
 
@@ -82,7 +86,7 @@ namespace ControlsRule
 	// So often a row's controls are given back with no lasting effect (on for LASTING) before it is left alone.
 	inline constexpr std::uint32_t MOST_TRIES = 2;
 	inline constexpr auto          LASTING = std::chrono::seconds{ 30 };
-	// A quest with a hall holds our player while its talks go on. They are over, whatever ended them (the player who began them
+	// A quest with a hall, or whose scenes do, holds our player while its talks go on. They are over, whatever ended them (the player who began them
 	// left the session), once no scene of the quest has played here for SCENE_OVER, or one plays on and on with no new stage
 	// for SCENE_STUCK: all of it play in which our player can neither move nor is asked anything.
 	inline constexpr auto SCENE_OVER = std::chrono::seconds{ 90 };
@@ -133,7 +137,7 @@ namespace ControlsRule
 				const auto& here = a_heres[k];
 				again = (here.given && !given[k]) || again;
 				const bool holds = Holds(ROWS[k], here);
-				const bool waits = holds && ROWS[k].hall != 0 && !a_player.canMove && !a_player.busy;
+				const bool waits = holds && (ROWS[k].hall != 0 || ROWS[k].scenes) && !a_player.canMove && !a_player.busy;
 				if (!waits || here.current != stage[k]) {
 					still[k] = silent[k] = Clock::duration{ 0 };
 				} else {

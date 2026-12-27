@@ -238,6 +238,18 @@ TEST("trigger scripts: a script answers a walk in only with code for it, its own
 	CHECK(w.Of("NotThere") == Verdict::kUnread);
 }
 
+TEST("trigger scripts: a script that answers a hit is told by its code, its own or a type's it extends")
+{
+	World w;
+	w.Add({ .name = "PlainPot", .parent = "ObjectReference", .functions = { { .name = "OnActivate", .code = { Method("Activate", "self", "::t") } }, { .name = "OnHit" } } });
+	w.Add({ .name = "Root", .parent = "ObjectReference", .functions = { { .name = "onhit", .state = "waiting", .code = { Method("PlayAnimation", "self", "::t") } } } });
+	w.Add({ .name = "ModRoot", .parent = "Root" });
+	CHECK(!TriggerScripts::AnswersHit("PlainPot", w.Lookup()));
+	CHECK(TriggerScripts::AnswersHit("Root", w.Lookup()));
+	CHECK(TriggerScripts::AnswersHit("modroot", w.Lookup()));
+	CHECK(!TriggerScripts::AnswersHit("NotThere", w.Lookup()));
+}
+
 TEST("trigger scripts: a gate, an ambush, a scene, another script's variable are the world's: shared")
 {
 	World w;

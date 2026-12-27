@@ -829,7 +829,7 @@ TEST("use marks: in the game, no word of the host's last world is made, what wai
 	CHECK(has("walks.NewWorld();\n\t\t}\n\t\twaitingMarks.Clear();\n\t\tlateMarks.Clear();"));
 	CHECK(has("if (const auto has = WorldRecord::Has(mark); has.Says())"));
 	CHECK(has("if (mirror.Awaits(a_mark.ref)) {\n\t\t\t\treturn a_mark;"));
-	CHECK(has("if (Traps::IsTrap(ref) || QuestHolds(ref))"));
+	CHECK(has("if (Traps::IsTrap(ref) || Unkept(ref, a_mark.on == Protocol::UseMark::kEnabled ? Protocol::UseEffect::kEnable : Protocol::UseEffect::kDisable))"));
 	CHECK(has("WorldObjects::HeardMarks(*msg, true);"));
 	CHECK(has("if (!a_mark.event.empty()) {\n\t\t\t\tpieceWatch.Live(a_mark.ref);"));
 	CHECK(has("if (mark.on != Protocol::UseMark::kUnknown) {\n\t\t\t\tpieceFlips.Used(mark.ref);\n\t\t\t}\n\t\t\tif (a_effect.quest) {"));

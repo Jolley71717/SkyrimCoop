@@ -3,6 +3,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -67,9 +68,40 @@ namespace UseRules
 	constexpr bool MayTakeOurs(bool a_friends, ItemKind a_kind) { return !a_friends || a_kind == ItemKind::kNotItem || Lendable(a_kind); }
 
 	// Whether a script's message is kept off our player's screen: a box ("you lack the required item") meant for the friend whose
-	// use began the run. Answered as its one button pressed. One that asks something (more buttons) is shown as ever, for nobody
-	// knows here what the friend answered; a line in the corner stops no one.
-	constexpr bool HidesBox(bool a_friends, bool a_box, std::size_t a_buttons) { return a_friends && a_box && a_buttons <= 1; }
+	// use began the run. One of one button is answered as if it was pressed. One that asks something (more buttons) is the
+	// friend's to answer, and nobody knows here what they say: the run is left open (ObjectRuns::LeaveOpen), and what a yes does
+	// comes from their game. A line in the corner stops no one, and is hidden only in a run left open.
+	enum class Box : std::uint8_t
+	{
+		kShown,
+		kPressed,
+		kLeftOpen,
+	};
+	constexpr Box BoxOf(bool a_friends, bool a_box, std::size_t a_buttons, bool a_open)
+	{
+		if (!a_friends) {
+			return Box::kShown;
+		}
+		return a_open || (a_box && a_buttons > 1) ? Box::kLeftOpen : a_box ? Box::kPressed : Box::kShown;
+	}
+
+	// ... and the answer of a box left open: no button of it.
+	inline constexpr std::int32_t NO_BUTTON = -1;
+	// A box whose script asks for the no alone, so that any other answer is a yes: that no is its answer.
+	struct NoOf
+	{
+		std::string_view plugin;
+		std::uint32_t    box = 0;  // its ID in that plugin
+		std::int32_t     answer = 0;
+	};
+	inline constexpr std::array NOES{
+		NoOf{ "Dawnguard.esm", 0x002924, 1 },  // the Soul Cairn's lightning rods: a yes wakes three and uses the rod up
+	};
+	[[nodiscard]] inline std::int32_t LeftAnswer(std::string_view a_plugin, std::uint32_t a_box)
+	{
+		const auto it = std::ranges::find_if(NOES, [&](const NoOf& a_n) { return a_n.box == a_box && a_n.plugin == a_plugin; });
+		return it != NOES.end() ? it->answer : NO_BUTTON;
+	}
 
 	// Whose run of an object's script it is: one stack of the script engine, by who the event that began it names (who used the
 	// object, walked into it, hit it). Remembered from the first call asked about, as a script may write over it later.
@@ -88,12 +120,26 @@ namespace UseRules
 				it->last = a_now;
 				return it->friends;
 			}
-			if (runs.size() >= MOST) {
-				runs.pop_front();
+			if (runs.size() >= MOST) {  // one of our own, whose event is read again as it was; a friend's only when all are
+				const auto own = std::ranges::find(runs, false, &Run::friends);
+				runs.erase(own != runs.end() ? own : runs.begin());
 			}
 			runs.push_back({ a_stack, a_object, a_standIn, a_now });
 			return a_standIn;
 		}
+
+		// A friend's run asked something (BoxOf): from here on it does nothing here that is asked about.
+		void LeaveOpen(std::uint32_t a_stack, std::uint32_t a_object)
+		{
+			for (auto& run : runs) {
+				run.open = run.open || (run.friends && run.stack == a_stack && run.object == a_object);
+			}
+		}
+		[[nodiscard]] bool Open(std::uint32_t a_stack, std::uint32_t a_object) const
+		{
+			return std::ranges::any_of(runs, [&](const Run& a_r) { return a_r.open && a_r.stack == a_stack && a_r.object == a_object; });
+		}
+		[[nodiscard]] bool AnyOpen() const { return std::ranges::any_of(runs, &Run::open); }
 
 		void Clear() { runs.clear(); }  // a load: a stack's number says nothing after it
 
@@ -104,6 +150,7 @@ namespace UseRules
 			std::uint32_t     object = 0;
 			bool              friends = false;
 			Clock::time_point last{};
+			bool              open = false;  // LeaveOpen
 		};
 		std::deque<Run> runs;
 	};
@@ -442,6 +489,105 @@ namespace UseRules
 	inline constexpr auto        SEND_EVERY = std::chrono::milliseconds(500);
 	inline constexpr std::size_t MAX_PER_USE = 64;  // effects one use says (past it, counted, not said)
 	inline constexpr std::size_t MAX_WATCHED = 4;   // uses watched at once (a fifth ends the oldest's watch)
+
+	// A thing a quest holds is remembered nowhere: its quest says where it stands. But for these, which the quest never puts back
+	// for one who was not there: the area behind the Eldergleam's last root is switched on by that root's opening alone. Kept
+	// switched on while the quest runs and none of `ends` is done: past the last root, or once the group took the sapling instead, it
+	// would set a stage that is none of the tale's any more. Never kept switched off.
+	struct HeldRow
+	{
+		std::uint32_t    ref = 0;  // Skyrim.esm's
+		std::string_view quest;
+		std::array<std::uint16_t, 4> ends{};
+	};
+	inline constexpr HeldRow KEPT_THOUGH_HELD[] = {
+		{ 0x00079AF9, "T03", { 50, 70, 75, 200 } },
+	};
+	// The row a_ref is kept by when a_what is done to it; none for one that is not kept.
+	[[nodiscard]] constexpr const HeldRow* KeptBy(std::uint32_t a_ref, std::uint8_t a_what)
+	{
+		for (const auto& row : KEPT_THOUGH_HELD) {
+			if (row.ref == a_ref && a_what == UseEffect::kEnable) {
+				return &row;
+			}
+		}
+		return nullptr;
+	}
+
+	// Our player's hit on a thing whose own script answers hits (a root that opens to one blade alone): no stand-in makes it, for
+	// its script asks who hit with what; what it does near it is watched and said as a use's is.
+	struct HitFacts
+	{
+		bool shareable = false;  // a reference every game has
+		bool actor = false;
+		bool trap = false;       // a trap this game shares: its own word
+		bool answers = false;    // a script of its own has code for OnHit
+		bool watched = false;    // a use of it, or a hit on it, is watched now: this one is part of that
+	};
+	[[nodiscard]] constexpr bool HitBegins(const HitFacts& a_facts) { return a_facts.shareable && !a_facts.actor && !a_facts.trap && a_facts.answers && !a_facts.watched; }
+
+	// A friend's press of a lever goes to its scripts alone (a lever that is furniture), and what the lever activates in turn (its
+	// record's activate children) is started by the lever's own animation as a rule, which its script plays here or the friend's
+	// effects do. A lever whose children nothing started within WATCH has them started by us, once: never twice.
+	class ChildStarts
+	{
+	public:
+		using Span = std::chrono::duration<double>;
+		static constexpr Span        WATCH{ 4.0 };       // of time the game runs: a menu that pauses it stops the children too
+		static constexpr Span        KEEP{ 15.0 };       // ... watched on, for the log
+		static constexpr std::size_t MAX_WATCHED = 32;
+
+		void Pressed(std::uint32_t a_lever)
+		{
+			std::erase_if(levers, [&](const Lever& a_one) { return a_one.ref == a_lever; });
+			if (a_lever != 0 && levers.size() < MAX_WATCHED) {
+				levers.push_back({ .ref = a_lever });
+			}
+		}
+
+		// One of its children was activated by it. Whether it is watched.
+		bool Started(std::uint32_t a_lever)
+		{
+			const auto it = std::ranges::find(levers, a_lever, &Lever::ref);
+			if (it == levers.end()) {
+				return false;
+			}
+			it->started = true;
+			return true;
+		}
+
+		// The levers whose children are to be started now. a_ran: how long the game ran since the last look. a_running(lever): its
+		// children's timer is past 0 (once seen is enough: it goes back to 0 after the last). a_awaits(lever): an effect of the
+		// friend's use of it is still to be played here, which may start them.
+		template <class Running, class Awaits>
+		[[nodiscard]] std::vector<std::uint32_t> Look(Span a_ran, Running a_running, Awaits a_awaits)
+		{
+			std::vector<std::uint32_t> out;
+			for (auto& lever : levers) {
+				lever.watched += a_ran;
+				if (!lever.started && a_running(lever.ref)) {
+					lever.started = true;
+				}
+				if (!lever.started && lever.watched >= WATCH && !a_awaits(lever.ref)) {
+					lever.started = true;
+					out.push_back(lever.ref);
+				}
+			}
+			std::erase_if(levers, [](const Lever& a_one) { return a_one.started && a_one.watched >= KEEP; });
+			return out;
+		}
+		[[nodiscard]] std::size_t Size() const { return levers.size(); }
+		void                      Clear() { levers.clear(); }
+
+	private:
+		struct Lever
+		{
+			std::uint32_t ref = 0;
+			Span          watched{};
+			bool          started = false;
+		};
+		std::vector<Lever> levers;
+	};
 
 	// The uses our player made, each watched WATCH_FOR: what happens near its mechanism is its effect (the newest use's,
 	// when two are watched; the game decides by reach). Said in batches every SEND_EVERY, the rest when the watch ends.

@@ -1,0 +1,373 @@
+#include "game/Scenes.h"
+
+#include "game/NpcSync.h"
+#include "game/PexRead.h"
+#include "game/QuestFlags.h"
+#include "game/QuestSync.h"
+#include "game/SceneRules.h"
+#include "game/WorldObjects.h"
+
+#include <format>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+
+#undef GetObject  // Windows' macro; a script variable's member is meant
+
+namespace Scenes
+{
+	namespace
+	{
+		using SceneRules::Clock;
+		using SceneRules::Lead;
+		using Key = Protocol::NpcKey;
+		using What = Protocol::SceneWhat;
+		using namespace std::chrono_literals;
+
+		constexpr auto LOOK_EVERY = 250ms;
+		// A look later than this after the last counts this much of a scene's standing still: a load, a stall, a menu.
+		constexpr Clock::duration LONGEST_LOOK = 1s;
+
+		// The engine's own bits of a step (BGSSceneAction +14): it has begun, it is done (+3A97A0; SE the same class, +34D430).
+		constexpr std::uint8_t BEGUN = 1 << 0;
+		constexpr std::uint8_t DONE = 1 << 1;
+
+		struct Playing
+		{
+			SceneRules::Play  play;
+			SceneBook::Place  at;
+			Clock::duration   stood{ 0 };  // in this phase, of play
+			Clock::time_point nextSay{};
+			std::uint32_t     leader = 0;
+			std::vector<Key>  given;
+			std::uint32_t     marked = 0;  // steps of copies counted done
+		};
+		std::uint32_t                          ourId = 0;
+		bool                                   active = false;
+		Clock::time_point                      nextLook{};
+		Clock::time_point                      lastLook{};
+		std::map<RE::FormID, Playing>          playing;
+		std::map<RE::FormID, std::uint32_t>    rounds;
+		SceneRules::Elsewhere                  elsewhere;
+
+		// Whether a fragment of a scene moves a quest on: read from its scripts' files once, on the reading thread.
+		struct Moves
+		{
+			std::mutex                     lock;
+			std::map<RE::FormID, bool>     known;   // under lock
+		};
+		const auto             moves = std::make_shared<Moves>();
+		std::set<RE::FormID>   asked;
+		struct Counts
+		{
+			std::uint64_t led = 0, followed = 0, waited = 0, lost = 0, marked = 0, markedLocked = 0;
+		};
+		Counts counts;
+
+		// The scripts on a scene: those bound to it now, else those its record carries, as the engine keeps them until it plays
+		// (Beasts.cpp, BoundScript).
+		std::vector<std::string> ScriptsOf(const RE::BGSScene* a_scene)
+		{
+			std::vector<std::string> out;
+			const auto               vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto               handles = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto               handle = handles ? handles->GetHandleForObject(static_cast<RE::VMTypeID>(RE::BGSScene::FORMTYPE), a_scene) : 0;
+			if (!handles || handle == handles->EmptyHandle()) {
+				return out;
+			}
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			if (const auto it = vm->attachedScripts.find(handle); it != vm->attachedScripts.end()) {
+				for (const auto& script : it->second) {
+					const auto object = script.get();
+					const auto type = object ? object->GetTypeInfo() : nullptr;
+					if (type && type->GetName()) {
+						out.emplace_back(type->GetName());
+					}
+				}
+			}
+			return out;
+		}
+
+		// Whether a phase of a_quest's scenes waits for a step of a_scene (IsSceneActionComplete).
+		bool WaitedFor(const RE::TESQuest* a_quest, const RE::BGSScene* a_scene)
+		{
+			const auto asks = [&](const RE::TESCondition& a_condition) {
+				for (auto item = a_condition.head; item; item = item->next) {
+					if (item->data.functionData.function == RE::FUNCTION_DATA::FunctionID::kIsSceneActionComplete && item->data.functionData.params[0] == a_scene) {
+						return true;
+					}
+				}
+				return false;
+			};
+			return std::ranges::any_of(a_quest->scenes, [&](const RE::BGSScene* a_other) {
+				return a_other && std::ranges::any_of(a_other->phases, [&](const RE::BGSScenePhase* a_phase) {
+					return a_phase && (asks(a_phase->startConditions) || asks(a_phase->completionConditions));
+				});
+			});
+		}
+
+		bool Matters(const RE::BGSScene* a_scene)
+		{
+			const auto       quest = a_scene->parentQuest;
+			SceneRules::Look look;
+			look.questShared = QuestFlags::Runs(*quest) && QuestSync::SharesQuest(quest->GetFormID());
+			look.walks = std::ranges::any_of(a_scene->actions, [](const RE::BGSSceneAction* a_step) { return a_step && a_step->GetType() == RE::BGSSceneAction::Type::kPackage; });
+			if (!look.questShared || !look.walks) {
+				return false;
+			}
+			const auto id = a_scene->GetFormID();
+			if (asked.insert(id).second) {
+				auto scripts = ScriptsOf(a_scene);
+				if (scripts.empty()) {
+					asked.erase(id);  // not bound yet, or it has none: looked at again
+				} else {
+					WorldObjects::ReadScripts(std::move(scripts), [id, of = moves](const std::string&, const PexRead::Script* a_script, double) {
+						const bool       on = a_script && SceneRules::MovesOn(*a_script);
+						std::scoped_lock l{ of->lock };
+						of->known[id] = of->known[id] || on;
+					});
+				}
+			}
+			{
+				std::scoped_lock l{ moves->lock };
+				const auto       it = moves->known.find(id);
+				look.movesOn = it != moves->known.end() && it->second;
+			}
+			look.waitedFor = !look.movesOn && WaitedFor(quest, a_scene);
+			return SceneRules::Matters(look);
+		}
+
+		std::vector<Key> CastOf(const RE::BGSScene* a_scene)
+		{
+			std::vector<Key> out;
+			for (const auto alias : a_scene->actors) {
+				const auto ref = a_scene->parentQuest->GetAliasedRef(alias).get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;  // none: a player, or nobody the session has
+				if (key && SceneRules::AsksFor({ .player = actor->IsPlayerRef(), .here = actor->Is3DLoaded() && !actor->IsDisabled(), .dead = actor->IsDead(),
+							   .friendsSpawn = key->IsSpawn() && key->spawner != ourId })) {
+					out.push_back(*key);
+				}
+			}
+			return out;
+		}
+
+		// The steps of copies the rules count done here: marked by the engine's own function for it (slot 0x11: a package's sets
+		// the done mark and nothing else, +3AC2B0, ID 24245; SE +34D430, ID 23793).
+		void MarkSteps(const RE::BGSScene* a_scene, Playing& a_playing, bool a_locked)
+		{
+			for (const auto step : a_scene->actions) {
+				if (!step || (step->unk14 & BEGUN) == 0) {
+					continue;
+				}
+				SceneRules::Step here{ .package = step->GetType() == RE::BGSSceneAction::Type::kPackage,
+					.done = (step->unk14 & DONE) != 0,
+					.firstPhase = step->startPhase,
+					.lastPhase = step->endPhase,
+					.stood = a_playing.stood,
+					.locked = a_locked };
+				if (!here.package || here.done) {
+					continue;
+				}
+				const auto ref = a_scene->parentQuest->GetAliasedRef(step->actorID).get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (!actor || actor->IsPlayerRef()) {
+					continue;
+				}
+				const auto key = NpcSync::KeyOf(actor).value_or(Key{ actor->GetFormID(), 0 });
+				const auto runner = NpcSync::RunnerOf(key);
+				here.copy = runner != 0 && runner != ourId;
+				if (!SceneRules::Completes(here, a_playing.at.phase, a_playing.play)) {
+					continue;
+				}
+				step->Unk_11();
+				++a_playing.marked;
+				++counts.marked;
+				const bool past = a_playing.play.Past(here.lastPhase);
+				counts.markedLocked += !past && a_locked ? 1 : 0;
+				logs::info("Scenes: {:08X}, phase {}: the step of {:08X} (phases {} to {}), run by player {}, counts as done here: {}", a_scene->GetFormID(), a_playing.at.phase,
+					actor->GetFormID(), here.firstPhase, here.lastPhase, runner, past ? "the game that leads is past it" : "nobody has said more for too long");
+			}
+		}
+
+		void HoldCasts()
+		{
+			std::set<Key> all;
+			for (const auto& [id, one] : playing) {
+				if (one.play.Who() == Lead::kOurs) {
+					all.insert(one.given.begin(), one.given.end());
+				}
+			}
+			NpcSync::HoldCast(std::move(all));
+		}
+	}
+
+	void Started(std::uint32_t a_ourId)
+	{
+		Clear();
+		ourId = a_ourId;
+		active = true;
+	}
+
+	void Clear()
+	{
+		active = false;
+		ForgetWorld();
+		rounds.clear();
+		elsewhere.Clear();
+	}
+
+	bool LedElsewhere(const RE::Actor* a_actor)
+	{
+		return a_actor && std::ranges::any_of(elsewhere.Scenes(), [&](std::uint32_t a_id) {
+			const auto scene = RE::TESForm::LookupByID<RE::BGSScene>(a_id);
+			return scene && scene->parentQuest && std::ranges::any_of(scene->actors, [&](const auto a_alias) { return scene->parentQuest->GetAliasedRef(a_alias).get().get() == a_actor; });
+		});
+	}
+
+	void ForgetWorld()
+	{
+		playing.clear();  // its row lapses at the server if we led
+		asked.clear();    // a quest may have other scripts bound now; what the files say stays
+		NpcSync::HoldCast({});
+	}
+
+	void Heard(const Protocol::Scene& a_msg)
+	{
+		if (active) {
+			elsewhere.Heard(a_msg.scene, a_msg.what);
+		}
+		const auto it = playing.find(a_msg.scene);
+		if (!active || it == playing.end()) {
+			return;  // not ours to play
+		}
+		auto&      one = it->second;
+		const auto was = one.play.Who();
+		switch (a_msg.what) {
+		case What::kLeads:
+			one.play.Answered(SceneBook::Answer::kLeads);
+			one.given = a_msg.cast;
+			one.leader = ourId;
+			break;
+		case What::kFollows:
+			if (a_msg.player == ourId) {
+				return;
+			}
+			one.play.Answered(SceneBook::Answer::kFollows);
+			one.play.Heard({ a_msg.round, a_msg.phase });
+			one.leader = a_msg.player;
+			break;
+		case What::kWaits:
+		case What::kRefused:
+			one.play.Answered(a_msg.what == What::kWaits ? SceneBook::Answer::kWaits : SceneBook::Answer::kRefused);
+			one.leader = 0;
+			break;
+		case What::kOver:
+			one.play.Ended();
+			break;
+		case What::kLost:
+			one.play.Lost();
+			one.nextSay = {};
+			break;
+		case What::kPlays:
+			break;
+		}
+		if (one.play.Who() != was) {
+			const auto who = one.play.Who();
+			counts.led += who == Lead::kOurs ? 1 : 0;
+			counts.followed += who == Lead::kTheirs ? 1 : 0;
+			counts.waited += a_msg.what == What::kWaits ? 1 : 0;
+			counts.lost += a_msg.what == What::kLost ? 1 : 0;
+			logs::info("Scenes: {:08X} is led {}", a_msg.scene,
+				who == Lead::kOurs   ? std::format("by our game, with {} of its cast", one.given.size()) :
+				who == Lead::kTheirs ? std::format("by player {}'s, at phase {}", a_msg.player, a_msg.phase) :
+									   std::string{ "by nobody we follow" });
+		}
+		HoldCasts();
+	}
+
+	void Frame(const SendFn& a_send)
+	{
+		const auto now = Clock::now();
+		if (!active || now < nextLook) {
+			return;
+		}
+		nextLook = now + LOOK_EVERY;
+		const auto ui = RE::UI::GetSingleton();
+		const auto data = RE::TESDataHandler::GetSingleton();
+		if (!data || (ui && ui->GameIsPaused())) {
+			return;  // our scenes stand still: said no more, so another game may lead them (SceneBook::LAPSE)
+		}
+		const auto step = std::min<Clock::duration>(now - lastLook, LONGEST_LOOK);
+		lastLook = now;
+
+		std::set<RE::FormID> seen;
+		for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
+			if (!quest) {
+				continue;
+			}
+			for (const auto scene : quest->scenes) {
+				if (!scene || !scene->isPlaying || scene->currentPhaseIndex == static_cast<std::uint32_t>(-1) || scene->parentQuest != quest) {
+					continue;
+				}
+				const auto id = scene->GetFormID();
+				auto       it = playing.find(id);
+				if (it == playing.end()) {
+					if (!Matters(scene)) {
+						continue;
+					}
+					it = playing.emplace(id, Playing{ .at = { ++rounds[id], scene->currentPhaseIndex } }).first;
+					logs::info("Scenes: {:08X} plays here, round {}, phase {}", id, it->second.at.round, scene->currentPhaseIndex);
+				}
+				seen.insert(id);
+				auto&      one = it->second;
+				const bool on = one.at.phase != scene->currentPhaseIndex;
+				if (scene->currentPhaseIndex < one.at.phase) {  // ended and begun again since the last look
+					one.at.round = ++rounds[id];
+					one.play = {};
+				}
+				one.at.phase = scene->currentPhaseIndex;
+				one.stood = on ? Clock::duration{ 0 } : one.stood + step;
+				if (one.play.Asks() && (on || now >= one.nextSay)) {
+					if (auto cast = CastOf(scene); !cast.empty()) {  // with none of them here it is another game's to lead
+						one.nextSay = now + SceneBook::SAY_EVERY;
+						a_send(Protocol::Encode(Protocol::Scene{ .scene = id,
+								   .quest = quest->GetFormID(),
+								   .what = What::kPlays,
+								   .round = static_cast<std::uint16_t>(one.at.round),
+								   .phase = static_cast<std::uint16_t>(one.at.phase),
+								   .cast = std::move(cast) }),
+							true);
+					}
+				}
+				const auto controls = RE::ControlMap::GetSingleton();
+				MarkSteps(scene, one, controls && !controls->IsMovementControlsEnabled());
+			}
+		}
+		for (auto it = playing.begin(); it != playing.end();) {
+			if (seen.contains(it->first)) {
+				++it;
+				continue;
+			}
+			logs::info("Scenes: {:08X} is over here, {} step(s) of copies counted done", it->first, it->second.marked);
+			if (it->second.play.Who() == Lead::kOurs) {
+				a_send(Protocol::Encode(Protocol::Scene{ .scene = it->first, .what = What::kOver }), true);
+			}
+			it = playing.erase(it);
+			HoldCasts();
+		}
+	}
+
+	std::string Describe()
+	{
+		std::string out = std::format("playing={} led={} followed={} waited={} lost={} marked={} markedLocked={}", playing.size(), counts.led, counts.followed, counts.waited, counts.lost,
+			counts.marked, counts.markedLocked);
+		for (const auto& [id, one] : playing) {
+			const auto who = one.play.Who();
+			out += std::format(" | scene={:08X} lead={} leader={} round={} phase={} stood={} cast={} marked={}", id, who == Lead::kOurs ? "ours" : who == Lead::kTheirs ? "theirs" : "nobody",
+				one.leader, one.at.round, one.at.phase, std::chrono::duration_cast<std::chrono::seconds>(one.stood).count(), one.given.size(), one.marked);
+		}
+		return out;
+	}
+}

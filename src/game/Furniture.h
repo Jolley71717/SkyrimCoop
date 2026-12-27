@@ -38,6 +38,8 @@ namespace Furniture
 	void Release(RE::Actor* a_actor);
 	// Whether a_actor is held in or by its furniture: the update hooks neither place it nor tell it its walk (any thread).
 	[[nodiscard]] bool Held(const RE::Actor* a_actor);
+	// Main thread. Whether the game that runs a_npc says it is in furniture (a dragon on its perch), put in it here or not.
+	[[nodiscard]] bool RunnerSits(const Protocol::NpcKey& a_npc);
 	// Whether the engine's own update runs for a_actor now: it is getting in or getting up (any thread).
 	[[nodiscard]] bool Assisted(const RE::Actor* a_actor);
 	// In a_actor's own update, before it runs (the update hook, on the thread that updates it): a getting up this game

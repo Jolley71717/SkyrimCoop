@@ -6,6 +6,7 @@
 #include "QuestBook.h"
 #include "HandedRows.h"
 #include "StageRows.h"
+#include "StageSwitches.h"
 
 #include <algorithm>
 #include <array>
@@ -937,10 +938,17 @@ namespace QuestRules
 		return nullptr;
 	}
 
+	// Untyped quests, which no session shares, that change the very player who begins them, whoever that is: begun here by a
+	// friend's stand-in, it would be ours.
+	inline constexpr std::array<std::string_view, 1> CHANGES_ITS_PLAYER{
+		"C03Rampage",  // the first night as a werewolf: race, controls, gear and crimes, begun by the blood font's script
+	};
+
 	// Whether only its own player's doing begins a quest: one each player plays for themselves, but for those that only offer.
 	[[nodiscard]] inline bool OnlyItsPlayerBegins(const Facts& a_facts)
 	{
-		return Classify(a_facts) == Class::kOwn && !OwnQuestOf(a_facts.editorId)->offers;
+		return std::ranges::any_of(CHANGES_ITS_PLAYER, [&](std::string_view a_name) { return CompareName(a_name, a_facts.editorId) == 0; }) ||
+		       (Classify(a_facts) == Class::kOwn && !OwnQuestOf(a_facts.editorId)->offers);
 	}
 
 	// What this game reads of a quest a script is about to set a stage of, for SetsOffAgain.
@@ -1174,6 +1182,22 @@ namespace QuestRules
 		return out;
 	}
 
+	// What a stage left out here switches in the world now (STAGE_SWITCHES). a_later: whether a stage of that quest is done here or
+	// the session has it. A friend may hear of the stage long after, at a join or a load, when a later one has switched the same
+	// thing again, by its own fragment or as left out too: the last word counts, so an earlier one is left be then.
+	// a_ran: whether another quest has run here or is the session's (StageSwitch::over).
+	template <class Later, class Ran>
+	[[nodiscard]] std::vector<StageSwitch> SwitchesOf(std::span<const StageSwitch> a_switches, std::string_view a_editorId, std::uint16_t a_stage, Later&& a_later, Ran&& a_ran)
+	{
+		std::vector<StageSwitch> out;
+		std::ranges::copy_if(a_switches, std::back_inserter(out), [&](const StageSwitch& a_s) {
+			return a_s.stage == a_stage && CompareName(a_s.editorId, a_editorId) == 0 &&
+			       std::ranges::none_of(a_s.until, [&](std::uint16_t a_u) { return a_u != 0 && a_later(a_u); }) &&
+			       (a_s.over.empty() || !a_ran(a_s.over));
+		});
+		return out;
+	}
+
 	// Whether what an object of a quest gives (HANDED_THINGS) is given to our player as that quest is made here to its end.
 	// Only the session's past does that without them: they never came to the object, and once the quest is over it gives
 	// nothing any more (its alias is empty, or what opens the way to it is gone).
@@ -1223,12 +1247,12 @@ namespace QuestRules
 		kWait,
 	};
 
-	[[nodiscard]] constexpr WordStep NextWordStep(bool a_known, bool a_unlocked, bool a_teachAsked, bool a_unlockAsked)
+	[[nodiscard]] constexpr WordStep NextWordStep(bool a_known, bool a_unlocked, bool a_teachAsked, bool a_unlockAsked, bool a_unlock = true)
 	{
 		if (!a_known) {
 			return a_teachAsked ? WordStep::kWait : WordStep::kTeach;
 		}
-		if (!a_unlocked) {
+		if (!a_unlocked && a_unlock) {
 			return a_unlockAsked ? WordStep::kWait : WordStep::kUnlock;
 		}
 		return WordStep::kDone;

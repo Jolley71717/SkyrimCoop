@@ -1,0 +1,166 @@
+# A scene with a walk, when a friend's game runs the one who walks. It measures what the game does, before the mod is changed for it.
+#
+# CLAIM    Whether MS06StartAppealForHelpScene (00096555, the Blue Palace: Varnius Junius asks for help) comes to its end here, where
+#          its last fragment sets stage 10 of MS06Start, when Varnius is a friend's to run: (walks) their Varnius walks to the scene's
+#          goal, (still) stands where he stood, (silent) is theirs and no state of him comes. (alone) is the control: ours to run.
+# COVERS   How a scene of the game's own takes a step of a mirrored copy (NpcSync's update of copies). Nothing new of the mod.
+# ENGINE   Read, SE 1.7.104: a phase waits for its package steps (+3A97A0); a step is done as its package ends (+3AC2E0), a travel
+#          as the actor is at its goal with its path done (+488980). Whether a copy's path ever counts as done could not be read: this is for it.
+# READS    Once a second (`watch`): Varnius' package, path, place and driver, Elisif's and Falk's packages, the quest's stage, and the
+#          line last said. The channel does not say the phase or a step's done mark, so they are told by these:
+#          Falk's package changes from 02C198 to 025BFC   phases 0 and 1 are over
+#          Varnius' package 02C197                       his walk's step has begun (phase 2)
+#          a line of Elisif's (000198C1)                  phase 6: his walk's step (phase 2) is done
+#          stage 10                                      the scene is over
+# SCENE    A fresh world at noon: the four of the scene stand in the hall upstairs, Varnius at his own place, 480 units from the goal
+#          (0002C194; within 100 counts). Our player stands by, past the box on the stairs that begins the scene. Each run loads the
+#          same save and has a server of its own.
+# HAPPENED Varnius is in the scene (describe's `scene`).
+# ELSE     The scene may wait for someone else (Bryling and Erikur are in it when they are there): then `alone` does not end either,
+#          and the others say nothing.
+# BACK     Load a save afterwards: the quest has begun here, and it is noon.
+#
+# About 13 minutes at the most, 10 if two of the runs come to the scene's end. Keep its files:
+#   tools\fastlane\fastlane.ps1 scenecast -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+# Not played yet. What each run expects is what the code read says; one that differs is a finding, not a fault of the mod.
+title a scene with a walk, when a friend's game runs the one who walks
+
+step setup
+need game
+dev console set gamehour to 12 -- scene: the court is held
+dev console coc SolitudeBluePalace
+wait 6
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev session leave
+wait 2
+dev console player.moveto 00098B76 -- scene: upstairs, beside the throne, not through the box on the stairs
+wait 3
+dev console 000198C1.moveto 0002C194 -- scene: Elisif before her throne
+dev console 000198C2.moveto 000BA51C -- scene: Falk, Sybille and Varnius at their places
+dev console 000198C5.moveto 0002C19B
+expect engine 000198C1 3d == 1 20
+expect engine 000198C2 3d == 1 20
+expect engine 000198C5 3d == 1 20
+expect engine 00029985 3d == 1 20
+wait 8
+dev 'quest MS06Start'
+expect reply 'quest=MS06Start .*enabled=1 .*current=0 ' -- scene: the quest runs and has not begun
+expect engine 00029985 scene == none -- not in a scene yet
+dev console save SkyrimCoopLaneSceneCast
+wait until game 'Save: saving .SkyrimCoopLaneSceneCast' 10
+wait 4
+
+step alone
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneSceneCast
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev 'quest MS06Start'
+expect reply 'quest=MS06Start .*enabled=1 .*current=0 ' -- scene: the quest as saved
+bot friend --live 1 --cell 00016A04 --worldspace 0 --x -1565 --y 527 --z 578 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend is in first
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+expect engine 00029985 3d == 1 20 -- scene: Varnius is loaded here
+wait 6
+dev 'crime 00029985'
+expect reply 'copy=0 ' -- scene: our game runs him
+dev console setstage MS06Start 5 -- the scene begins
+expect engine 00029985 scene != none 10 -- happened: he is in it
+watch 120 'current=10 ' 'describe 00029985' 'package=\S+|pathing=\S+| scene=\S+| x=\S+| y=\S+| driver=\S+' 'describe 000198C1' 'package=\S+| sit=\S+' 'describe 000198C2' 'package=\S+' 'quest MS06Start' 'current=\S+ ' bot:friend 'heard [0-9A-F]+ say'
+expect reply 'current=10 ' -- check: with all of them ours the scene comes to its end
+expect bot:friend has 'heard 000198C1 say' -- check: and Elisif's lines are heard by the friend, so they can tell the phase
+stop bot:friend
+
+step walks
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneSceneCast
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev 'quest MS06Start'
+expect reply 'quest=MS06Start .*enabled=1 .*current=0 ' -- scene: the quest as saved
+bot friend --live 1 --cell 00016A04 --worldspace 0 --x -1565 --y 527 --z 578 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend is in first
+tell bot:friend claim 00029985 have
+wait until bot:friend 'owner 00029985 player [0-9]+ .ours.' 10 -- scene: he is the friend's
+tell bot:friend keep 00029985 00019A26
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+expect engine 00029985 3d == 1 20 -- scene: Varnius is loaded here
+wait 6
+dev 'crime 00029985'
+expect reply 'copy=1 ' -- scene: the friend's game runs him, ours shows a copy
+dev console setstage MS06Start 5 -- the scene begins
+expect engine 00029985 scene != none 10 -- happened: he is in it
+watch 30 '^package=[^ ]*02C197' 'describe 00029985' 'package=\S+|pathing=\S+| scene=\S+| x=\S+| y=\S+| driver=\S+' 'describe 000198C1' 'package=\S+| sit=\S+' 'describe 000198C2' 'package=\S+' 'quest MS06Start' 'current=\S+ ' bot:friend 'heard [0-9A-F]+ say'
+expect reply '^package=[^ ]*02C197' -- check: phases 0 and 1 end, as he stands at the first step's goal, and his walk begins
+tell bot:friend goto -1380 922 576
+watch 120 'current=10 ' 'describe 00029985' 'package=\S+|pathing=\S+| scene=\S+| x=\S+| y=\S+| driver=\S+' 'describe 000198C1' 'package=\S+| sit=\S+' 'describe 000198C2' 'package=\S+' 'quest MS06Start' 'current=\S+ ' bot:friend 'heard [0-9A-F]+ say'
+expect reply 'current=10 ' -- check: the friend's Varnius at the goal is a step done here
+stop bot:friend
+
+step still
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneSceneCast
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev 'quest MS06Start'
+expect reply 'quest=MS06Start .*enabled=1 .*current=0 ' -- scene: the quest as saved
+bot friend --live 1 --cell 00016A04 --worldspace 0 --x -1565 --y 527 --z 578 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend is in first
+tell bot:friend claim 00029985 have
+wait until bot:friend 'owner 00029985 player [0-9]+ .ours.' 10 -- scene: he is the friend's
+tell bot:friend keep 00029985 00019A26
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+expect engine 00029985 3d == 1 20 -- scene: Varnius is loaded here
+wait 6
+dev 'crime 00029985'
+expect reply 'copy=1 ' -- scene: the friend's game runs him, ours shows a copy
+dev console setstage MS06Start 5 -- the scene begins
+expect engine 00029985 scene != none 10 -- happened: he is in it
+watch 120 'current=10 ' 'describe 00029985' 'package=\S+|pathing=\S+| scene=\S+| x=\S+| y=\S+| driver=\S+' 'describe 000198C1' 'package=\S+| sit=\S+' 'describe 000198C2' 'package=\S+' 'quest MS06Start' 'current=\S+ ' bot:friend 'heard [0-9A-F]+ say'
+expect reply 'current=5 ' -- check: the scene waits for his walk
+tell bot:friend release 00029985 -- and our game has him again
+watch 45 'current=10 |heard 000198C1 say' 'describe 00029985' 'package=\S+|pathing=\S+| scene=\S+| x=\S+| y=\S+| driver=\S+' 'describe 000198C1' 'package=\S+| sit=\S+' 'describe 000198C2' 'package=\S+' 'quest MS06Start' 'current=\S+ ' bot:friend 'heard [0-9A-F]+ say'
+expect reply 'heard 000198C1 say' -- check: and it goes on from there
+stop bot:friend
+
+step silent
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneSceneCast
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- scene: our player is there, drawn
+dev 'quest MS06Start'
+expect reply 'quest=MS06Start .*enabled=1 .*current=0 ' -- scene: the quest as saved
+bot friend --live 1 --cell 00016A04 --worldspace 0 --x -1565 --y 527 --z 578 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend is in first
+tell bot:friend claim 00029985 have
+wait until bot:friend 'owner 00029985 player [0-9]+ .ours.' 10 -- scene: he is the friend's
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+expect engine 00029985 3d == 1 20 -- scene: Varnius is loaded here
+wait 6
+dev 'crime 00029985'
+expect reply 'copy=1 ' -- scene: the friend's game runs him, ours shows a copy
+dev console setstage MS06Start 5 -- the scene begins
+expect engine 00029985 scene != none 10 -- happened: he is in it
+watch 120 'current=10 ' 'describe 00029985' 'package=\S+|pathing=\S+| scene=\S+| x=\S+| y=\S+| driver=\S+' 'describe 000198C1' 'package=\S+| sit=\S+' 'describe 000198C2' 'package=\S+' 'quest MS06Start' 'current=\S+ ' bot:friend 'heard [0-9A-F]+ say'
+expect reply 'current=10 ' -- check: a copy with no states walks by itself
+stop bot:friend
+
+step cleanup
+need game
+dev session leave

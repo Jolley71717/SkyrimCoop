@@ -179,10 +179,16 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(fancy.actions[0].item == 0x45D58);
 	CHECK(fancy.actions[0].ammo == 800);
 	CHECK(fancy.actions[0].said == "Gift");
+	const auto own = BotScript::Parse("3 drop 1397E 1 1.6 45D58/20/0/3+45D59/5.5/1/0 800 Gift\n");
+	REQUIRE(own.actions.size() == 1);
+	CHECK((own.actions[0].made == std::vector<Protocol::MadePart>{ { 0x45D58, 20.0f, 0, 3 }, { 0x45D59, 5.5f, 1, 0 } }));
+	CHECK(own.actions[0].item == 0);
+	CHECK(fancy.actions[0].made.empty());
+	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6 45D58/20/0 800 Gift\n").error.empty());
 	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6\n").error.empty());
 	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
-	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH CHARGE NAME]");
+	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
 	const auto bring = BotScript::Parse("0 bring\n");
 	REQUIRE(bring.actions.size() == 1);
 	CHECK(bring.actions[0].verb == V::kBring);
@@ -880,6 +886,32 @@ TEST("bot flags: --do takes a vampire lord's rise and landing, and an NPC a scri
 	CHECK(a.size() == 4);
 }
 
+TEST("bot flags: --do plays a scene, ends it, and says whom a script lets be hurt")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:1:3:2BA9E:A2BB;2:sceneover:58EED;3:scenesilent:58EED;4:guard:2BA9E:essential:off", a) == R::kAdded);
+	REQUIRE(a.size() == 4);
+	CHECK(a[0].verb == V::kScene);
+	CHECK(a[0].ref == 0x58EED);
+	CHECK(a[0].item == 0x57F99);
+	CHECK(a[0].count == 1);
+	CHECK(a[0].ammo == 3);
+	CHECK((a[0].ids == std::vector<std::uint32_t>{ 0x2BA9E, 0xA2BB }));
+	CHECK(a[1].verb == V::kSceneOver);
+	CHECK(a[2].verb == V::kSceneSilent);
+	CHECK(a[3].verb == V::kGuard);
+	CHECK(a[3].index == static_cast<std::uint8_t>(Protocol::Guard::kEssential));
+	CHECK(!a[3].on);
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:1", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:1:3:0", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:scene:58EED:57F99:70000:3", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:guard:2BA9E:mortal:off", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:guard:2BA9E:ghost", a) == R::kBad);
+	CHECK(a.size() == 4);
+}
+
 TEST("bot flags: --do asks for hours, answers and rests")
 {
 	std::vector<BotScript::Action> a;
@@ -1097,6 +1129,11 @@ TEST("bot script: the waiting room of a new game together, and its own opening")
 	CHECK(p.actions[5].verb == V::kRoom);
 	CHECK(p.actions[6].verb == V::kStart);
 	CHECK(BotScript::Parse("0 apart\n").error == "line 1: wants apart on|off");
+	const auto cart = BotScript::Parse("0 cart on\n1 cart off\n");
+	REQUIRE(cart.actions.size() == 2);
+	CHECK(cart.actions[0].verb == V::kCart && cart.actions[0].on);
+	CHECK(cart.actions[1].verb == V::kCart && !cart.actions[1].on);
+	CHECK(BotScript::Parse("0 cart\n").error == "line 1: wants cart on|off");
 	CHECK(BotScript::Parse("0 opening soon\n").error == "line 1: wants opening SECONDS");
 	CHECK(BotScript::Parse("0 room now\n").error == "line 1: wants room");
 	std::vector<BotScript::Action> flags;

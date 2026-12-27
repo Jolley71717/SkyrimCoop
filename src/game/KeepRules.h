@@ -184,6 +184,10 @@ namespace KeepRules
 	// it, nor go on in the vampires' story. One that runs here is moved on and ended as ever (MQ102 160 ends MQ102A).
 	[[nodiscard]] constexpr bool MayBegin(Whose a_whose, bool a_own, bool a_runs) { return a_whose == Whose::kOurs || !a_own || a_runs; }
 
+	// Whether the script of an object a friend used may put a spell on our player: one they cast, as a teacher's. A blessing, a
+	// standing stone's sign, a disease, a werewolf's power is what the friend chose.
+	[[nodiscard]] constexpr bool MayAddSpellByFriend(bool a_ordinary) { return a_ordinary; }
+
 	inline constexpr auto        MADE_FOR = 30s;  // a stage made or a quest started for the session: its event comes within this
 	inline constexpr std::size_t MAX_LEDGER = 4096;
 	inline constexpr int         MAX_COUNT = 1'000'000;
@@ -336,6 +340,12 @@ namespace KeepRules
 		constexpr operator Whose() const { return whose; }
 	};
 
+	inline constexpr float BESIDE = 4096.0f;  // as near as a friend is whose stage may take our player along (QuestSync)
+
+	// ... of a run of an object's script a friend's stand-in began by using the object: the stages and scenes it starts are the
+	// session's, as that friend's word of them would be. a_near: our player is by the object, and so by the friend.
+	[[nodiscard]] constexpr By ByFriendsUse(bool a_near) { return { Whose::kSession, !a_near }; }
+
 	// Which fragments run for the session's word. Before a stage is made here (or a quest started) it is marked; its event
 	// names it, and the fragment the game then runs for it is remembered by its quest and its name, which is how a script
 	// on its way is told again (its first frame). A fragment that runs for our own player's stage is forgotten.
@@ -403,6 +413,13 @@ namespace KeepRules
 		{
 			const auto it = scenes.find(a_scene);
 			return a_scene != 0 && it != scenes.end() ? it->second : By{};
+		}
+
+		// Whose a run is. One that a talk's line began is our player's always: a line's fragment and a stage's may have one name
+		// in one quest (Fragment_0), and a friend's stage 10 of MG01 would else make our purchase from Nirya the session's.
+		[[nodiscard]] By Of(bool a_line, std::uint32_t a_scene, std::uint32_t a_quest, std::string_view a_name) const
+		{
+			return a_line ? By{} : a_scene != 0 ? PlaysScene(a_scene) : Runs(a_quest, a_name);
 		}
 
 		void Clear()

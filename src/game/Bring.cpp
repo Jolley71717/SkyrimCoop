@@ -87,7 +87,7 @@ namespace Bring
 		{
 			using func_t = void(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&, const RE::NiPoint3&);
 			static REL::Relocation<func_t> func{ RELOCATION_ID(56227, 56626) };  // +A5D370; SE +9AE5C0
-			func(a_ref, RE::ObjectRefHandle{}, a_cell, a_world, a_position, a_angle);
+			func(a_ref, RE::ObjectRefHandle{}, a_cell, a_world, Numbers::Point(a_position, a_ref->GetPosition(), "where our player goes"), Numbers::Turn(a_angle, RE::NiPoint3{}, "the way our player faces there"));
 		}
 
 		// The asker's stand-in in our game, when it is in the world here (loaded, in a cell, not being taken out).

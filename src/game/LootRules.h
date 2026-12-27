@@ -180,12 +180,17 @@ namespace LootRules
 		std::set<std::uint32_t> kept;
 	};
 
-	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES), one a faction's crime data
+	// A container a script fills with what a person of the story carries, to be given back in each game by itself.
+	inline constexpr std::array<std::uint32_t, 1> SCRIPT_STASHES{
+		0x000A6F8C,  // C03 15: Aela's gear, while she is a werewolf (BeastBloodRules.h)
+	};
+
+	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES) or of the list above, one a faction's crime data
 	// names for what a jail takes (a_jails: the player's things and the stolen ones), or one that once took everything our
 	// player carried (a_kept, KeptBook).
 	[[nodiscard]] bool IsStash(std::uint32_t a_ref, const auto& a_jails, const auto& a_kept)
 	{
-		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || a_jails.contains(a_ref) || a_kept.contains(a_ref));
+		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || std::ranges::find(SCRIPT_STASHES, a_ref) != SCRIPT_STASHES.end() || a_jails.contains(a_ref) || a_kept.contains(a_ref));
 	}
 
 	// How long after the barter menu shuts a move still counts as a trade (its last items land as it closes).
