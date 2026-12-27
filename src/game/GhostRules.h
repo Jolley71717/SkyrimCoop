@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <vector>
 
 // A friend shown in our own opening (docs/DESIGN.md, "Friends in the opening"): a figure that touches nothing. When it may
@@ -80,7 +81,8 @@ namespace GhostRules
 	inline constexpr float FROM_ROOT = 20.0f;   // a sitter's hips are further than this from their root, a standing one's are over it
 	inline constexpr float STEP = 5.0f;
 	inline constexpr float OFF_SEAT = 20.0f;  // its hips further than this from its place: it is not on it, and not drawn
-	inline constexpr float EDGE = 40.0f;  // hips stay this far inside the cart's ends
+	inline constexpr float EDGE = 40.0f;      // hips stay this far inside the cart's ends
+	inline constexpr float AHEAD = 20.0f;     // hips further than this before ours: in our view as the cart drives
 
 	[[nodiscard]] inline bool Sits(const Vec& a_hips) { return std::hypot(a_hips.x, a_hips.y) >= FROM_ROOT; }
 
@@ -101,11 +103,12 @@ namespace GhostRules
 
 	// A free place for one who sits with their hips at a_own (which is our player's own seat: the same pose) beside those at
 	// a_taken: on our player's bench, or on the one across facing back. At most a seat past the last who sits on that bench,
-	// inside the cart (a_from to a_to along it), and the nearest to our player. None: the cart is full, and the friend is not shown.
+	// inside the cart (a_from to a_to along it, driving toward a_to). First one that leaves the view ahead free, then the one with the
+	// most room to everybody, then the nearest to our player. None: the cart is full, and the friend is not shown.
 	[[nodiscard]] inline std::optional<Seat> FreeSeat(const Vec& a_own, std::span<const Vec> a_taken, float a_from, float a_to)
 	{
 		std::optional<Seat> best;
-		float               bestAway = 0.0f;
+		std::tuple<bool, float, float> bestRank;
 		for (const bool across : { false, true }) {
 			const float side = across ? -a_own.x : a_own.x;
 			float       low = a_own.y, high = a_own.y;
@@ -127,11 +130,16 @@ namespace GhostRules
 				if (hips.y < a_from + EDGE || hips.y > a_to - EDGE || tooNear(a_own) || std::ranges::any_of(a_taken, tooNear)) {
 					continue;
 				}
-				if (const float away = Flat(hips, a_own); !best || away < bestAway) {
+				const float away = Flat(hips, a_own);
+				float       room = away;
+				for (const auto& at : a_taken) {
+					room = (std::min)(room, Flat(hips, at));
+				}
+				if (const std::tuple rank{ hips.y > a_own.y + AHEAD, -room, away }; !best || rank < bestRank) {
 					const float turn = across ? 3.14159265f : 0.0f;
 					const auto  own = Turned(a_own, turn);
 					best = Seat{ { hips.x - own.x, hips.y - own.y, 0.0f }, turn, hips };
-					bestAway = away;
+					bestRank = rank;
 				}
 			}
 		}

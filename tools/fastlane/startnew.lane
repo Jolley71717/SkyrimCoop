@@ -58,9 +58,13 @@ wait 3
 dev 'newgame friends'
 expect reply 'ready=1 .*figures=1 shown=1 ' -- drawn (engine state)
 expect reply ' drawn=1 .* off=[0-9]\.[0-9] ' -- on its place in the cart
-set FIGURE 'newgame friends' ' id=([0-9A-F]{8}) ' -- the figure
-dev 'lookat $FIGURE' -- our player looks at it, for whoever watches or takes a picture
-wait 20
+# our player turns to it, then ahead: for whoever watches or takes a picture
+set TOWARD 'newgame friends' 'toward=\[(-?[0-9]+ -?[0-9]+)\]'
+dev 'lookat $TOWARD'
+wait 8
+set AHEAD 'newgame friends' 'ahead=\[(-?[0-9]+ -?[0-9]+)\]'
+dev 'lookat $AHEAD'
+wait 10
 dev 'lookat stop'
 dev 'newgame friends'
 expect reply 'figures=1 shown=1 ' -- still, with the cart rolling on

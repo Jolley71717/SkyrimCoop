@@ -56,7 +56,7 @@ TEST("ghost: a figure with a controller or an open body is not drawn, and each f
 	CHECK(unseated.SolidFrames() == 0);
 }
 
-TEST("ghost: a figure sits on our own bench first, then across from it, never within a seat of anyone")
+TEST("ghost: a figure sits behind us or across from us before ahead of us, never within a seat of anyone")
 {
 	const Vec        own{ 30.0f, 0.0f, 60.0f };
 	std::vector<Vec> taken{ { 32.0f, 45.0f, 60.0f }, { -30.0f, 0.0f, 60.0f }, { -28.0f, 45.0f, 60.0f }, { 0.0f, 160.0f, 80.0f } };  // the last drives
@@ -95,6 +95,29 @@ TEST("ghost: a cart with no room past those who sit in it has no seat")
 	const std::vector<Vec> taken{ { 30.0f, 45.0f, 60.0f } };
 	CHECK(!GhostRules::FreeSeat(own, taken, -80.0f, 125.0f));
 	CHECK(GhostRules::FreeSeat(own, taken, -85.0f, 125.0f).has_value());
+}
+
+TEST("ghost: on the cart to Helgen the first friend sits across from us, the next behind us, and the place ahead goes last")
+{
+	// As read in the game: our place, the two and the one beside us, and the driver.
+	const Vec        own{ -36.0f, -107.0f, 139.0f };
+	std::vector<Vec> taken{ { -33.0f, -200.0f, 139.0f }, { 39.0f, -162.0f, 139.0f }, { 39.0f, -63.0f, 139.0f }, { 5.0f, -20.0f, 140.0f } };
+	const auto       across = GhostRules::FreeSeat(own, taken, -260.0f, 60.0f);
+	REQUIRE(across);
+	CHECK((across->hips == Vec{ 36.0f, -112.0f, 139.0f }));
+	CHECK(across->turn > 3.14f);
+	taken.push_back(across->hips);
+	bool ahead = false;
+	int  before = 0;
+	for (auto next = GhostRules::FreeSeat(own, taken, -260.0f, 60.0f); next; next = GhostRules::FreeSeat(own, taken, -260.0f, 60.0f)) {
+		const bool isAhead = next->hips.y > own.y + GhostRules::AHEAD;
+		CHECK((isAhead || !ahead));  // once one is ahead, no other place was left
+		ahead = ahead || isAhead;
+		before += isAhead ? 0 : 1;
+		taken.push_back(next->hips);
+	}
+	CHECK(before >= 1);
+	CHECK(ahead);
 }
 
 TEST("ghost: one who stands has their hips over their root, one who sits in a cart has not")

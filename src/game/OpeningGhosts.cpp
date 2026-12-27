@@ -64,6 +64,7 @@ namespace OpeningGhosts
 			Clock::time_point                     posedAt{};
 			std::optional<Clock::time_point>      sitsSince;
 			std::optional<GhostRules::Seat>       seat;
+			Vec                                   own{};  // our own place, as it was given one
 			bool                                  full = false;  // the cart has no place for it
 			float                                 off = 0.0f;    // its hips from where they should be, as last looked
 		};
@@ -285,6 +286,7 @@ namespace OpeningGhosts
 					logs::info("Opening: no free place on the cart for player {} ({} others ride)", a_player, riders);
 					return false;
 				}
+				a_figure.own = *hips;
 				const auto& seat = *a_figure.seat;
 				logs::info("Opening: player {}'s figure sits at ({:.0f},{:.0f},{:.0f}) of the cart, our own place ({:.0f},{:.0f},{:.0f}), {} others ride", a_player, seat.hips.x, seat.hips.y,
 					seat.hips.z, hips->x, hips->y, hips->z, riders);
@@ -445,6 +447,22 @@ namespace OpeningGhosts
 		PublishIds();
 	}
 
+	// A far point for `lookat`, that way in the cart's frame. Told from our player's position, as lookat turns by it: that is the
+	// cart's own, not their seat.
+	static std::string FarPoint(const Vec& a_way)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto cart = CartOf(player);
+		const auto root = cart ? cart->Get3D() : nullptr;
+		if (!root) {
+			return "none";
+		}
+		const auto& m = root->world.rotate.entry;
+		const float out = 4096.0f / (std::max)(std::hypot(a_way.x, a_way.y), 1.0f);
+		const auto  at = player->GetPosition();
+		return std::format("{:.0f} {:.0f}", at.x + (m[0][0] * a_way.x + m[0][1] * a_way.y) * out, at.y + (m[1][0] * a_way.x + m[1][1] * a_way.y) * out);
+	}
+
 	std::string Describe()
 	{
 		std::uint64_t solid = solidBefore, drawn = drawnBefore, builds = buildsBefore;
@@ -459,6 +477,9 @@ namespace OpeningGhosts
 			const auto seat = figure.seat.value_or(GhostRules::Seat{});
 			out += std::format(" | friend player={} id={:08X} place={} drawn={} full={} seat=({:.0f},{:.0f},{:.0f}) turn={:.2f} off={:.1f} solid={}", player, figure.id, figure.place,
 				figure.drawn ? 1 : 0, figure.full ? 1 : 0, seat.hips.x, seat.hips.y, seat.hips.z, seat.turn, figure.off, figure.solid.SolidFrames());
+			if (figure.seat) {
+				out += std::format(" toward=[{}] ahead=[{}]", FarPoint({ seat.hips.x - figure.own.x, seat.hips.y - figure.own.y, 0.0f }), FarPoint({ 0.0f, 1.0f, 0.0f }));
+			}
 		}
 		return std::format("ready={} heard={} figures={} shown={} placed={} drawnFrames={} solidFrames={} builds={} physicsRefused={}",
 				   RemotePlayers::GhostsReady() && OutOfSight::Ready() ? 1 : 0, figures.size(), bodies, shown, placed, drawn, solid, builds, RemotePlayers::PhysicsRefused()) +
