@@ -1,0 +1,142 @@
+# How Miraak's fight ends (DLC2MQ06) once he is beaten: he sits down where he dies, and if he never does, our player gets out all the same
+# (docs/DESIGN.md, "Miraak's end"). About seven minutes.
+#   tools\fastlane\fastlane.ps1 miraaksits
+#
+# CLAIM    Brought down by blows of an ordinary size, a friend beside us, he sits down within seconds, dies by his own scene and pays once.
+#          Kept from sitting, his scene stands in its first step for good: then the stage that raises his book is set here, and he dies.
+# COVERS   ApocryphaRules' Shut, Apocrypha's LookShut.
+# ENGINE   Read in the game's data: the first step of the scene of his death waits until he sits in the furniture of his end (04029A63),
+#          and nothing else ends that step. Seen once, for five minutes, with nothing done to the furniture.
+# SCENE    The console starts the quest, sets it to the fight (400) and kills one dragon far off. A save made then is loaded for the second
+#          part, played with nobody connected (a session would give our game the first part's stages): there the furniture is switched off.
+# HAPPENED sit=2 or more in the first part; in the second the furniture is disabled, stage 500 is done, and he does not sit.
+# ELSE     Stage 580 by his own scene would raise the book too: the log's line says that it was set for our player's way home.
+# BACK     Dragonborn's story is at its end and a save of its own is written: load a save after it, one with the quest not begun.
+title Miraak sits down where he dies, and one who never does shuts nobody in
+step setup
+need game
+dev godmode on
+dev console coc WarehouseBookshelves -- scene: far from Apocrypha
+wait 6
+expect engine 14 3d == 1 60
+dev 'quest DLC2MQ06'
+need reply 'quest=DLC2MQ06 id=040179D7 .*current=0 ' -- his quest is not begun
+dev console set DLC2SoulStealCount to 0
+dev console startquest DLC2MQ06
+wait 3
+dev console setstage DLC2MQ06 10
+wait 3
+dev console setstage DLC2MQ06 250
+wait 3
+dev console setstage DLC2MQ06 300
+wait 3
+dev console setstage DLC2MQ06 400
+wait 3
+bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2900 --y 16980 --z 10553 --radius 0 --seconds 900
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+dev console 04019ACC.kill
+wait until game 'Miraak.s script here counted 0 dragons, and 1 are dead: put right$' 30
+dev console save SkyrimCoopLaneMiraakSits
+wait 4
+step sits
+need game
+dev console player.moveto 04027600 -- scene: his summit
+wait 6
+expect engine 14 3d == 1 60
+expect engine 0401FB99 combat == 1 60
+expect engine 0401FB99 health >= 740 -- scene: whole, at a low level: the blows below are counted for it
+expect engine 0401FB99 health <= 760
+wait 3
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+expect engine 0401FB99 ghost == 1 25
+expect engine 0401D573 dead == 1 90 -- scene: he drank from it
+expect engine 0401FB99 ghost == 0 90
+wait 5
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+expect engine 0401FB99 ghost == 1 25
+expect engine 0401D572 dead == 1 90 -- scene: he drank from it
+expect engine 0401FB99 ghost == 0 90
+wait 5
+set SOULS 'keeps' ' souls=([0-9]+) '
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+tell bot:friend hit 401FB99 115
+wait 1
+watch 40 'sit=[2-9]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
+expect reply 'sit=[2-9]' -- check: he sits down where he dies
+watch 60 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
+expect reply '[=,]580[, ]' -- check: his end came by his own scene
+expect game count 'Miraak is at his end and his book did not rise here' == 0 -- check: and not by us
+watch 60 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
+expect reply ' souls=${SOULS+8} ' -- check: his script pays our player
+expect engine 0401FB99 dead == 1 20
+step never
+need game
+tell bot:friend quit
+expect exit bot:friend 0
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneMiraakSits
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console player.moveto 04027600 -- scene: his summit
+wait 6
+expect engine 14 3d == 1 60
+expect engine 0401FB99 combat == 1 60
+expect engine 0401FB99 health >= 740 -- scene: whole, at a low level: the blows below are counted for it
+expect engine 0401FB99 health <= 760
+wait 3
+dev console 0401FB99.damageav health 570
+wait 1
+expect engine 0401FB99 ghost == 1 25
+expect engine 0401D573 dead == 1 90 -- scene: he drank from it
+expect engine 0401FB99 ghost == 0 90
+wait 5
+dev console 0401FB99.damageav health 570
+wait 1
+expect engine 0401FB99 ghost == 1 25
+expect engine 0401D572 dead == 1 90 -- scene: he drank from it
+expect engine 0401FB99 ghost == 0 90
+wait 5
+dev console 04029A63.disable -- scene: nothing to sit down in
+wait 1
+expect engine 04029A63 disabled == 1
+dev console 0401FB99.damageav health 690
+wait 1
+watch 30 'sit=[2-9]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
+need reply '[=,]500[, ]' -- scene: he is beaten
+expect reply 'sit=0' -- happened: and does not sit
+wait until game 'Miraak is at his end and his book did not rise here: stage 580 is set for our player.s way home' 60 -- check: not five minutes later
+expect engine 0401FB99 dead == 1 60 -- check: he dies
+dev apocrypha
+expect reply '^there=1 .* reader=1 .* frees=1 ' -- check: the way home knows our player and gives their controls back
+dev downed
+expect reply 'movement=1 .*controls=' -- check
+dev godmode off

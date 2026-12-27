@@ -121,7 +121,7 @@ expect reply ' dead=3 counted=3 .* mended=1 ' -- check: and this one
 step dies
 need game
 set SOULS 'keeps' ' souls=([0-9]+) '
-tell bot:friend hit 401FB99 115 -- his last: one huge blow is no blow of the game's, and he may not sit down where he dies after it
+tell bot:friend hit 401FB99 115 -- his last
 wait 1
 tell bot:friend hit 401FB99 115
 wait 1
@@ -133,7 +133,7 @@ tell bot:friend hit 401FB99 115
 wait 1
 tell bot:friend hit 401FB99 115
 wait 1
-watch 240 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ '
+watch 240 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+' -- once he never sat down where he dies, for five minutes: what he did then is to be read here
 expect reply '[=,]580[, ]' -- check: his end came by his own scene
 watch 90 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
 expect reply ' souls=${SOULS+8} ' -- check: our player's souls, by his script
