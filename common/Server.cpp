@@ -168,6 +168,10 @@ namespace
 		// 32 a second (four a second of each at most). Past it dropped; that one fell is always taken.
 		bool        readsUps = false;
 		TokenBucket upBudget{ 64.0, 32.0 };
+		// What its player is like in their own opening (kOpening), passed to others in theirs: a place a second and looks
+		// every five; past it dropped, as both are said again.
+		TokenBucket   openingBudget{ 16.0, 4.0 };
+		std::uint64_t openingsDropped = 0;
 		// Pings passed on (kPing): of the moment, so past the budget dropped (said once).
 		TokenBucket   pingBudget{ Protocol::PING_BURST, Protocol::PING_PER_SECOND };
 		std::uint64_t pingsDropped = 0;
@@ -3331,6 +3335,25 @@ void Server::Run()
 					broadcast(Protocol::Encode(*msg), true, &a_key);
 				} else {
 					send(*to, Protocol::Encode(*msg), true);
+				}
+			}
+			break;
+		case MT::kOpening:
+			// Between games in their own openings alone, and never kept: who is in the world neither says nor hears it.
+			if (auto part = Protocol::DecodeOpeningPart(a_data); part && a_peer.apart && ApartRules::ShownInOpening(Protocol::PeekType(part->said).value_or(MT::kOpening))) {
+				if (!a_peer.openingBudget.Take(Clock::now())) {
+					if (a_peer.openingsDropped++ == 0) {
+						log(std::format("server: player {} says more of their opening than the server passes on; the rest is dropped", a_peer.playerId));
+					}
+					break;
+				}
+				part->playerId = a_peer.playerId;
+				const auto packet = Protocol::Encode(*part);
+				const bool reliable = Protocol::PeekType(part->said) != MT::kPlayerState;  // as the message it carries goes
+				for (const auto& [key, peer] : peers) {
+					if (peer.joined && peer.apart && key != a_key) {
+						send(key, packet, reliable);
+					}
 				}
 			}
 			break;

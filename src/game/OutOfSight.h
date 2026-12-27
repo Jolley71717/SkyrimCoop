@@ -25,6 +25,10 @@ namespace OutOfSight
 	bool Install();
 	[[nodiscard]] bool Ready();
 
+	// Main thread. All of the above but for being unseen: these stay as they are drawn, and their controller is not touched
+	// (the figures of friends in our opening: OpeningGhosts.h).
+	void KeepDrawn(const std::set<std::uint32_t>& a_ids);
+
 	// Main thread. Who is out of sight from now on; anyone else is back at once.
 	void Keep(const std::set<std::uint32_t>& a_ids);
 	// The same, beside those of Keep: our bodies a friend's spell has up somewhere else (docs/DESIGN.md, "Raised dead").

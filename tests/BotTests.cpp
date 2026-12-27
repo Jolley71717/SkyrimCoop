@@ -1123,6 +1123,11 @@ TEST("bot script: the waiting room of a new game together, and its own opening")
 	CHECK(p.actions[5].verb == V::kRoom);
 	CHECK(p.actions[6].verb == V::kStart);
 	CHECK(BotScript::Parse("0 apart\n").error == "line 1: wants apart on|off");
+	const auto cart = BotScript::Parse("0 cart on\n1 cart off\n");
+	REQUIRE(cart.actions.size() == 2);
+	CHECK(cart.actions[0].verb == V::kCart && cart.actions[0].on);
+	CHECK(cart.actions[1].verb == V::kCart && !cart.actions[1].on);
+	CHECK(BotScript::Parse("0 cart\n").error == "line 1: wants cart on|off");
 	CHECK(BotScript::Parse("0 opening soon\n").error == "line 1: wants opening SECONDS");
 	CHECK(BotScript::Parse("0 room now\n").error == "line 1: wants room");
 	std::vector<BotScript::Action> flags;

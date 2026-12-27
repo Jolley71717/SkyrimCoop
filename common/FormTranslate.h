@@ -73,6 +73,7 @@
 // - a raised body (kNpcUp) that has none is not sent (kDrop).
 // - a scene (kScene) whose scene or quest has none is not sent (kDrop), and one of its cast that has none is left out; an NPC's
 //   protection (kNpcGuard) whose NPC has none is not sent (kDrop).
+// - what a player in their opening is like (kOpening) goes as the message it carries does.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -230,6 +231,7 @@ namespace FormTranslate
 		case MT::kSideRows:
 		case MT::kFriendRun:
 		case MT::kFriendRunAnswer:
+		case MT::kOpening:  // in the message it carries
 			return true;
 		case MT::kOwnSides:  // stories by their number
 		case MT::kSides:
@@ -1769,6 +1771,16 @@ namespace FormTranslate
 			break;
 		case MT::kFriendRunAnswer:
 			detail::ApplyFriendRunAnswer(a_packet, ctx);
+			break;
+		// The message it carries, as that one alone would be (one in another is not read, so this goes one deep).
+		case MT::kOpening:
+			if (auto part = Protocol::DecodeOpeningPart(a_packet)) {
+				out = Translate(a_mapper, a_way, part->said);
+				if (out.kind == Result::Kind::kChanged) {
+					part->said = std::move(out.packet);
+					out.packet = Protocol::Encode(*part);
+				}
+			}
 			break;
 		default:
 			break;

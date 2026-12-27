@@ -129,6 +129,7 @@ menu.room.what = Quién está en la partida nueva en conjunto y quién está lis
 menu.room.in_world = Una partida nueva te espera. Regresa al menú principal para unirte.
 menu.room.body = Todos los que se unan aquí empiezan una partida nueva contigo. El anfitrión la inicia cuando todos estén listos.
 menu.room.started = La partida nueva ya empezó. Cada quien juega su propio comienzo y se encuentran al salir de Helgen.
+menu.room.intro = Durante el viaje en carreta, tus amigos van sentados en tu carreta si hay lugar. Después no se ven hasta salir de Helgen.
 menu.room.member = Un jugador en la sala de espera.
 menu.ready = Estoy listo
 menu.ready.what = Indica que estás listo. Selecciónalo otra vez para quitarlo.

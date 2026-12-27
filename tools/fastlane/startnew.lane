@@ -49,6 +49,35 @@ expect game none 'NewGame: our player is (out of) the opening' -- the opening go
 wait until bot:near 'do queststage C9BA0 15' 30 -- and does a step of a quest there (A Return to Your Roots: one line in the journal)
 stop bot:near
 wait until game 'server: player 3 left' 40 -- it goes before our opening ends
+# A friend who rides to Helgen too: shown in our cart by a figure that touches nothing. A bot has no opening: it only says it rides.
+bot rider --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 50 --seconds 200 --do 1:apart:on --do 2:cart:on --do 70:cart:off
+wait until bot:rider 'player 1 in their opening: rides' 20 -- our game says that our player rides
+wait until game 'rides too: figure [0-9A-F]{8} placed' 20 -- the friend's figure is made
+wait until game 's figure sits at ' 30 -- it takes a free place on our cart
+wait 3
+dev 'newgame friends'
+expect reply 'ready=1 .*figures=1 shown=1 ' -- drawn (engine state)
+expect reply ' drawn=1 .* off=[0-9]\.[0-9] ' -- on its place in the cart
+expect reply ' tintShown=([1-9])/\1 ' -- its face has its tint: without it, it is black
+# our player turns to it, then ahead: for whoever watches or takes a picture
+set TOWARD 'newgame friends' 'toward=\[(-?[0-9]+ -?[0-9]+)\]'
+dev 'lookat $TOWARD'
+wait 8
+set AHEAD 'newgame friends' 'ahead=\[(-?[0-9]+ -?[0-9]+)\]'
+dev 'lookat $AHEAD'
+wait 10
+dev 'lookat stop'
+dev 'newgame friends'
+expect reply 'figures=1 shown=1 ' -- still, with the cart rolling on
+expect reply ' drawn=1 .* off=[0-9]\.[0-9] ' -- on the same place
+expect reply ' solidFrames=0 ' -- never in any frame a thing another could bump into
+wait until game 'goes \(they ride no more\): drawn for [1-9][0-9]* frames, solid in 0,' 60 -- off the cart in the friend's game: gone here
+dev 'newgame friends'
+expect reply 'figures=0 .* solidFrames=0 ' -- never solid as it went either
+expect game none 'is solid \(' -- no figure had a body
+expect game none 'stand-in [0-9A-F]{8} placed'
+expect game none 'NewGame: our player is (out of) the opening' -- the opening goes on
+stop bot:rider
 
 step character
 need game
@@ -60,7 +89,7 @@ dev 'newgame racemenu close'
 wait until game 'NewGame: the opening is at stage (8[0-9]|9[0-9]) ' 120 -- the opening goes on after it
 expect game none 'NewGame: our player is (out of) the opening' -- in it still
 dev 'quest NN01'
-expect reply 'quest=NN01 .* current=0 ' -- the friend's step is not made in our opening
+expect reply 'quest=NN01 .* current=10 .* done=10 ' -- the friend's step (15) is not made in our opening: the game itself begins this quest at 10
 
 step out
 need game
