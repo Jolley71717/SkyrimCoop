@@ -91,6 +91,11 @@ TEST("hit words: magic, a script's kill, a kill move and a blow through a ghost 
 	CHECK(!IsBlow(Protocol::kHitScript | Protocol::kHitKilling, false));
 	CHECK(!IsBlow(Protocol::kHitKillMove | Protocol::kHitKilling, false));
 	CHECK(!IsBlow(0, true));
+	CHECK(IsStrike(0, false));
+	CHECK(IsStrike(Protocol::kHitSpell, false));  // a mage's too
+	CHECK(!IsStrike(Protocol::kHitScript, false));
+	CHECK(!IsStrike(Protocol::kHitKillMove, false));
+	CHECK(!IsStrike(0, true));
 }
 
 TEST("hit words: a moment later the dead are told nothing, nor one another game runs by now")

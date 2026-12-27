@@ -23,6 +23,7 @@
 #include "game/Followers.h"
 #include "game/HorseRules.h"
 #include "game/HitWord.h"
+#include "game/HitWordRules.h"
 #include "game/Horses.h"
 #include "game/Furniture.h"
 #include "game/Guards.h"
@@ -5639,6 +5640,9 @@ namespace NpcSync
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
 			Changes::Struck(actor.get());
 			HitWord::Landed(actor.get(), by, hit.flags);  // after what it took, as its scripts would find it
+			if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {
+				Bosses::Struck(actor.get());
+			}
 			if (theirs && !actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}

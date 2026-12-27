@@ -160,6 +160,69 @@ TEST("bosses: the look goes on without a session, and only where our game runs h
 	CHECK(tend != std::string::npos && bosses.substr(tend, bosses.find("\n\t}\n", tend) - tend).find("active") == std::string::npos);
 }
 
+namespace
+{
+	Instruction Player() { return { .op = PexRead::kCallStatic, .args = { "Game", "GetPlayer", "::temp0" } }; }
+	const Function CALL = Fn("Call", { On("Cast", "::Conjure_var", "::nonevar", { "self", "Point" }) });
+
+	// One that calls helpers at the player's blow, with a_more done at a blow too.
+	bool Calls(std::vector<Instruction> a_blow, Function a_call = CALL, std::vector<Function> a_more = {})
+	{
+		std::map<std::string, Script> all{ { "referencealias", { .name = "ReferenceAlias" } } };
+		std::vector<Function>         functions{ { .name = "OnHit", .state = "Busy" }, { .name = "OnHit", .state = "Normal", .code = { On("GotoState", "self"), On("Judge", "self") } }, Fn("Judge", std::move(a_blow)), std::move(a_call) };
+		functions.insert(functions.end(), a_more.begin(), a_more.end());
+		all["boss"] = { .name = "Boss", .parent = "ReferenceAlias", .variables = { { "::Calling_var", "Scene" }, { "::Story_var", "Quest" } }, .functions = std::move(functions) };
+		return ShapeOf("boss", [&](std::string_view a_n) -> const Script* { const auto it = all.find(PexRead::Lowered(a_n)); return it == all.end() ? nullptr : &it->second; }).calls;
+	}
+	const std::vector<Instruction> BLOW{ Player(), On("IsPlaying", "::Calling_var", "::temp1"), On("GetAVPercentage", "him", "::temp1", { "" }), On("Start", "::Calling_var") };
+	std::vector<Instruction>       With(Instruction a_more)
+	{
+		auto out = BLOW;
+		out.push_back(std::move(a_more));
+		return out;
+	}
+	std::vector<Instruction> Without(std::size_t a_n)
+	{
+		auto out = BLOW;
+		out.erase(out.begin() + static_cast<std::ptrdiff_t>(a_n));
+		return out;
+	}
+}
+
+TEST("bosses: one who calls helpers at the player's blow, as his health falls, is known by his script")
+{
+	CHECK(Calls(BLOW));
+	CHECK(!Calls(Without(0)));  // whoever strikes: a friend's stand-in is heard as it is
+	CHECK(!Calls(Without(2)));  // a chat at a blow
+	CHECK(!Calls(Without(3)));
+	CHECK(!Calls(BLOW, Fn("Call", {})));  // no spell of his
+	CHECK(!Of({ HIT, Fn("Jump", JUMP) }).calls);
+}
+
+TEST("bosses: a friend's blow is given as the player's to no script that does anything else at one")
+{
+	CHECK(!Calls(With(On("SetStage", "::Story_var"))));
+	CHECK(!Calls(With(On("Start", "::Story_var"))));  // a quest, no scene
+	CHECK(!Calls(With(On("StartCombat", "him"))));
+	CHECK(!Calls(With(On("SetStage", "self"))));
+	CHECK(!Calls(With({ .op = PexRead::kPropSet, .args = { "Angry", "::Story_var", "" } })));
+	CHECK(!Calls(With({ .op = PexRead::kCallStatic, .args = { "Game", "IncrementStat", "::nonevar" } })));
+	CHECK(!Calls(With(On("Further", "self")), CALL, { Fn("Further", { On("SetStage", "::Story_var") }) }));  // nor in a function it calls
+	CHECK(Calls(With(On("Further", "self")), CALL, { Fn("Further", {}) }));
+}
+
+TEST("bosses: a friend's blow is given as the player's where he is run, and to that script alone")
+{
+	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
+	const auto from = bosses.find("void Struck(RE::Actor* a_actor)");
+	CHECK(from != std::string::npos);
+	const auto body = bosses.substr(from, bosses.find("\n\t}\n", from) - from);
+	CHECK(body.find("!NpcSync::RunsHere(a_actor)") != std::string::npos);
+	CHECK(body.find("!known->calls") != std::string::npos);
+	CHECK(body.find("DispatchMethodCall2(script->GetHandle(), RE::BSFixedString{ type.c_str() }, \"OnHit\"") != std::string::npos);
+	CHECK(SourceTree::Read("src/game/NpcSync.cpp").find("if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {") != std::string::npos);
+}
+
 TEST("bosses: a script on a quest's alias does it to whoever is in the alias")
 {
 	const auto get = On("GetActorRef", "self", "::temp0");
