@@ -9,6 +9,7 @@
 #include "game/TurnTarget.h"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -21,6 +22,7 @@ namespace
 {
 	constexpr float NONE = std::numeric_limits<float>::quiet_NaN();
 	constexpr float ENDLESS = std::numeric_limits<float>::infinity();
+	constexpr std::array FAR{ 1.0e9f, 3.0e38f, -1.0e9f };  // numbers, and no turn or speed of anything
 	constexpr std::array BAD{ NONE, ENDLESS, -ENDLESS };
 
 	// Where a_packet's decoder reads a float, as places in the packet.
@@ -87,6 +89,34 @@ TEST("numbers: a message with a float that is no number is refused, whichever me
 	Test::Print("  %zu floats in %zu messages\n", floats, with);
 	CHECK(with >= 25);
 	CHECK(floats >= 100);
+}
+
+TEST("numbers: headings, speeds and every other float of a message are kept in range, whichever message")
+{
+	// Those that are read with it, as the most of their kind (Protocol.h says so at each).
+	static const std::set<std::string> CUT{ "player state", "remote state", "npc states", "npc hits", "player face", "remote face", "heals restored", "skill share", "rest do" };
+	std::size_t     refused = 0, cut = 0;
+	for (const auto& sample : Hostile::Samples()) {
+		if (sample.bare) {
+			continue;
+		}
+		for (const auto at : FloatsOf(sample)) {
+			for (const float far : FAR) {
+				auto packet = sample.packet;
+				std::memcpy(packet.data() + at, &far, sizeof(far));
+				Test::Checked();
+				if (!sample.decode(packet)) {
+					++refused;
+				} else if (CUT.contains(sample.name)) {
+					++cut;
+				} else {
+					Test::Fail(__FILE__, __LINE__, std::format("{}: read with {} in the float at byte {}", sample.name, far, at));
+				}
+			}
+		}
+	}
+	Test::Print("  %zu refused, %zu cut\n", refused, cut);
+	CHECK(refused > 250);
 }
 
 TEST("numbers: a float comes off the wire one way only, so a new message has the check")
@@ -169,6 +199,102 @@ namespace
 		static const std::regex plain{ R"((\((RE::ActorValue::\w+, )?|= )(\{\}|RE::hkVector4\{ 0\.0f \}|a_wait \? 1\.0f : 0\.0f|-?\d+\.\d+f)\)?;)" };
 		return plain;
 	}
+}
+
+TEST("numbers: a heading far past any circle is refused in each message that has one, and a speed past any is read as the most")
+{
+	auto state = ProtocolSamples::State();
+	const auto remote = [&] { return Protocol::DecodeRemoteState(Protocol::Encode(Protocol::RemoteState{ 5, state })); };
+	const auto npcs = [&] { return Protocol::DecodeNpcStates(Protocol::Encode(Protocol::NpcStates{ .npcs = { { .key = ProtocolSamples::NPC, .state = state } } })); };
+	Protocol::Bring     bring{ .kind = Protocol::Bring::kAsk };
+	Protocol::GroupDown down{ .kind = Protocol::GroupDown::kStart };
+	for (const float far : FAR) {
+		state.heading = bring.heading = down.heading = far;
+		CHECK(!Protocol::DecodePlayerState(Protocol::Encode(state)));
+		CHECK(!remote());
+		CHECK(!npcs());
+		CHECK(!Protocol::DecodeBring(Protocol::Encode(bring)));
+		CHECK(!Protocol::DecodeGroupDown(Protocol::Encode(down)));
+		state.heading = 1.0f;
+		state.speed = far;
+		const float most = far > 0.0f ? Protocol::MOST_SPEED : 0.0f;
+		const auto  back = Protocol::DecodePlayerState(Protocol::Encode(state));
+		const auto  other = remote();
+		const auto  npc = npcs();
+		REQUIRE(back && other && npc && npc->npcs.size() == 1);
+		CHECK(back->speed == most);
+		CHECK(other->state.speed == most);
+		CHECK(npc->npcs[0].state.speed == most);
+		state.speed = 250.0f;
+		// What else is read cut, and to what.
+		auto face = ProtocolSamples::Face();
+		face.morphs[3] = far;
+		const auto looks = Protocol::DecodePlayerFace(Protocol::Encode(face));
+		REQUIRE(looks);
+		CHECK(std::bit_cast<std::uint32_t>(looks->morphs[3]) == Protocol::FACE_UNSET);
+		CHECK(looks->morphs[2] == face.morphs[2]);
+		if (far > 0.0f) {
+			const auto heals = Protocol::DecodeHealsRestored(Protocol::Encode(Protocol::HealsRestored{ .healer = 1, .run = 1, .heals = { { .seq = 1, .share = far } } }));
+			REQUIRE(heals && heals->heals.size() == 1);
+			CHECK(heals->heals[0].share == Protocol::MAX_HEAL_SHARE);
+			const auto rest = Protocol::DecodeRestDo(Protocol::Encode(Protocol::RestDo{ .ask = 1, .what = Protocol::RestDo::kDone, .hours = far }));
+			REQUIRE(rest);
+			CHECK(rest->hours == static_cast<float>(Protocol::MAX_REST_HOURS));
+			Protocol::NpcHits hits;
+			hits.hits.push_back({ .key = ProtocolSamples::NPC, .seq = 1, .points = far });
+			const auto hurt = Protocol::DecodeNpcHits(Protocol::Encode(hits));
+			REQUIRE(hurt && hurt->hits.size() == 1);
+			CHECK(hurt->hits[0].points <= Protocol::MAX_HIT_POINTS);
+		}
+	}
+	for (const float heading : { 0.0f, 3.1f, 6.2831855f, -3.1415927f, Numbers::MOST_ANGLE }) {
+		state.heading = bring.heading = down.heading = heading;
+		CHECK(Protocol::DecodePlayerState(Protocol::Encode(state)) == state);
+		CHECK(npcs());
+		CHECK(Protocol::DecodeBring(Protocol::Encode(bring)) == bring);
+		CHECK(Protocol::DecodeGroupDown(Protocol::Encode(down)) == down);
+	}
+	CHECK(Protocol::MOST_SPEED == EngineDrive::MOST_SPEED);
+}
+
+TEST("numbers: the angles' gate keeps the last good one, and what an actor is to turn to passes it")
+{
+	for (const float bad : { NONE, ENDLESS, -ENDLESS, 1.0e9f, 3.0e38f, -1.0e9f, 100.1f }) {
+		CHECK(Numbers::Angle(bad, 3.0f, "a test's angle") == 3.0f);
+		CHECK(Numbers::Angle(bad, bad, "a test's angle") == 0.0f);
+		const auto kept = Numbers::Turn(Vec{ 1.0f, 2.0f, bad }, Vec{ 0.1f, bad, 0.3f }, "a test's angle");
+		CHECK(kept.x == 0.1f && kept.y == 0.0f && kept.z == 0.3f);
+		CHECK(!TurnTarget::Holds({ 1, 0.0f, 0.0f, 0.0f, bad, 0.1f }));
+	}
+	CHECK(Numbers::Angle(-7.0f, 3.0f, "a test's angle") == -7.0f);
+	CHECK(TurnTarget::Holds({ 1, 0.0f, 0.0f, 0.0f, 6.28f, 0.1f }));
+}
+
+TEST("numbers: every angle of ours the engine is given passes the angles' gate")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const std::regex write{ R"((->|\.)(SetHeading|SetAngle)\(|->data\.angle\.[xyz] = |ProjectileRot\{|CreateReferenceAtLocation\(|\bfunc\(a_ref, RE::ObjectRefHandle|RE::NiPoint3 +turn\{)" };
+	const std::regex gate{ R"(Numbers::(Angle|Turn)\()" };
+	std::size_t      found = 0;
+	for (const auto& [file, code] : SourceTree::Code(*root, "src/game")) {
+		std::istringstream text{ code };
+		int                at = 0;
+		for (std::string line; std::getline(text, line);) {
+			++at;
+			if (!std::regex_search(line, write) || std::regex_search(line, Plain())) {
+				continue;
+			}
+			++found;
+			Test::Checked();
+			if (!std::regex_search(line, gate)) {
+				Test::Fail(file.c_str(), at, "an angle goes into the engine past the angles' gate: " + line);
+			}
+		}
+	}
+	Test::Print("  %zu angles written\n", found);
+	CHECK(found >= 16);
+	CHECK(SourceTree::Read(*root / "src" / "game" / "ActorEngine.cpp").contains("*a_rotation = Numbers::Turn(*a_rotation,"));
 }
 
 TEST("numbers: the look at the engine's writes isn't fooled by a plain last number or another value's gate")

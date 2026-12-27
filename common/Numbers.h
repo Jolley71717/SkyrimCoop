@@ -61,7 +61,42 @@ namespace Numbers
 		return Good(a_field, a_value) ? a_value : All(a_kept) ? a_kept : 0.0f;
 	}
 
-	// The same of a point or a turn, whole: never one axis of the new with two of the old.
+	// The largest angle taken, in radians: some sixteen turns either way, far past any the game or a mod gives, which keeps
+	// its own within one circle.
+	inline constexpr float MOST_ANGLE = 100.0f;
+
+	template <class... T>
+	[[nodiscard]] bool AllAngles(T... a_values)
+	{
+		return ((std::abs(a_values) <= MOST_ANGLE) && ...);  // (false for one that is no number)
+	}
+
+	// Or, for a heading or a pitch: every one the engine is given passes here or Turn.
+	[[nodiscard]] inline float Angle(float a_value, float a_kept, std::string_view a_field)
+	{
+		if (AllAngles(a_value)) {
+			return a_value;
+		}
+		Refuse(a_field);
+		return AllAngles(a_kept) ? a_kept : 0.0f;
+	}
+
+	// Angle of all three, whole, as Point keeps a point.
+	template <class P>
+	[[nodiscard]] P Turn(const P& a_value, const P& a_kept, std::string_view a_field)
+	{
+		if (AllAngles(a_value.x, a_value.y, a_value.z)) {
+			return a_value;
+		}
+		Refuse(a_field);
+		auto out = a_kept;
+		for (auto* v : { &out.x, &out.y, &out.z }) {
+			*v = AllAngles(*v) ? *v : 0.0f;
+		}
+		return out;
+	}
+
+	// The same of a point, whole: never one axis of the new with two of the old.
 	template <class P>
 	[[nodiscard]] P Point(const P& a_value, const P& a_kept, std::string_view a_field)
 	{

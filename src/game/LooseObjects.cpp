@@ -667,7 +667,7 @@ namespace LooseObjects
 				if (ObjectRules::Writable(refPose, rootNow.at) && ObjectRules::Finite(angles)) {
 					ActionLog::Often("move", a_ref);
 					a_ref->SetPosition(Numbers::Point(RE::NiPoint3{ refPose.at.x, refPose.at.y, refPose.at.z }, refWas, "an object's place"));  // engine-direct: the game's own placing of a reference, +2F0EF0
-					a_ref->SetAngle(Numbers::Point(RE::NiPoint3{ angles.x, angles.y, angles.z }, anglesWas, "an object's turn"));  // engine-direct: the same, turned, +2F0C30
+					a_ref->SetAngle(Numbers::Turn(RE::NiPoint3{ angles.x, angles.y, angles.z }, anglesWas, "an object's turn"));  // engine-direct: the same, turned, +2F0C30
 					a_ref->Update3DPosition(true);
 					refMoved = true;
 					++counts.refWrites;
@@ -689,7 +689,7 @@ namespace LooseObjects
 						if (refMoved) {
 							ActionLog::Often("move", a_ref);
 							a_ref->SetPosition(Numbers::Point(refWas, a_ref->GetPosition(), "an object's place before"));  // engine-direct: as above, +2F0EF0
-							a_ref->SetAngle(Numbers::Point(anglesWas, a_ref->GetAngle(), "an object's turn before"));  // engine-direct: as above, +2F0C30
+							a_ref->SetAngle(Numbers::Turn(anglesWas, a_ref->GetAngle(), "an object's turn before"));  // engine-direct: as above, +2F0C30
 							a_ref->Update3DPosition(true);
 						}
 						++counts.partsUnlike;

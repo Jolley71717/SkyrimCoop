@@ -1425,7 +1425,7 @@ namespace NpcSync
 			ActionLog::Did("move", actor);
 			actor->SetPosition(Numbers::Point(RE::NiPoint3{ a_at.x, a_at.y, a_at.z }, actor->GetPosition(), "a new copy's place"), true);  // engine-direct: the game's own placing, +6770A0
 			ActorEngine::NotePlaced(actor);
-			actor->SetHeading(Numbers::Or(a_at.heading, actor->GetAngleZ(), "a new copy's heading"));
+			actor->SetHeading(Numbers::Angle(a_at.heading, actor->GetAngleZ(), "a new copy's heading"));
 			// Another game's summon: nothing to say to it here.
 			BlockActivation(actor);
 			return actor;
@@ -3339,7 +3339,7 @@ namespace NpcSync
 						ActionLog::Did("move", actor);
 						actor->SetPosition(Numbers::Point(RE::NiPoint3{ job.at.x, job.at.y, job.at.z }, actor->GetPosition(), "a far copy's place"), true);  // engine-direct: the game's own placing, +6770A0
 						ActorEngine::NotePlaced(actor.get());
-						actor->SetHeading(Numbers::Or(job.at.heading, actor->GetAngleZ(), "a far copy's heading"));
+						actor->SetHeading(Numbers::Angle(job.at.heading, actor->GetAngleZ(), "a far copy's heading"));
 						++counts.farSnaps;
 						bool waits = false;
 						CellKeep::Keep(actor.get(), &waits);
@@ -5393,9 +5393,9 @@ namespace NpcSync
 		// swimmer taken out of the water from under it is level at once.
 		const float pitch = Gait::CopyPitch(sample->state);
 		if (pitch != 0.0f) {
-			a_actor->SetAngle(Numbers::Point(RE::NiPoint3{ pitch, 0.0f, heading }, a_actor->GetAngle(), "a copy's turn"));  // engine-direct: the same, turned; placed as above, +6770A0
+			a_actor->SetAngle(Numbers::Turn(RE::NiPoint3{ pitch, 0.0f, heading }, a_actor->GetAngle(), "a copy's turn"));  // engine-direct: the same, turned; placed as above, +6770A0
 		} else {
-			a_actor->SetHeading(Numbers::Or(heading, a_actor->GetAngleZ(), "a copy's heading"));
+			a_actor->SetHeading(Numbers::Angle(heading, a_actor->GetAngleZ(), "a copy's heading"));
 			a_actor->data.angle.x = 0.0f;
 		}
 		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));
@@ -5408,7 +5408,7 @@ namespace NpcSync
 			using func_t = void (*)(RE::Actor*, const RE::NiPoint3*, const RE::NiPoint3*);
 			static REL::Relocation<func_t> glideTo{ RELOCATION_ID(37033, 38061) };  // +6B6920; SE +60F970
 			const auto                     at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), "where a copy's flight goes");
-			const RE::NiPoint3             turn{ 0.0f, 0.0f, Numbers::Or(sample->state.heading, a_actor->GetAngleZ(), "the way a copy's flight ends") };
+			const RE::NiPoint3             turn{ 0.0f, 0.0f, Numbers::Angle(sample->state.heading, a_actor->GetAngleZ(), "the way a copy's flight ends") };
 			glideTo(a_actor, &at, &turn);
 		}
 		// Its swim as the engine's own update would make it (that update does not run for it): by the water here.

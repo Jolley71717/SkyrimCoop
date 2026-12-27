@@ -230,7 +230,7 @@ namespace ActorEngine
 				own = EngineDrive::SpeedOf(ToVec(*a_translation), a_delta);
 				Raise(slot.stepMost, own);
 				*a_translation = Numbers::Point(*a_translation, RE::NiPoint3{}, "the engine's own step");
-				*a_rotation = Numbers::Point(*a_rotation, RE::NiPoint3{}, "the engine's own turn");
+				*a_rotation = Numbers::Turn(*a_rotation, RE::NiPoint3{}, "the engine's own turn");
 			}
 			// One of ours out of sight goes nowhere, whatever their AI had begun (OutOfSight.h).
 			if (a_translation && a_rotation && OutOfSight::Has(a_this->GetFormID())) {
@@ -352,7 +352,7 @@ namespace ActorEngine
 			a_body.asideSince.reset();
 			a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ a_target.position.x, a_target.position.y, a_target.position.z }, a_actor->GetPosition(), "a stand-in's place on its path"), true);
 			NotePlaced(a_actor);
-			a_actor->SetHeading(Numbers::Or(a_target.heading, a_actor->GetAngleZ(), "a stand-in's heading on its path"));
+			a_actor->SetHeading(Numbers::Angle(a_target.heading, a_actor->GetAngleZ(), "a stand-in's heading on its path"));
 			// Whatever it falls from here on, it falls from here. SetPosition (+6770A0) just set where its fall began to 0, and
 			// the controller's in-air state (+10C7CC0) notes a new start only when it is higher: below 0, where much of the
 			// land is, never. It then takes the fall for none and, after a second of it, for standing on the ground: the

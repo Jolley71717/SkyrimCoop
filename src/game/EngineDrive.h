@@ -273,7 +273,7 @@ namespace EngineDrive
 
 	// The fastest an actor goes: what the game's data gives a dragon in flight (its movement type's run forward). An actor of
 	// ours above it has a speed no path of its owner's gave it.
-	inline constexpr float MOST_SPEED = 7400.0f;
+	inline constexpr float MOST_SPEED = 7400.0f;  // (Protocol::MOST_SPEED)
 
 	// How fast the step a_step goes; none in no time.
 	[[nodiscard]] inline float SpeedOf(const Vec& a_step, float a_dt) { return a_step.IsFinite() && !(a_dt > 0.0f) ? 0.0f : a_step.Length() / a_dt; }
