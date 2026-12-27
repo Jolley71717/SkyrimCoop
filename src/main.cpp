@@ -349,6 +349,7 @@ namespace
 			if (everInWorld && !load.Loading() && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
 				if (!std::exchange(mainMenuSince, true)) {
 					Session::WorldGone("back at the main menu");
+					NpcSync::RevertCoSave();
 					SharedRolls::RevertCoSave();  // that world is gone, and no co-save is read for one a coc starts
 				}
 			}
@@ -424,6 +425,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("NpcSync::TendHomes");
+		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");
 		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");
@@ -559,6 +562,7 @@ namespace
 			}
 		});  // a load the game refuses undoes nothing of ours (says why if not)
 		SaveCall::Install(DropSync::AfterSave);  // our items lying in a session are in our saves (says why if not)
+		NpcSync::LetRest(SaveCall::InstallOther(NpcSync::WakeForSave));  // no save may hold an NPC whose day we stopped (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		HelpBoxes::Frame();  // the rig only: no tutorial box
@@ -677,7 +681,7 @@ namespace
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
 	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
-	// take armor or weapons, and whose it is (Altars). Nothing else of a
+	// take armor or weapons, and whose it is (Altars); and where our own NPCs stood that a session moved (NpcSync). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -693,6 +697,7 @@ namespace
 		Altars::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
+		NpcSync::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -737,6 +742,8 @@ namespace
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
 				WorldRecord::ReadCoSave(a_intf, version, length);
+			} else if (type == NpcSync::COSAVE_HOMES) {
+				NpcSync::ReadCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -781,6 +788,7 @@ namespace
 		Keeps::RevertCoSave();
 		QuestGifts::RevertCoSave();
 		WorldRecord::RevertCoSave();
+		NpcSync::RevertCoSave();
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.

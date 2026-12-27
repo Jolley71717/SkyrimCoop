@@ -1,0 +1,156 @@
+# One NPC, one place (docs/DESIGN.md, "One place for each NPC"). Seen in a game: the host's Alvor went into his house after a talk,
+# the friend's game took up its own at the forge, and the host saw a copy of him there that went away each time they pressed on it.
+#   tools\fastlane\fastlane.ps1 npc-indoors
+#
+# CLAIM    An NPC is in one place for everybody: he goes into a house in one game, and he is in it in the other. Pressing on the
+#          copy of one never takes it away.
+# COVERS   src/game/PlaceRules.h, NpcSync's TendPlaces, TendAway and TendHomes, NpcRules::TalksWithUs.
+# ENGINE   Read: an activation is told to its listeners before a shut reference refuses it (+2F11B0); the scripts' move puts an actor
+#          into a cell that is not loaded too (+A5D370, +677370). `cell`, `3d` and `talking` are the engine's own answers.
+# SCENE    Riverwood's forge at noon, our player there. The friend is a bot: first it is the game that runs Alvor (as the host's did),
+#          then the one at the forge while our game runs him. Its Alvor stands beside it, in the house too.
+# HAPPENED The log says where he went, and the bot says that it asked, or stands there.
+# ELSE     He could walk in or out by his own day: the clock is slowed, and he is looked at for 20 s more.
+# BREAK    0.6.1: the steps `goes-in`, `press` and `ours-goes-in` fail on it.
+# BACK     It writes and loads a save of its own, SkyrimCoopLane, and no other. The clock stands at noon: load a save afterwards.
+# Not in the lane: two real games, a real talk with him and his own walk through the door (the console and the bot stand in for these).
+title an NPC who goes indoors in one game is indoors in the other, and his copy stays when it is pressed on
+server --host-identity B075
+
+step setup
+need game
+dev console set gamehour to 12
+dev console set timescale to 1 -- scene: his day does not go on meanwhile
+dev console cow Tamriel 5 -11 -- scene: by the forge
+wait 5
+expect engine 14 3d == 1 60 -- scene: our player is drawn
+dev console 00013482.moveto player 100 0 0 -- scene: Alvor
+expect engine 00013482 3d == 1 15
+expect engine 00013482 life == 0 -- scene: alive
+expect engine 00013482 cell ~ ^(?!.*133C8$).+ -- scene: not in his house
+set FX 'describe 14' ' x=(-?[0-9.]+)'
+set FY 'describe 14' ' y=(-?[0-9.]+)'
+set FZ 'describe 14' ' z=(-?[0-9.]+)'
+set IX 'describe 00013486' ' x=(-?[0-9.]+)' -- a spot in the inn: where the innkeeper's man is
+set IY 'describe 00013486' ' y=(-?[0-9.]+)'
+set IZ 'describe 00013486' ' z=(-?[0-9.]+)'
+bot friend --identity B075 --live 1 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend, the session's host, is in
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait 6 -- longer than one who just changed hands is kept
+tell bot:friend claim 13482 fight
+wait until bot:friend 'owner 00013482 player $FRIEND .ours.' 10 -- scene: the friend's game runs him
+tell bot:friend keep 13482 13475
+wait 3
+dev npcs 00013482
+expect reply ' local=00013482 owner=$FRIEND role=copy ' -- scene: ours shows him, at the forge
+
+step goes-in
+need game
+tell bot:friend place 133C8 0 -600 -206 240 -- in the friend's game he is in his house now
+wait until game 'NPCs: our 00013482 goes from cell .* to where its runner has it, cell 000133C8' 10 -- happened
+expect engine 00013482 cell ~ 133C8$ 5 -- check: ours is in the same cell (engine state)
+expect engine 00013482 3d == 0 10 -- check: and is seen at the forge no more
+dev npcs 00013482
+expect reply ' local=00000000 owner=$FRIEND role=other ' -- check: nor is a copy of him
+dev console set timescale to 20 -- the game's own: his day goes on, and at noon it has him at the forge
+wait 75
+expect engine 00013482 cell ~ 133C8$ -- check: he stays there
+expect engine 00013482 3d == 0
+expect game count 'NPCs: our 00013482 goes from cell' == 1 -- check: he never came out to be put back
+dev console set timescale to 1
+dev console save SkyrimCoopLane
+wait until game 'Co-save: 1 of our own NPCs, elsewhere for the session, are noted' 10 -- happened (his place in it is looked at in the last step)
+wait 5
+expect engine 00013482 cell ~ 133C8$ -- check: in the session he is still in his house
+expect game count 'NPCs: our 00013482 goes from cell' == 1 -- check: nor did he come out for the save
+
+step press
+need game
+tell bot:friend place 0 3C $FX ${FY+150} $FZ -- the friend's is at the forge again
+wait until game 'NPCs: 00013482 shown by a copy' 15 -- scene: by a copy, ours still in the house
+wait 3
+set COPY 'npcs 00013482' 'local=(FF[0-9A-F]{6}) '
+expect engine $COPY 3d == 1 10 -- scene: drawn
+dev use $COPY
+expect reply '^used' -- happened: our player pressed on him
+wait 2
+expect engine $COPY 3d == 1 -- check: he is still there
+dev use $COPY
+expect reply '^used'
+wait 2
+dev npcs 00013482
+expect reply ' local=$COPY owner=$FRIEND role=copy ' -- check: the same copy, still moved by the friend's game
+expect engine $COPY talking == 0 -- never a talk with it
+expect engine $COPY 3d == 1
+
+step together
+need game
+# In the inn: our player may be there. In his house they trespass, and he is their own game's to run for that (NpcRules::Ask::kCrime).
+dev console 00013482.moveto player 100 0 0 -- scene: our own is out here again, and shows the friend's
+wait until game 'the copy $COPY of 00013482 taken away .our own is here now' 10
+tell bot:friend place 133C6 0 $IX $IY $IZ -- the friend's goes into the inn
+wait until game 'NPCs: our 00013482 goes from cell .* to where its runner has it, cell 000133C6' 10 -- happened
+dev console coc RiverwoodSleepingGiantInn -- scene: our player goes in to him
+wait 5
+expect engine 14 3d == 1 60
+expect engine 14 cell ~ 133C6$ -- scene: in the inn
+expect engine 00013482 3d == 1 15 -- check: he is here
+dev npcs 00013482
+expect reply ' local=00013482 owner=$FRIEND role=copy ' -- check: our own, no copy beside him
+tell bot:friend release 13482
+wait 8 -- longer than a game waits before it asks
+dev npcs 00013482
+expect reply ' local=00013482 .* role=run ' -- happened: ours is the next to run him
+expect engine 00013482 cell ~ 133C6$ -- check: from where the friend's game had him
+
+step ours-goes-in
+need game
+tell bot:friend place 0 3C $FX ${FY+150} $FZ -- scene: the friend stands at the forge
+dev console cow Tamriel 5 -11 -- scene: and our player
+wait 5
+expect engine 14 3d == 1 60
+dev console 00013482.moveto player 100 0 0 -- scene: he is out again
+expect engine 00013482 3d == 1 10
+wait 10
+dev npcs 00013482
+expect reply ' local=00013482 .* role=run ' -- scene: and ours to run
+expect engine 00013482 cell ~ ^(?!.*133C6$).+ -- scene: not in the inn
+expect engine 00013486 cell ~ 133C6$ -- scene: the innkeeper's man is
+dev console 00013482.moveto 00013486 -- to him, as a door or a quest takes him in
+wait until game 'NPCs: 00013482 went to cell 000133C6 .* by itself: still run here' 10 -- happened
+expect engine 00013482 cell ~ 133C6$ 5
+wait 5
+dev npcs 00013482
+expect reply ' role=run away=1' -- check: ours still, though the friend is where he was
+tell bot:friend place 133C6 0 0 0 0 -- the friend comes to him
+wait until game 'NPCs: 00013482, away from here, is let go of: a friend is where it is' 10 -- check: now he is theirs to run
+
+step session-over
+need game
+dev console 00013482.disable -- scene: something holds him as the session ends, so he waits to be put back
+wait 2
+dev session leave
+wait until game 'Session: left' 10
+wait 4
+expect game count 'is back where our own world had it, cell' == 0 -- scene: he waits
+expect engine 00013482 cell ~ 133C6$ -- scene: where the session had him
+dev console coc WarehouseBookshelves -- scene: a hall far from there
+wait 6
+expect engine 14 3d == 1 60
+dev console 00013482.moveto player 100 0 0 -- as a script of the story moves him, after the session
+dev console 00013482.enable
+wait until game 'NPCs: our 00013482 is not put back any more' 10 -- happened
+expect engine 00013482 3d == 1 10
+wait 8
+expect engine 00013482 cell ~ A0359$ -- check: he stays where his own world put him
+expect game count 'is back where our own world had it, cell' == 0 -- check: and was never thrown back
+tell bot:friend quit
+expect exit bot:friend 0
+dev console load SkyrimCoopLane -- the save made while the session had him in his house
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+expect log game 'Co-save: 1 of our own NPCs, elsewhere for a session, are to be put back' -- happened: that save had him in the house
+wait until game 'NPCs: our 00013482 is (back where our own world had it|not put back any more)' 10 -- put back by us, or by his own day before our first look: it is noon, and he works at the forge
+wait 5
+expect engine 00013482 cell ~ ^(?!.*133C8$).+ -- check: he is not in the house

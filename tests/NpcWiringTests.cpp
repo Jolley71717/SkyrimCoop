@@ -71,6 +71,42 @@ namespace
 		{ "void TakeAwaySpawn(", "held.Away(a_copy.actorId,{a_key.id,a_key.spawner});}CopyHealth::IdGone(a_copy.actorId," },
 		{ "void Scan(", "npc.deathOwed=deathOwed;" },
 		{ "void Scan(", "leftBehind.ScanDone();" },
+		// One place for each NPC (src/game/PlaceRules.h).
+		{ "void Scan(", "if(!found.contains(it->first)){GoesAway(it->first,it->second);" },
+		{ "void Frame(", "TendPlaces(now,here);Scan(now);TendAway(a_send,now,friends);" },
+		{ "void Frame(", "if(!loaded.contains(key)&&!away.contains(key)&&" },
+		{ "void States(", "if(newer&&!npc.key.IsSpawn()&&(places.size()<Protocol::MAX_NPCS||places.contains(npc.key))){places[npc.key].Said(npc.state,a_msg.runner,now,hours);}" },
+		{ "void SendClaims(", "facts.sent=sentHere.contains(key);" },
+		{ "bool FreeToGo(", "!Followers::IsFollower(a_key.id)" },
+		{ "bool FreeToGo(", "!a_actor->IsDead()" },
+		{ "bool FreeToGo(", "!a_actor->IsInCombat()&&!a_actor->AsActorState()->IsBleedingOut()" },
+		{ "bool QuestSends(", "std::ranges::find(*a_one->instancedPackages,package)" },
+		{ "void TendPlaces(", "!(facts.host&&hostMoves++>=PlaceRules::HOST_FOLLOWS)&&PutAndNote(own,at,*facts.ours,facts.host)){" },
+		{ "void TendHomes(", "WakeLoaded();if(active||homes.homes.empty()){return;}" },
+		{ "void WakeLoaded(", "if(!actor->IsDead()&&!Awake(actor)){" },
+		{ "void ReadCoSave(", "if(home.awake){toWake.insert(id);}" },
+		{ "bool PutAndNote(", "constboolawake=Awake(a_actor);" },
+		{ "void SetRest(", "||(a_rest&&!mayRest)){return;}" },
+		{ "void TendPlaces(", "if(own&&facts.owner==PlaceRules::Owner::kOther&&MovedAsCopy(key)){std::scoped_lockl{homesLock};homes.Stands(key.id,*facts.ours);}" },
+		{ "void TendPlaces(", "if(word.StoryMoved(facts.owner,facts.ours,stage,a_now)){" },
+		{ "void TendPlaces(", "facts.ledElsewhere=facts.host&&Scenes::LedElsewhere(own);" },
+		{ "void TendHomes(", "facts.directed=QuestSends(own);" },
+		{ "void TendHomes(", "facts.free=!talk&&FreeToGo(Key{id,0},own,now);" },
+		{ "void WriteCoSave(", "PlaceRules::WriteHomes(homes.homes)" },
+		{ "void TendPlaces(", "SetRest(key.id,own,word.Rests(facts.owner,!stands.on||stands.has3D||stands.attached||stands.attaching," },
+		{ "void Clear(", "WakeAll();" },
+		{ "void ForgetWorld(", "WakeAll();" },
+		{ "void WakeForSave(", "constautorested=resting;WakeAll();restAgain.insert(rested.begin(),rested.end());" },
+		{ "void BeforeSave(", "WakeForSave();" },
+		{ "void Frame(", "for(constautoid:std::exchange(restAgain,{})){SetRest(id,nullptr,true);}" },
+		{ "void RevertCoSave(", "homes.homes.clear();" },
+		{ "void ForgetWorld(", "word.World(owner!=owners.end()&&owner->second!=ourId);" },
+		{ "void TendPlaces(", "if(!MovedAsCopy(key)&&" },
+		{ "void TendPlaces(", "else{placeOwed.insert(key);}" },
+		{ "void SendClaims(", "if(facts.owner==NpcRules::Owner::kNobody&&placeOwed.contains(key)){continue;}constautoask=" },
+		{ "bool FreeToGo(", "!a_actor->IsDisabled()" },
+		{ "void TendCopies(", "NpcRules::TalksWithUs(actor&&actor==talkingWith,key.IsSpawn(),copy.spawned)" },
+		{ "void TendCopies(", "if(nobody&&copy.spawned&&!key.IsSpawn()&&!keepBody&&NpcRules::OursHere(" },
 		{ "void SendClaims(", "NpcRules::SaysDeath(owner!=owners.end(),npc.aliveUnrun,sessionDead.contains(key),npc.deathOwed)" },
 		{ "void TendCopies(", "autoread=ReadOurs(found);" },
 		{ "void TendCopies(", "ours=NpcRules::OursHere(read);if(scriptsHooked&&othersRun&&!ours.dead&&Followers::Apart(key.id)){" },
@@ -116,6 +152,9 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 			Test::Fail(__FILE__, __LINE__, std::string{ call.in } + " has no " + std::string{ call.what });
 		}
 	}
+	const auto scenes = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Scenes.cpp"));
+	CHECK(Body(scenes, "void Heard(").contains("if(active){elsewhere.Heard(a_msg.scene,a_msg.what);}"));
+	CHECK(Body(scenes, "void Clear(").contains("elsewhere.Clear();"));
 }
 
 TEST("pair wiring: a stand-in and a copy a kill move had are handed back where it left them, not put in place")

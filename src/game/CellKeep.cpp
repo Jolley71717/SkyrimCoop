@@ -75,4 +75,27 @@ namespace CellKeep
 		}
 		return std::nullopt;
 	}
+
+	bool PutInto(RE::Actor* a_actor, std::uint32_t a_cell, std::uint32_t a_world, const RE::NiPoint3& a_position, float a_heading)
+	{
+		const auto world = a_world != 0 ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_world) : nullptr;
+		const auto inside = !world && a_cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(a_cell) : nullptr;
+		if (!a_actor || (!world && !(inside && inside->IsInteriorCell()))) {
+			return false;
+		}
+		// The cell under a place outside, when that is of our player's own worldspace: the only one with cells attached.
+		const auto tes = RE::TES::GetSingleton();
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto to = inside ? inside : tes && player && player->GetWorldspace() == world ? tes->GetCell(a_position) : nullptr;
+		const auto from = a_actor->GetParentCell();
+		const auto settled = [](const RE::TESObjectCELL* a_one) { return !a_one || !a_one->IsAttached() || CellLists::AttachedTicks(a_one) >= CellRules::SETTLE_TICKS; };
+		if (!settled(from) || !settled(to)) {
+			return false;
+		}
+		CellLists::Note(a_actor, from);  // should the move leave it in the old one's list
+		// For an actor it ends its furniture (+6D2A40) and moves it whole, 3D and process too (+677370).
+		MoveInto(a_actor, inside, world, a_position, RE::NiPoint3{ 0.0f, 0.0f, a_heading });
+		CellLists::Note(a_actor, a_actor->GetParentCell());
+		return true;
+	}
 }
