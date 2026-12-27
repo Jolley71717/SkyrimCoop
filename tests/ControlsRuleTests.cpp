@@ -195,8 +195,11 @@ TEST("controls: away from the trigger, the trigger's quest is not what took them
 
 TEST("controls: a scene's quest that does not run, or never set its taking stage, is not what took them: nothing")
 {
-	auto over = Council();
-	over.heres[RowOf("MQ302")].running = false;
+	Play  over;
+	auto& council = over.heres[RowOf("MQ302")];  // finished long before
+	council.taken = council.given = true;
+	over.Run(5);
+	over.player.canMove = false;
 	CHECK(!over.Run(300).has_value());
 	auto never = Council();
 	never.heres[RowOf("MQ302")].taken = false;
@@ -472,6 +475,51 @@ TEST("controls: no row keeps our player for good: whoever began it died, loaded 
 		REQUIRE(back.has_value());
 		CHECK(back->row == k);
 		CHECK(at <= end + 2);
+	}
+}
+
+TEST("controls: a quest that stops, or is finished by a friend, while it holds our player: they are given back after the row's wait")
+{
+	for (std::size_t k = 0; k < ROWS.size(); ++k) {
+		const auto& row = ROWS[k];
+		if (row.loadOnly) {
+			continue;
+		}
+		const int wait = static_cast<int>(row.wait.count());
+		for (const bool given : { false, true }) {
+			Play  play;
+			auto& here = play.heres[k];
+			here.running = here.scene = true;
+			here.atTrigger = row.trigger != 0;
+			play.Run(5);
+			here.taken = row.take != 0;
+			play.player.canMove = false;
+			CHECK(!play.Run(60).has_value());  // it plays
+			here.running = here.scene = here.atTrigger = false;  // BREAK: every way out asked for a quest that runs
+			here.given = given;
+			int        at = 0;
+			const auto back = play.Run(300, seconds{ 1 }, &at);
+			REQUIRE(back.has_value());
+			CHECK(back->row == k);
+			CHECK(back->why == (given ? Why::kGivenAlready : Why::kSceneOver));
+			CHECK(at >= wait);
+			CHECK(at <= wait + 1);
+		}
+		if (row.take == 0) {
+			continue;  // a load tells nothing of a trigger that sets no stage, once its quest is over
+		}
+		// a save made in between: given back too, later; one of a quest that came to its end says nothing
+		for (const bool given : { false, true }) {
+			Play  load;
+			auto& saved = load.heres[k];
+			saved.taken = true;
+			saved.given = given;
+			load.player.canMove = false;
+			int        at = 0;
+			const auto back = load.Run(400, seconds{ 1 }, &at);
+			CHECK(back.has_value() == !given);
+			CHECK((given || at >= wait + 88));
+		}
 	}
 }
 
