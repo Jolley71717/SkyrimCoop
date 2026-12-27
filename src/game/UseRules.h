@@ -537,7 +537,8 @@ namespace UseRules
 			const auto it = std::ranges::find(watches, a_seq, &Watch::seq);
 			return it != watches.end() ? it->tells : Tells::kYes;
 		}
-		// The uses that wait: for each, when it began.
+		// The uses that wait: for each, when it began. Of two of one mechanism the first: used again before its script was done, it is
+		// one run of the script that is judged, for both.
 		struct Waits
 		{
 			std::uint32_t     seq = 0;
@@ -550,6 +551,13 @@ namespace UseRules
 			for (const auto& watch : watches) {
 				if (watch.tells == Tells::kWaits) {
 					out.push_back({ watch.seq, watch.mechanism, watch.start });
+				}
+			}
+			for (auto& one : out) {
+				for (const auto& other : out) {
+					if (other.mechanism == one.mechanism) {
+						one.start = (std::min)(one.start, other.start);
+					}
 				}
 			}
 			return out;

@@ -29,6 +29,7 @@ namespace Held
 		bool                       certain = false;  // certain references, which every world has of its own
 		std::vector<std::string>   scripts;
 		std::optional<bool>        full;  // by the state its script is in now (HeldScripts::StandsOf); none: that says nothing
+		bool                       busy = false;  // its script has such states, and is in none of them now: in the middle of a use
 	};
 
 	// Before the thing's script runs: our player's use.

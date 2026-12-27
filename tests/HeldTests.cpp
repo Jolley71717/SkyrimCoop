@@ -820,6 +820,35 @@ TEST("held: a use that hands the item straight back kept nothing, and one that l
 	CHECK(kept.Of(0x101, T0 + 1min, T0 + 2min) == false);  // an older use's move is not this one's
 }
 
+TEST("held: while a thing's script is in the middle of a use nothing is decided or said, for a minute at most")
+{
+	HeldRules::Kept kept;
+	CHECK(!kept.Of(0x100, T0, T0 + 20s, true));  // a box asks which gem
+	kept.Moved(0x100, 7, true, T0 + 21s);
+	CHECK(!kept.Of(0x100, T0, T0 + 22s, false));
+	CHECK(kept.Of(0x100, T0, T0 + 21s + HeldRules::SETTLE, false) == true);
+	kept.Moved(0x101, 8, true, T0);  // a slow game: it hands the cube back only now
+	CHECK(!kept.Of(0x101, T0, T0 + 9s, true));
+	kept.Moved(0x101, 8, false, T0 + 10s);
+	CHECK(kept.Of(0x101, T0, T0 + 10s, false) == false);
+	CHECK(kept.Of(0x102, T0, T0 + HeldRules::MOST_BUSY, true) == false);  // stuck there
+
+	Each each;
+	each.Session(true);
+	each.Moved(0x100, CUBE, PLACE, false, false, Who::kNobody, T0);
+	each.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0);
+	const std::vector<std::uint32_t> busy{ 0x100 };
+	CHECK(each.InUse() == busy);
+	CHECK(each.Say(T0 + 9s, false, busy).empty());
+	CHECK(each.InUse() == busy);
+	Each back = each;
+	CHECK(each.Say(T0 + 9s, false).size() == 1);
+	CHECK(each.InUse().empty());
+	back.Moved(0x100, CUBE, PLACE, false, false, Who::kOurs, T0 + 10s);
+	CHECK(back.Say(T0 + 20s, false).empty());  // handed back: nobody hears of it
+	CHECK(back.InUse().empty());
+}
+
 TEST("held: what a quest's scene fills or empties with no item moved is seen, never undone, and said by the host")
 {
 	Each each;

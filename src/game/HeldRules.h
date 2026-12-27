@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -35,6 +36,8 @@ namespace HeldRules
 	inline constexpr auto SETTLE = std::chrono::seconds(4);
 	// Two players fill (or empty) their own at the same time: a friend's word that says what ours did this long ago is the same news.
 	inline constexpr auto         SAME_TIME = std::chrono::seconds(30);
+	// A script in the middle of a use (Place::busy) is waited for, a choice box or a slow game included, but no longer than this.
+	inline constexpr auto         MOST_BUSY = std::chrono::seconds(60);
 	inline constexpr std::uint8_t MOST_TRIES = 4;
 	inline constexpr std::size_t  MAX_THINGS = Protocol::MAX_HELD_THINGS;
 
@@ -124,7 +127,8 @@ namespace HeldRules
 		}
 
 		// Our player's uses that are over and changed something, as the session is to hear them. a_host: and what a scene did.
-		[[nodiscard]] std::vector<Protocol::Altar> Say(Clock::time_point a_now, bool a_host = false)
+		// a_busy: those whose script is in the middle of it.
+		[[nodiscard]] std::vector<Protocol::Altar> Say(Clock::time_point a_now, bool a_host = false, std::span<const std::uint32_t> a_busy = {})
 		{
 			std::vector<Protocol::Altar> out;
 			for (auto& [ref, one] : things) {
@@ -132,7 +136,7 @@ namespace HeldRules
 					out.push_back(Word(ref, one));
 					continue;
 				}
-				if (!one.use || a_now - one.use->last < SETTLE) {
+				if (!one.use || a_now - one.use->last < SETTLE || (a_now - one.use->last < MOST_BUSY && std::ranges::find(a_busy, ref) != a_busy.end())) {
 					continue;
 				}
 				const auto use = *std::exchange(one.use, std::nullopt);
@@ -143,6 +147,18 @@ namespace HeldRules
 				out.push_back(Word(ref, one));
 			}
 			std::ranges::sort(out, {}, &Protocol::Altar::ref);
+			return out;
+		}
+
+		// Those our player's use of is not over, as far as is known.
+		[[nodiscard]] std::vector<std::uint32_t> InUse() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [ref, one] : things) {
+				if (one.use) {
+					out.push_back(ref);
+				}
+			}
 			return out;
 		}
 
@@ -394,9 +410,12 @@ namespace HeldRules
 			(a_took ? it->took : it->gave) = true;
 			it->last = a_now;
 		}
-		// Of the use begun at a_at. None: not known yet.
-		[[nodiscard]] std::optional<bool> Of(std::uint32_t a_ref, Clock::time_point a_at, Clock::time_point a_now) const
+		// Of the use begun at a_at. None: not known yet. a_busy: its script is in the middle of it.
+		[[nodiscard]] std::optional<bool> Of(std::uint32_t a_ref, Clock::time_point a_at, Clock::time_point a_now, bool a_busy = false) const
 		{
+			if (a_busy && a_now - a_at < MOST_BUSY) {
+				return std::nullopt;
+			}
 			bool back = false;
 			bool young = false;
 			bool kept = false;

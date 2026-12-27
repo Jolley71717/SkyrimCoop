@@ -2208,6 +2208,9 @@ void Server::Run()
 			// Not kept: a use is an event. What it changes in the host's world is the host's save's, and a door it
 			// opens is a door's state as any other.
 			if (const auto use = Protocol::DecodeActivation(a_data); use && use->refId != 0 && !FormIds::IsRuntime(use->refId)) {
+				if (use->kind == Protocol::Activation::kUse) {
+					a_peer.heldUses.Used(use->refId, a_peer.place, Clock::now());  // passed on or not: their word on it follows
+				}
 				if (!a_peer.actBudget.Take(Clock::now())) {
 					if (a_peer.actsDropped++ == 0) {
 						log(std::format("server: player {} uses mechanisms faster than the server passes them on; the rest are dropped", a_peer.playerId));
@@ -2218,7 +2221,6 @@ void Server::Run()
 				passed.playerId = a_peer.playerId;
 				if (passed.kind == Protocol::Activation::kUse) {
 					a_peer.puzzleUses.Used(passed.refId, Clock::now());
-					a_peer.heldUses.Used(passed.refId, a_peer.place, Clock::now());
 					puzzles.Unsay(passed.refId, a_peer.playerId);  // how its puzzle stands is not known till their word on it comes
 				}
 				if (passed.kind == Protocol::Activation::kTrigger) {

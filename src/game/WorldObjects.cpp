@@ -1121,6 +1121,10 @@ namespace WorldObjects
 			return scriptHolds.try_emplace(key, std::move(holds)).first->second;
 		}
 
+		// The switch of the game's own slot script (DLC2defaultSlottedItemActivatorScript) that lets it ask for an item and take none:
+		// Apocrypha's scrye triggers are such.
+		inline constexpr const char* LEAVES_ITEM = "::doesNotRemoveItem_var";
+
 		// ... and which of its states is a full one's, which an empty one's.
 		HeldScripts::States StandsOf(const std::string& a_type)
 		{
@@ -1136,8 +1140,13 @@ namespace WorldObjects
 			return scriptStands.try_emplace(key, std::move(stands)).first->second;
 		}
 
-		// The state a script bound to a_ref is in, in small letters.
-		std::optional<std::string> StateOf(RE::TESObjectREFR* a_ref, std::string_view a_type)
+		// The state a script bound to a_ref is in, in small letters, and whether it is set to leave the item with its user.
+		struct SlotScript
+		{
+			std::string state;
+			bool        leavesItem = false;
+		};
+		std::optional<SlotScript> BoundOf(RE::TESObjectREFR* a_ref, std::string_view a_type)
 		{
 			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
@@ -1151,7 +1160,8 @@ namespace WorldObjects
 					const auto type = script.get() ? script.get()->GetTypeInfo() : nullptr;
 					if (type && type->GetName() && PexRead::Same(type->GetName(), a_type)) {
 						const auto& state = script.get()->currentState;
-						return PexRead::Lowered(state.c_str() ? state.c_str() : "");
+						const auto  leaves = script.get()->GetVariable(RE::BSFixedString{ LEAVES_ITEM });
+						return SlotScript{ .state = PexRead::Lowered(state.c_str() ? state.c_str() : ""), .leavesItem = leaves && leaves->IsBool() && leaves->GetBool() };
 					}
 				}
 			}
@@ -3231,19 +3241,25 @@ namespace WorldObjects
 			return std::nullopt;
 		}
 		Held::Place                                                     out{ .ref = a_ref->GetFormID() };
+		bool                                                            told = false;  // a script's state says how it stands
 		std::unordered_map<std::string, std::vector<HeldScripts::Path>> paths;
 		for (const auto& script : ScriptsOf(a_ref)) {
 			if (script.alias) {
 				continue;
 			}
 			if (auto of = HoldsOf(script.type); !of.empty()) {
+				const auto bound = BoundOf(a_ref, script.type);
+				if (bound && bound->leavesItem) {
+					continue;
+				}
 				paths.try_emplace(PexRead::Lowered(script.type), std::move(of));
 				out.scripts.push_back(script.type);
-				if (const auto stands = StandsOf(script.type); !out.full && !stands.empty()) {
-					if (const auto state = StateOf(a_ref, script.type)) {
-						const auto is = stands.find(*state);
-						out.full = is != stands.end() ? std::optional{ is->second } : std::nullopt;
-					}
+				const auto stands = StandsOf(script.type);
+				told = told || !stands.empty();
+				if (!out.full && !stands.empty() && bound) {
+					const auto is = stands.find(bound->state);
+					out.full = is != stands.end() ? std::optional{ is->second } : std::nullopt;
+					out.busy = is == stands.end();
 				}
 			}
 		}
@@ -3264,6 +3280,9 @@ namespace WorldObjects
 		}
 		if (out.bases.empty()) {
 			return std::nullopt;
+		}
+		if (out.certain && out.bases.size() > 1 && !told) {
+			return std::nullopt;  // one of several certain things, picked in a box (Apocrypha's books), and nothing says which lies there
 		}
 		if (const auto cell = a_ref->GetParentCell()) {  // as AltarOf
 			const auto world = cell->IsInteriorCell() ? nullptr : a_ref->GetWorldspace();

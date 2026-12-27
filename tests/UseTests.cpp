@@ -653,6 +653,16 @@ TEST("use: what a use of a thing that holds an item did is said once it is known
 	CHECK(batches[0].effects.size() == 1);
 	CHECK(capture.Waiting().empty());
 	CHECK(capture.Decide(1, true).empty());  // once
+
+	// Used again before its script was done: both are judged from the first on.
+	UseRules::Capture twice;
+	twice.Begin(1, CLAW_DOOR, t0, Tells::kWaits);
+	twice.Begin(2, CLAW_DOOR, t0 + seconds(2), Tells::kWaits);
+	twice.Begin(3, WALL, t0 + seconds(2), Tells::kWaits);
+	REQUIRE(twice.Waiting().size() == 3);
+	for (const auto& one : twice.Waiting()) {
+		CHECK(one.start == (one.mechanism == CLAW_DOOR ? t0 : t0 + seconds(2)));
+	}
 }
 
 TEST("use: a use says at most MAX_PER_USE effects, in batches of MAX_USE_EFFECTS; a fifth use ends the oldest's watch")

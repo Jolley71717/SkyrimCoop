@@ -272,6 +272,14 @@ namespace Held
 			std::erase_if(a_refs, [&](std::uint32_t a_ref) { return quiet.contains(a_ref) || std::ranges::find(runs, a_ref, &Run::ref) != runs.end(); });
 		}
 
+		// Whether a thing's script is in the middle of a use. One that is not here says nothing. Not under the lock.
+		bool Busy(std::uint32_t a_ref)
+		{
+			const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ref);
+			const auto place = Loaded(ref) ? WorldObjects::HeldAt(ref) : std::nullopt;
+			return place && place->busy;
+		}
+
 		// What a quest's scene filled or emptied with no item moved, near us now: its script's state is the truth.
 		void LookAgain(const std::vector<std::uint32_t>& a_rest)
 		{
@@ -404,8 +412,9 @@ namespace Held
 
 	std::optional<bool> Kept(std::uint32_t a_ref, Clock::time_point a_at)
 	{
+		const bool      busy = Busy(a_ref);
 		std::lock_guard guard{ lock };
-		return kept.Of(a_ref, a_at, Clock::now());
+		return kept.Of(a_ref, a_at, Clock::now(), busy);
 	}
 
 	bool Answers() { return Clock::now().time_since_epoch().count() < listens.load(std::memory_order_relaxed); }
@@ -517,9 +526,15 @@ namespace Held
 		const auto now = Clock::now();
 		if (!WorldRecord::OldWorld()) {
 			std::vector<Protocol::Altar> news, record;
+			std::vector<std::uint32_t>   busy;
 			{
 				std::lock_guard guard{ lock };
-				news = each.Say(now, host);
+				busy = each.InUse();
+			}
+			std::erase_if(busy, [](std::uint32_t a_ref) { return !Busy(a_ref); });
+			{
+				std::lock_guard guard{ lock };
+				news = each.Say(now, host, busy);
 				if (std::exchange(recordDue, false)) {
 					record = each.Record();
 				}
