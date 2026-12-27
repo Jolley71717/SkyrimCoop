@@ -2,12 +2,15 @@
 
 #include "Protocol.h"
 
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
+#include <vector>
 
 // One place for each NPC of the load order, in every game (docs/DESIGN.md, "One place for each NPC"). The game that runs it says
 // where it is, its cell included; another game's own of it is taken there when it would be seen, or run, somewhere else. No game
@@ -73,6 +76,8 @@ namespace PlaceRules
 	inline constexpr auto FOLLOW_EVERY = 2s;
 	// The place its runner said has to be this near our player for ours, not loaded, to be fetched there.
 	inline constexpr float FETCH_WITHIN = 8000.0f;
+	// How long one of ours that rests is awake once other quests hold it (Word::Rests).
+	inline constexpr auto AWAKE_FOR = 10s;
 	// The host follows only NPCs it saw go, and no more than this many at one scan.
 	inline constexpr std::size_t HOST_FOLLOWS = 2;
 
@@ -87,7 +92,7 @@ namespace PlaceRules
 	{
 		kNothing,
 		kFollow,  // ours is put where its runner has it, or had it last
-		kAsk,     // the host's quest holds ours elsewhere: the host's game asks to run it
+		kAsk,     // the host's quest holds ours elsewhere, or the host never saw it go: the host's game asks to run it
 	};
 
 	struct Facts
@@ -148,7 +153,10 @@ namespace PlaceRules
 				if (!a_facts.drawn || a_now - saidAt > RECENT) {
 					return Do::kNothing;
 				}
-				return a_facts.sent ? (a_facts.host ? Do::kAsk : Do::kNothing) : Follow(a_facts, a_now);
+				if (a_facts.host && (a_facts.sent || !SawItGo())) {
+					return Do::kAsk;  // the host's own place stands: its game takes the NPC over
+				}
+				return a_facts.sent ? Do::kNothing : Follow(a_facts, a_now);
 			}
 			if (std::abs(a_hours - hours) > WORD_HOURS) {
 				open = false;
@@ -165,16 +173,39 @@ namespace PlaceRules
 		}
 
 		// Ours was put there.
-		void Followed(Clock::time_point a_now) { movedAt = a_now; }
+		void Followed(Clock::time_point a_now)
+		{
+			movedAt = a_now;
+			placed = true;
+		}
+
+		// Whether the day of ours stands still: we put it where its runner had it, that game still runs it, and nobody sees ours.
+		// Left to its day it walked out of the house again within two seconds, was seen at the old place and was put back, 99
+		// times in four minutes (seen in a game). a_seen: ours is loaded here, or is about to be. a_quests: what quests here hold
+		// it; when that changes it is awake for a while, to take up what they want of it (Facts::sent then keeps it there).
+		[[nodiscard]] bool Rests(Owner a_owner, bool a_seen, std::uint64_t a_quests, Clock::time_point a_now)
+		{
+			placed = placed && a_owner == Owner::kOther;
+			if (!placed || a_seen || a_now - saidAt > RECENT) {
+				restedWith.reset();
+				return false;
+			}
+			if (restedWith && *restedWith != a_quests) {
+				awakeUntil = a_now + AWAKE_FOR;
+			}
+			restedWith = a_quests;
+			return a_now >= awakeUntil;
+		}
 
 		[[nodiscard]] const Protocol::PlayerState& At() const { return at; }
 
 	private:
 		static constexpr auto RECENT = 5s;
 
-		[[nodiscard]] Do Follow(const Facts& a_facts, Clock::time_point a_now) const
+		[[nodiscard]] bool SawItGo() const { return by != 0 && seenWith == by; }
+		[[nodiscard]] Do   Follow(const Facts& a_facts, Clock::time_point a_now) const
 		{
-			if (a_facts.host && (by == 0 || seenWith != by)) {
+			if (a_facts.host && !SawItGo()) {
 				return Do::kNothing;  // not one the host saw go
 			}
 			return a_facts.free && (!movedAt || a_now - *movedAt >= FOLLOW_EVERY) ? Do::kFollow : Do::kNothing;
@@ -187,40 +218,100 @@ namespace PlaceRules
 		std::uint32_t                    by = 0;        // the player whose game said it
 		std::uint32_t                    seenWith = 0;  // the runner whose NPC stood in one space with ours, seen here
 		std::optional<Clock::time_point> movedAt;
+		bool                             placed = false;  // where it stands is by our move, for the game that runs it
+		std::optional<std::uint64_t>     restedWith;
+		Clock::time_point                awakeUntil{};
 	};
 
 	// ---- a friend's own world: nothing of the session stays in it ----
 
-	// Where a joiner's own NPCs stood before the session first moved them into another space, by their form id. They are put back
-	// for each save, and when the session is over. The host's world is the session's: nothing is kept for it.
+	// Where a joiner's own NPCs stood before the session first moved them into another space, or far, by their form id. They are
+	// put back when no session goes on. A save made meanwhile has them where the session had them, and this list beside it in
+	// the co-save: nobody is moved for a save, as its cell may just have been attached (CellRules.h). The host's world is the
+	// session's: nothing is noted for it.
+	inline constexpr std::size_t MOST_HOMES = 4096;
+
+	enum class Return
+	{
+		kWait,    // not now: out of memory, in no cell, in a scene or a quest's hands, or held by something
+		kForget,  // it is home, or it stays: dead, deleted, our player's follower
+		kPut,
+	};
+	struct HomeFacts
+	{
+		std::optional<Protocol::PlayerState> now;  // none: not in memory, or in no cell
+		bool                                 gone = false;      // deleted or dead
+		bool                                 follows = false;   // our player
+		bool                                 directed = false;  // a quest or a scene that runs here directs it
+		bool                                 free = false;
+	};
+	[[nodiscard]] inline Return Returns(const Protocol::PlayerState& a_home, const HomeFacts& a_facts)
+	{
+		if (a_facts.gone || a_facts.follows) {
+			return Return::kForget;
+		}
+		if (!a_facts.now || a_facts.directed) {
+			return Return::kWait;
+		}
+		const auto apart = Apart(a_home, *a_facts.now);
+		if (apart && *apart <= NEAR_ENOUGH) {
+			return Return::kForget;
+		}
+		return a_facts.free ? Return::kPut : Return::kWait;
+	}
+
 	class Homes
 	{
 	public:
-		struct Home
-		{
-			Protocol::PlayerState                at;
-			bool                                 over = false;  // the session is over: to be put back as soon as that can be
-			std::optional<Protocol::PlayerState> back;          // out of the session's place for a save: where it goes again
-		};
-		// About to be moved from a_was.
+		// Whether one more can be noted: an NPC whose home can't be is not moved.
+		[[nodiscard]] bool Room(std::uint32_t a_id, bool a_host) const { return a_host || homes.contains(a_id) || homes.size() < MOST_HOMES; }
+		// Moved from a_was: the first place stands.
 		void Moved(std::uint32_t a_id, const Protocol::PlayerState& a_was, bool a_host)
 		{
-			if (a_host) {
-				return;
-			}
-			homes.try_emplace(a_id, Home{ .at = a_was }).first->second.over = false;  // the first place stands
-		}
-		void Over()
-		{
-			for (auto& [id, home] : homes) {
-				home.over = true;
-				home.back.reset();
+			if (!a_host) {
+				homes.try_emplace(a_id, a_was);
 			}
 		}
-		// Whether one at a_now is to be put back: in its own space it stands as any copy of a friend's does.
-		[[nodiscard]] static bool Out(const Home& a_home, const Protocol::PlayerState& a_now) { return !Apart(a_home.at, a_now); }
-		void Clear() { homes.clear(); }  // another world
 
-		std::map<std::uint32_t, Home> homes;
+		std::map<std::uint32_t, Protocol::PlayerState> homes;
 	};
+
+	// The co-save's record: how many, then for each its form id, cell, worldspace (ids of that save's load order), and its place
+	// and heading, 28 bytes.
+	inline constexpr std::uint32_t HOMES_VERSION = 1;
+
+	[[nodiscard]] inline std::vector<std::uint32_t> WriteHomes(const std::map<std::uint32_t, Protocol::PlayerState>& a_homes)
+	{
+		std::vector<std::uint32_t> out{ static_cast<std::uint32_t>(a_homes.size()) };
+		for (const auto& [id, at] : a_homes) {
+			for (const auto word : { id, at.cell, at.worldspace, std::bit_cast<std::uint32_t>(at.x), std::bit_cast<std::uint32_t>(at.y), std::bit_cast<std::uint32_t>(at.z),
+					 std::bit_cast<std::uint32_t>(at.heading) }) {
+				out.push_back(word);
+			}
+		}
+		return out;
+	}
+	// a_now: an id of that load order in this one, 0 when its plugin is gone (that NPC is left out). None: not a record of ours.
+	template <class Now>
+	[[nodiscard]] std::optional<std::map<std::uint32_t, Protocol::PlayerState>> ReadHomes(std::uint32_t a_version, std::span<const std::uint32_t> a_words, const Now& a_now)
+	{
+		if (a_version != HOMES_VERSION || a_words.empty() || a_words[0] > MOST_HOMES || a_words.size() != 1 + a_words[0] * std::size_t{ 7 }) {
+			return std::nullopt;
+		}
+		std::map<std::uint32_t, Protocol::PlayerState> out;
+		for (std::size_t i = 1; i < a_words.size(); i += 7) {
+			const auto            id = a_now(a_words[i]);
+			Protocol::PlayerState at;
+			at.cell = a_words[i + 1] != 0 ? a_now(a_words[i + 1]) : 0;
+			at.worldspace = a_words[i + 2] != 0 ? a_now(a_words[i + 2]) : 0;
+			at.x = std::bit_cast<float>(a_words[i + 3]);
+			at.y = std::bit_cast<float>(a_words[i + 4]);
+			at.z = std::bit_cast<float>(a_words[i + 5]);
+			at.heading = std::bit_cast<float>(a_words[i + 6]);
+			if (id != 0 && SpaceOf(at).Known() && at.IsFinite()) {
+				out.emplace(id, at);
+			}
+		}
+		return out;
+	}
 }

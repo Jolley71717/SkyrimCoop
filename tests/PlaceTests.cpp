@@ -89,6 +89,28 @@ TEST("npc place: ours that walks out again by its own day is put back, not every
 	CHECK(word.Judge(Seen(Outside(0.0f)), T0 + FOLLOW_EVERY, 10.0f) == Do::kFollow);
 }
 
+TEST("npc place: ours put where its runner has it does not walk out by its own day, while that game runs it and nobody sees ours")
+{
+	Word word;
+	word.Said(Inside(HOUSE), 2, T0, 10.0f);
+	CHECK(!word.Rests(Owner::kOther, false, 7, T0));  // never one we did not move
+	word.Followed(T0);
+	CHECK(word.Rests(Owner::kOther, false, 7, T0));
+	CHECK(!word.Rests(Owner::kOther, true, 7, T0 + 1s));  // seen: its own update moves it as a copy
+	CHECK(word.Rests(Owner::kOther, false, 7, T0 + 2s));
+
+	CHECK(!word.Rests(Owner::kOther, false, 8, T0 + 3s));  // another quest here wants something of it
+	word.Said(Inside(HOUSE), 2, T0 + 10s, 10.0f);
+	CHECK(!word.Rests(Owner::kOther, false, 8, T0 + 12s));
+	CHECK(word.Rests(Owner::kOther, false, 8, T0 + 3s + AWAKE_FOR));
+
+	CHECK(!word.Rests(Owner::kOther, false, 8, T0 + 16s));  // its runner is not heard of
+	word.Said(Inside(HOUSE), 2, T0 + 17s, 10.0f);
+	CHECK(word.Rests(Owner::kOther, false, 8, T0 + 17s));
+	CHECK(!word.Rests(Owner::kNobody, false, 8, T0 + 17s));
+	CHECK(!word.Rests(Owner::kOther, false, 8, T0 + 17s));  // run again: not by our move any more
+}
+
 TEST("npc place: a runner not heard of for a while moves nobody")
 {
 	Word word;
@@ -128,7 +150,7 @@ TEST("npc place: the host follows only an NPC it saw go")
 	const auto host = [](Facts a_facts) { a_facts.host = true; return a_facts; };
 	Word       word;
 	word.Said(Inside(HOUSE), 2, T0, 10.0f);
-	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);
+	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kAsk);  // its game takes the NPC over, where its own stands
 	CHECK(word.Judge(host(Unrun(Outside(0.0f), true)), T0, 10.0f) == Do::kNothing);
 
 	word.Said(Outside(0.0f), 2, T0, 10.0f);
@@ -136,12 +158,12 @@ TEST("npc place: the host follows only an NPC it saw go")
 	unseen.drawn = false;
 	REQUIRE(word.Judge(unseen, T0, 10.0f) == Do::kNothing);
 	word.Said(Inside(HOUSE), 2, T0, 10.0f);
-	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);  // in one space, but not seen
+	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kAsk);  // in one space, but not seen
 
 	word.Said(Outside(0.0f), 2, T0, 10.0f);
 	REQUIRE(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);
 	word.Said(Inside(HOUSE), 3, T0, 10.0f);
-	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kNothing);  // another's game says so
+	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kAsk);  // another's game says so
 	word.Said(Inside(HOUSE), 2, T0, 10.0f);
 	CHECK(word.Judge(host(Seen(Outside(0.0f))), T0, 10.0f) == Do::kFollow);
 	CHECK(word.Judge(host(Unrun(Outside(0.0f), true)), T0, 10.0f) == Do::kFollow);
@@ -159,26 +181,6 @@ TEST("npc place: over a load only what a runner goes on saying holds")
 	CHECK(unrun.Judge(Unrun(Outside(0.0f), true), T0, 10.0f) == Do::kNothing);
 }
 
-TEST("npc place: a friend's own world gets its NPC back where the session first took it from")
-{
-	Homes homes;
-	homes.Moved(0x13482, Outside(5.0f), false);
-	homes.Moved(0x13482, Inside(INN), false);  // moved on, from where the session had it
-	homes.Moved(0x13483, Outside(6.0f), true);  // the host's world is the session's
-	REQUIRE(homes.homes.size() == 1);
-	auto& home = homes.homes.at(0x13482);
-	CHECK(home.at == Outside(5.0f));
-	CHECK(!home.over);
-	CHECK(Homes::Out(home, Inside(HOUSE)));
-	CHECK(!Homes::Out(home, Outside(900.0f)));
-	home.back = Inside(HOUSE);
-	homes.Over();
-	CHECK(home.over);
-	CHECK(!home.back);  // the save written as the session ended does not put it there again
-	homes.Moved(0x13482, Inside(HOUSE), false);  // the next session, before it was back
-	CHECK(!home.over);
-	CHECK(home.at == Outside(5.0f));
-}
 
 TEST("npc place: the next runner takes it up where the last one had it, once")
 {
@@ -241,4 +243,65 @@ TEST("npc place: one we run, one not in memory and a place this game lacks move 
 	lacks.Said({}, 2, T0, 10.0f);
 	CHECK(!lacks.Open());
 	CHECK(lacks.Judge(Seen(Outside(0.0f)), T0, 10.0f) == Do::kNothing);
+}
+
+TEST("npc place: a friend's own world keeps where the session first took its NPC from")
+{
+	Homes homes;
+	homes.Moved(0x13482, Outside(5.0f), false);
+	homes.Moved(0x13482, Inside(INN), false);  // moved on, from where the session had it
+	homes.Moved(0x13483, Outside(6.0f), true);  // the host's world is the session's
+	REQUIRE(homes.homes.size() == 1);
+	CHECK(homes.homes.at(0x13482) == Outside(5.0f));
+	for (std::uint32_t id = 1; homes.homes.size() < MOST_HOMES; ++id) {
+		homes.Moved(id, Outside(1.0f), false);
+	}
+	CHECK(!homes.Room(0xFFFFFF, false));  // not moved: it could not be put back
+	CHECK(homes.Room(0x13482, false));
+	CHECK(homes.Room(0xFFFFFF, true));
+}
+
+TEST("npc place: a moved NPC goes home once it can, and is forgotten only when it is home, dead, deleted or follows")
+{
+	const auto      home = Outside(0.0f);
+	const HomeFacts out{ .now = Inside(HOUSE), .free = true };
+	CHECK(Returns(home, out) == Return::kPut);
+	CHECK(Returns(home, { .now = Outside(NEAR_ENOUGH), .free = true }) == Return::kForget);
+	CHECK(Returns(home, { .now = Outside(NEAR_ENOUGH + 1.0f), .free = true }) == Return::kPut);  // fetched across the land
+
+	auto scene = out;
+	scene.directed = true;
+	CHECK(Returns(home, scene) == Return::kWait);
+	auto held = out;
+	held.free = false;  // a talk, a fight, a mount, a kill move
+	CHECK(Returns(home, held) == Return::kWait);
+	CHECK(Returns(home, {}) == Return::kWait);  // out of memory with its cell
+
+	auto dead = out;
+	dead.gone = true;
+	CHECK(Returns(home, dead) == Return::kForget);
+	auto follows = out;
+	follows.follows = true;
+	CHECK(Returns(home, follows) == Return::kForget);
+}
+
+TEST("npc place: the homes come back from the co-save, one of a plugin that is gone left out, and a newer record is refused")
+{
+	auto                                                 at = Outside(-12.5f);
+	const auto                                           in = Inside(HOUSE, 7.0f);
+	at.heading = 1.5f;
+	const std::map<std::uint32_t, Protocol::PlayerState> homes{ { 0x13482, at }, { 0x01000800, in } };
+	const auto                                           words = WriteHomes(homes);
+	const auto                                           same = [](std::uint32_t a_id) { return a_id; };
+	CHECK(ReadHomes(HOMES_VERSION, words, same) == homes);
+	const auto without = ReadHomes(HOMES_VERSION, words, [](std::uint32_t a_id) { return (a_id >> 24) == 1 ? 0u : a_id; });
+	REQUIRE(without);
+	CHECK(without->size() == 1);
+	CHECK(without->contains(0x13482));
+	const auto noCell = ReadHomes(HOMES_VERSION, words, [](std::uint32_t a_id) { return a_id == HOUSE ? 0u : a_id; });
+	REQUIRE(noCell);
+	CHECK(!noCell->contains(0x01000800));  // its place is gone
+	CHECK(!ReadHomes(HOMES_VERSION + 1, words, same));
+	CHECK(!ReadHomes(HOMES_VERSION, std::span{ words }.first(words.size() - 1), same));
+	CHECK(!ReadHomes(HOMES_VERSION, std::span<const std::uint32_t>{}, same));
 }

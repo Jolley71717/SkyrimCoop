@@ -46,8 +46,13 @@ namespace NpcSync
 	void Frame(const SendFn& a_send);
 	// The session ended: nothing is run or copied any more; copies of spawns go.
 	void Clear();
-	// Each frame, in a session or not: a friend's own NPCs the session had moved into another space go back (PlaceRules::Homes).
+	// Each frame while no session goes on: our own NPCs a friend's session had moved go back (PlaceRules::Homes), each once it is
+	// in memory, its cell is settled and nothing holds it. Who is still owed is in the co-save.
 	void TendHomes();
+	inline constexpr std::uint32_t COSAVE_HOMES = 0x4D484B53;  // "SKHM"; its layout and version: PlaceRules.h
+	void WriteCoSave(SKSE::SerializationInterface* a_intf);
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void RevertCoSave();
 
 	void Owners(const Protocol::NpcOwners& a_msg);
 	void States(const Protocol::NpcStates& a_msg);
