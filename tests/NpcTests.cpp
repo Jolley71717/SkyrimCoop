@@ -2249,13 +2249,63 @@ TEST("npc rules: a copy that flies while its runner stands is told to land, stra
 	}
 }
 
+TEST("npc rules: a copy that stands while its runner flies is told to take off, and one turned away is not waited for")
+{
+	using TakingOff = NpcRules::TakingOff;
+	using Step = TakingOff::Step;
+	const NpcRules::Clock::time_point t0{ 100s };
+	TakingOff                         one;
+	CHECK(one.Next(true, true, false, t0) == Step::kNone);
+	CHECK(one.Next(true, true, false, t0 + TakingOff::AFTER - 1ms) == Step::kNone);
+	auto at = t0 + TakingOff::AFTER;
+	CHECK(one.Next(true, true, false, at) == Step::kStraight);
+	CHECK(one.Next(true, true, false, at + TakingOff::BETWEEN - 1ms) == Step::kNone);
+	CHECK(one.Next(true, true, false, at += TakingOff::BETWEEN) == Step::kPlain);
+	one.TurnedAway(at);
+	CHECK(one.Next(true, true, false, at += 1ms) == Step::kState);
+	CHECK(one.Next(true, true, false, at += TakingOff::BETWEEN) == Step::kState);  // it stands again: again
+	// Its runner lands or perches, it flies, or something else has it: from the start.
+	for (int i = 0; i < 3; ++i) {
+		CHECK(one.Next(i != 0, i != 1, i == 2, at) == Step::kNone);
+		CHECK(one.Next(true, true, false, at) == Step::kNone);
+		CHECK(one.Next(true, true, false, at += TakingOff::AFTER) == Step::kStraight);
+	}
+}
+
+TEST("npc rules: an NPC taken over as it landed has its time to get down, then its flight is ended")
+{
+	using NpcRules::AfterTakeOver;
+	using NpcRules::Landing;
+	CHECK(AfterTakeOver(true, false, 0s) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS - 1ms) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS) == Landing::kEnd);
+	CHECK(AfterTakeOver(false, false, 1h) == Landing::kOver);
+	CHECK(AfterTakeOver(true, true, 1h) == Landing::kOver);
+}
+
+TEST("npc rules: in the game, a missed take-off is made up, a perched runner asks for nothing, and one let go of in the air keeps its flight")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	CHECK(code.contains("takingOff.Next(!stands, !flies, held, a_now)"));
+	CHECK(code.contains("const bool held = ElseMoves(actor.get()) || Furniture::RunnerSits(key);"));
+	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendTakenLandings(now);"));
+	const auto reset = code.find("void ResetLetGo(bool a_ending = false)");
+	const auto flying = code.find("if (Flying(actor.get())) {", reset);
+	CHECK(reset != std::string::npos && flying < code.find("IdleForceDefaultState", reset));
+	// What the controller made of its last step is read before the placing sets it to none.
+	const auto after = code.find("ActorEngine::NoteAfterStep(a_actor);");
+	CHECK(after != std::string::npos && after < code.find("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x"));
+}
+
 TEST("npc rules: in the game, a copy's missed landing is made up, its flight ends before it is killed, and its glides are told where to")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
-	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendCopyHealth(a_send, now);"));
-	CHECK(code.contains("grounding.Next(stands, true, held, a_now)"));
+	CHECK(code.contains("\t\tTendTakenLandings(now);\n\t\tTendCopyHealth(a_send, now);"));
+	CHECK(code.contains("grounding.Next(stands, flies, held, a_now)"));
 	CHECK(code.contains("glideTo(a_actor, &at, &turn);"));
 	CHECK(code.contains("at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), \"where a copy's flight goes\");"));
 	const auto kill = code.find("case CopyHealth::Do::kKill:");

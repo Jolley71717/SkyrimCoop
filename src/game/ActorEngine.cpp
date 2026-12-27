@@ -46,6 +46,7 @@ namespace ActorEngine
 			std::array<std::atomic<float>, 3> placedSpeed{};      // its path's, as its owner last placed it
 			std::atomic<float>                speedMost{ 0.0f };  // TakeSpeeds
 			std::atomic<float>                stepMost{ 0.0f };
+			std::atomic<float>                after{ 0.0f };  // NoteAfterStep
 		};
 		std::array<DrivenSlot, 4096> driven;
 
@@ -74,6 +75,7 @@ namespace ActorEngine
 				a_slot.heightTick.store(0, relaxed);
 				a_slot.speedMost.store(0.0f, relaxed);
 				a_slot.stepMost.store(0.0f, relaxed);
+				a_slot.after.store(0.0f, relaxed);
 				return a_slot;
 			};
 			const auto now = GameThread::Ticks();
@@ -247,7 +249,8 @@ namespace ActorEngine
 			if (!asked) {
 				const auto placed = slot.placedTick.load(std::memory_order_relaxed);
 				const bool ours = placed != 0 || NpcSync::OthersCopy(a_this);
-				const auto whose = EngineDrive::WhoseStep(placed != 0 && placed + PLACED_TICKS >= GameThread::Ticks(), ours, own);
+				const bool lately = placed != 0 && placed + PLACED_TICKS >= GameThread::Ticks();
+				const auto whose = EngineDrive::WhoseStep(lately, ours, own, !lately && ours && NpcSync::Adrift(a_this));
 				if (ours && !(own <= EngineDrive::MOST_SPEED)) {
 					const bool stopped = whose == EngineDrive::StepOf::kNone;
 					const auto stops = stopped ? stoppedSteps.fetch_add(1, std::memory_order_relaxed) : 0;
@@ -410,7 +413,15 @@ namespace ActorEngine
 		if (slot.id.load(std::memory_order_relaxed) != a_actor->GetFormID()) {
 			return { .now = ControllerSpeed(a_actor) };
 		}
-		return { ControllerSpeed(a_actor), slot.speedMost.exchange(0.0f, std::memory_order_relaxed), slot.stepMost.exchange(0.0f, std::memory_order_relaxed) };
+		const EngineDrive::Vec path{ slot.placedSpeed[0].load(std::memory_order_relaxed), slot.placedSpeed[1].load(std::memory_order_relaxed), slot.placedSpeed[2].load(std::memory_order_relaxed) };
+		return { ControllerSpeed(a_actor), slot.speedMost.exchange(0.0f, std::memory_order_relaxed), slot.stepMost.exchange(0.0f, std::memory_order_relaxed), path.Length(), slot.after.load(std::memory_order_relaxed) };
+	}
+
+	std::optional<float> NoteAfterStep(RE::Actor* a_actor)
+	{
+		const auto speed = ControllerSpeed(a_actor);
+		SlotOf(a_actor->GetFormID(), true).after.store(speed.value_or(0.0f), std::memory_order_relaxed);
+		return speed;
 	}
 
 	void NoteHeight(const RE::Actor* a_actor, std::size_t a_moment)
@@ -440,7 +451,13 @@ namespace ActorEngine
 
 	void Forget(RE::Actor* a_actor) { table.Erase(a_actor); }
 
-	void Clear() { table.Clear(); }
+	void Clear()
+	{
+		table.Clear();
+		for (auto& slot : driven) {
+			slot.placedTick.store(0, std::memory_order_relaxed);
+		}
+	}
 
 	std::string Describe()
 	{

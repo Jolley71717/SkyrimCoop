@@ -728,6 +728,67 @@ namespace NpcRules
 		Step                             told = Step::kNone;
 	};
 
+	// The mirror of it: a copy that stands while its runner flies. Its runner's take-off is one graph event too, and one that
+	// came while the copy still landed was turned away (seen in a game): the copy followed its runner through the air for
+	// 40 s with the graph and the controller of one on the ground. Such a controller takes no speed from the step it is
+	// handed (Actor::Move's, +1064D20: only a flying one's speed is its step's), so whoever shot at it aimed where it was.
+	//
+	// So it is told to take off: straight up, then the game's other take-off, then its flight is begun in the engine, as the
+	// engine's own combat does for a flyer that is not in the air yet (+46DE80). One turned away is not waited for.
+	class TakingOff
+	{
+	public:
+		enum class Step : std::uint8_t
+		{
+			kNone,
+			kStraight,  // TakeOff_Vertical
+			kPlain,     // TakeOff
+			kState,     // the engine's own state of its flight
+		};
+		static constexpr auto AFTER = 1s;    // its runner's own events may still lift it
+		static constexpr auto BETWEEN = 3s;  // a take-off takes its time
+
+		// a_runnerFlies: never of one that perches. a_held: something else has it now (furniture, a pair, a knock, a rider's seat).
+		[[nodiscard]] Step Next(bool a_runnerFlies, bool a_stands, bool a_held, Clock::time_point a_now)
+		{
+			if (!a_runnerFlies || !a_stands || a_held) {
+				*this = {};
+				return Step::kNone;
+			}
+			if (!due) {
+				due = a_now + AFTER;
+			}
+			if (a_now < *due) {
+				return Step::kNone;
+			}
+			due = a_now + BETWEEN;
+			told = told == Step::kNone ? Step::kStraight : told == Step::kStraight ? Step::kPlain : Step::kState;
+			return told;
+		}
+
+		// Its graph turned the last one away: the next one now.
+		void TurnedAway(Clock::time_point a_now) { due = a_now; }
+
+	private:
+		std::optional<Clock::time_point> due;
+		Step                             told = Step::kNone;
+	};
+
+	// An NPC this game took over while it landed as a copy. The engine's AI ends a landing nowhere (it takes off from
+	// standing, hovering and perching: +722E10): only the graph's own word of it does, and a graph cut short never says it.
+	// Given this long, then its flight is ended.
+	inline constexpr auto LANDING_LASTS = 5s;
+	enum class Landing
+	{
+		kOver,  // it landed, rose again, or is no longer ours to look at
+		kWait,
+		kEnd,
+	};
+	[[nodiscard]] constexpr Landing AfterTakeOver(bool a_landing, bool a_copyAgain, Clock::duration a_since)
+	{
+		return !a_landing || a_copyAgain ? Landing::kOver : a_since < LANDING_LASTS ? Landing::kWait : Landing::kEnd;
+	}
+
 	// Whether this game kills now an NPC alive here that the session has dead (CopyHealth::KillsOnLoad): not while it is in
 	// a kill move (the move kills it), nor while it is a copy whose runner's body crashes (HoldsDeath: it follows that body
 	// and is killed where it came to rest). Either is killed afterwards if it still lives; meanwhile it stays the

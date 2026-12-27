@@ -299,13 +299,14 @@ namespace EngineDrive
 	// a_lately: placed within the last few frames. a_ours: ever placed by us, or a copy of an NPC another game runs. One let
 	// go of for a moment (handed over, held by a pair, a knock or furniture, no state of it to draw) goes by the engine again,
 	// but a landing in its graph may glide to a place nobody set for a copy (likely, not proven): seen in a game, one such
-	// frame gave a dragon's copy 84,000 units a second. Too fast for any actor, it takes none.
-	[[nodiscard]] inline StepOf WhoseStep(bool a_lately, bool a_ours, float a_speed)
+	// frame gave a dragon's copy 84,000 units a second. Too fast for any actor, it takes none. a_adrift: a copy that follows
+	// its runner and is held by nothing else (NpcSync::Adrift): none at all, the next placing says where it is.
+	[[nodiscard]] inline StepOf WhoseStep(bool a_lately, bool a_ours, float a_speed, bool a_adrift = false)
 	{
 		if (a_lately) {
 			return StepOf::kPath;
 		}
-		return a_ours && !(a_speed <= MOST_SPEED) ? StepOf::kNone : StepOf::kEngine;
+		return a_adrift || (a_ours && !(a_speed <= MOST_SPEED)) ? StepOf::kNone : StepOf::kEngine;
 	}
 
 	// The step of an actor its owner places each frame (NotePlaced), in the actor's own frame: its owner's path over the

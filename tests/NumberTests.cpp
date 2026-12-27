@@ -404,6 +404,8 @@ TEST("numbers: no actor we ever placed takes a step too fast for any, placed jus
 	CHECK(WhoseStep(false, true, 89747.0f) == StepOf::kNone);  // seen in a game, passed on whole
 	CHECK(WhoseStep(false, true, EngineDrive::MOST_SPEED) == StepOf::kEngine);
 	CHECK(WhoseStep(false, false, 89747.0f) == StepOf::kEngine);  // the game's own business
+	CHECK(WhoseStep(false, true, 300.0f, true) == StepOf::kNone);  // a copy that follows its runner, not placed just now
+	CHECK(WhoseStep(true, true, 300.0f, true) == StepOf::kPath);
 	for (const float bad : BAD) {
 		if (!(bad < 0.0f)) {
 			CHECK(WhoseStep(false, true, bad) == StepOf::kNone);
@@ -476,11 +478,14 @@ TEST("numbers: the engine's turn target and each actor's step pass by our hooks"
 	const auto placed = code.find("PlacedStep(a_this, slot, a_delta, *a_translation, *a_rotation);");
 	CHECK(game < path && path < placed && placed != std::string::npos);
 	// Also for one let go of a moment.
-	const auto whose = code.find("WhoseStep(placed != 0 && placed + PLACED_TICKS >= GameThread::Ticks(), ours, own);");
+	const auto whose = code.find("WhoseStep(lately, ours, own, !lately && ours && NpcSync::Adrift(a_this));");
 	CHECK(path < whose && whose < placed);
 	CHECK(code.contains("const bool ours = placed != 0 || NpcSync::OthersCopy(a_this);"));
 	CHECK(code.contains("whose == EngineDrive::StepOf::kNone) {\n					*a_translation = {};"));
 	CHECK(code.contains("a_rotation = {};\n		}"));  // its owner turns it
+	// A session's end forgets who was ever placed: those are the game's own again.
+	const auto clear = code.find("void Clear()");
+	CHECK(code.find("slot.placedTick.store(0,", clear) < code.find("std::string Describe()", clear));
 	CHECK(code.contains("Slot<AimFn>(aim.address(), AIM_INDEX, &AimHook, originalAim"));
 	// Whoever is placed frame by frame says how fast its path goes.
 	CHECK(SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp").contains("ActorEngine::NotePlaced(a_actor, velocity);"));
