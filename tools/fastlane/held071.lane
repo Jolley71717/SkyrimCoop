@@ -74,14 +74,9 @@ wait 3
 tell bot:friend queststage 1EA51 10
 wait until game 'Quests: made DB02 stage 10 here' 45 -- the friend had her talk
 dev console 000539DB.setownership -- set-up: a bed our player may use
-dev console player.moveto 000539DB
-wait 3
 dev pad stick l 0 0 100
 wait 1
-expect game has 'Furniture: our player is in 000539DB ' -- the console's move lays them in it
-dev use 000539DB
-wait until game 'Furniture: our player got up' 15
-wait 4
+dev 'describe 14' -- set-up: standing where they came in. A bed only gets up who lies in it, as the console's moveto to it would have them (+26F340)
 dev use 000539DB
 wait until game 'Rest: our Sleep/Wait menu is shut again' 15 -- a session's sleep is asked for first
 wait 3
