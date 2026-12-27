@@ -116,7 +116,7 @@ watch 5 'saysBlood=1 saysWerewolf=1 firstChange=1 ' 'keeps blood' 'blood=[01] .*
 expect reply 'saysBlood=1 saysWerewolf=1 firstChange=1 ' -- its own script takes our player for a werewolf, as in the game alone
 wait 15
 dev 'keeps blood'
-expect reply 'blood=0 saysBlood=0 saysWerewolf=0 firstChange=0 ' -- and that is put right: they are none
+expect reply 'blood=0 drank=[01] saysBlood=0 saysWerewolf=0 firstChange=0 ' -- and that is put right: they are none
 expect reply 'night=0 .*aela=00013746 ' -- nor did the night begin here since (the friend's use that would have begun it is in the log above)
 expect game none 'Quests: our player moved'
 # To see by hand, on a full save: after C03 200 Aela offers our player the gift, and their first change ends by itself.
@@ -135,17 +135,91 @@ dev console player.additem 0001C492 1 -- set-up: Nettlebane
 dev console player.equipitem 0001C492
 wait 2
 bot onlooker --identity B079 --relative 1 --at 0,-150,0 --seconds 60 -- a friend who watches
-dev 'lookat 119090 -19396' -- along the root, from its end where we stand
+dev 'lookat 119090 -19396' -- the pad in, along the root
 wait 2
 dev pad button x 100 -- the blade out (the pad: once it is plugged in the game takes no key and no mouse)
 wait 3
-dev pad stick l 0 1 500 -- up to it
+dev 'lookat 119535 -19533' -- the root is right by us, on no known side: a swing each way round, level and then low
 wait 1
-dev pad trigger r 1 150 -- a swing, and two more should one miss
-wait 2
 dev pad trigger r 1 150
-wait 2
+wait 0.4
+dev actions
+wait 1
+dev 'lookat 119447 -19321'
+wait 1
 dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119235 -19233'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119023 -19321'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 118935 -19533'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119023 -19745'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119235 -19833'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119447 -19745'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119535 -19533 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119447 -19321 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119235 -19233 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119023 -19321 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 118935 -19533 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119023 -19745 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119235 -19833 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
+dev 'lookat 119447 -19745 ground'
+wait 1
+dev pad trigger r 1 150
+wait 0.4
+wait 1
 wait until game 'World: our player hit 00015CB2 .*whose script answers hits' 10
 wait 12
 dev refs
