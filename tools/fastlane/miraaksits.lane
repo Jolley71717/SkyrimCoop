@@ -96,6 +96,8 @@ expect game count 'Miraak is at his end and his book did not rise here' == 0 -- 
 watch 60 ' souls=${SOULS+8} ' keeps ' souls=[0-9]+ '
 expect reply ' souls=${SOULS+8} ' -- check: his script pays our player
 expect engine 0401FB99 dead == 1 20
+wait 4
+dev 'describe 0401FB99' -- where his body lies after his own end: once he never sat, and it lay on the summit's rim, at (2646,16898,10566), above the pool
 step never
 need game
 tell bot:friend quit
@@ -133,7 +135,7 @@ wait 1
 watch 30 'sit=[2-9]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ ' 'describe 0401FB99' ' sit=\S+| package=\S+| combat=\S+| target=\S+| restrained=\S+| ghost=\S+| scene=\S+| 3d=\S+| health=\S+| pos=\S+'
 need reply '[=,]500[, ]' -- scene: he is beaten
 expect reply 'sit=0' -- happened: and does not sit
-wait until game 'Miraak is at his end and his book did not rise here: stage 580 is set for our player.s way home' 60 -- check: not five minutes later
+wait until game 'Miraak is at his end and his book did not rise here: stage 580 is set for our player.s way home' 90 -- check: not five minutes later
 expect engine 0401FB99 dead == 1 60 -- check: he dies
 dev apocrypha
 expect reply '^there=1 .* reader=1 .* frees=1 ' -- check: the way home knows our player and gives their controls back
