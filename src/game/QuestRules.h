@@ -1015,6 +1015,25 @@ namespace QuestRules
 		});
 	}
 
+	// A row's stage that only the player who did it is to be held by, and whose other effects every game needs: made at once for
+	// every friend, near or far, and as the session's past, with the calls that hold our player left out (StageMoves.h). It is a
+	// row still: our player's own is as ever.
+	struct FreeStage
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+	};
+	inline constexpr std::array FREES{
+		// The ride to Miraak: 330 takes movement and activating from who sits on the dragon, and 335, seconds later in the rider's
+		// game alone, gives them back. A friend who stood near was held too, for good when the rider died, loaded or left before it.
+		FreeStage{ "DLC2MQ06", 330 },
+	};
+
+	[[nodiscard]] constexpr bool HoldsItsDoerOnly(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(FREES, [&](const FreeStage& a_row) { return a_row.stage == a_stage && CompareName(a_row.editorId, a_editorId) == 0; });
+	}
+
 	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the
 	// player carries, or ENDINGS has it as a beginning. Such a stage is made as the friend does it, with them near, or not
 	// at all: made late, for a friend who comes up within FAR_WAIT, our player's scene would run behind the session's,
@@ -1039,6 +1058,7 @@ namespace QuestRules
 		std::uint16_t               current = 0;      // its current stage here (the highest set: +3D0DC0 only raises it)
 		std::optional<StageVerdict> rule;             // a stage's row in STAGE_RULES
 		bool                        reporterNear = false;  // the player who did it is near ours
+		bool                        holdsDoerOnly = false;  // made for every friend without what holds them (FREES)
 		bool                        begins = false;        // the stage begins a scene that plays on by itself (BeginsScene)
 		const StageEnding*          ending = nullptr;      // the stage ends what this game's own quest began and has not ended
 		const StageEnding*          scene = nullptr;       // our player may be in this scene of the quest's, and this is past its end (SceneOn)
@@ -1195,6 +1215,9 @@ namespace QuestRules
 		if (a_here.rule) {
 			if (*a_here.rule == StageVerdict::kOwn) {
 				return Verdict::kOwn;
+			}
+			if (a_here.holdsDoerOnly) {
+				return Verdict::kMake;
 			}
 			if (a_here.notBegun) {
 				return Verdict::kFarPast;

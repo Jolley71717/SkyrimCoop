@@ -6,9 +6,10 @@
 # ENGINE   Read in the game's data: his script pays its own game's player alone; stage 600 switches his body off; the books' quest sends
 #          home only the reader it holds, to a marker that lies in a cell with no way out until somebody reads.
 # SCENE    The console starts the quest (300) and kills the three dragons, so that nothing else hits our player; once they are there it
-#          sets the ride (330, 335) and the fight (400), as a friend's ride does. The
+#          sets the fight (400). The bot says the ride (330) and never the stage that lets its rider go (335). The
 #          bot stands on the summit and runs Miraak. The bot has no scripts: it says his death and the stages his script would set.
-# HAPPENED Our player comes by the friend's ask; Miraak is dead here; the stage 600 is said while our player is there.
+#          Stage 330 takes movement and activating by Game.DisablePlayerControls, 335 gives them back.
+# HAPPENED The ride's stage is made here, its call not. Our player comes by the friend's ask; Miraak is dead here; the stage 600 is said while our player is there.
 # ELSE     The souls could be the script's own: it never led here, and the log says who gave them. The book could take a reader who
 #          read it: ours came by no book (held=1). Home could be the markers' cell: the place is read by its cell.
 # BREAK    The unit tests, red without each rule. Without them: souls as before, his body gone at 600, our player held by the book.
@@ -61,10 +62,14 @@ expect reply '^there=1 home=000A0359/00000000 reader=1 ' -- check: the way home 
 expect reply ' paid=0 .* souls=0 held=1$'
 step fight
 need game
-dev console setstage DLC2MQ06 330 -- scene: the friend rides, and the books' reader is let go of
+dev downed
+expect reply 'movement=1 .*controls=' -- scene: our player is free to move
+tell bot:friend queststage 40179D7 330 -- happened: the friend rides, beside us, and never says the 335 that lets go
+wait until game 'Quests: made DLC2MQ06 stage 330 here' 30
+wait until game 'Keeps: DLC2MQ06 .* would take their controls .*: not done here' 10
 wait 3
-dev console setstage DLC2MQ06 335
-wait 2
+dev downed
+expect reply 'movement=1 .*controls=' -- check: our player is not held by it
 dev console setstage DLC2MQ06 400 -- scene: the fight
 wait 12 -- longer than the reader would take to be held again
 dev apocrypha

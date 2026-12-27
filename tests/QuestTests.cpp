@@ -3321,6 +3321,37 @@ TEST("quests: the stage that takes everyone home from Sovngarde is made for whoe
 	CHECK(code.contains("a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) ||"));  // and its move is not kept off them
 }
 
+TEST("quests: the ride to Miraak is made for every friend, and only its rider is held by it")
+{
+	const auto rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "DLC2MQ06", 330);
+	REQUIRE(rule);
+	const QuestRules::Entry ride{ 0x040179D7, QuestRules::Entry::kStage, 330, 0 };
+	for (const std::uint32_t reporter : { 0u, 2u }) {
+		for (const bool near : { false, true }) {
+			QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 300 };
+			here.rule = rule;
+			here.reporterNear = near;
+			here.begins = true;
+			here.holdsDoerOnly = QuestRules::HoldsItsDoerOnly("dlc2mq06", 330);
+			CHECK(QuestRules::Judge(ride, reporter, here) == QuestRules::Verdict::kMake);
+			here.has = true;
+			CHECK(QuestRules::Judge(ride, reporter, here) == QuestRules::Verdict::kHas);
+		}
+	}
+	CHECK(!QuestRules::HoldsItsDoerOnly("DLC2MQ06", 335));
+	CHECK(!QuestRules::HoldsItsDoerOnly("MQ303", 55));
+	for (const auto& row : QuestRules::FREES) {  // a row of the scan's that takes the controls, and nothing that moves
+		const auto at = QuestRules::StageRowOf(QuestRules::STAGE_RULES, row.editorId, row.stage);
+		REQUIRE(at);
+		CHECK(at->effect == QuestRules::StageEffect::kControls);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(code.contains("here.holdsDoerOnly = here.rule && row && QuestRules::HoldsItsDoerOnly(EditorId(quest), a_entry.index);"));
+	CHECK(code.contains("!QuestRules::HoldsItsDoerOnly(name, a_entry.index) &&"));  // the calls that hold are left out, the friend near or not
+}
+
 TEST("quests: only a player who comes from the embassy says that they have left it")
 {
 	constexpr std::uint32_t EMBASSY = 0x00018C92, WHITERUN = 0x00018A56;

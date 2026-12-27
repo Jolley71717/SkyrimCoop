@@ -1940,6 +1940,7 @@ namespace QuestSync
 					const auto file = FileRule(quest, a_entry.index);
 					here.rule = ModRules::VerdictHere(file.treat, row ? std::optional{ row->verdict } : std::nullopt);
 					here.begins = row && here.rule && QuestRules::BeginsScene(EditorId(quest), a_entry.index, row->effect, !here.started && StartUpRowNow(quest));
+					here.holdsDoerOnly = here.rule && row && QuestRules::HoldsItsDoerOnly(EditorId(quest), a_entry.index);
 					here.reporterNear = here.rule && (Near(a_reporter) || TakesHome(quest, a_entry.index));
 					if (const auto ending = here.rule && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr; ending && !StageDone(quest, ending->begin)) {
 						here.notBegun = ending->onlyBegun;
@@ -2031,7 +2032,8 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				if (!MayTouch(quest, Keeps::BeforeStage(quest, a_entry.index, Withholds(quest->GetFormID(), a_reporter),
-										 a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0)))) {  // what its fragment would take from our player stays theirs
+										 !QuestRules::HoldsItsDoerOnly(name, a_entry.index) &&
+											 (a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0))))) {  // what its fragment would take from our player stays theirs
 					return;  // each player's own from the next frame (LookAtGuard)
 				}
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());

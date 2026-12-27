@@ -82,7 +82,7 @@ TEST("Miraak: his book rises for a player whose game never heard of it")
 	const auto play = [&](Clock::duration a_for, bool a_over, bool a_rises, bool a_paused) {
 		bool rose = false;
 		for (Clock::duration done{}; done < a_for; done += 500ms) {
-			rose = shut.Look(true, a_over, a_rises, a_paused, now += 500ms) || rose;
+			rose = shut.Look(true, a_over ? End::kOver : End::kNot, Shut::NO_SCENE, a_rises, a_paused, now += 500ms) || rose;
 		}
 		return rose;
 	};
@@ -91,7 +91,27 @@ TEST("Miraak: his book rises for a player whose game never heard of it")
 	CHECK(!play(10min, true, false, true));    // a pause is no play: his scene stands still too
 	CHECK(play(15s, true, false, false));      // BREAK: the friend was lost as he died: shut in on the summit
 	CHECK(!play(10min, true, true, false));    // it rose
-	CHECK(!shut.Look(false, true, false, false, now + 10min));
+	CHECK(!shut.Look(false, End::kOver, Shut::NO_SCENE, false, false, now + 10min));
+}
+
+TEST("Miraak: beaten, and his death's scene hangs with the friend lost: his book rises all the same, later")
+{
+	Shut       shut;
+	auto       now = Clock::time_point{} + 1h;
+	const auto play = [&](Clock::duration a_for, End a_end, std::int32_t a_phase) {
+		bool rose = false;
+		for (Clock::duration done{}; done < a_for; done += 500ms) {
+			rose = shut.Look(true, a_end, a_phase, false, false, now += 500ms) || rose;
+		}
+		return rose;
+	};
+	CHECK(!play(FALLS_AFTER - 10s, End::kFallen, 0));  // he is on his way to where he dies
+	CHECK(!play(FALLS_AFTER - 10s, End::kFallen, 1));  // the scene goes on in our own game: the wait begins anew
+	CHECK(!play(RISES_AFTER - 10s, End::kOver, 4));    // ... and as his death is called for
+	CHECK(play(15s, End::kOver, 5));
+	CHECK(!play(10min, End::kNot, 0));
+	CHECK(!play(FALLS_AFTER - 10s, End::kFallen, 0));
+	CHECK(play(15s, End::kFallen, Shut::NO_SCENE));    // BREAK: it ended without a word, or never came past its first step
 }
 
 TEST("Miraak: souls for who was in the fight and whose script did not lead his death, once")
