@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/ControlsRule.h"
 
 #include <chrono>
@@ -697,6 +698,17 @@ TEST("controls: Astrid's shack: a sleeper she has no word for is given them back
 		play.Run(10);
 		here.atTrigger = true;
 		CHECK(!play.Run(1000).has_value());
+	}
+}
+
+TEST("controls wiring: a row's place is looked at in the game, for the two scripts that leave no trigger box to ask")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::Read(*root / "src" / "game" / "ControlsBack.cpp").contains("here.atTrigger = AtTrigger(a_player, row.trigger) || AtSpot(a_player, row.spot);"));
+	for (const auto& row : ROWS) {
+		CHECK((row.spot.space != 0) == (row.quest == "C02" || row.quest == "DB02"));
+		CHECK((row.spot.space == 0 || (row.take == 0 && row.trigger == 0 && row.spot.reach > 0.0f)));
 	}
 }
 
