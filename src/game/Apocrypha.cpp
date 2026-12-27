@@ -4,6 +4,7 @@
 #include "Numbers.h"
 #include "game/ApocryphaRules.h"
 #include "game/LocalPlayer.h"
+#include "game/NpcSync.h"
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
 
@@ -266,9 +267,26 @@ namespace Apocrypha
 			const auto him = a_fight.alias ? a_fight.alias->GetActorReference() : nullptr;
 			const auto end = !falls || !ends || !QuestFlags::Runs(*a_quest) ? End::kNot : ends->first || (him && him->IsDead()) ? End::kOver : falls->first ? End::kFallen : End::kNot;
 			const auto phase = scene && scene->isPlaying ? static_cast<std::int32_t>(scene->currentPhaseIndex) : Shut::NO_SCENE;
-			if (shut.Look(AtSummit(a_player), end, phase, ends && ends->second, ui && ui->GameIsPaused(), Clock::now())) {
+			// His place and his seat's state: a scene that waits for him to sit down is given up sooner (ApocryphaRules::Stands).
+			Sitter              he{ .phase = phase };
+			std::optional<Spot> stands;
+			if (him) {
+				const auto state = him->AsActorState();
+				he.ours = !NpcSync::OthersCopy(him);
+				he.loaded = him->Is3DLoaded();
+				he.dead = him->IsDead();
+				he.sit = state ? static_cast<std::uint32_t>(state->GetSitSleepState()) : 0;
+				if (Stands(he)) {
+					const auto at = him->GetPosition();
+					stands = Spot{ at.x, at.y, at.z };
+				}
+			}
+			if (shut.Look(AtSummit(a_player), end, phase, ends && ends->second, ui && ui->GameIsPaused(), Clock::now(), stands)) {
 				const bool did = QuestSync::SetStageHere(QUEST, RISES);
-				logs::info("Apocrypha: Miraak is at his end and his book did not rise here: stage {} is set for our player's way home{}", RISES, did ? "" : " (the game refused)");
+				const auto at = him ? him->GetPosition() : RE::NiPoint3{};
+				const auto package = him ? him->GetCurrentPackage() : nullptr;
+				logs::info("Apocrypha: Miraak is at his end and his book did not rise here: stage {} is set for our player's way home{} (his scene's step {}; he is {} at ({:.0f},{:.0f},{:.0f}), sit state {}, package {:08X})", RISES,
+					did ? "" : " (the game refused)", phase, !him ? "not here" : he.dead ? "dead" : he.ours ? "run here" : "a copy", at.x, at.y, at.z, he.sit, package ? package->GetFormID() : 0u);
 			}
 		}
 

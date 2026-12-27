@@ -158,6 +158,55 @@ TEST("Miraak: beaten, and his death's scene hangs with the friend lost: his book
 	CHECK(play(15s, End::kFallen, Shut::NO_SCENE));    // BREAK: it ended without a word, or never came past its first step
 }
 
+TEST("Miraak: beaten, he stands and never sits down: his scene is given up after a minute, not while he is on his way")
+{
+	auto       now = Clock::time_point{} + 1h;
+	Shut       shut;
+	Spot       at{ 2646.0f, 16898.0f, 10566.0f };
+	const auto play = [&](Clock::duration a_for, std::optional<Spot> a_stands, float a_speed = 0.0f, bool a_paused = false, std::int32_t a_phase = 0) {
+		bool rose = false;
+		for (Clock::duration done{}; done < a_for; done += 500ms) {
+			if (a_stands) {
+				at.x += a_speed / 2.0f;
+				a_stands = at;
+			}
+			rose = shut.Look(true, End::kFallen, a_phase, false, a_paused, now += 500ms, a_stands) || rose;
+		}
+		return rose;
+	};
+	CHECK(!play(SITS_AFTER * 2, at, 100.0f));      // he walks there from far away
+	CHECK(!play(SITS_AFTER - 10s, at));            // he stands
+	CHECK(!play(10min, at, 0.0f, true));           // a pause is no play
+	CHECK(play(15s, at));                          // BREAK: he never sits
+	shut.Forget();
+	CHECK(!play(SITS_AFTER - 10s, at));
+	CHECK(!play(1s, std::nullopt));                // he sat down, or is somebody else's now
+	CHECK(!play(SITS_AFTER - 10s, at));            // ... so the minute begins anew
+	shut.Forget();
+	CHECK(!play(FALLS_AFTER - 10s, std::nullopt)); // a copy, or not loaded: the longer time, as before
+	CHECK(play(15s, std::nullopt));
+	shut.Forget();
+	CHECK(!shut.Look(false, End::kFallen, 0, false, false, now, at));
+	for (int i = 0; i < 400; ++i) {
+		CHECK(!shut.Look(true, End::kFallen, 0, true, false, now += 500ms, at));  // his book rose
+	}
+	// Who is one that should sit and does not.
+	const Sitter he{ .ours = true, .loaded = true, .dead = false, .sit = 0, .phase = 0 };
+	CHECK(Stands(he));
+	const auto but = [&](auto a_change) {
+		auto one = he;
+		a_change(one);
+		return Stands(one);
+	};
+	CHECK(but([](Sitter& s) { s.sit = 1; }));   // he only means to: the scene asks for more
+	CHECK(!but([](Sitter& s) { s.sit = 2; }));  // he is getting in: the scene goes on
+	CHECK(!but([](Sitter& s) { s.ours = false; }));
+	CHECK(!but([](Sitter& s) { s.loaded = false; }));
+	CHECK(!but([](Sitter& s) { s.dead = true; }));
+	CHECK(!but([](Sitter& s) { s.phase = 1; }));
+	CHECK(!but([](Sitter& s) { s.phase = Shut::NO_SCENE; }));
+}
+
 TEST("Miraak: souls for who was in the fight and whose script did not lead his death, once")
 {
 	Souls souls;

@@ -213,6 +213,32 @@ namespace ApocryphaRules
 	// death: one that hangs there, or was lost with the friend, has FALLS_AFTER with no step forward, as he may have a way to go.
 	inline constexpr auto RISES_AFTER = 120s;
 	inline constexpr auto FALLS_AFTER = 300s;
+	// That scene's first step waits for him to sit down where he dies, and nothing else ends it. He sits some ten seconds after he is
+	// beaten; seen once, he never did. So where he is run here and stands this long in one place without sitting, it is given up sooner.
+	// The stage calls for his death as the scene would (his own script then pays, and his body has what it has): only the scene's words
+	// and the tentacle are missed. On his way he has the longer time.
+	inline constexpr auto  SITS_AFTER = 60s;
+	inline constexpr float STANDS_WITHIN = 64.0f;  // units: moved further, he is on his way, and the time begins anew
+	struct Spot
+	{
+		float x = 0.0f, y = 0.0f, z = 0.0f;
+	};
+	[[nodiscard]] constexpr bool Within(const Spot& a_a, const Spot& a_b, float a_by)
+	{
+		const float x = a_a.x - a_b.x, y = a_a.y - a_b.y, z = a_a.z - a_b.z;
+		return x * x + y * y + z * z <= a_by * a_by;
+	}
+	// Whether he is one who should sit and does not, as our game has him: it runs him (a copy sits by its runner's word), he is loaded
+	// and alive, his scene plays in its first step, and he is not in a seat or getting into one (the scene asks for a sit state of 2).
+	struct Sitter
+	{
+		bool          ours = false;
+		bool          loaded = false;
+		bool          dead = false;
+		std::uint32_t sit = 0;
+		std::int32_t  phase = -1;
+	};
+	[[nodiscard]] constexpr bool Stands(const Sitter& a_him) { return a_him.ours && a_him.loaded && !a_him.dead && a_him.sit < 2 && a_him.phase == 0; }
 	enum class End : std::uint8_t
 	{
 		kNot,
@@ -225,8 +251,8 @@ namespace ApocryphaRules
 		static constexpr std::int32_t NO_SCENE = -1;
 
 		// a_phase: how far his death's scene is in our own game, NO_SCENE when it does not play: each new step begins the wait anew
-		// while he is only beaten. a_paused: the game stands still, and the scene with it.
-		bool Look(bool a_atSummit, End a_end, std::int32_t a_phase, bool a_rises, bool a_paused, Clock::time_point a_now)
+		// while he is only beaten. a_paused: the game stands still, and the scene with it. a_stands: where he stands and does not sit (Stands).
+		bool Look(bool a_atSummit, End a_end, std::int32_t a_phase, bool a_rises, bool a_paused, Clock::time_point a_now, std::optional<Spot> a_stands = std::nullopt)
 		{
 			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
 			last = a_now;
@@ -235,7 +261,18 @@ namespace ApocryphaRules
 			phase = a_phase;
 			if (!a_atSummit || a_end == End::kNot || a_rises) {
 				waited = {};
+				spot.reset();
 				return false;
+			}
+			if (a_end != End::kFallen || !a_stands) {
+				spot.reset();
+			} else if (!spot || !Within(*spot, *a_stands, STANDS_WITHIN)) {
+				spot = a_stands;
+				stood = {};
+			} else if (stood += step; stood >= SITS_AFTER) {
+				waited = {};
+				spot.reset();
+				return true;
 			}
 			waited = on ? Clock::duration{ 0 } : waited + step;
 			if (waited < (a_end == End::kOver ? RISES_AFTER : FALLS_AFTER)) {
@@ -251,6 +288,8 @@ namespace ApocryphaRules
 		Clock::duration                  waited{};
 		End                              end = End::kNot;     // as of the last look
 		std::int32_t                     phase = NO_SCENE;
+		std::optional<Spot>              spot;  // where he stands without sitting, and for how long
+		Clock::duration                  stood{};
 	};
 
 	// Whether a friend's blow on an NPC we run takes nothing: a ghost, whom no blow, shot or spell touches in the engine
