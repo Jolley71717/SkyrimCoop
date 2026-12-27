@@ -30,9 +30,9 @@ namespace Bosses
 	// Whether such a script is on a_actor or on an alias it is in. The first time a script is met it is read on another thread: not yet
 	// known is no. Main thread.
 	[[nodiscard]] bool Shaped(RE::Actor* a_actor);
-	// Who runs a_actor, each time the NPCs are looked over: a_us our game, a_other another, neither nobody. One with a refuge whom another
-	// game ran and left there is brought back as ours comes to run him (BossRules::AfterRunner). Main thread.
-	void RunBy(RE::Actor* a_actor, bool a_us, bool a_other);
+	// Each frame, in a session or not: one with a refuge who stands there in the game that runs him, our player in his place, and whom
+	// nothing here will have back, is brought out (BossRules::Patience). Main thread.
+	void Tend();
 	// Whether a_actor waits at his refuge, out of combat maybe, and in his fight all the same. Main thread.
 	[[nodiscard]] bool AtRefuge(RE::Actor* a_actor);
 	// Whether a boss here makes his doubles of a_base: one left behind by the game that made it goes with it. Main thread.

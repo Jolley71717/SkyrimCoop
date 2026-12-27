@@ -449,6 +449,8 @@ namespace
 		ShutIn::Frame();  // so too
 		GameThread::Stage("Keeps::BalconyFrame");
 		Keeps::BalconyFrame();
+		GameThread::Stage("Bosses::Tend");
+		Bosses::Tend();  // in a session or not
 		GameThread::Stage("NpcSync::TendHomes");
 		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");

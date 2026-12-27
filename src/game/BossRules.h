@@ -3,6 +3,7 @@
 #include "game/PexRead.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -328,24 +329,55 @@ namespace BossRules
 		return a_asked.copy ? Answer::kLeaveOut : a_call == Call::kOut ? Answer::kTell : Answer::kMake;
 	}
 
-	// Where one goes whom another game ran, as this game comes to run him or is left alone with him. At his refuge he waits for his
-	// runner's script, which is gone; whether ours will have him back depends on how far it has come, and it moves him only once.
+	// One who stands at his refuge in the game that runs him, looked at steadily, in a session or not. His script moves him back once,
+	// and which game's script that is may be gone, or an older session may have left him there.
 	inline constexpr float AT_PLACE = 256.0f;
-	enum class Goes : std::uint8_t
+	enum class Last : std::uint8_t
 	{
-		kStays,
-		kLast,    // to where our script last moved him, whether that was made or left out
-		kPlayer,  // beside the nearest player: our script never moved him
+		kUnknown,    // where our script last moved him was not seen since the world was loaded
+		kAtRefuge,
+		kElsewhere,
 	};
-	// a_last: how far he is from where our script last moved him (none: it did not).
-	[[nodiscard]] constexpr Goes AfterRunner(bool a_atRefuge, std::optional<float> a_last)
+	struct Waiting
 	{
-		if (!a_atRefuge) {
-			return Goes::kStays;  // in his fight
+		Last last = Last::kUnknown;  // made or left out
+		bool ghost = false;          // as his script makes him while it has him wait
+		bool fight = false;          // he or a player with him fights: what he waits out goes on
+		bool toCome = false;         // an area not walked into yet has a script that knows him: it can call him back
+	};
+	inline constexpr auto MOVED_ON = std::chrono::seconds(5);
+	inline constexpr auto UNCALLED = std::chrono::seconds(30);
+	inline constexpr auto TOO_LONG = std::chrono::seconds(180);
+	// How long this has to last until he is brought out (none: as long as it likes).
+	[[nodiscard]] constexpr std::optional<std::chrono::seconds> Patience(const Waiting& a_one)
+	{
+		if (a_one.last == Last::kElsewhere) {
+			return MOVED_ON;  // our script has had him back, and will not again
 		}
-		// There by our script too: it is waiting itself, and has him back.
-		return !a_last ? Goes::kPlayer : *a_last <= AT_PLACE ? Goes::kStays : Goes::kLast;
+		if (a_one.fight || a_one.toCome) {
+			return std::nullopt;
+		}
+		return a_one.last == Last::kAtRefuge || a_one.ghost ? TOO_LONG : UNCALLED;
 	}
+
+	// The clock of one: true once he is to be brought out.
+	class Patient
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		[[nodiscard]] bool Over(std::optional<std::chrono::seconds> a_patience, Clock::time_point a_now)
+		{
+			if (a_patience != patience) {
+				patience = a_patience;
+				since = a_now;
+			}
+			return patience && a_now - since >= *patience;
+		}
+
+	private:
+		std::optional<std::chrono::seconds> patience;
+		Clock::time_point                   since{};
+	};
 
 	[[nodiscard]] inline bool IsEnding(std::string_view a_event) { return PexRead::Same(a_event, "OnDying") || PexRead::Same(a_event, "OnDeath"); }
 

@@ -2856,7 +2856,6 @@ namespace NpcSync
 				}
 				NpcRules::Facts facts;
 				facts.owner = owner == owners.end() ? NpcRules::Owner::kNobody : owner->second == ourId ? NpcRules::Owner::kUs : NpcRules::Owner::kOther;
-				Bosses::RunBy(actor.get(), facts.owner == NpcRules::Owner::kUs, facts.owner == NpcRules::Owner::kOther);
 				if (facts.owner == NpcRules::Owner::kNobody) {
 					npc.unownedSince = npc.unownedSince.value_or(a_now);
 				} else {
@@ -7016,6 +7015,16 @@ namespace NpcSync
 		std::scoped_lock l{ fightLock };
 		const auto       it = struck.find(a_id);
 		return it != struck.end() && Clock::now() - it->second < NpcRules::FIGHT_HOLD;
+	}
+
+	bool RunsHere(RE::Actor* a_actor)
+	{
+		if (!active) {
+			return true;
+		}
+		const auto key = KeyOf(a_actor);
+		const auto owner = key ? owners.find(*key) : owners.end();
+		return owner != owners.end() && owner->second == ourId;
 	}
 
 	bool OthersCopy(const RE::Actor* a_actor)

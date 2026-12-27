@@ -105,24 +105,46 @@ TEST("bosses: a refuge is where he is moved out of sight by a script that moves 
 	CHECK(Of({ away, back }).refuges.empty());
 }
 
-TEST("bosses: one left at his refuge goes where our script last had him, or beside a player when it never moved him")
+TEST("bosses: one at his refuge waits as long as something can have him back, and no longer")
 {
-	CHECK(AfterRunner(true, 4000.0f) == Goes::kLast);
-	CHECK(AfterRunner(true, std::nullopt) == Goes::kPlayer);
-	CHECK(AfterRunner(true, 10.0f) == Goes::kStays);  // our script waits with him there
-	CHECK(AfterRunner(false, 4000.0f) == Goes::kStays);
-	CHECK(AfterRunner(false, std::nullopt) == Goes::kStays);
+	CHECK(Patience({ .last = Last::kElsewhere, .fight = true, .toCome = true }) == MOVED_ON);  // our script has had him back already
+	CHECK(!Patience({ .last = Last::kAtRefuge, .ghost = true, .fight = true }));               // his crew's wave goes on
+	CHECK(!Patience({ .fight = true }));
+	CHECK(!Patience({ .last = Last::kAtRefuge, .toCome = true }));  // the next area calls him
+	CHECK(!Patience({ .toCome = true }));
+	CHECK(Patience({ .last = Last::kAtRefuge }) == TOO_LONG);
+	CHECK(Patience({ .ghost = true }) == TOO_LONG);
+	CHECK(Patience({}) == UNCALLED);  // a world where it happened before, or loaded so
 }
 
-TEST("bosses: only the game that really runs him brings him back, and one left alone does it too")
+TEST("bosses: his clock starts anew whenever what he waits for changes")
 {
+	const auto start = std::chrono::steady_clock::time_point{ 1h };
+	Patient    one;
+	CHECK(!one.Over(UNCALLED, start));
+	CHECK(!one.Over(UNCALLED, start + 29s));
+	CHECK(!one.Over(std::nullopt, start + 30s));  // a fight
+	CHECK(!one.Over(UNCALLED, start + 31s));
+	CHECK(!one.Over(UNCALLED, start + 60s));
+	CHECK(one.Over(UNCALLED, start + 61s));
+	CHECK(!one.Over(TOO_LONG, start + 62s));
+	CHECK(one.Over(TOO_LONG, start + 62s + TOO_LONG));
+	CHECK(!one.Over(std::nullopt, start + 24h));
+}
+
+TEST("bosses: the look goes on without a session, and only where our game runs him")
+{
+	const auto main = SourceTree::Read("src/main.cpp");
+	const auto frame = main.find("void OnFrame()");
+	CHECK(frame != std::string::npos && main.find("Bosses::Tend();", frame) != std::string::npos);
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
-	CHECK(npcs.find("Bosses::RunBy(actor.get(), facts.owner == NpcRules::Owner::kUs, facts.owner == NpcRules::Owner::kOther);") != std::string::npos);
 	CHECK(npcs.find("(actor->IsInCombat() || Bosses::AtRefuge(actor.get()))") != std::string::npos);
+	const auto runs = npcs.find("bool RunsHere(");
+	CHECK(runs != std::string::npos && npcs.substr(runs, 400).find("owner != owners.end() && owner->second == ourId") != std::string::npos);
 	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
-	const auto clear = bosses.find("\tvoid Clear()");
-	const auto end = bosses.find("ForgetWorld();", clear);
-	CHECK(clear != std::string::npos && bosses.substr(clear, end - clear).find("AfterRunner(actor, one)") != std::string::npos);
+	CHECK(bosses.find("!NpcSync::RunsHere(a_actor)") != std::string::npos);
+	const auto tend = bosses.find("void Tend()");
+	CHECK(tend != std::string::npos && bosses.substr(tend, bosses.find("\n\t}\n", tend) - tend).find("active") == std::string::npos);
 }
 
 TEST("bosses: a script on a quest's alias does it to whoever is in the alias")
