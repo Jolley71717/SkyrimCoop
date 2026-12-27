@@ -115,7 +115,7 @@ expect engine 14 y > 93300
 expect engine 14 y < 94600
 dev pad stick l 0 0 100
 wait 1
-dev pad stick l 0 100 1500 -- and our player walks away from it
+dev pad stick l 0 1 1500 -- and our player walks away from it
 wait 3
 dev downed
 expect reply 'movement=1 .*controls='
