@@ -63,7 +63,7 @@ namespace PexRead
 	{
 		std::uint8_t             op = 0;
 		std::vector<std::string> args;  // a name; a text, a number or a truth value reads as ""
-		std::vector<std::int32_t> numbers{};  // of each argument: a whole number's value, -1 for anything else
+		std::vector<std::int32_t> numbers{};  // of each argument: a whole number's value, 1 or 0 for a truth value, -1 for anything else
 	};
 
 	struct Named
@@ -137,7 +137,7 @@ namespace PexRead
 				}
 				return names[index];
 			}
-			// A value: a name's text, "" for any other. a_number: a whole number's, for a call's count of arguments.
+			// A value: a name's text, "" for any other. a_number: a whole number's or a truth value's, for a call's count of arguments.
 			std::string Value(std::uint32_t* a_number = nullptr)
 			{
 				switch (U8()) {
@@ -160,8 +160,13 @@ namespace PexRead
 					Skip(4);
 					return {};
 				case 5:
-					Skip(1);
-					return {};
+					{
+						const std::uint32_t on = U8() != 0 ? 1 : 0;
+						if (a_number) {
+							*a_number = on;
+						}
+						return {};
+					}
 				default:
 					failed = true;
 					return {};

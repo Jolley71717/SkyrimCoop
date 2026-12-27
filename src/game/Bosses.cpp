@@ -6,6 +6,7 @@
 #include "game/WorldObjects.h"
 
 #include <atomic>
+#include <cfloat>
 #include <charconv>
 #include <chrono>
 #include <format>
@@ -49,7 +50,11 @@ namespace Bosses
 		};
 		std::vector<Stuck> stuck;  // under lock
 
-		std::atomic<std::uint64_t> left{ 0 }, placed{ 0 }, jumps{ 0 }, freed{ 0 };
+		// Where the scripts of copies would have moved them, in order, till this game runs one (BossRules::MissedMove).
+		constexpr std::size_t MAX_PLACES = 4, MAX_LEFT = 32;
+		std::map<RE::FormID, std::vector<RE::ObjectRefHandle>> places;  // under lock
+
+		std::atomic<std::uint64_t> left{ 0 }, placed{ 0 }, jumps{ 0 }, freed{ 0 }, caughtUp{ 0 };
 
 		std::optional<BossRules::Shape> Known(const std::string& a_key)
 		{
@@ -68,7 +73,8 @@ namespace Bosses
 			std::scoped_lock l{ lock };
 			const auto [it, fresh] = shapes.try_emplace(key, shape);
 			if (fresh && shape.Any()) {
-				logs::info("Bosses: {} {}{}{}: only the game that runs its NPC does that", key, shape.jumps ? "jumps about" : "", shape.jumps && shape.places ? " and " : "",
+				logs::info("Bosses: {} {}{}{}: only the game that runs its NPC does that", key, shape.jumps ? "jumps about" : shape.hides ? "retreats" : "",
+					(shape.jumps || shape.hides) && shape.places ? " and " : "",
 					shape.places ? "makes doubles" : "");
 			}
 			if (fresh && shape.partly) {
@@ -183,6 +189,59 @@ namespace Bosses
 			});
 		}
 
+		// A copy's script moves him, and it is left out.
+		void NotePlace(RE::FormID a_own, const StackFrame& a_call)
+		{
+			const auto& to = a_call.GetStackFrameVariable(0, a_call.GetPageForFrame());
+			const auto  place = to.IsObject() ? to.Unpack<RE::TESObjectREFR*>() : nullptr;
+			if (!place) {
+				return;
+			}
+			std::scoped_lock l{ lock };
+			if (places.size() >= MAX_LEFT && !places.contains(a_own)) {
+				return;
+			}
+			auto& list = places[a_own];
+			if (list.size() >= MAX_PLACES) {
+				list.erase(list.begin());
+			}
+			list.push_back(place->GetHandle());
+		}
+
+		// Those this game runs by now are put where their script here had them last, if they were left at a place before that.
+		void CatchUp()
+		{
+			std::map<RE::FormID, std::vector<RE::ObjectRefHandle>> ours;
+			{
+				std::scoped_lock l{ lock };
+				for (auto it = places.begin(); it != places.end();) {
+					const auto own = RE::TESForm::LookupByID<RE::Actor>(it->first);
+					if (own && NpcSync::OthersCopy(own)) {
+						++it;
+						continue;
+					}
+					if (own && !own->IsDead() && !own->IsDeleted()) {
+						ours.insert(*it);
+					}
+					it = places.erase(it);
+				}
+			}
+			for (const auto& [id, list] : ours) {
+				const auto         own = RE::TESForm::LookupByID<RE::Actor>(id);
+				std::vector<float> away;
+				for (const auto& handle : list) {
+					const auto place = handle.get();
+					away.push_back(place && place->GetParentCell() ? own->GetPosition().GetDistance(place->GetPosition()) : FLT_MAX);
+				}
+				const auto last = list.back().get();
+				if (last && BossRules::MissedMove(away)) {
+					++caughtUp;
+					logs::info("Bosses: {:08X} is ours to run now, and stands where his last runner's script had left him: put where ours has him", id);
+					own->MoveTo(last.get());
+				}
+			}
+		}
+
 		void Free(const Stuck& a_one)
 		{
 			const auto own = a_one.own.get();
@@ -229,6 +288,7 @@ namespace Bosses
 		spares.clear();
 		std::scoped_lock l{ lock };
 		stuck.clear();
+		places.clear();
 	}
 
 	void Frame()
@@ -241,6 +301,7 @@ namespace Bosses
 		for (const auto& one : waiting) {
 			Free(one);
 		}
+		CatchUp();
 		DeleteSpares(Clock::now());
 	}
 
@@ -273,6 +334,9 @@ namespace Bosses
 		switch (BossRules::Judge(shape, a_call, { .onOwn = onOwn, .copy = copy, .ending = event && BossRules::IsEnding(event) })) {
 		case BossRules::Answer::kLeaveOut:
 			++(a_call == BossRules::Call::kPlace ? placed : left);
+			if (a_call == BossRules::Call::kMove) {
+				NotePlace(own->GetFormID(), *call);
+			}
 			return true;
 		case BossRules::Answer::kTell:
 			++jumps;
@@ -356,7 +420,7 @@ namespace Bosses
 		const auto words = DevLine::Words(a_args);
 		if (words.empty()) {
 			std::scoped_lock l{ lock };
-			return std::format("active={} known={} out={} placed={} jumps={} freed={} spares={}", active ? 1 : 0, shapes.size(), left.load(), placed.load(), jumps.load(), freed.load(),
+			return std::format("active={} known={} out={} placed={} jumps={} freed={} caughtup={} spares={}", active ? 1 : 0, shapes.size(), left.load(), placed.load(), jumps.load(), freed.load(), caughtUp.load(),
 				spares.size());
 		}
 		std::uint32_t id = 0;
@@ -371,7 +435,7 @@ namespace Bosses
 		for (const auto& script : ScriptsOf(actor)) {
 			const auto type = script->GetTypeInfo()->GetName();
 			if (const auto shape = ShapeOf(type); shape.Any() || shape.partly) {
-				out += std::format(" script={} jumps={} places={} partly={}", type, shape.jumps ? 1 : 0, shape.places ? 1 : 0, shape.partly ? 1 : 0);
+				out += std::format(" script={} jumps={} hides={} places={} partly={}", type, shape.jumps ? 1 : 0, shape.hides ? 1 : 0, shape.places ? 1 : 0, shape.partly ? 1 : 0);
 			}
 		}
 		return out;

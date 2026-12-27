@@ -33,7 +33,8 @@ namespace Bosses
 	// Whether a boss here makes his doubles of a_base: one left behind by the game that made it goes with it. Main thread.
 	[[nodiscard]] bool IsDouble(RE::FormID a_base);
 
-	// Developer channel `bosses [<form id>]`: out= (calls left out), placed= (doubles not made here), jumps= (told of), freed= (waits), and
+	// Developer channel `bosses [<form id>]`: out= (calls left out), placed= (doubles not made here), jumps= (told of), freed= (waits), caughtup= (put
+	// where our script had him, as he became ours), and
 	// of an actor its script's shape.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

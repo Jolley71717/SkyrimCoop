@@ -17,6 +17,7 @@
 // Such a script runs in every game, and goes on doing so: its clock, his end, his quest's stage. What it does to his body is done in
 // the game that runs him alone. Which scripts those are is read from their own compiled code, never from a list of names:
 //   a jump: a script that answers blows has one function that takes the script's own NPC out of the world, moves it, and has it back.
+//   a retreat: a script that answers blows, and never takes its NPC out of the world, has one function that makes it a ghost and moves it.
 //   doubles: a script that answers blows places actors and keeps them in variables of its own.
 // A script with a part of that alone is left as it is, and said once.
 namespace BossRules
@@ -35,11 +36,12 @@ namespace BossRules
 	struct Shape
 	{
 		bool                     jumps = false;
+		bool                     hides = false;  // a retreat
 		bool                     places = false;
 		bool                     partly = false;
 		std::vector<std::string> bases{};  // the variables that say what its doubles are made of
 		std::vector<Wait>        waits{};
-		[[nodiscard]] bool       Any() const { return jumps || places; }
+		[[nodiscard]] bool       Any() const { return jumps || hides || places; }
 	};
 
 	namespace detail
@@ -89,6 +91,8 @@ namespace BossRules
 			int out = -1, moved = -1, back = -1;
 			// moved after it was out, and back after that
 			bool jump = false;
+			// moved while a ghost
+			bool hide = false;
 		};
 		[[nodiscard]] inline Moves MovesOf(const PexRead::Function& a_function, bool a_alias)
 		{
@@ -97,7 +101,7 @@ namespace BossRules
 			if (!a_alias) {
 				own.insert("self");
 			}
-			bool gone = false, elsewhere = false;
+			bool gone = false, elsewhere = false, ghost = false;
 			for (int n = 0; n < static_cast<int>(a_function.code.size()); ++n) {
 				const auto& i = a_function.code[n];
 				const bool  onOwn = i.op == PexRead::kCallMethod && i.args.size() >= 3 && own.contains(Lowered(i.args[1]));
@@ -108,6 +112,9 @@ namespace BossRules
 				} else if (onOwn && Calls(i, "MoveTo")) {
 					out.moved = n;
 					elsewhere = gone;
+					out.hide = out.hide || ghost;
+				} else if (onOwn && Calls(i, "SetGhost")) {
+					ghost = i.numbers.size() <= 3 || i.numbers[3] != 0;
 				} else if (onOwn && CallsAny(i, { "Enable", "EnableNoWait" })) {
 					out.back = n;
 					out.jump = out.jump || (gone && elsewhere);
@@ -228,12 +235,13 @@ namespace BossRules
 			return out;
 		}
 		std::set<std::string> placed, bases;
-		bool                  jump = false, any = false, hit = false, away = false, moved = false, back = false;
+		bool                  jump = false, any = false, hit = false, hide = false, away = false, moved = false, back = false;
 		for (const auto script : chain) {
 			for (const auto& function : script->functions) {
 				hit = hit || (PexRead::Same(function.name, "OnHit") && !function.code.empty());
 				const auto moves = detail::MovesOf(function, alias);
 				jump = jump || moves.jump;
+				hide = hide || moves.hide;
 				away = away || moves.out >= 0;
 				moved = moved || moves.moved >= 0;
 				back = back || moves.back >= 0;
@@ -241,6 +249,7 @@ namespace BossRules
 			}
 		}
 		out.jumps = hit && jump;
+		out.hides = hit && hide && !away;
 		out.places = hit && !placed.empty() && !bases.empty();
 		out.partly = (!jump && away && moved && back) || (!out.places && hit && any);
 		if (out.places) {
@@ -283,10 +292,19 @@ namespace BossRules
 		if (a_call == Call::kPlace) {
 			return a_shape.places && a_asked.copy ? Answer::kLeaveOut : Answer::kMake;
 		}
-		if (!a_shape.jumps || !a_asked.onOwn || a_asked.ending) {
+		if (!(a_shape.jumps || (a_shape.hides && a_call != Call::kOut)) || !a_asked.onOwn || a_asked.ending) {
 			return Answer::kMake;
 		}
 		return a_asked.copy ? Answer::kLeaveOut : a_call == Call::kOut ? Answer::kTell : Answer::kMake;
+	}
+
+	// The places a copy's script would have moved him to, in order (a_away: how far he stands from each now), as this game comes to run
+	// him: whether he is still to go to the last. He is when he stands at one before it, where his runner's script had left him: that one
+	// was behind, or crashed, and here the script does not say it again. Anywhere else he is in his fight.
+	inline constexpr float AT_PLACE = 256.0f;
+	[[nodiscard]] inline bool MissedMove(const std::vector<float>& a_away)
+	{
+		return a_away.size() > 1 && a_away.back() > AT_PLACE && std::any_of(a_away.begin(), a_away.end() - 1, [](float a_far) { return a_far <= AT_PLACE; });
 	}
 
 	[[nodiscard]] inline bool IsEnding(std::string_view a_event) { return PexRead::Same(a_event, "OnDying") || PexRead::Same(a_event, "OnDeath"); }

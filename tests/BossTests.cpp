@@ -60,6 +60,45 @@ TEST("bosses: a jump is out of the world, moved and back in one function of a sc
 	CHECK(!other.Any() && !other.partly);
 }
 
+namespace
+{
+	Instruction Ghost(bool a_on, std::string a_who = "self")
+	{
+		auto i = On("SetGhost", std::move(a_who), "::nonevar", { "" });
+		i.numbers = { -1, -1, -1, a_on ? 1 : 0 };
+		return i;
+	}
+}
+
+TEST("bosses: a retreat is a move as a ghost, of a script that answers blows and never takes its NPC out of the world")
+{
+	const Function away = Fn("Phase", { Ghost(true), Rest(), On("MoveTo", "self", "::nonevar", { "Safety" }) });
+	const auto     shape = Of({ HIT, away });
+	CHECK(shape.hides && !shape.jumps && !shape.partly && shape.Any());
+	CHECK(!Of({ away }).Any());
+	CHECK(!Of({ HIT, Fn("Phase", { Ghost(true), Ghost(false), On("MoveTo", "self") }) }).hides);  // a ghost no more
+	CHECK(!Of({ HIT, Fn("Phase", { Ghost(true, "Friend"), On("MoveTo", "self") }) }).hides);
+	const auto gone = Of({ HIT, Fn("Phase", { Ghost(true), On("Disable", "self"), On("MoveTo", "self") }), Fn("Back", { On("Enable", "self") }) });
+	CHECK(!gone.hides && gone.partly);  // gone in one function, back in another: as it was
+	for (const auto call : { Call::kMove, Call::kGhost }) {
+		CHECK(Judge(shape, call, { .onOwn = true, .copy = true }) == Answer::kLeaveOut);
+		CHECK(Judge(shape, call, { .onOwn = true }) == Answer::kMake);
+		CHECK(Judge(shape, call, { .copy = true }) == Answer::kMake);  // another's
+	}
+	CHECK(Judge(shape, Call::kOut, { .onOwn = true, .copy = true }) == Answer::kMake);
+	CHECK(Judge(shape, Call::kOut, { .onOwn = true }) == Answer::kMake);
+}
+
+TEST("bosses: one who becomes ours where his last runner's script had left him goes where our script had him")
+{
+	CHECK(MissedMove({ 10.0f, 4000.0f }));                  // at his refuge, and ours had him back in the fight
+	CHECK(MissedMove({ 10.0f, 5000.0f, 4000.0f }));
+	CHECK(!MissedMove({ 4000.0f, 10.0f }));                 // there already
+	CHECK(!MissedMove({ 10.0f, 20.0f }));                   // both one place
+	CHECK(!MissedMove({ 900.0f, 4000.0f }));                // in his fight
+	CHECK(!MissedMove({ 10.0f }) && !MissedMove({}));       // our script never had him anywhere else
+}
+
 TEST("bosses: a script on a quest's alias does it to whoever is in the alias")
 {
 	const auto get = On("GetActorRef", "self", "::temp0");
@@ -175,6 +214,8 @@ TEST("bosses: the game's side asks only of what takes him away, before anything 
 	const auto body = at == std::string::npos ? std::string{} : keeps.substr(at, keeps.find("bool Judge(", at) - at);
 	CHECK(body.find("kDisable") != std::string::npos && body.find("kEnable") == std::string::npos);
 	CHECK(body.find("on.IsBool() && on.GetBool()") != std::string::npos);
+	const auto pex = SourceTree::Read("src/game/PexRead.h");
+	CHECK(pex.find("*a_number = on;") != std::string::npos);
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
 	CHECK(npcs.find(".doubled = there && Bosses::IsDouble(") != std::string::npos);
 	CHECK(npcs.find("Fights::Led(actor.get()) || Bosses::Shaped(actor.get())") != std::string::npos);
