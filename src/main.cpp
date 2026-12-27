@@ -14,6 +14,7 @@
 #include "RuntimeSupport.h"
 #include "Text.h"
 #include "TrampolineRoom.h"
+#include "game/Apocrypha.h"
 #include "game/ArrowLandings.h"
 #include "game/DropSync.h"
 #include "game/Beasts.h"
@@ -236,6 +237,7 @@ namespace
 		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
 		Scenes::ForgetWorld();
 		Guards::ForgetWorld();
+		Apocrypha::ForgetWorld();
 		Followers::BeforeLoad();  // undone in this world first
 		Followers::ForgetWorld();
 		Houses::ForgetWorld();
@@ -309,6 +311,7 @@ namespace
 		Beasts::ForgetWorld();
 		Scenes::ForgetWorld();
 		Guards::ForgetWorld();
+		Apocrypha::ForgetWorld();
 		Followers::ForgetWorld();
 		Houses::ForgetWorld();
 		Horses::ForgetWorld();
@@ -776,6 +779,7 @@ namespace
 		Beasts::ForgetWorld();
 		Scenes::ForgetWorld();
 		Guards::ForgetWorld();
+		Apocrypha::ForgetWorld();
 		Followers::ForgetWorld();
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();

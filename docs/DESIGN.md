@@ -1353,6 +1353,22 @@ A quest keeps an NPC safe until a script takes that off: a ghost (`SetGhost`), a
 
 The developer channel's `guards` counts them; `guards <form id>` says what one NPC has here.
 
+## Miraak's end
+
+`src/game/Apocrypha`, `src/game/ApocryphaRules.h`; no change to the protocol; unit tests in `tests/ApocryphaTests.cpp`. **Not tested in a game.** What follows was read in the game's records, scripts and engine.
+
+One game's script leads him. What it does for its own player alone is made good in the others' games:
+
+- **The souls.** As he dies, that script gives its own game's player three dragon souls, one for each he stole from them before, and one for each of his dragons. Each other player who was in the fight (in Apocrypha while it went on, in this session) gets the same by their own world's count of the stolen ones. The receipt is that script's own end in their world: it is put there first, the souls come once it reads so, and the save keeps it, so no load pays twice. A game whose script leads his death pays itself, and is left alone. Whoever closes the game between the fight and his death and comes back after it gets none.
+- **The count of his dragons.** Each game counts a dragon as it dies only while its player is in Apocrypha, else once they come within 1000 units of the body, and he can only die at exactly three. If a friend came late and then has to lead him (the other left, died or lost the connection), their count would be short, or one too many after a walk past the bodies: he would stay a ghost, drinking from no dragon, for good. So in each game the count is the dragons that are dead there, ten seconds after the last death at the latest, and at once when the session ends.
+- **Who leaves first.** The stage a player's leaving sets (600) switches off his body and the dragons, and the quest then stops. Said by a friend it waits here while our player is in Apocrypha: their own leaving sets it in their game.
+- **A ghost.** While he drinks he is a ghost, and no blow, shot or spell touches one in the engine (`+6CD2F0` ID 38627, `+6CCC50` ID 38626 and `+6D7B90` ID 38786 ask `+6756B0`, ID 37275, first). A friend's blow on any NPC that is a ghost in its runner's game takes nothing there; the answer gives their copy its health back. A script's kill goes through, as the engine's does.
+- **The way home.** A Black Book sends its reader back to a marker it put where they stood. In the game of a friend who came by Bring or "Go to" it still lies in the cell where Dragonborn keeps its markers, which has no way out. So each such move first puts it where our player stands, unless they are in Apocrypha already. No other script reads it.
+
+Not shared: the light that runs from him to the player as he burns away is seen in the leading game only.
+
+The developer channel's `apocrypha` says whether our player is there, where the way home leads and how the fight stands.
+
 ## Conversations
 
 Since protocol 15. Not tested in a game yet; the rig step `talk` is ready for it. The rules, free of the game, are `src/game/TalkRules.h` (with `src/game/SubtitleTime.h` and `src/game/LineSounds.h`, ported from the sister project); the server's book is `common/TalkBook.h`; the game side is `src/game/Conversations`; tests in `tests/TalkTests.cpp` and `tests/LineSoundsTests.cpp`.

@@ -15,6 +15,7 @@
 #include "Server.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "game/Apocrypha.h"
 #include "game/Changes.h"
 #include "game/Chat.h"
 #include "TokenBucket.h"
@@ -596,6 +597,7 @@ namespace Session
 			Beasts::Clear();
 			Scenes::Clear();
 			Guards::Clear();
+			Apocrypha::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
 			Duels::Clear();
@@ -2027,6 +2029,8 @@ namespace Session
 			Scenes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Guards::Frame");
 			Guards::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Apocrypha::Frame");
+			Apocrypha::Frame();
 			GameThread::Stage("PlayerHits::Frame");
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Reactions::Frame");

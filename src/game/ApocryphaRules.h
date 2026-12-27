@@ -1,0 +1,157 @@
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+// Miraak's end for more than one player (docs/DESIGN.md, "Miraak's end"), the rules, free of the game: tests/ApocryphaTests.cpp.
+// What reads and changes the game is src/game/Apocrypha.cpp.
+namespace ApocryphaRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	inline constexpr std::string_view QUEST = "DLC2MQ06";
+	inline constexpr std::uint16_t    FIGHT = 400;    // he and his dragons fight
+	inline constexpr std::uint16_t    DIES = 550;     // his death is called for, in every game
+	inline constexpr std::uint16_t    LEFT = 600;     // a player left Apocrypha: his body and the dragons are switched off, the quest stops
+	inline constexpr std::size_t      DRAGONS = 3;
+
+	// ---- the count of his dragons ----
+
+	// How long a dragon has been dead before the count is mended: his script counts it as its death begins, and heals him then.
+	inline constexpr auto SETTLE = 10s;
+
+	// His script counts a dragon only while its own game's player is in Apocrypha, once they are near its body otherwise, and
+	// dies only at exactly three. A game that comes to lead him may have missed one (its player came late), or count one again as
+	// its player walks by the body: he would never die. So the count is the dragons that are dead.
+	class Count
+	{
+	public:
+		// What the count is to be: nothing while it is right, or a death is fresh. a_atOnce: the game is about to lead him alone.
+		std::optional<std::uint32_t> Look(std::uint32_t a_counted, std::uint32_t a_dead, Clock::time_point a_now, bool a_atOnce = false)
+		{
+			if (a_counted == a_dead) {
+				wrong.reset();
+				return std::nullopt;
+			}
+			if (!wrong || wrongDead != a_dead) {
+				wrong = a_now;
+				wrongDead = a_dead;
+			}
+			if (!a_atOnce && a_now - *wrong < SETTLE) {
+				return std::nullopt;
+			}
+			wrong.reset();
+			return a_dead;
+		}
+		void Forget() { wrong.reset(); }
+
+	private:
+		std::optional<Clock::time_point> wrong;  // since when it is, with so many dead
+		std::uint32_t                    wrongDead = 0;
+	};
+
+	// ---- the souls he gives back ----
+
+	inline constexpr std::uint32_t SOULS = 3;  // his own script's, besides those he stole and one for each dragon
+
+	[[nodiscard]] constexpr std::uint32_t SoulsDue(float a_stolen, std::uint32_t a_dragons)
+	{
+		return SOULS + (a_stolen > 0.0f ? static_cast<std::uint32_t>(a_stolen) : 0u) + a_dragons;
+	}
+
+	// Where his fight script is, as this world's save keeps it.
+	enum class Script : std::uint8_t
+	{
+		kNone,   // not found
+		kFight,  // it has not come to his death
+		kDying,  // it leads his death here, and pays our player itself
+		kDone,   // it paid, or was put here as our player was paid
+	};
+	[[nodiscard]] constexpr Script ScriptOf(bool a_found, std::string_view a_state)
+	{
+		// The engine keeps a state's name as it met it first, in any case.
+		constexpr auto same = [](std::string_view a_a, std::string_view a_b) {
+			if (a_a.size() != a_b.size()) {
+				return false;
+			}
+			for (std::size_t i = 0; i < a_a.size(); ++i) {
+				const auto lower = [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; };
+				if (lower(a_a[i]) != lower(a_b[i])) {
+					return false;
+				}
+			}
+			return true;
+		};
+		return !a_found ? Script::kNone : same(a_state, "done") ? Script::kDone : same(a_state, "runningMiraakDeathState") ? Script::kDying : Script::kFight;
+	}
+
+	enum class Do : std::uint8_t
+	{
+		kNothing,
+		kEnd,  // put his script at its end
+		kPay,  // it is: our player gets their souls
+	};
+
+	// The script that leads his death pays its own game's player alone. Whoever was in the fight is paid here where this world's
+	// script does not. That script's end is the receipt: the save keeps it, so no load pays twice, and it is there before the souls are.
+	class Souls
+	{
+	public:
+		// a_there: our player is in Apocrypha, in a session.
+		Do Look(bool a_fight, bool a_dies, bool a_there, Script a_script)
+		{
+			if (!a_dies) {
+				fought = fought || (a_fight && a_there);
+				asked = paid = false;
+				return Do::kNothing;
+			}
+			if (!fought || a_script == Script::kNone || a_script == Script::kDying) {
+				return Do::kNothing;
+			}
+			if (a_script == Script::kDone) {
+				if (!asked || paid) {
+					return Do::kNothing;
+				}
+				paid = true;
+				return Do::kPay;
+			}
+			asked = true;
+			return Do::kEnd;  // again, paid or not: a call of its own that was still under way may have put it back
+		}
+		// A load: that our player was in the fight stays so for the session; what was paid is in the save.
+		void NewWorld() { asked = paid = false; }
+		void Clear() { *this = {}; }
+
+		[[nodiscard]] bool Fought() const { return fought; }
+		[[nodiscard]] bool Paid() const { return paid; }
+
+	private:
+		bool fought = false;
+		bool asked = false;
+		bool paid = false;
+	};
+
+	// ---- what the first to leave would end for the others ----
+
+	// Whether a stage of the session's word waits here till our own player has left Apocrypha, which sets it in their own game too.
+	[[nodiscard]] constexpr bool WaitsTillLeft(std::string_view a_quest, std::uint16_t a_stage, bool a_there)
+	{
+		return a_there && a_stage >= LEFT && a_quest == QUEST;
+	}
+
+	// ---- the way home ----
+
+	// The marker a Black Book puts where its reader stands, and sends them back to. In the game of one who never read, it lies in
+	// a cell of markers nobody can leave. Whether a move to a friend puts it where our player stands: they are not in
+	// Apocrypha (there it is already the place they came from).
+	[[nodiscard]] constexpr bool PlacesWayHome(bool a_there) { return !a_there; }
+
+	// Whether a friend's blow on an NPC we run takes nothing: a ghost, whom no blow, shot or spell touches in the engine
+	// (+6CD2F0 ID 38627, +6CCC50 ID 38626, +6D7B90 ID 38786 ask +6756B0 ID 37275 first). Their copy may be none for a moment.
+	// A kill of a script's goes through, as in the engine (+A0E5A0).
+	[[nodiscard]] constexpr bool PassesThrough(bool a_ghost, bool a_scriptKill) { return a_ghost && !a_scriptKill; }
+}

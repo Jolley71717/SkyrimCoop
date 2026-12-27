@@ -4,6 +4,7 @@
 #include "BugReport.h"
 #include "Config.h"
 #include "CrashWatch.h"
+#include "game/Apocrypha.h"
 #include "game/HostRules.h"
 #include "game/Menu.h"
 #include "game/TextShow.h"
@@ -791,6 +792,12 @@ namespace DevCommands
 		std::string GuardsCommand(std::string_view a_args)
 		{
 			return Guards::Command(a_args);
+		}
+
+		// apocrypha: where a Black Book's way home leads our player, and how Miraak's fight stands here (Apocrypha::Command).
+		std::string ApocryphaCommand(std::string_view a_args)
+		{
+			return Apocrypha::Command(a_args);
 		}
 
 		// playerhits [last | find | skill <spell hex>]: what NPCs did to players by the one pipe (PlayerHits::Command).
@@ -2298,6 +2305,7 @@ namespace DevCommands
 			{ "beasts", BeastsCommand },
 			{ "scenes", ScenesCommand },
 			{ "guards", GuardsCommand },
+			{ "apocrypha", ApocryphaCommand },
 			{ "followers", FollowersCommand },
 			{ "horses", HorsesCommand },
 			{ "playerhits", PlayerHitsCommand },

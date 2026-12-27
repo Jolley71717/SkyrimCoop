@@ -1,3 +1,4 @@
+#include "game/Apocrypha.h"
 #include "game/QuestSync.h"
 
 #include "ActionLog.h"
@@ -1921,6 +1922,7 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
+				here.hold = here.hold || Apocrypha::WaitsTillLeft(EditorId(quest), a_entry.index);  // what a friend's leaving ends there
 				here.otherEnd = !here.has && EndsAnotherWay(quest, a_entry.index);
 				{
 					const auto row = RowNow(quest, a_entry.index);
