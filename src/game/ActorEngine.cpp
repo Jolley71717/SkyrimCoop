@@ -113,8 +113,9 @@ namespace ActorEngine
 		}
 
 		// The movement of an actor told what to turn to: the engine's own setter, IMovementSetState's slot 1 in the movement
-		// agent's actor state (+11CAC80; SE +10B8E20), through which every such word goes, a combat AI's aim and a package's
-		// alike. One that is no number is not passed on: the actor keeps what it was last told (TurnTarget.h).
+		// agent's actor state (+11CAC80; SE +10B8E20), through which a combat AI's aim goes, and whatever else sets it on the
+		// actor. One that is no number, or lies outside the world, is not passed on: the actor keeps what it was last told
+		// (TurnTarget.h, which names the one that does not come by here).
 		constexpr std::size_t TURN_VTABLE = 2;  // of MovementAgentActorState's: +1ABD0B0; SE +17F3EA0
 		constexpr std::size_t TURN_INDEX = 1;
 		using TurnFn = void (*)(void*, const TurnTarget::Target*, float, float);
@@ -180,8 +181,16 @@ namespace ActorEngine
 			return speed.Length();
 		}
 
-		bool Flies(RE::Actor* a_actor)
+		// Whether its step goes up and down, and is pitched as it is: a flyer's and a swimmer's. The controller takes the step
+		// so in those two states of its own (+1064D20: it puts the pitch on the step there, and keeps its height).
+		bool Pitched(RE::Actor* a_actor)
 		{
+			if (const auto controller = a_actor->GetCharController()) {
+				const auto is = controller->context.currentState;
+				if (is == RE::hkpCharacterStateType::kFlying || is == RE::hkpCharacterStateType::kSwimming) {
+					return true;
+				}
+			}
 			const auto state = a_actor->AsActorState();
 			const auto fly = state ? state->GetFlyState() : RE::FLY_STATE::kNone;
 			return fly != RE::FLY_STATE::kNone && fly != RE::FLY_STATE::kPerching;
@@ -193,7 +202,7 @@ namespace ActorEngine
 		// The step of one that is placed each frame (an NPC's copy, a friend in water): its path's, not its own animation's.
 		// A dragon's graph gave steps of 3,000 units a frame there, a speed of 136,700 a second: it holds a place in the world of its
 		// own, which our placing does not move, and the step is the way from ours to that.
-		void PlacedStep(RE::Actor* a_actor, const DrivenSlot& a_slot, float a_delta, RE::NiPoint3& a_translation)
+		void PlacedStep(RE::Actor* a_actor, const DrivenSlot& a_slot, float a_delta, RE::NiPoint3& a_translation, RE::NiPoint3& a_rotation)
 		{
 			const auto own = EngineDrive::SpeedOf(ToVec(a_translation), a_delta);
 			if (!(own <= EngineDrive::MOST_SPEED)) {
@@ -203,8 +212,11 @@ namespace ActorEngine
 			}
 			constexpr auto         relaxed = std::memory_order_relaxed;
 			const EngineDrive::Vec velocity{ a_slot.placedSpeed[0].load(relaxed), a_slot.placedSpeed[1].load(relaxed), a_slot.placedSpeed[2].load(relaxed) };
-			const auto             step = EngineDrive::PlacedStep(velocity, a_actor->GetAngleZ(), a_actor->GetAngleX(), Flies(a_actor), a_delta);
+			const auto             step = EngineDrive::PlacedStep(velocity, a_actor->GetAngleZ(), a_actor->GetAngleX(), Pitched(a_actor), a_delta);
 			a_translation = Numbers::Point(RE::NiPoint3{ step.x, step.y, step.z }, RE::NiPoint3{}, "a placed actor's step");
+			// Nor its animation's turn: its owner sets its heading and pitch as it places it. The step (+67C380) only adds this to
+			// those two (or to the controller's), before it moves the actor by them; its process has been told of the turn by then.
+			a_rotation = {};
 		}
 
 		// On the game's job threads: the table's lock only, held for a copy.
@@ -235,7 +247,7 @@ namespace ActorEngine
 			                       table.Take(a_this, a_this->GetFormID(), ToVec(a_this->GetPosition()), a_this->GetAngleZ(), a_delta, Clock::now()) :
 			                       std::nullopt;
 			if (const auto placed = slot.placedTick.load(std::memory_order_relaxed); !asked && placed != 0 && placed + PLACED_TICKS >= GameThread::Ticks()) {
-				PlacedStep(a_this, slot, a_delta, *a_translation);
+				PlacedStep(a_this, slot, a_delta, *a_translation, *a_rotation);
 			}
 			if (!asked || !Numbers::Good("a stand-in's step", asked->local.x, asked->local.y, asked->local.z, asked->turn, asked->speed, asked->direction)) {
 				return;
@@ -254,7 +266,7 @@ namespace ActorEngine
 
 	bool Install()
 	{
-		Numbers::say = [](std::string_view a_field) { logs::error("Numbers: {} value was no number: refused, the last good one kept (said once of each)", a_field); };
+		Numbers::say = [](std::string_view a_field) { logs::error("Numbers: {} value was no number, or no place in the world: refused, the last good one kept (said once of each)", a_field); };
 		REL::Relocation<std::uintptr_t> turn{ RE::VTABLE_MovementAgentActorState[TURN_VTABLE] };
 		if (!VtableHook::Slot<TurnFn>(turn.address(), TURN_INDEX, &TurnHook, originalTurn, "Engine", "movement's turn target")) {
 			logs::warn("Engine: an aim at a point that is none may stop the game");

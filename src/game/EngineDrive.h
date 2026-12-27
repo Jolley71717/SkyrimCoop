@@ -290,15 +290,15 @@ namespace EngineDrive
 
 	// The step of an actor its owner places each frame (NotePlaced), in the actor's own frame: its owner's path over the
 	// frame. It moves the actor nowhere it stays, but the character controller takes its speed from it (+1064D20), and who
-	// shoots at it aims ahead by that speed. A flyer's frame is pitched as it is (its nose up below 0), and it goes up and
-	// down by it; on the ground that is the controller's.
-	[[nodiscard]] inline Vec PlacedStep(const Vec& a_velocity, float a_heading, float a_pitch, bool a_flies, float a_dt)
+	// shoots at it aims ahead by that speed. A flyer's and a swimmer's frame is pitched as it is (its nose up below 0), and
+	// it goes up and down by it; on the ground that is the controller's.
+	[[nodiscard]] inline Vec PlacedStep(const Vec& a_velocity, float a_heading, float a_pitch, bool a_pitched, float a_dt)
 	{
 		if (!(a_dt > 0.0f) || !std::isfinite(a_dt) || !std::isfinite(a_heading) || !std::isfinite(a_pitch)) {
 			return {};
 		}
 		auto step = ToLocal(Bounded(a_velocity) * a_dt, a_heading);
-		if (!a_flies) {
+		if (!a_pitched) {
 			step.z = 0.0f;
 			return step;
 		}

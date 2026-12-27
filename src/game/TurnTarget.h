@@ -15,6 +15,9 @@
 // actor to that point (+12442D0, ID 93152; SE +112C840, ID 90623) and its heading (+EDBDC0, ID 70172; SE +C51F70), which
 // adds whole turns until it lies in one circle: for NaN, for ever. The game stood still for good, the main thread waiting
 // for that job.
+//
+// Not every target comes by the setter: a path's own turn at its end (PathFollowerStateTurnToAngle, +1246930) holds one of
+// its own, by the path and not by an aim, and is not looked at here.
 namespace TurnTarget
 {
 	// The engine's own, as its setter copies it (+11CAC80, ID 90608; SE +10B8E20, ID 88203).

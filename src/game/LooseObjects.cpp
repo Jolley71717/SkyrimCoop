@@ -704,14 +704,14 @@ namespace LooseObjects
 				++counts.writeFails;
 				return false;
 			}
-			const auto          scale = RE::bhkWorld::GetWorldScale();
-			const RE::hkVector4 velocity{ a_velocity.x * scale, a_velocity.y * scale, a_velocity.z * scale, 0.0f };
-			const auto          putAll = [&]() {
+			const auto scale = RE::bhkWorld::GetWorldScale();
+			const auto putAll = [&]() {
 				for (const auto& [body, pose] : puts) {
 					if (!Numbers::Good("an object's pose or speed", pose.at.x, pose.at.y, pose.at.z, pose.rot.x, pose.rot.y, pose.rot.z, pose.rot.w, a_velocity.x, a_velocity.y,
 							a_velocity.z)) {
 						continue;
 					}
+					const RE::hkVector4 velocity{ a_velocity.x * scale, a_velocity.y * scale, a_velocity.z * scale, 0.0f };
 					RE::hkVector4    at{ pose.at.x * scale, pose.at.y * scale, pose.at.z * scale, 0.0f };
 					RE::hkQuaternion rot;
 					rot.vec = RE::hkVector4{ pose.rot.x, pose.rot.y, pose.rot.z, pose.rot.w };

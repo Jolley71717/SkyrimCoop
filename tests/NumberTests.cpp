@@ -115,24 +115,92 @@ TEST("numbers: a float comes off the wire one way only, so a new message has the
 	}
 }
 
+namespace
+{
+	// The names in a line of code: no text in quotes, no part of a point, no word of the language or of a type.
+	std::set<std::string> NamesIn(const std::string& a_line)
+	{
+		static const std::regex      quoted{ R"("([^"\\]|\\.)*")" }, name{ R"([A-Za-z_]\w*)" };
+		static const std::set<std::string> NONE_OF_THEM{ "x", "y", "z", "w", "at", "RE", "NiPoint3", "hkVector4", "Numbers", "Good", "const", "auto", "float", "if", "return", "static_cast",
+			"std", "get", "body", "actor", "a_actor", "true", "false", "value", "data" };
+		const auto            code = std::regex_replace(a_line, quoted, "");
+		std::set<std::string> out;
+		for (std::sregex_iterator it{ code.begin(), code.end(), name }, end; it != end; ++it) {
+			if (!NONE_OF_THEM.contains(it->str())) {
+				out.insert(it->str());
+			}
+		}
+		return out;
+	}
+
+	// Whether an earlier Numbers::Good looked at what the write in a_lines[a_at] gives: it shares a name with the write, or
+	// with a line between the two that makes one of the write's names.
+	bool GoodBefore(const std::vector<std::string>& a_lines, std::size_t a_at)
+	{
+		auto names = NamesIn(a_lines[a_at]);
+		for (std::size_t back = 1; back <= 14 && back <= a_at; ++back) {
+			const auto& line = a_lines[a_at - back];
+			auto        here = NamesIn(line);
+			if (line.contains("Numbers::Good(")) {
+				here.merge(NamesIn(a_lines[a_at - back + 1]));  // one too long for its line
+				if (std::ranges::any_of(here, [&](const std::string& a_name) { return names.contains(a_name); })) {
+					return true;
+				}
+				continue;
+			}
+			static const std::regex makes{ R"(([A-Za-z_]\w*)(\.\w+)?\s*(=[^=]|\{ ))" };
+			for (std::sregex_iterator it{ line.begin(), line.end(), makes }, end; it != end; ++it) {
+				if (names.contains((*it)[1].str())) {
+					names.merge(here);
+					break;
+				}
+			}
+		}
+		return false;
+	}
+
+	bool Gated(const std::vector<std::string>& a_lines, std::size_t a_at)
+	{
+		return a_lines[a_at].contains("Numbers::") || GoodBefore(a_lines, a_at);
+	}
+
+	const std::regex& Plain()
+	{
+		static const std::regex plain{ R"((\((RE::ActorValue::\w+, )?|= )(\{\}|RE::hkVector4\{ 0\.0f \}|a_wait \? 1\.0f : 0\.0f|-?\d+\.\d+f)\)?;)" };
+		return plain;
+	}
+}
+
+TEST("numbers: the look at the engine's writes isn't fooled by a plain last number or another value's gate")
+{
+	CHECK(std::regex_search("body->SetLinearVelocity(RE::hkVector4{ 0.0f });", Plain()));
+	CHECK(std::regex_search("a_actor->SetActorValue(RE::ActorValue::kHealth, 100.0f);", Plain()));
+	CHECK(!std::regex_search("a_actor->KnockExplosion(from, 1.0f);", Plain()));
+	CHECK(!std::regex_search("a_ref->SetAngle(turn, 0.0f);", Plain()));
+	CHECK(Gated({ "if (!Numbers::Good(\"a place\", spot.x)) {", "return;", "}", "a_ref->SetPosition(spot);" }, 3));
+	CHECK(Gated({ "if (!Numbers::Good(\"a place\", spot.x)) {", "return;", "}", "const RE::NiPoint3 there{ spot.x, spot.y, spot.z };", "a_ref->SetPosition(there);" }, 4));
+	CHECK(!Gated({ "if (!Numbers::Good(\"a place\", spot.x)) {", "return;", "}", "a_ref->SetPosition(other);" }, 3));
+	CHECK(!Gated({ "a_ref->SetPosition(spot);" }, 0));
+}
+
+// By the text of the code, one line at a time. What it can't see: a write by a function or a field not in its list, one by a
+// pointer or a reference kept to a field, a gated line with a second value beside the gated one, and a Good that shares a name
+// with the write but looks at another part of it. Those are for the review.
 TEST("numbers: every number of ours the engine is given passes the gate first")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	// The engine's functions and fields that take a float of ours. The gate stands in the same statement, or in the few
-	// lines before it (Numbers::Good over all of a pose at once).
+	// The engine's functions and fields that take a float of ours. The gate stands in the same line, or before it over all of
+	// a pose at once (GoodBefore).
 	const std::regex write{ R"((->|\.)(SetPosition|SetAngle|SetHeading|SetPositionAndRotation|SetLinearVelocity(Impl)?|SetAngularVelocity|SetGraphVariableFloat|KnockExplosion|SetActorValue|RestoreActorValue|ModActorValue|SetScale)\()"
 							R"(|(->|\.)(fallStartHeight|fallTime|linearVelocity|height|weight|charge|data\.angle\.[xyz]|(gameHour|gameDaysPassed|timeScale|global|next)->value|effectItem\.magnitude|elapsedSeconds) = )"
 							R"(|(a_effect->duration|data\.(power|scale|magnitude)|next->value|global->value|rd\.velocity|\*a_translation|\*a_rotation) = |\bdrive\.Set\(|new RE::ExtraHealth\(|Projectile::ProjectileRot\{|CreateReferenceAtLocation\()" };
-	// Nothing of ours in it: numbers written out, or none.
-	const std::regex plain{ R"((, |= |\()(\{\}|RE::hkVector4\{ 0\.0f \}|a_wait \? 1\.0f : 0\.0f|-?\d+\.\d+f)\)?;)" };
+	// Nothing of ours in it: every argument is a number written out, or none.
+	const std::regex& plain = Plain();
 	// What only looks like one: our own records (a message's field, not the engine's).
-	const std::regex ours{ R"(^\s*(|shot|item|kind|marks|face|looks|one|own|out|ours|state|slot|msg)\.)" };
+	const std::regex ours{ R"(^\s*(|self|a_asked|shot|item|kind|marks|face|looks|one|own|out|ours|state|slot|msg)\.)" };
 	std::size_t      found = 0;
 	for (const auto& [file, code] : SourceTree::Code(*root, "src/game")) {
-		if (!file.ends_with(".cpp")) {
-			continue;
-		}
 		std::vector<std::string> lines;
 		std::istringstream       text{ code };
 		for (std::string line; std::getline(text, line);) {
@@ -143,13 +211,8 @@ TEST("numbers: every number of ours the engine is given passes the gate first")
 				continue;
 			}
 			++found;
-			bool gated = false;
-			for (std::size_t back = 0; back <= 12 && back <= i && !gated; ++back) {
-				// A line of its own gate, or an earlier check of the whole; another write's own Or or Point says nothing of this one.
-				gated = lines[i - back].contains(back == 0 ? "Numbers::" : "Numbers::Good(");
-			}
 			Test::Checked();
-			if (!gated) {
+			if (!Gated(lines, i)) {
 				Test::Fail(file.c_str(), static_cast<int>(i + 1), "a number goes into the engine past the gate: " + lines[i]);
 			}
 		}
@@ -268,8 +331,9 @@ TEST("numbers: the engine's turn target and each actor's step pass by our hooks"
 	CHECK(code.contains("Slot<TurnFn>(turn.address(), TURN_INDEX, &TurnHook, originalTurn"));
 	const auto game = code.find("originalModify(a_this, a_delta, a_translation, a_rotation);");
 	const auto path = code.find("table.Take(a_this,");
-	const auto placed = code.find("PlacedStep(a_this, slot, a_delta, *a_translation);");
+	const auto placed = code.find("PlacedStep(a_this, slot, a_delta, *a_translation, *a_rotation);");
 	CHECK(game < path && path < placed && placed != std::string::npos);
+	CHECK(code.contains("a_rotation = {};\n		}"));  // its owner turns it
 	CHECK(code.contains("Slot<AimFn>(aim.address(), AIM_INDEX, &AimHook, originalAim"));
 	// Whoever is placed frame by frame says how fast its path goes.
 	CHECK(SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp").contains("ActorEngine::NotePlaced(a_actor, velocity);"));
