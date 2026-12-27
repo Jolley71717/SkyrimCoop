@@ -1585,6 +1585,9 @@ namespace RemotePlayers
 				return true;  // (Applying: a friend's effect on an NPC we run, or their Slow Time, put on by Effects with their stand-in as caster; or
 				              // an NPC's hit on our player that its runner's game sent, put on by PlayerHits)
 			}
+			if (Effects::HoldsTaming(a_this, a_data)) {
+				return false;  // before all else: with no stand-in here a friend's mark still counts, and so it does on a companion's dragon
+			}
 			if (!Watching()) {
 				return true;
 			}

@@ -124,6 +124,7 @@ namespace NpcRules
 		// that it follows our player (or has heard that it stopped).
 		std::optional<Clock::time_point> saidFollows;
 		std::optional<Clock::duration>   stopped;       // how long our world has stood still (a menu that pauses it); none: it runs
+		bool                             kept = false;  // it is never let go of while this holds (NpcSync::Hold): a dragon our player tamed
 		bool                             held = false;  // whatever our world does, it stays: the menu up is about it, or its death is ours to say
 	};
 
@@ -164,7 +165,7 @@ namespace NpcRules
 	{
 		const auto since = [&](Clock::duration a_every) { return !a_facts.lastClaim || a_now - *a_facts.lastClaim >= a_every; };
 		// Our world stands still, and a friend near it could run it.
-		const bool stands = a_facts.stopped && !a_facts.held;
+		const bool stands = a_facts.stopped && !a_facts.held && !a_facts.kept;
 		const bool theirs = stands && a_facts.nearestFriend && *a_facts.nearestFriend <= STOPPED_FRIEND_WITHIN;
 		if (a_facts.spawn) {
 			// Ours alone (common/NpcBook.h refuses it to anyone else): kept while it is loaded here, and asked for at once
@@ -176,7 +177,7 @@ namespace NpcRules
 			if (a_facts.crashing || a_facts.inPair) {
 				return Ask::kNone;
 			}
-			if (a_facts.riddenThere && !a_facts.ridden) {
+			if (a_facts.riddenThere && !a_facts.ridden && !a_facts.kept) {
 				// A mount an NPC of another game's rides goes with its rider: that game asks for it (as its follower).
 				return since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
 			}
@@ -203,7 +204,7 @@ namespace NpcRules
 				return since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
 			}
 			// With no friend near, nobody needs it run elsewhere more than here.
-			if (BetterThere(a_facts)) {
+			if (!a_facts.kept && BetterThere(a_facts)) {
 				return Ask::kRelease;
 			}
 			return a_facts.staged && a_facts.nearestFriend && since(FIGHT_EVERY) ? Ask::kScene : Ask::kNone;

@@ -317,7 +317,7 @@ namespace ProtocolSamples
 
 		// NPCs.
 		add("npc claims", Encode(NpcClaims{ { { NPC, ClaimWhy::kHave }, { SPAWN, ClaimWhy::kFight } } }), D(DecodeNpcClaims));
-		add("npc owners", Encode(NpcOwners{ true, { { NPC, 2 } }, { SPAWN } }), D(DecodeNpcOwners));
+		add("npc owners", Encode(NpcOwners{ true, { { NPC, 2 } }, { SPAWN }, { { NPC, 3 } } }), D(DecodeNpcOwners));
 		add("npc states", Encode(NpcStates{ 2, { { NPC, BASE, State(), { 10, -10, 100, false } } } }), D(DecodeNpcStates));
 		add("npc actions", Encode(NpcActions{ 2, { { NPC, 100, "staggerStart", Stagger{ 100, 64 } }, { SPAWN, 101, "attackStart", {} } } }), D(DecodeNpcActions));
 		add("npc gear", Encode(NpcGear{ 2, NPC, { { ITEM, 4 } }, ITEM, 0, BASE, 0, kLeftUnnamed, 8 }), D(DecodeNpcGear));

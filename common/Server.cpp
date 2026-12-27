@@ -42,6 +42,7 @@
 #include "RefBook.h"
 #include "RestBook.h"
 #include "RideBook.h"
+#include "TameBook.h"
 #include "RollBook.h"
 #include "SessionLevel.h"
 #include "RoomBook.h"
@@ -620,6 +621,7 @@ void Server::Run()
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
 	// Only an NPC's runner's states, events and gear are passed on.
 	NpcBook::Book                                  npcs;
+	TameBook::Book                                 tames{ options.tameLasts };  // whose each tamed dragon is, whoever runs it
 	// Whose follower each NPC is (common/FollowerBook.h), for whoever joins after.
 	FollowerBook::Book followers;
 	HorseBook::Book    horses;
@@ -793,6 +795,7 @@ void Server::Run()
 		ups.Gone(a_key);
 		minds.Gone(a_key);
 		dragons.Gone(a_key);
+		tames.Erase(a_key);
 		bodies.Forget(a_key);
 		endChange(a_key);  // something else in its place: not so of the next one
 		std::ranges::move(rides.Gone(a_key), std::back_inserter(a_ridesEnded));
@@ -988,6 +991,7 @@ void Server::Run()
 		}
 		// The dead their spells had up lie again, before they are nobody's.
 		sendDowns(ups.Left(a_peer.playerId), a_peer.playerId, Protocol::UpEnd::kLeft, &a_key);
+		const auto free = tames.Leave(a_peer.playerId);  // the dragon they had tamed is anyone's
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
 			Protocol::NpcOwners told;
@@ -1002,6 +1006,13 @@ void Server::Run()
 			}
 			broadcast(Protocol::Encode(told), true, &a_key);
 			log(std::format("server: the {} NPC(s) player {} ran are nobody's now", released.size(), a_peer.playerId));
+		}
+		if (!free.empty()) {
+			Protocol::NpcOwners told;
+			for (const auto& key : free) {
+				told.owners.push_back({ key, npcs.Owner(key) });
+			}
+			broadcast(Protocol::Encode(told), true, &a_key);
 		}
 		// What their game made goes from the book: a friend's game that shows one keeps its copy as its own (their twin of it
 		// was its own all along) and says it again as its made NPC.
@@ -1458,12 +1469,12 @@ void Server::Run()
 		rollsFullSaid = false;
 	};
 
-	// Which of those a message names their runner's player has tamed.
+	// Which of those a message names somebody has tamed.
 	const auto nameTamed = [&](Protocol::NpcOwners& a_msg) {
 		const auto now = Clock::now();
 		for (const auto& one : a_msg.owners) {
-			if (one.owner != 0 && a_msg.tamed.size() < Protocol::MAX_TAMED && npcs.Tamed(one.key, now)) {
-				a_msg.tamed.push_back(one.key);
+			if (const auto who = a_msg.tamed.size() < Protocol::MAX_TAMED ? tames.Who(one.key, now) : 0; who != 0) {
+				a_msg.tamed.push_back({ one.key, who });
 			}
 		}
 	};
@@ -1551,7 +1562,13 @@ void Server::Run()
 		if (auto all = horses.Entries(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::HorseOwners{ std::move(all) }), true);
 		}
-		if (Protocol::NpcOwners all{ .full = true, .owners = npcs.All() }; !all.owners.empty()) {
+		Protocol::NpcOwners all{ .full = true, .owners = npcs.All() };
+		for (const auto& one : tames.All(Clock::now())) {
+			if (npcs.Owner(one.key) == 0) {
+				all.owners.push_back({ one.key, 0 });  // run by nobody now, and somebody's
+			}
+		}
+		if (!all.owners.empty()) {
 			nameTamed(all);
 			send(a_key, Protocol::Encode(all), true);
 		}
@@ -3332,6 +3349,8 @@ void Server::Run()
 				const auto          now = Clock::now();
 				Protocol::NpcOwners changes;
 				Protocol::NpcOwners refused;
+				Protocol::NpcOwners notTamed{ .noTame = true };
+				bool                tameSaid = false, letGoSaid = false;
 				std::vector<Protocol::Ride> ridesEnded;  // of the spawns deleted, and their sits
 				std::vector<Protocol::Sit>  sitsEnded;
 				std::vector<Protocol::NpcKey> racesEnded;  // of those that were of another race
@@ -3349,26 +3368,56 @@ void Server::Run()
 					if (!claim.key.IsSpawn() && FormIds::IsRuntime(claim.key.id)) {
 						continue;  // a number one game made as it ran, with no game named: in another it is somebody else
 					}
-					// One that is something else in its runner's game is that game's until it is itself again, whoever wants it.
-					if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease && claim.why != Protocol::ClaimWhy::kGone &&
-						(npcsChanged.contains(claim.key) ||
-							((claim.why == Protocol::ClaimWhy::kChange || claim.why == Protocol::ClaimWhy::kTame) && !a_peer.changeBudget.Take(now)))) {
-						refused.owners.push_back({ claim.key, was });
+					// Whose a tamed dragon is (common/TameBook.h), whoever runs it: one of each word a message.
+					const auto tamer = tames.Who(claim.key, now);
+					if (claim.why == Protocol::ClaimWhy::kStillTame) {
+						tames.Said(a_peer.playerId, claim.key, now);
+						continue;
+					}
+					if (claim.why == Protocol::ClaimWhy::kLetGo) {
+						if (tamer == a_peer.playerId && !std::exchange(letGoSaid, true) && a_peer.changeBudget.Take(now) && tames.LetGo(a_peer.playerId, claim.key, now)) {
+							changes.owners.push_back({ claim.key, was });
+						}
+						continue;
+					}
+					const bool tame = claim.why == Protocol::ClaimWhy::kTame;
+					if (tame && tamer == a_peer.playerId && was == a_peer.playerId) {
+						tames.Said(a_peer.playerId, claim.key, now);
 						continue;
 					}
 					// One somebody rides is not tamed under them.
-					if (claim.why == Protocol::ClaimWhy::kTame && was != a_peer.playerId && rides.Mounted(claim.key)) {
+					if (tame && (std::exchange(tameSaid, true) || !a_peer.changeBudget.Take(now) || !tames.May(a_peer.playerId, claim.key, now) ||
+									(was != a_peer.playerId && rides.Mounted(claim.key) && !rides.On(a_peer.playerId, claim.key)))) {
+						notTamed.owners.push_back({ claim.key, was });
+						continue;
+					}
+					// One that is something else in its runner's game is that game's until it is itself again, whoever wants it.
+					if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease && claim.why != Protocol::ClaimWhy::kGone &&
+						(npcsChanged.contains(claim.key) || (claim.why == Protocol::ClaimWhy::kChange && !a_peer.changeBudget.Take(now)))) {
+						(tame ? notTamed : refused).owners.push_back({ claim.key, was });
+						continue;
+					}
+					// Nor is the mount of a friend taken from under them for a fight with it.
+					if (claim.why == Protocol::ClaimWhy::kFight && was != 0 && was != a_peer.playerId && rides.MountedByFriend(a_peer.playerId, claim.key)) {
 						refused.owners.push_back({ claim.key, was });
 						continue;
 					}
 					// A body a player's spell has up is their game's until it falls, loaded there or on its way through a door.
 					if (ups.Has(claim.key) && claim.why != Protocol::ClaimWhy::kGone) {
-						if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease) {
-							refused.owners.push_back({ claim.key, was });
+						if (tame || (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease)) {
+							(tame ? notTamed : refused).owners.push_back({ claim.key, was });
 						}
 						continue;
 					}
-					switch (npcs.Claim(a_peer.playerId, claim, now)) {
+					const auto outcome = npcs.Claim(a_peer.playerId, claim, now, tamer);
+					if (tame) {
+						if (outcome != NpcBook::Outcome::kGranted && outcome != NpcBook::Outcome::kKept) {
+							notTamed.owners.push_back({ claim.key, was });
+							continue;
+						}
+						tames.Give(a_peer.playerId, claim.key, now);
+					}
+					switch (outcome) {
 					case NpcBook::Outcome::kGranted:
 						changes.owners.push_back({ claim.key, a_peer.playerId });
 						npcGear.erase(claim.key);  // the new runner reports its own
@@ -3388,9 +3437,6 @@ void Server::Run()
 								}
 							}
 						}
-						break;
-					case NpcBook::Outcome::kMarked:
-						changes.owners.push_back({ claim.key, a_peer.playerId });
 						break;
 					case NpcBook::Outcome::kReleased:
 						changes.owners.push_back({ claim.key, 0 });
@@ -3414,6 +3460,10 @@ void Server::Run()
 						refused.owners.push_back({ claim.key, npcs.Owner(claim.key) });
 						break;
 					case NpcBook::Outcome::kKept:
+						if (tame) {
+							changes.owners.push_back({ claim.key, a_peer.playerId });  // run there already, and theirs now
+						}
+						break;
 					case NpcBook::Outcome::kIgnored:
 						break;
 					}
@@ -3435,6 +3485,10 @@ void Server::Run()
 				if (!refused.owners.empty()) {
 					nameTamed(refused);
 					send(a_key, Protocol::Encode(refused), true);
+				}
+				if (!notTamed.owners.empty()) {
+					nameTamed(notTamed);
+					send(a_key, Protocol::Encode(notTamed), true);
 				}
 			}
 			break;
@@ -4783,6 +4837,15 @@ void Server::Run()
 	while (!stopRequested) {
 		if (followers.Lapse(Clock::now())) {
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+		}
+		if (const auto ended = tames.Tick(Clock::now(), [&](std::uint32_t a_player, const Protocol::NpcKey& a_key) { return rides.On(a_player, a_key); }); !ended.empty()) {
+			Protocol::NpcOwners told;
+			for (const auto& key : ended) {
+				told.owners.push_back({ key, npcs.Owner(key) });
+			}
+			nameTamed(told);
+			broadcast(Protocol::Encode(told), true, nullptr);
+			log(std::format("server: {} tamed dragon(s) are nobody's now: not ridden or not said for a while", ended.size()));
 		}
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;

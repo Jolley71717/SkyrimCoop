@@ -1770,7 +1770,10 @@ int main(int argc, char* argv[])
 									makers[owner.key.id] = owner.key.spawner;
 								}
 								if ((watched.contains(owner.key.id) || watches.contains(owner.key.id)) && owner.key.spawner == 0) {
-									std::cout << std::format("owner {:08X} player {}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "") << std::endl;
+									const auto by = std::ranges::find(msg->tamed, owner.key, &Protocol::NpcOwner::key);
+									std::cout << std::format("owner {:08X} player {}{}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "",
+													 by != msg->tamed.end() ? std::format(" tamed by {}", by->owner) : std::string{})
+											  << std::endl;
 								}
 								if (takeNpcs && watches.contains(owner.key.id) && owner.key.spawner == 0) {
 									if (owner.owner == playerId) {

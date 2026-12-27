@@ -5,6 +5,7 @@
 #include <iterator>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 // Taming a dragon together (docs/DESIGN.md, "Riding dragons"): the rules, free of the game; tests/TameTests.cpp.
 //
@@ -12,7 +13,7 @@
 // "the player" that game's own. So the effect is held back (of our player's shout, on a dragon of ours too: a friend may have
 // shouted at it a moment before) until the session says the dragon is ours and tamed by us, and until it is a real dragon here again,
 // its AI on. Only then does it begin, its two seconds whole. The session's first word wins, and the mark stays until our quest lets
-// the dragon go.
+// the dragon go, whoever runs it meanwhile, or the server ends it (common/TameBook.h).
 namespace TameRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -21,8 +22,9 @@ namespace TameRules
 	inline constexpr auto ANSWER_WAIT = 3s;   // for the session's word on our shout
 	inline constexpr auto REAL_WAIT = 3s;     // then for the dragon to be a real one here
 	inline constexpr auto SCRIPT_WAIT = 10s;  // then, in play, for the quest to take it; one it takes later is ours still
-	inline constexpr auto TAME_EVERY = 15s;   // said again while it is ours (NpcBook::TAME_LAPSE)
-	inline constexpr auto ASK_AGAIN = 30s;    // for one our quest holds that the session doesn't know as ours (a save loaded)
+	inline constexpr auto TAME_EVERY = 15s;   // said again while it is ours (TameBook::LAPSE)
+	inline constexpr auto ASK_AGAIN = 30s;    // for one our quest holds that is nobody's in the session (a save loaded)
+	inline constexpr auto TAKE_BACK = 5s;     // for one of ours loaded here again that a friend's game still runs
 
 	// Asked as the shout lands, before the session: what the quest's script would refuse, or has nothing to do for, goes on as with no
 	// friend here, and the game says its own word on it.
@@ -40,27 +42,24 @@ namespace TameRules
 		return a_before.shared && a_before.worksHere && !a_before.other && !a_before.released && (!a_before.named || a_before.lettingGo);
 	}
 
-	// Whether the server's word on who runs a dragon is a no to our claim: nothing of it changed, and it is not tamed by us.
-	[[nodiscard]] constexpr bool Refuses(std::uint32_t a_ranIt, std::uint32_t a_runsIt, bool a_tamed, std::uint32_t a_us)
-	{
-		return a_ranIt == a_runsIt && !(a_tamed && a_runsIt == a_us);
-	}
-
 	struct Facts
 	{
 		bool          named = false;    // our quest has it as the tamed dragon
 		bool          other = false;    // our quest has another, alive
 		bool          dead = false;
-		bool          real = false;     // it is loaded here, no copy, and its AI ran since the last look
+		bool          here = false;     // it is loaded here, a copy or not
+		bool          real = false;     // ... run by us, no copy, and its AI ran since the last look
 		bool          ours = false;     // the session says our game runs it
+		bool          ridden = false;   // our player is on it
 		bool          stopped = false;  // the game stands still in a menu, scripts and all
-		std::uint32_t tamedBy = 0;      // whose the session says it is; 0: nobody's
+		std::uint32_t tamedBy = 0;      // whose the session says it is, whoever runs it; 0: nobody's
 	};
 
 	enum class Do : std::uint8_t
 	{
 		kNothing,
-		kAsk,     // say that we tame it (or that it is ours still)
+		kAsk,     // say that we tame it, or that it is ours still and here
+		kStill,   // say that it is ours still, and not here
 		kBegin,   // the effect is put on it now
 		kTaken,   // refused: Facts::tamedBy has it
 		kNotNow,  // refused: nobody's, but it can't be now
@@ -68,7 +67,7 @@ namespace TameRules
 	};
 	[[nodiscard]] constexpr std::string_view DoName(Do a_do)
 	{
-		constexpr std::string_view NAMES[] = { "nothing", "ask", "begin", "taken", "notnow", "letgo" };
+		constexpr std::string_view NAMES[] = { "nothing", "ask", "still", "begin", "taken", "notnow", "letgo" };
 		return static_cast<std::size_t>(a_do) < std::size(NAMES) ? NAMES[static_cast<std::size_t>(a_do)] : "?";
 	}
 
@@ -105,16 +104,30 @@ namespace TameRules
 			return true;
 		}
 
-		// The session refused it (the server's answer to our claim).
-		void Refused() { refused = at == At::kAsked; }
+		// The server's no to our claim. True: it was ours, the session ended that, and we ask no more unless our player rides it. Our
+		// quest keeps it, as with no friend here.
+		bool Refused()
+		{
+			refused = at == At::kAsked;
+			return at == At::kOurs && ended && !std::exchange(gaveUp, true);
+		}
+		// The game refused the effect as it was put on.
+		void Failed() { at = at == At::kBegun ? At::kNone : at; }
 
 		// Once a tick, or as rarely as the caller likes: what is to be done now.
 		[[nodiscard]] Do Look(const Facts& a_facts, std::uint32_t a_us, Clock::time_point a_now)
 		{
-			const bool marked = a_facts.ours && a_us != 0 && a_facts.tamedBy == a_us;
+			const bool marked = a_us != 0 && a_facts.tamedBy == a_us;
 			const bool taken = a_facts.tamedBy != 0 && a_facts.tamedBy != a_us;
 			const auto passed = last ? a_now - *last : Clock::duration::zero();
 			last = a_now;
+			keeps = at == At::kGranted || at == At::kBegun || (marked && (a_facts.here || a_facts.ridden));
+			if (at == At::kNone && a_facts.named && !a_facts.dead) {
+				// Not of a shout: our quest has one the session doesn't know as ours (a save loaded, or one it took late).
+				at = At::kOurs;
+				said.reset();
+				ended = gaveUp = false;
+			}
 			switch (at) {
 			case At::kAsked:
 				// Whose it was said to be before we asked counts for nothing: a mark can have run out since.
@@ -127,6 +140,7 @@ namespace TameRules
 				}
 				if (marked) {
 					Go(At::kGranted, a_now);
+					keeps = true;
 				}
 				return Do::kNothing;
 			case At::kGranted:
@@ -144,6 +158,7 @@ namespace TameRules
 				}
 				if (a_facts.named && !a_facts.dead) {
 					Go(At::kOurs, a_now);
+					ended = gaveUp = false;
 				} else if (a_facts.dead || a_now - since >= SCRIPT_WAIT) {
 					at = At::kNone;
 				}
@@ -153,23 +168,32 @@ namespace TameRules
 					at = At::kNone;
 					return marked ? Let(a_now) : Do::kNothing;
 				}
-				return Due(marked ? TAME_EVERY : ASK_AGAIN, a_now) ? Do::kAsk : Do::kNothing;
+				if (marked) {
+					was = true;
+					ended = gaveUp = false;
+					if (!a_facts.here) {
+						return Due(TAME_EVERY, a_now) ? Do::kStill : Do::kNothing;
+					}
+					return Due(a_facts.ours ? Clock::duration{ TAME_EVERY } : Clock::duration{ TAKE_BACK }, a_now) ? Do::kAsk : Do::kNothing;
+				}
+				if (std::exchange(was, false)) {
+					ended = true;
+					said.reset();  // once more, at once
+				}
+				gaveUp = gaveUp && !a_facts.ridden;
+				return a_facts.here && !taken && !gaveUp && Due(ASK_AGAIN, a_now) ? Do::kAsk : Do::kNothing;
 			case At::kNone:
 				break;
 			}
-			// Not of a shout: our quest has one the session doesn't know as ours (a save loaded), or the session a mark of ours
-			// nobody needs (an answer that came late, a quest that refused it).
-			if (a_facts.named && !a_facts.dead) {
-				at = At::kOurs;
-				said = a_now;
-				return Do::kAsk;
-			}
+			was = false;
+			// A mark of ours nobody needs: an answer that came late, a quest that refused it.
 			return marked && Due(1s, a_now) ? Do::kLetGo : Do::kNothing;
 		}
 
 		[[nodiscard]] At State() const { return at; }
-		// Whether the dragon must stay with our game: it is neither let go of for being far, nor for a cell that leaves.
-		[[nodiscard]] bool Keeps() const { return at == At::kGranted || at == At::kBegun || at == At::kOurs; }
+		// Whether the dragon must stay with our game, as the last look found it: it is not let go of for being far, nor for a menu here.
+		// Out of our loaded world with nobody on it, a friend's game may run it: a copy there would stand still.
+		[[nodiscard]] bool Keeps() const { return keeps && at != At::kNone && at != At::kAsked; }
 
 	private:
 		void Go(At a_at, Clock::time_point a_now)
@@ -203,5 +227,9 @@ namespace TameRules
 		std::optional<Clock::time_point> last;  // the last look
 		std::optional<Clock::time_point> said;  // when the session was last told or asked
 		bool                             refused = false;
+		bool                             was = false;     // it was marked ours at the last look
+		bool                             ended = false;   // ... and the session ended that by itself
+		bool                             gaveUp = false;  // ... and refused it since
+		bool                             keeps = false;
 	};
 }

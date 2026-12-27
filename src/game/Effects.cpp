@@ -338,35 +338,43 @@ namespace Effects
 		return applying;
 	}
 
+	bool HoldsTaming(RE::MagicTarget* a_on, const RE::MagicTarget::AddTargetData& a_data)
+	{
+		if (applying || !active.load(std::memory_order_relaxed) || !a_on || !a_data.effect || !Tames::IsTaming(a_data.effect->baseEffect)) {
+			return false;
+		}
+		const auto caster = a_data.caster && a_data.caster->IsPlayerRef() ? static_cast<RE::Actor*>(a_data.caster) : nullptr;
+		const auto ref = caster && a_on->MagicTargetIsActor() ? a_on->GetTargetStatsObject() : nullptr;
+		const auto target = ref && ref->IsActor() ? static_cast<RE::Actor*>(ref) : nullptr;
+		// Its conditions first, which the game asks after this: the word reaches others than dragons.
+		if (!target || target == caster || !Holds(a_data.effect, target, caster)) {
+			return false;  // the game's own check says the same
+		}
+		const auto index = IndexOf(a_data.magicItem, a_data.effect);
+		std::scoped_lock l{ notedLock };
+		if (!index || noted.size() >= MAX_NOTED) {
+			++(index ? counts.overflow : counts.noIndex);
+			return true;  // never on a friend's dragon unasked
+		}
+		const auto archetype = static_cast<std::int32_t>(std::to_underlying(a_data.effect->baseEffect->GetArchetype()));
+		noted.push_back({ .target = target->GetFormID(),
+			.item = a_data.magicItem->GetFormID(),
+			.index = *index,
+			.source = a_data.source ? a_data.source->GetFormID() : 0,
+			.magnitude = a_data.magnitude,
+			.plain = a_data.magnitude,
+			.power = a_data.power,
+			.castingSource = static_cast<std::uint8_t>(std::to_underlying(a_data.castingSource)),
+			.flags = FlagsOf(a_data),
+			.archetype = archetype,
+			.route = EffectRules::Route::kTame });
+		heldByKind[KindSlot(archetype)].fetch_add(1, std::memory_order_relaxed);
+		++counts.heldBack;
+		return true;
+	}
+
 	bool Forwards(RE::Actor* a_caster, RE::Actor* a_target, const RE::MagicTarget::AddTargetData& a_data, std::int32_t a_archetype)
 	{
-		// What tames a dragon waits for the session's word, on one our game runs too: a friend may have shouted a moment before. Its
-		// conditions first, which the game asks after this: the word reaches others than dragons.
-		if (!applying && a_caster && a_target && a_caster->IsPlayerRef() && active.load(std::memory_order_relaxed) && a_data.effect && Tames::IsTaming(a_data.effect->baseEffect)) {
-			if (!Holds(a_data.effect, a_target, a_caster)) {
-				return false;  // the game's own check says the same
-			}
-			const auto index = IndexOf(a_data.magicItem, a_data.effect);
-			std::scoped_lock l{ notedLock };
-			if (!index || noted.size() >= MAX_NOTED) {
-				++(index ? counts.overflow : counts.noIndex);
-				return true;  // never on a friend's dragon unasked
-			}
-			noted.push_back({ .target = a_target->GetFormID(),
-				.item = a_data.magicItem->GetFormID(),
-				.index = *index,
-				.source = a_data.source ? a_data.source->GetFormID() : 0,
-				.magnitude = a_data.magnitude,
-				.plain = a_data.magnitude,
-				.power = a_data.power,
-				.castingSource = static_cast<std::uint8_t>(std::to_underlying(a_data.castingSource)),
-				.flags = FlagsOf(a_data),
-				.archetype = a_archetype,
-				.route = EffectRules::Route::kTame });
-			heldByKind[KindSlot(a_archetype)].fetch_add(1, std::memory_order_relaxed);
-			++counts.heldBack;
-			return true;
-		}
 		if (applying || !active.load(std::memory_order_relaxed) || !a_caster || !a_target || a_caster == a_target || !a_caster->IsPlayerRef() || !NpcSync::OthersCopy(a_target)) {
 			return false;
 		}
@@ -379,10 +387,8 @@ namespace Effects
 			route = EffectRules::Route::kTake;
 		}
 		// Bend Will wins a person over for the player of the game it takes hold in: ours, or it is lost, never the friend who runs them.
-		if (Tames::WinsOver(base)) {
-			if (!Holds(a_data.effect, a_target, a_caster)) {
-				return true;  // nowhere: nobody is taken over for a word that does nothing to them
-			}
+		const bool wins = Tames::WinsOver(base);
+		if (wins) {
 			route = EffectRules::Route::kTake;
 		}
 		// Of a spell, enchantment or poison our player made (a run-time form): no other game has it, so it goes as what it is
@@ -394,7 +400,12 @@ namespace Effects
 		const auto index = IndexOf(a_data.magicItem, a_data.effect);
 		const auto judged = index && base ? JudgeConditions(a_data.effect, a_target, a_caster) : Judged::kThere;
 		const auto magnitude = index && base && MindRules::LevelCapped(a_archetype) ? LevelOf(a_caster, a_target, a_data.magicItem, a_data.magnitude) : a_data.magnitude;
+		const bool       holds = !wins || Holds(a_data.effect, a_target, a_caster);
 		std::scoped_lock l{ notedLock };
+		if (wins && EffectRules::WinOver(true, holds, index.has_value(), noted.size() < MAX_NOTED) == EffectRules::Win::kNowhere) {
+			++(!holds ? counts.notMet : !index ? counts.noIndex : counts.overflow);
+			return true;
+		}
 		if (judged == Judged::kNotMet) {
 			++counts.notMet;  // nowhere: here the game's own check says the same
 			return route != EffectRules::Route::kBoth;
@@ -508,19 +519,21 @@ namespace Effects
 
 		// Our player's own effect held back from a copy that is our own game's NPC by now (it took it over as its player
 		// fought it): put on here, as it would have been. One taken here too when it hit (kBoth) has done its part.
-		void Crossed(RE::Actor* a_actor, const Noted& a_one)
+		// False: the game did not take it.
+		bool Crossed(RE::Actor* a_actor, const Noted& a_one)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto [item, one] = EffectOf(a_one.item, a_one.index);
 			if (a_one.route == EffectRules::Route::kBoth || !player || !item || a_actor->IsDead()) {
 				++counts.notOthers;
-				return;
+				return false;
 			}
-			if (Apply(a_actor, player, item, one, a_one.source, a_one.plain, a_one.power, a_one.castingSource, a_one.flags)) {
-				AppliedHere(a_actor, one);
-			} else {
+			if (!Apply(a_actor, player, item, one, a_one.source, a_one.plain, a_one.power, a_one.castingSource, a_one.flags)) {
 				++counts.refusedByGame;
+				return false;
 			}
+			AppliedHere(a_actor, one);
+			return true;
 		}
 	}
 
@@ -591,6 +604,7 @@ namespace Effects
 				return true;
 			}
 			if (now >= a_one.second) {
+				// The server may give them to us yet, a moment later: then our game runs them, and they are nobody's ally.
 				logs::info("Effects: {:08X} #{} on {:08X} is lost: the NPC did not become ours", a_one.first.item, a_one.first.index, a_one.first.target);
 				return true;
 			}
@@ -601,9 +615,8 @@ namespace Effects
 			if (one.route == EffectRules::Route::kTame) {
 				if (actor) {
 					Tames::Shouted(actor, [one] {
-						if (const auto dragon = RE::TESForm::LookupByID<RE::Actor>(one.target)) {
-							Crossed(dragon, one);
-						}
+						const auto dragon = RE::TESForm::LookupByID<RE::Actor>(one.target);
+						return dragon && Crossed(dragon, one);
 					});
 				}
 				continue;

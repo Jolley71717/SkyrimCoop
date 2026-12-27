@@ -71,7 +71,7 @@
 //   raise HEX [SHARE]   its player's spell has that body up again, at SHARE of its health (1) (NpcUp); said again: its health.
 //                          Its game runs it then: keep HEX BASE has it stand beside the bot
 //   fell HEX               and it lies again
-//   claim HEX [have|fight|follower|crime|scene|change|tame|letgo]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   claim HEX [have|fight|follower|crime|scene|change|tame|still|letgo]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   keep HEX BASE          runs that NPC (claim it first), made of BASE, as its game does: it stands beside the bot, whole (its
 //                          states and its health), until it died, was released or another player got it
 //   ally HEX               that NPC goes with the bot's player, as a follower (kAllies, again every 5 s), until it was released
@@ -954,12 +954,14 @@ namespace BotScript
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kScene);
 				} else if (why == "tame") {
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kTame);
+				} else if (why == "still") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kStillTame);
 				} else if (why == "letgo") {
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kLetGo);
 				} else if (why == "change") {
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kChange);
 				} else if (why != "fight") {
-					return bad("claim HEX [have|fight|follower|crime|scene|change|tame|letgo]");
+					return bad("claim HEX [have|fight|follower|crime|scene|change|tame|still|letgo]");
 				}
 			}
 		} else if (verb == "hit") {

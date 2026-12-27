@@ -45,6 +45,9 @@ namespace Effects
 	// game deals (EffectRules::Route::kRunner; one of kBoth is noted but taken here too).
 	// a_data: what the hook was given.
 	[[nodiscard]] bool Forwards(RE::Actor* a_caster, RE::Actor* a_target, const RE::MagicTarget::AddTargetData& a_data, std::int32_t a_archetype);
+	// For the effect hook (any thread): whether what tames a dragon is held back till the session has it as ours (Tames). Of our player's
+	// shout on any dragon, run here or with no friend near: a friend may have shouted a moment before, or have it tamed.
+	[[nodiscard]] bool HoldsTaming(RE::MagicTarget* a_on, const RE::MagicTarget::AddTargetData& a_data);
 	// For the effect hook (any thread): an effect our player puts on themselves; Slow Time is noted for the others.
 	void NoteSelf(RE::Actor* a_caster, const RE::MagicTarget::AddTargetData& a_data, std::int32_t a_archetype);
 	// For the effect hook (any thread): an effect took hold on an actor here. One on our player, or our player's on an NPC,

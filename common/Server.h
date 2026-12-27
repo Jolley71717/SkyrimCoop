@@ -5,6 +5,7 @@
 #include "Protocol.h"
 #include "HorseBook.h"
 #include "RideBook.h"
+#include "TameBook.h"
 #include "Transport.h"
 
 #include <atomic>
@@ -88,6 +89,8 @@ public:
 
 		// How long the ride or sit of an NPC its game let go of waits to be said anew. Tests change it.
 		std::chrono::milliseconds rideWait = RideBook::LEFT_WAIT;
+		// How long a tamed dragon that is not ridden stays its tamer's (common/TameBook.h). Tests shorten it.
+		std::chrono::milliseconds tameLasts = TameBook::LASTS;
 		std::chrono::milliseconds horseWait = HorseBook::IDLE_WAIT;  // a lent horse nobody is on goes back after this
 		std::chrono::milliseconds horseCalledWait = HorseBook::CALLED_WAIT;  // one called back isn't lent to the same friend before this
 

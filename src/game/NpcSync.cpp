@@ -2537,6 +2537,7 @@ namespace NpcSync
 				facts.riddenThere = ridden == RiddenBy::kTheirs;
 				facts.followsUs = facts.ridden || (player && FollowsUs(actor.get(), player));
 				facts.spawn = key.IsSpawn();
+				facts.kept = kept.contains(key);
 				facts.crashing = npc.crash.Active();
 				facts.stopped = a_stopped;
 				facts.held = sayDeath || held.contains(npc.id) || (a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr);
@@ -6348,6 +6349,11 @@ namespace NpcSync
 	}
 
 	bool DeadInSession(const Protocol::NpcKey& a_key) { return sessionDead.contains(a_key); }
+
+	Protocol::NpcKey OwnKeyOf(const RE::Actor* a_actor)
+	{
+		return a_actor ? OwnKey(a_actor->GetFormID()) : Protocol::NpcKey{};
+	}
 
 	std::uint32_t RunnerOf(const Protocol::NpcKey& a_key)
 	{

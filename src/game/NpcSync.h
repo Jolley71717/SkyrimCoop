@@ -118,7 +118,9 @@ namespace NpcSync
 	[[nodiscard]] RE::NiPointer<RE::Actor>                                         Borrowed();
 	void                                                                           EndBorrowed();
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
-	// One we run is not let go of while it is out of our world (Changes.h). Main thread.
+	// What the session calls an NPC of this game's own, loaded or not.
+	[[nodiscard]] Protocol::NpcKey OwnKeyOf(const RE::Actor* a_actor);
+	// One we run is not let go of, out of our world (Changes.h) or in it (Tames.h). Main thread.
 	void Hold(const Protocol::NpcKey& a_key, bool a_on);
 	// One another game runs stands where it is, its AI still, until told otherwise: it is something else in that game, which
 	// sends no states of it (Changes). Main thread.

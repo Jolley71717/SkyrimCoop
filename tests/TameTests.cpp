@@ -4,12 +4,16 @@
 #include "NpcBook.h"
 #include "Protocol.h"
 #include "ServerFixture.h"
+#include "TameBook.h"
 #include "../bot/Script.h"
+#include "game/EffectRules.h"
+#include "game/NpcRules.h"
 #include "game/TameRules.h"
 
 #include <chrono>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Riding dragons (docs/DESIGN.md, "Riding dragons"): whose a dragon is that two players shout at, how long it stays theirs, and
@@ -39,8 +43,9 @@ namespace
 	}
 	struct Heard
 	{
-		std::uint32_t owner = 0;
-		bool          tamed = false;
+		std::uint32_t runner = 0;
+		std::uint32_t tamer = 0;
+		bool          noTame = false;  // the answer no to a shout
 		bool          operator==(const Heard&) const = default;
 	};
 	// The last word a game had on who runs a_key.
@@ -56,7 +61,8 @@ namespace
 			REQUIRE(msg);
 			for (const auto& one : msg->owners) {
 				if (one.key == a_key) {
-					out = Heard{ one.owner, std::ranges::find(msg->tamed, a_key) != msg->tamed.end() };
+					const auto by = std::ranges::find(msg->tamed, a_key, &Protocol::NpcOwner::key);
+					out = Heard{ one.owner, by == msg->tamed.end() ? 0 : by->owner, msg->noTame };
 				}
 			}
 		}
@@ -64,58 +70,134 @@ namespace
 	}
 }
 
-TEST("tame book: the first to tame a dragon has it, over a fight and a hand-over just made, and nobody takes it")
+TEST("npc book: the first to tame a dragon runs it, over a fight and a hand-over just made, and keeps it while it is theirs")
 {
 	NpcBook::Book book;
 	CHECK(book.Claim(1, { DRAGON, Why::kFight }, T) == Outcome::kGranted);
-	CHECK(!book.Tamed(DRAGON, T));
 	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T + 1ms) == Outcome::kGranted);
 	CHECK(book.Owner(DRAGON) == 2u);
-	CHECK(book.Tamed(DRAGON, T + 1ms));
 	for (const auto why : { Why::kHave, Why::kFight, Why::kFollower, Why::kCrime, Why::kChange, Why::kTame }) {
-		CHECK(book.Claim(1, { DRAGON, why }, T + 20s) == Outcome::kRefused);
+		CHECK(book.Claim(1, { DRAGON, why }, T + 20s, 2) == Outcome::kRefused);
 	}
+	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T + 20s, 2) == Outcome::kKept);
+	CHECK(book.Claim(2, { DRAGON, Why::kStillTame }, T + 21s, 2) == Outcome::kIgnored);
+	CHECK(book.Claim(2, { DRAGON, Why::kLetGo }, T + 21s, 2) == Outcome::kIgnored);
+	// Let go of, its cell gone there: a friend's game runs it as any other, and its tamer's takes it back.
+	CHECK(book.Claim(2, { DRAGON, Why::kRelease }, T + 22s, 2) == Outcome::kReleased);
+	CHECK(book.Claim(1, { DRAGON, Why::kHave }, T + 22s, 2) == Outcome::kGranted);
+	CHECK(book.Claim(3, { DRAGON, Why::kFight }, T + 40s, 2) == Outcome::kGranted);
+	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T + 40s, 2) == Outcome::kGranted);
 	CHECK(book.Owner(DRAGON) == 2u);
-	CHECK(book.Claim(2, { DRAGON, Why::kFight }, T + 20s) == Outcome::kKept);
-	CHECK(book.Tamed(DRAGON, T + 20s));
-	CHECK(book.Claim(1, { DRAGON, Why::kLetGo }, T + 21s) == Outcome::kIgnored);  // not theirs to let go
-	CHECK(book.Claim(2, { DRAGON, Why::kLetGo }, T + 21s) == Outcome::kMarked);
-	CHECK(book.Claim(2, { DRAGON, Why::kLetGo }, T + 21s) == Outcome::kIgnored);
-	CHECK(!book.Tamed(DRAGON, T + 21s));
-	CHECK(book.Owner(DRAGON) == 2u);
-	CHECK(book.Claim(1, { DRAGON, Why::kTame }, T + 22s) == Outcome::kGranted);
 }
 
-TEST("tame book: the game that runs it asks too, says it again while it is tame, and is believed for 35 seconds after")
+TEST("tame book: the first has it, a player has one at a time, and one let go of is anyone's")
 {
-	NpcBook::Book book;
-	CHECK(book.Claim(2, { DRAGON, Why::kHave }, T) == Outcome::kGranted);
-	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T + 1s) == Outcome::kMarked);
-	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T + 30s) == Outcome::kKept);
-	CHECK(book.Claim(1, { DRAGON, Why::kFight }, T + 60s) == Outcome::kRefused);
-	CHECK(book.Tamed(DRAGON, T + 64s));
-	CHECK(!book.Tamed(DRAGON, T + 65s));
-	CHECK(book.Claim(1, { DRAGON, Why::kFight }, T + 65s) == Outcome::kGranted);
-	CHECK(!book.Tamed(DRAGON, T + 65s));
-	static_assert(TameRules::TAME_EVERY * 2 < NpcBook::TAME_LAPSE);
+	TameBook::Book book;
+	const auto     rides = [](std::uint32_t, const Protocol::NpcKey&) { return false; };
+	CHECK(book.May(2, DRAGON, T));
+	CHECK(!book.May(0, DRAGON, T));
+	book.Give(2, DRAGON, T);
+	CHECK(book.Who(DRAGON, T) == 2u);
+	CHECK(book.May(2, DRAGON, T));
+	CHECK(!book.May(1, DRAGON, T));
+	CHECK(!book.May(2, OTHER, T));
+	CHECK(book.May(1, OTHER, T));
+	CHECK(!book.LetGo(1, DRAGON, T));
+	CHECK((book.All(T) == std::vector<Protocol::NpcOwner>{ { DRAGON, 2 } }));
+	CHECK(book.LetGo(2, DRAGON, T + 1s));
+	CHECK(!book.LetGo(2, DRAGON, T + 1s));
+	CHECK(book.Who(DRAGON, T + 1s) == 0u);
+	CHECK(book.May(2, OTHER, T + 1s));
+	CHECK(book.May(2, DRAGON, T + 1s));  // let go of, not run out
+	book.Give(1, DRAGON, T + 2s);
+	CHECK(book.Tick(T + 2s, rides).empty());
+	book.Erase(DRAGON);
+	CHECK(book.Size() == 0);
 }
 
-TEST("tame book: a player has one at a time; one let go of whole, or whose player leaves, is anyone's")
+namespace
 {
-	NpcBook::Book book;
-	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T) == Outcome::kGranted);  // nobody ran it
-	CHECK(book.Claim(2, { OTHER, Why::kTame }, T + 1s) == Outcome::kRefused);
-	CHECK(book.Owner(OTHER) == 0u);
-	CHECK(book.Claim(1, { OTHER, Why::kTame }, T + 1s) == Outcome::kGranted);  // each their own
-	CHECK(book.Claim(2, { DRAGON, Why::kRelease }, T + 2s) == Outcome::kReleased);
-	CHECK(!book.Tamed(DRAGON, T + 2s));
-	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T + 3s) == Outcome::kGranted);
-	CHECK(book.Leave(2).size() == 1);
-	CHECK(book.Claim(3, { DRAGON, Why::kHave }, T + 4s) == Outcome::kGranted);
-	CHECK(!book.Tamed(DRAGON, T + 4s));
+	// Said again every 15 seconds from T to a_to; the time it ended by itself, from T.
+	std::optional<std::chrono::seconds> SaidUntilItEnds(TameBook::Book& a_book, std::chrono::seconds a_from, std::chrono::seconds a_to, std::chrono::seconds a_ridesFrom = 0s, std::chrono::seconds a_ridesTo = 0s)
+	{
+		for (auto at = a_from; at < a_to; at += 1s) {
+			if (at.count() % 15 == 0) {
+				a_book.Said(2, DRAGON, T + at);
+			}
+			if (!a_book.Tick(T + at, [&](std::uint32_t a_player, const Protocol::NpcKey& a_key) { return a_player == 2 && a_key == DRAGON && at >= a_ridesFrom && at < a_ridesTo; }).empty()) {
+				return at;
+			}
+		}
+		return std::nullopt;
+	}
 }
 
-TEST("tame book: not in a paired animation, nor in a scene of its runner's, nor another game's spawn")
+TEST("tame book: it lasts ten minutes from its giving and from the last ride, however often it is said")
+{
+	TameBook::Book plain;
+	plain.Give(2, DRAGON, T);
+	CHECK(SaidUntilItEnds(plain, 0s, 3000s) == 600s);
+	TameBook::Book ridden;
+	ridden.Give(2, DRAGON, T);
+	CHECK(SaidUntilItEnds(ridden, 0s, 3000s, 300s, 1000s) == 1599s);
+	TameBook::Book silent;  // 90 seconds not said, a long loading screen
+	silent.Give(2, DRAGON, T);
+	CHECK(silent.Who(DRAGON, T + 89s) == 2u);
+	CHECK(silent.Who(DRAGON, T + 90s) == 0u);
+	CHECK(silent.May(1, DRAGON, T + 90s));
+	CHECK(silent.All(T + 89s).size() == 1);
+	CHECK(silent.All(T + 90s).empty());
+	CHECK(!silent.LetGo(2, DRAGON, T + 90s));  // no more theirs to let go
+	silent.Said(2, DRAGON, T + 91s);
+	CHECK(silent.Who(DRAGON, T + 91s) == 0u);  // too late to say it: asked for anew
+	static_assert(TameRules::TAME_EVERY * 5 < TameBook::LAPSE);
+}
+
+TEST("tame book: one that ran out is not given to the same player for ten minutes, unless they ride it")
+{
+	const auto none = [](std::uint32_t, const Protocol::NpcKey&) { return false; };
+	const auto on = [](std::uint32_t a_player, const Protocol::NpcKey&) { return a_player == 2; };
+	TameBook::Book book;
+	book.Give(2, DRAGON, T);
+	REQUIRE(SaidUntilItEnds(book, 0s, 601s) == 600s);
+	CHECK(!book.May(2, DRAGON, T + 600s));
+	CHECK(!book.May(2, DRAGON, T + 1199s));
+	CHECK(book.May(1, DRAGON, T + 600s));  // a friend's
+	CHECK(book.May(2, OTHER, T + 600s));   // and another for them
+	auto rode = book;
+	CHECK(rode.Tick(T + 700s, on).empty());
+	CHECK(rode.May(2, DRAGON, T + 700s));
+	CHECK(book.May(2, DRAGON, T + 1200s));
+	book.Give(2, DRAGON, T + 1200s);
+	CHECK(book.Who(DRAGON, T + 1200s) == 2u);
+	CHECK(book.LetGo(2, DRAGON, T + 1201s));
+	book.Give(2, DRAGON, T + 1202s);
+	REQUIRE(book.Tick(T + 1300s, none).size() == 1);  // not said
+	CHECK(book.Tick(T + 2402s, none).empty());
+	CHECK(book.Size() == 0);  // and nothing is kept for good
+}
+
+TEST("tame book: whose player leaves is anyone's, and what is left of its time is what they have when they are back")
+{
+	TameBook::Book book;
+	book.Give(2, DRAGON, T);
+	book.Give(1, OTHER, T);
+	CHECK((book.Leave(2) == std::vector{ DRAGON }));
+	CHECK(book.Leave(2).empty());
+	CHECK(book.Who(DRAGON, T + 1s) == 0u);
+	CHECK(book.Who(OTHER, T + 1s) == 1u);
+	CHECK(book.LetGo(1, OTHER, T + 1s));
+	CHECK(book.May(1, DRAGON, T + 1s));
+	REQUIRE(book.May(2, DRAGON, T + 300s));
+	book.Give(2, DRAGON, T + 300s);
+	CHECK(SaidUntilItEnds(book, 300s, 3000s) == 600s);
+	TameBook::Book away;
+	away.Give(2, DRAGON, T);
+	(void)away.Leave(2);
+	CHECK(!away.May(2, DRAGON, T + 700s));  // it ran out while they were gone
+}
+
+TEST("npc book: a dragon is not tamed in a paired animation, nor in a scene of its runner's, nor another game's spawn")
 {
 	NpcBook::Book book;
 	REQUIRE(book.Claim(1, { DRAGON, Why::kHave }, T) == Outcome::kGranted);
@@ -126,30 +208,35 @@ TEST("tame book: not in a paired animation, nor in a scene of its runner's, nor 
 	CHECK(book.Claim(2, { DRAGON, Why::kTame }, T + 26s) == Outcome::kGranted);
 	REQUIRE(book.Claim(1, { SPAWN_OF_1, Why::kHave }, T) == Outcome::kGranted);
 	CHECK(book.Claim(3, { SPAWN_OF_1, Why::kTame }, T + 60s) == Outcome::kRefused);
-	CHECK(book.Claim(1, { SPAWN_OF_1, Why::kTame }, T + 60s) == Outcome::kMarked);
+	CHECK(book.Claim(1, { SPAWN_OF_1, Why::kTame }, T + 60s) == Outcome::kKept);
 }
 
 TEST("tame messages: numbers, round trip, what is refused, and another load order's")
 {
-	static_assert(static_cast<std::uint8_t>(Why::kTame) == 8 && static_cast<std::uint8_t>(Why::kLetGo) == 9);
-	const Protocol::NpcOwners said{ .owners = { { DRAGON, 2 }, { OTHER, 0 } }, .tamed = { DRAGON } };
+	static_assert(static_cast<std::uint8_t>(Why::kTame) == 8 && static_cast<std::uint8_t>(Why::kLetGo) == 9 && static_cast<std::uint8_t>(Why::kStillTame) == 10);
+	const Protocol::NpcOwners said{ .owners = { { DRAGON, 2 }, { OTHER, 0 } }, .tamed = { { DRAGON, 3 }, { OTHER, 2 } } };
 	const auto                bytes = Protocol::Encode(said);
 	CHECK(Protocol::DecodeNpcOwners(bytes) == said);
 	for (std::size_t size = 0; size < bytes.size(); ++size) {
 		CHECK(!Protocol::DecodeNpcOwners(std::span{ bytes }.first(size)));
 	}
 	auto bad = said;
-	bad.tamed = { OTHER };  // nobody runs it
+	bad.tamed = { { DRAGON, 0 } };  // nobody's
 	CHECK(!Protocol::DecodeNpcOwners(Protocol::Encode(bad)));
-	bad.tamed = { SPAWN_OF_1 };  // not named
+	bad.tamed = { { SPAWN_OF_1, 2 } };  // not named
 	CHECK(!Protocol::DecodeNpcOwners(Protocol::Encode(bad)));
+	auto no = said;
+	no.noTame = true;
+	CHECK(Protocol::DecodeNpcOwners(Protocol::Encode(no)) == no);
+	no.full = true;  // no answer is a whole list
+	CHECK(!Protocol::DecodeNpcOwners(Protocol::Encode(no)));
 
 	const std::vector<std::string> host{ "Skyrim.esm", "A.esp", "Dragonborn.esm" }, session{ "Skyrim.esm", "Dragonborn.esm", "A.esp" };
 	const FormIds::Mapper          edge(host, session);
-	const auto                     there = FormTranslate::Translate(edge, FormTranslate::Way::kToLocal, Protocol::Encode(Protocol::NpcOwners{ .owners = { { { 0x01012345, 0 }, 2 } }, .tamed = { { 0x01012345, 0 } } }));
+	const auto                     there = FormTranslate::Translate(edge, FormTranslate::Way::kToLocal, Protocol::Encode(Protocol::NpcOwners{ .owners = { { { 0x01012345, 0 }, 2 } }, .tamed = { { { 0x01012345, 0 }, 3 } } }));
 	const auto                     read = Protocol::DecodeNpcOwners(there.packet);
 	REQUIRE(read);
-	CHECK((read->tamed == std::vector{ DRAGON }));
+	CHECK((read->tamed == std::vector<Protocol::NpcOwner>{ { DRAGON, 3 } }));
 }
 
 TEST("tame server: two shout at one dragon: all hear whose it is, one who joins too, and the other hears that it is taken")
@@ -164,25 +251,56 @@ TEST("tame server: two shout at one dragon: all hear whose it is, one who joins 
 	(void)Last(f, 3);
 	Claim(f, 2, Why::kTame);
 	Claim(f, 3, Why::kTame);
-	const Heard theirs{ 2, true };
+	const Heard theirs{ 2, 2 };
 	CHECK(Last(f, 1) == theirs);
 	CHECK(Last(f, 2) == theirs);
-	CHECK(Last(f, 3) == theirs);
+	CHECK((Last(f, 3) == Heard{ 2, 2, true }));
 	Claim(f, 1, Why::kFight);
+	CHECK(Last(f, 1) == theirs);  // no answer to a shout of theirs
+	CHECK(!Last(f, 3));           // the answer is the asker's
+	Claim(f, 1, Why::kChange);    // which waits for no while after a hand-over
 	CHECK(Last(f, 1) == theirs);
-	CHECK(!Last(f, 3));  // the answer is the asker's
 	Join(f, 4);
 	CHECK(Last(f, 4) == theirs);
 	Claim(f, 2, Why::kLetGo);
-	CHECK((Last(f, 1) == Heard{ 2, false }));
-	CHECK((Last(f, 2) == Heard{ 2, false }));
+	CHECK((Last(f, 1) == Heard{ 2, 0 }));
+	CHECK((Last(f, 2) == Heard{ 2, 0 }));
 	Claim(f, 3, Why::kTame);
-	CHECK((Last(f, 3) == Heard{ 3, true }));
+	CHECK((Last(f, 3) == Heard{ 3, 3 }));
 	f.fake->Drop(3);
-	CHECK((Last(f, 1) == Heard{ 0, false }));
+	CHECK((Last(f, 1) == Heard{ 0, 0 }));
 }
 
-TEST("tame server: one somebody rides is not tamed under them, and shouts past the budget take nothing")
+TEST("tame server: out of its tamer's loaded world a friend's game runs it, nobody else tames it, and its tamer's takes it back")
+{
+	Fixture f;
+	for (PeerId peer = 1; peer <= 3; ++peer) {
+		Join(f, peer);
+	}
+	Claim(f, 2, Why::kTame);
+	Claim(f, 2, Why::kRelease);
+	CHECK((Last(f, 1) == Heard{ 0, 2 }));
+	Join(f, 4);
+	CHECK((Last(f, 4) == Heard{ 0, 2 }));  // nobody runs it, and it is somebody's
+	Claim(f, 1, Why::kHave);
+	CHECK((Last(f, 2) == Heard{ 1, 2 }));
+	Claim(f, 1, Why::kTame);
+	CHECK((Last(f, 1) == Heard{ 1, 2, true }));
+	Claim(f, 2, Why::kStillTame);
+	CHECK(!Last(f, 2));
+	Claim(f, 2, Why::kTame);
+	CHECK((Last(f, 1) == Heard{ 2, 2 }));
+	(void)Last(f, 2);
+	Claim(f, 2, Why::kTame);
+	CHECK(!Last(f, 2));  // said again: nothing new
+	Claim(f, 2, Why::kRelease);
+	Claim(f, 1, Why::kHave);
+	(void)Last(f, 1);
+	f.fake->Drop(2);
+	CHECK((Last(f, 1) == Heard{ 1, 0 }));  // run on there, and nobody's
+}
+
+TEST("tame server: one somebody rides is neither tamed nor fought from under them")
 {
 	Fixture f;
 	Join(f, 1);
@@ -191,24 +309,57 @@ TEST("tame server: one somebody rides is not tamed under them, and shouts past t
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { { .player = 1, .mount = DRAGON, .on = true } } }));
 	(void)Last(f, 2);
 	Claim(f, 2, Why::kTame);
-	CHECK((Last(f, 2) == Heard{ 1, false }));
+	CHECK((Last(f, 2) == Heard{ 1, 0, true }));
+	std::this_thread::sleep_for(NpcBook::TAKEOVER_COOLDOWN + 100ms);  // a fight takes one no earlier
+	Claim(f, 2, Why::kFight);
+	CHECK((Last(f, 2) == Heard{ 1, 0 }));
 	Claim(f, 1, Why::kTame);  // its own rider may
-	CHECK((Last(f, 1) == Heard{ 1, true }));
+	CHECK((Last(f, 1) == Heard{ 1, 1 }));
+	Claim(f, 1, Why::kLetGo);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { { .player = 1, .mount = DRAGON, .on = false } } }));
+	Claim(f, 2, Why::kFight);
+	CHECK((Last(f, 2) == Heard{ 2, 0 }));
+}
+
+TEST("tame server: one of each word a message, and those past the budget do nothing")
+{
+	Fixture f;
+	Join(f, 1);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { DRAGON, Why::kTame }, { DRAGON, Why::kLetGo }, { DRAGON, Why::kTame } } }));
+	CHECK((Last(f, 1) == Heard{ 1, 0, true }));
 
 	Fixture g;
 	Join(g, 1);
-	Join(g, 2);
-	Claim(g, 1, Why::kHave);
-	int taken = 0;
+	int given = 0;
 	for (int i = 0; i < 12; ++i) {
-		(void)Last(g, 2);
-		Claim(g, 2, Why::kTame);
-		taken += Last(g, 2) == Heard{ 2, true } ? 1 : 0;
-		Claim(g, 2, Why::kRelease);
-		Claim(g, 1, Why::kHave);
+		(void)Last(g, 1);
+		Claim(g, 1, Why::kTame);
+		given += Last(g, 1) == Heard{ 1, 1 } ? 1 : 0;
+		Claim(g, 1, Why::kLetGo);
 	}
-	CHECK(taken >= 6);
-	CHECK(taken < 10);
+	CHECK(given == 3);  // each costs one of six
+}
+
+TEST("tame server: a mark that runs out is told to all, and not given again to the same player")
+{
+	Server::Options options;
+	options.tameLasts = 400ms;
+	Fixture f{ options };
+	Join(f, 1);
+	Join(f, 2);
+	Claim(f, 2, Why::kTame);
+	CHECK((Last(f, 1) == Heard{ 2, 2 }));
+	std::this_thread::sleep_for(600ms);
+	CHECK((Last(f, 1) == Heard{ 2, 0 }));
+	CHECK((Last(f, 2) == Heard{ 2, 0 }));
+	Claim(f, 2, Why::kTame);
+	CHECK((Last(f, 2) == Heard{ 2, 0, true }));
+	Claim(f, 1, Why::kTame);
+	CHECK((Last(f, 1) == Heard{ 1, 1 }));
+	// ridden, it goes on
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { { .player = 1, .mount = DRAGON, .on = true } } }));
+	std::this_thread::sleep_for(600ms);
+	CHECK(!Last(f, 1));
 }
 
 TEST("tame rules: the effect begins once the session gave us the dragon and it is a real one here, and it is ours till the quest lets it go")
@@ -221,9 +372,10 @@ TEST("tame rules: the effect begins once the session gave us the dragon and it i
 	CHECK(one.Look(facts, US, T0) == Do::kAsk);
 	CHECK(one.Look(facts, US, T0 + 1s) == Do::kNothing);  // once
 	facts.ours = true;                                     // ours, and not said to be tamed: another shout may win yet
-	facts.real = true;
+	facts.here = facts.real = true;
 	CHECK(one.Look(facts, US, T0 + 1s) == Do::kNothing);
 	CHECK(one.State() == At::kAsked);
+	CHECK(!one.Keeps());
 	facts.tamedBy = US;
 	facts.real = false;
 	CHECK(one.Look(facts, US, T0 + 2s) == Do::kNothing);
@@ -271,7 +423,7 @@ TEST("tame rules: a shout that is refused, late or for nothing says so once, beg
 	(void)late.Shouted(T0);
 	(void)late.Look({}, US, T0);
 	CHECK(late.Look({}, US, T0 + 3s) == Do::kNotNow);
-	const TameRules::Facts granted{ .real = true, .ours = true, .tamedBy = US };
+	const TameRules::Facts granted{ .here = true, .real = true, .ours = true, .tamedBy = US };
 	CHECK(late.Look(granted, US, T0 + 4s) == Do::kLetGo);
 	CHECK(late.Look(granted, US, T0 + 4500ms) == Do::kNothing);
 
@@ -311,15 +463,6 @@ TEST("tame rules: a mark from before we asked doesn't refuse, for it can have ru
 	CHECK(one.Look({ .tamedBy = THEM }, US, T0 + 50ms) == Do::kNothing);
 	CHECK(one.Look({ .real = true, .ours = true, .tamedBy = US }, US, T0 + 100ms) == Do::kNothing);
 	CHECK(one.State() == At::kGranted);
-
-	using TameRules::Refuses;
-	CHECK(Refuses(THEM, THEM, true, US));    // theirs
-	CHECK(Refuses(THEM, THEM, false, US));   // in a scene, or in a kill move
-	CHECK(Refuses(0, 0, false, US));         // we have another
-	CHECK(Refuses(US, US, false, US));       // ... and run this one
-	CHECK(!Refuses(US, US, true, US));       // ours already, tamed now
-	CHECK(!Refuses(THEM, US, true, US));
-	CHECK(!Refuses(3, THEM, false, US));     // it changed hands while our word is on its way
 }
 
 TEST("tame rules: what the quest would refuse goes on with no question to the session")
@@ -341,23 +484,138 @@ TEST("tame rules: what the quest would refuse goes on with no question to the se
 	CHECK(TameRules::AtName(At::kOurs) == "ours");
 }
 
-TEST("tame rules: a dragon our save brings tamed is asked for with no shout, and asked for again while another has it")
+TEST("tame rules: a dragon our save brings tamed is asked for with no shout, once it is here and nobody else has it")
 {
 	TameRules::Taming one;
-	CHECK(one.Look({ .named = true, .real = true }, US, T0) == Do::kAsk);
+	CHECK(one.Look({ .named = true }, US, T0) == Do::kNothing);
 	CHECK(one.State() == At::kOurs);
-	CHECK(one.Look({ .named = true, .real = true, .tamedBy = THEM }, US, T0 + 29s) == Do::kNothing);
-	CHECK(one.Look({ .named = true, .real = true, .tamedBy = THEM }, US, T0 + 30s) == Do::kAsk);
-	CHECK(one.Look({ .named = true, .dead = true, .ours = true, .tamedBy = US }, US, T0 + 31s) == Do::kLetGo);
-	CHECK(one.Look({ .named = true, .dead = true }, US, T0 + 40s) == Do::kNothing);  // a body in the quest
+	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 1s) == Do::kAsk);
+	CHECK(!one.Refused());  // it can be asked for again
+	CHECK(!one.Keeps());    // the session's yet
+	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 30s) == Do::kNothing);
+	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 31s) == Do::kAsk);
+	CHECK(one.Look({ .named = true, .here = true, .tamedBy = THEM }, US, T0 + 90s) == Do::kNothing);
+	CHECK(one.Look({ .named = true, .here = true }, US, T0 + 91s) == Do::kAsk);
+	CHECK(one.Look({ .named = true, .dead = true, .here = true, .ours = true, .tamedBy = US }, US, T0 + 92s) == Do::kLetGo);
+	CHECK(one.Look({ .named = true, .dead = true }, US, T0 + 100s) == Do::kNothing);  // a body in the quest
 	CHECK(TameRules::DoName(Do::kLetGo) == "letgo");
+	CHECK(TameRules::DoName(Do::kStill) == "still");
+}
+
+TEST("tame rules: out of our loaded world it is ours still and may be run elsewhere, and is taken back as it loads")
+{
+	const TameRules::Facts here{ .named = true, .here = true, .real = true, .ours = true, .tamedBy = US };
+	TameRules::Taming      one;
+	CHECK(one.Look(here, US, T0) == Do::kAsk);
+	CHECK(one.Keeps());
+	auto gone = here;
+	gone.here = gone.real = gone.ours = false;
+	CHECK(one.Look(gone, US, T0 + 10s) == Do::kNothing);
+	CHECK(!one.Keeps());
+	CHECK(one.Look(gone, US, T0 + 15s) == Do::kStill);
+	CHECK(one.Look(gone, US, T0 + 20s) == Do::kNothing);
+	CHECK(one.State() == At::kOurs);
+	auto ridden = gone;
+	ridden.ridden = true;
+	(void)one.Look(ridden, US, T0 + 21s);
+	CHECK(one.Keeps());
+	auto back = here;
+	back.real = back.ours = false;  // a friend's, shown as a copy
+	CHECK(one.Look(back, US, T0 + 22s) == Do::kAsk);
+	CHECK(one.Look(back, US, T0 + 23s) == Do::kNothing);
+	CHECK(one.Look(back, US, T0 + 27s) == Do::kAsk);
+	CHECK(one.Look(here, US, T0 + 33s) == Do::kNothing);
+	CHECK(one.Look(here, US, T0 + 42s) == Do::kAsk);
+}
+
+TEST("tame rules: one the session ended is asked for once more, and after a no only once our player rides it")
+{
+	const TameRules::Facts ours{ .named = true, .here = true, .real = true, .ours = true, .tamedBy = US };
+	auto                   ended = ours;
+	ended.tamedBy = 0;
+	TameRules::Taming one;
+	(void)one.Look(ours, US, T0);
+	CHECK(one.Look(ended, US, T0 + 1s) == Do::kAsk);
+	CHECK(!one.Keeps());
+	CHECK(one.Refused());
+	CHECK(!one.Refused());  // said once
+	CHECK(one.Look(ended, US, T0 + 100s) == Do::kNothing);
+	CHECK(one.State() == At::kOurs);  // our quest has it still
+	auto on = ended;
+	on.ridden = true;
+	CHECK(one.Look(on, US, T0 + 101s) == Do::kAsk);
+	CHECK(one.Look(ours, US, T0 + 102s) == Do::kNothing);
+
+	TameRules::Taming theirs;
+	(void)theirs.Look(ours, US, T0);
+	auto taken = ended;
+	taken.tamedBy = THEM;
+	CHECK(theirs.Look(taken, US, T0 + 1s) == Do::kNothing);
+	CHECK(theirs.Look(ended, US, T0 + 2s) == Do::kAsk);
+}
+
+TEST("tame rules: an effect the game itself refuses leaves nothing behind")
+{
+	const TameRules::Facts granted{ .here = true, .real = true, .ours = true, .tamedBy = US };
+	TameRules::Taming      one;
+	(void)one.Shouted(T0);
+	(void)one.Look({}, US, T0);
+	(void)one.Look(granted, US, T0 + 1s);
+	REQUIRE(one.Look(granted, US, T0 + 1s) == Do::kBegin);
+	one.Failed();
+	CHECK(one.State() == At::kNone);
+	CHECK(one.Look(granted, US, T0 + 3s) == Do::kLetGo);
+}
+
+TEST("npc rules: one that is kept is not let go of, for a menu, for a friend nearer to it, nor for who rides it")
+{
+	NpcRules::Facts facts;
+	facts.owner = NpcRules::Owner::kUs;
+	facts.ours = 9000.0f;
+	facts.nearestFriend = 100.0f;
+	const auto both = [&](auto a_change) {
+		auto one = facts;
+		a_change(one);
+		const auto free = NpcRules::Decide(one, T0);
+		one.kept = true;
+		CHECK(NpcRules::Decide(one, T0) == NpcRules::Ask::kNone);
+		return free;
+	};
+	CHECK(both([](auto&) {}) == NpcRules::Ask::kRelease);
+	CHECK(both([](auto& a) { a.ours = 100.0f; a.stopped = 60s; }) == NpcRules::Ask::kRelease);
+	CHECK(both([](auto& a) { a.ours = 100.0f; a.riddenThere = true; }) == NpcRules::Ask::kRelease);
+}
+
+TEST("effect rules: a person is won over once ours to run, and never as a friend's copy")
+{
+	using EffectRules::Win;
+	using EffectRules::WinOver;
+	CHECK(WinOver(false, true, true, true) == Win::kHere);
+	CHECK(WinOver(false, false, false, false) == Win::kHere);
+	CHECK(WinOver(true, true, true, true) == Win::kTake);
+	CHECK(WinOver(true, false, true, true) == Win::kNowhere);
+	CHECK(WinOver(true, true, false, true) == Win::kNowhere);
+	CHECK(WinOver(true, true, true, false) == Win::kNowhere);
+}
+
+TEST("win over server: a friend's follower comes over at once, not one in a scene, nor a spawn")
+{
+	NpcBook::Book book;
+	CHECK(book.Claim(1, { DRAGON, Why::kFollower }, T) == Outcome::kGranted);
+	CHECK(book.Claim(2, { DRAGON, Why::kChange }, T + 1ms) == Outcome::kGranted);
+	CHECK(book.Claim(1, { OTHER, Why::kHave }, T) == Outcome::kGranted);
+	CHECK(book.Claim(1, { OTHER, Why::kScene }, T + 1s) == Outcome::kKept);
+	CHECK(book.Claim(2, { OTHER, Why::kChange }, T + 2s) == Outcome::kRefused);
+	CHECK(book.Claim(1, { SPAWN_OF_1, Why::kHave }, T) == Outcome::kGranted);
+	CHECK(book.Claim(2, { SPAWN_OF_1, Why::kChange }, T + 60s) == Outcome::kRefused);
 }
 
 TEST("bot flags: --do takes a claim to tame a dragon, and to let it go")
 {
 	std::vector<BotScript::Action> a;
-	CHECK(BotScript::FromFlag("--do", "1:claim:12345:tame;2:claim:12345:letgo", a) == BotScript::FlagResult::kAdded);
-	REQUIRE(a.size() == 2);
+	CHECK(BotScript::FromFlag("--do", "1:claim:12345:tame;2:claim:12345:letgo;3:claim:12345:still", a) == BotScript::FlagResult::kAdded);
+	REQUIRE(a.size() == 3);
 	CHECK(a[0].flags == static_cast<std::uint8_t>(Why::kTame));
+	CHECK(a[2].flags == static_cast<std::uint8_t>(Why::kStillTame));
 	CHECK(a[1].flags == static_cast<std::uint8_t>(Why::kLetGo));
 }

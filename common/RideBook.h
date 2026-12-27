@@ -105,6 +105,21 @@ namespace RideBook
 			return std::ranges::any_of(rides, [&](const auto& a_e) { return a_e.second.ride.mount == a_mount; });
 		}
 
+		// ... and whether that player does.
+		[[nodiscard]] bool On(std::uint32_t a_player, const Protocol::NpcKey& a_mount) const
+			requires std::same_as<Item, Protocol::Ride>
+		{
+			const auto it = rides.find(Rider{ a_player, {} });
+			return a_player != 0 && it != rides.end() && it->second.ride.mount == a_mount;
+		}
+
+		// ... and whether a player other than that one does.
+		[[nodiscard]] bool MountedByFriend(std::uint32_t a_player, const Protocol::NpcKey& a_mount) const
+			requires std::same_as<Item, Protocol::Ride>
+		{
+			return std::ranges::any_of(rides, [&](const auto& a_e) { return a_e.first.player != 0 && a_e.first.player != a_player && a_e.second.ride.mount == a_mount; });
+		}
+
 		// Every ride the session has now, for a joiner.
 		[[nodiscard]] std::vector<Item> All() const
 		{

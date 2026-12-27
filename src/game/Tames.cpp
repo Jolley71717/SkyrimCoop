@@ -8,7 +8,6 @@
 #include <atomic>
 #include <format>
 #include <map>
-#include <set>
 #include <string_view>
 #include <utility>
 
@@ -35,16 +34,16 @@ namespace Tames
 		struct Dragon
 		{
 			TameRules::Taming     rules;
-			std::function<void()> put;
+			std::function<bool()> put;
 			bool                  ran = false;   // a real one of ours at the last look
 			bool                  held = false;  // NpcSync::Hold
 		};
 		std::map<Key, Dragon> dragons;
-		std::set<Key>         tamed;  // as the server said, whoever's
+		std::map<Key, std::uint32_t> tamed;  // as the server said: whose
 
 		struct Counts
 		{
-			std::uint64_t shouts = 0, passed = 0, asked = 0, begun = 0, taken = 0, notNow = 0, letGo = 0;
+			std::uint64_t shouts = 0, passed = 0, asked = 0, begun = 0, taken = 0, notNow = 0, refusedByGame = 0, letGo = 0;
 		};
 		Counts counts;
 
@@ -87,7 +86,11 @@ namespace Tames
 			return worlds && cell && !cell->IsInteriorCell() && world && worlds->HasForm(world);
 		}
 
-		std::uint32_t TamedBy(const Key& a_key) { return tamed.contains(a_key) ? NpcSync::RunnerOf(a_key) : 0; }
+		std::uint32_t TamedBy(const Key& a_key)
+		{
+			const auto it = tamed.find(a_key);
+			return it == tamed.end() ? 0 : it->second;
+		}
 
 		void Hold(const Key& a_key, Dragon& a_dragon, bool a_on)
 		{
@@ -153,17 +156,16 @@ namespace Tames
 		}
 		for (const auto& one : a_msg.owners) {
 			tamed.erase(one.key);
-			const bool isTamed = std::ranges::find(a_msg.tamed, one.key) != a_msg.tamed.end();
-			if (isTamed) {
-				tamed.insert(one.key);
+			if (const auto it = dragons.find(one.key); a_msg.noTame && it != dragons.end() && it->second.rules.Refused()) {
+				logs::info("Dragons: {:08X} is ours in the session no more, and a friend may tame it too: our quest keeps it", one.key.id);
 			}
-			if (const auto it = dragons.find(one.key); it != dragons.end() && !a_msg.full && TameRules::Refuses(NpcSync::RunnerOf(one.key), one.owner, isTamed, ourId)) {
-				it->second.rules.Refused();
-			}
+		}
+		for (const auto& one : a_msg.tamed) {
+			tamed[one.key] = one.owner;
 		}
 	}
 
-	void Shouted(RE::Actor* a_dragon, std::function<void()> a_put)
+	void Shouted(RE::Actor* a_dragon, std::function<bool()> a_put)
 	{
 		++counts.shouts;
 		const auto key = NpcSync::KeyOf(a_dragon);
@@ -178,7 +180,7 @@ namespace Tames
 			.worksHere = WorksHere() };
 		if (!TameRules::Asks(before)) {
 			++counts.passed;
-			a_put();  // the game's own answer, whatever it is
+			static_cast<void>(a_put());  // the game's own answer, whatever it is
 			return;
 		}
 		auto& dragon = dragons[*key];
@@ -198,26 +200,36 @@ namespace Tames
 		const auto ui = RE::UI::GetSingleton();
 		const bool stopped = ui && ui->GameIsPaused();
 		const auto mine = InAlias("Dragon");
-		const auto mineKey = mine ? NpcSync::KeyOf(mine.get()) : std::nullopt;
+		// By its reference when it is not loaded here: it is the same dragon still.
+		const auto mineKey = mine ? std::optional{ NpcSync::KeyOf(mine.get()).value_or(NpcSync::OwnKeyOf(mine.get())) } : std::nullopt;
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		RE::NiPointer<RE::Actor> mount;
+		if (player) {
+			static_cast<void>(player->GetMount(mount));
+		}
 		// Those with no shout: one our save brings, and a mark of ours nobody needs.
 		if (mineKey && !mine->IsDead()) {
 			static_cast<void>(dragons[*mineKey]);
 		}
-		for (const auto& key : tamed) {
-			if (NpcSync::RunnerOf(key) == ourId) {
+		for (const auto& [key, who] : tamed) {
+			if (who == ourId) {
 				static_cast<void>(dragons[key]);
 			}
 		}
 		std::erase_if(dragons, [&](auto& a_one) {
 			auto&      [key, dragon] = a_one;
-			const auto actor = NpcSync::ActorOf(key);
+			const bool named = mineKey == key;
+			const auto actor = named ? mine : NpcSync::ActorOf(key);
 			const bool ours = NpcSync::RunnerOf(key) == ourId;
-			const bool real = ours && actor && actor->Is3DLoaded() && !NpcSync::OthersCopy(actor.get());
-			const TameRules::Facts facts{ .named = mineKey == key,
+			const bool here = actor && actor->Is3DLoaded();
+			const bool real = ours && here && !NpcSync::OthersCopy(actor.get());
+			const TameRules::Facts facts{ .named = named,
 				.other = mine && mineKey != key && !mine->IsDead(),
 				.dead = actor && actor->IsDead(),
-				.real = real && std::exchange(dragon.ran, real),
+				.here = here,
+				.real = real && dragon.ran,
 				.ours = ours,
+				.ridden = actor && mount == actor,
 				.stopped = stopped,
 				.tamedBy = TamedBy(key) };
 			dragon.ran = real;
@@ -227,6 +239,9 @@ namespace Tames
 				++counts.asked;
 				Say(a_send, key, Protocol::ClaimWhy::kTame);
 				break;
+			case Do::kStill:
+				Say(a_send, key, Protocol::ClaimWhy::kStillTame);
+				break;
 			case Do::kLetGo:
 				++counts.letGo;
 				logs::info("Dragons: {:08X} is tame no more", key.id);
@@ -235,8 +250,11 @@ namespace Tames
 			case Do::kBegin:
 				++counts.begun;
 				logs::info("Dragons: {:08X} is ours to tame: the shout's effect begins", key.id);
-				if (const auto put = std::exchange(dragon.put, nullptr)) {
-					put();
+				if (const auto put = std::exchange(dragon.put, nullptr); put && !put()) {
+					++counts.refusedByGame;
+					dragon.rules.Failed();
+					logs::info("Dragons: {:08X} is not tamed: the game refused the effect", key.id);
+					RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.dragon_not_now").c_str());
 				}
 				break;
 			case Do::kTaken:
@@ -253,18 +271,18 @@ namespace Tames
 				break;
 			}
 			Hold(key, dragon, dragon.rules.Keeps());
-			return dragon.rules.State() == TameRules::Taming::At::kNone && !facts.named && !(ours && facts.tamedBy == ourId);
+			return dragon.rules.State() == TameRules::Taming::At::kNone && !facts.named && facts.tamedBy != ourId;
 		});
 	}
 
 	std::string Describe()
 	{
-		auto out = std::format("ok active={} known={} shouts={} passed={} asked={} begun={} taken={} notNow={} letGo={}", active.load(), effect != 0, counts.shouts, counts.passed, counts.asked,
-			counts.begun, counts.taken, counts.notNow, counts.letGo);
+		auto out = std::format("ok active={} known={} shouts={} passed={} asked={} begun={} taken={} notNow={} refused={} letGo={}", active.load(), effect != 0, counts.shouts, counts.passed, counts.asked,
+			counts.begun, counts.taken, counts.notNow, counts.refusedByGame, counts.letGo);
 		const auto mine = InAlias("Dragon");
 		out += std::format(" mine={:08X}", mine ? mine->GetFormID() : 0);
-		for (const auto& key : tamed) {
-			out += std::format("; {:08X} tamed by player {}", key.id, NpcSync::RunnerOf(key));
+		for (const auto& [key, who] : tamed) {
+			out += std::format("; {:08X} tamed by player {}, run by {}", key.id, who, NpcSync::RunnerOf(key));
 		}
 		for (const auto& [key, dragon] : dragons) {
 			out += std::format("; {:08X} here: {}", key.id, TameRules::AtName(dragon.rules.State()));

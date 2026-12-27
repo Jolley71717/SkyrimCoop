@@ -2129,10 +2129,12 @@ namespace Protocol
 		                // player fights it or it follows them, or it is after its runner's player as well
 		kScene = 6,     // a guard we run plays a part in a scene here: as kHave, and kept from a kCrime while it does
 		kChange = 7,    // our player's effect turns it into something else, which its script does for its caster alone: ours at once
-		kTame = 8,      // our player tames it (a dragon), said again every TAME_EVERY while it is tame: ours alone until kLetGo
-		kLetGo = 9,     // it is tame no more: still run here, and anyone's to claim as any other
+		kTame = 8,      // our player tames it (a dragon), said again every TAME_EVERY while it is tame and loaded here: ours to run, and
+		                // nobody else's to tame until kLetGo
+		kLetGo = 9,     // it is tame no more: run where it is, and anyone's to tame
+		kStillTame = 10,  // it is ours still, out of our loaded world: anyone's to run, and nobody else's to tame
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 10;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 11;
 
 	struct NpcClaim
 	{
@@ -2158,14 +2160,15 @@ namespace Protocol
 	// full: every NPC someone runs (a joiner's first): a game forgets owners the list doesn't name. Else changes only.
 	// gone: spawns their spawner's engine deleted (ClaimWhy::kGone; each named in owners too, run by nobody now): a copy
 	// of one goes at once, a body too (no body keep: it lies in no world now), at most MAX_NPC_CLAIMS.
-	// tamed: those of owners that the player who runs them has tamed (ClaimWhy::kTame), at most MAX_TAMED; one named in owners alone is
-	// tame no more.
+	// tamed: those of owners somebody has tamed (ClaimWhy::kTame) and who, whoever runs them, at most MAX_TAMED; one named in owners
+	// alone is nobody's. noTame: the answer no to the reader's kTame of each.
 	struct NpcOwners
 	{
 		bool                  full = false;
 		std::vector<NpcOwner> owners;
 		std::vector<NpcKey>   gone;
-		std::vector<NpcKey>   tamed;
+		std::vector<NpcOwner> tamed;
+		bool                  noTame = false;
 		bool operator==(const NpcOwners&) const = default;
 	};
 
@@ -6154,7 +6157,7 @@ namespace Protocol
 	{
 		Writer     w{ MessageType::kNpcOwners };
 		const auto count = (std::min)(a_msg.owners.size(), MAX_NPCS);
-		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>((a_msg.full ? 1 : 0) | (a_msg.noTame ? 2 : 0)));
 		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			WriteKey(w, a_msg.owners[i].key);
@@ -6168,7 +6171,8 @@ namespace Protocol
 		const auto tamed = (std::min)(a_msg.tamed.size(), MAX_TAMED);
 		w.U8(static_cast<std::uint8_t>(tamed));
 		for (std::size_t i = 0; i < tamed; ++i) {
-			WriteKey(w, a_msg.tamed[i]);
+			WriteKey(w, a_msg.tamed[i].key);
+			w.U32(a_msg.tamed[i].owner);
 		}
 		return w.Data();
 	}
@@ -6177,13 +6181,14 @@ namespace Protocol
 	{
 		Reader r{ a_data };
 		r.U8();
-		const auto full = r.U8();
+		const auto flags = r.U8();
 		const auto count = r.U16();
-		if (!r.Ok() || full > 1 || count > MAX_NPCS) {
+		if (!r.Ok() || flags > 2 || count > MAX_NPCS) {
 			return std::nullopt;
 		}
 		NpcOwners msg;
-		msg.full = full == 1;
+		msg.full = flags == 1;
+		msg.noTame = flags == 2;
 		msg.owners.reserve(count);
 		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
 			NpcOwner owner;
@@ -6212,11 +6217,13 @@ namespace Protocol
 		}
 		msg.tamed.reserve(tamed);
 		for (std::uint8_t i = 0; i < tamed && r.Ok(); ++i) {
-			const auto key = ReadKey(r);
-			if (r.Ok() && std::ranges::none_of(msg.owners, [&](const NpcOwner& a_one) { return a_one.key == key && a_one.owner != 0; })) {
+			NpcOwner one;
+			one.key = ReadKey(r);
+			one.owner = r.U32();
+			if (r.Ok() && (one.owner == 0 || std::ranges::none_of(msg.owners, [&](const NpcOwner& a_one) { return a_one.key == one.key; }))) {
 				return std::nullopt;
 			}
-			msg.tamed.push_back(key);
+			msg.tamed.push_back(one);
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;

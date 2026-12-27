@@ -1170,7 +1170,7 @@ namespace Session
 				break;
 			case Protocol::MessageType::kNpcOwners:
 				if (const auto msg = Protocol::DecodeNpcOwners(a_data)) {
-					Tames::Owners(*msg);  // first: what changed shows by who ran each till now
+					Tames::Owners(*msg);
 					NpcSync::Owners(*msg);
 				}
 				break;

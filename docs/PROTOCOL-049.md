@@ -67,8 +67,8 @@ Every new type is either the session's or the world's: a player in their own ope
 | --- | --- | --- |
 | `ClaimWhy` | 5 `kCrime`, 6 `kScene` | Crime |
 | `ClaimWhy` | 7 `kChange` | Changed targets |
-| `ClaimWhy` | 8 `kTame`, 9 `kLetGo` (from protocol 53) | Riding dragons |
-| `NpcOwners` | `tamed` (a count of 1 byte and the keys, at its end, from protocol 53): those of its owners that are tamed by the player who runs them | Riding dragons |
+| `ClaimWhy` | 8 `kTame`, 9 `kLetGo`, 10 `kStillTame` (from protocol 53) | Riding dragons |
+| `NpcOwners` | `tamed` (a count of 1 byte, then a key and a player each, at its end, from protocol 53): those of its owners somebody has tamed, and who; its first byte 2: the no to the reader's `kTame` of each | Riding dragons |
 | `PlayerStatus` flags | `1 << 2` `kStatusOpening` | Catch-up XP |
 | `PlayerStatus` flags | `1 << 3` `kStatusInMenu` | NPCs of a player whose world a menu has stand still |
 | `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |
@@ -79,7 +79,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `Rolls` | `day` (4 bytes before the count, from protocol 50): from a game, its `GameDaysPassed`; at most 56 rolls a message | Shared enemy rolls |
 | `NpcUp`, `Body` | `life` (4 bytes, at the end and after the kind, from protocol 50): which life of a levelled NPC the body is of | Shared enemy rolls |
 
-`CLAIM_WHY_COUNT` is 10. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.
+`CLAIM_WHY_COUNT` is 11. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.
 
 ## Records of the co-save
 
