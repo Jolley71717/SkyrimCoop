@@ -1,6 +1,7 @@
 #include "game/Crossings.h"
 
 #include "ActionLog.h"
+#include "Config.h"
 #include "Text.h"
 #include "game/Bring.h"
 #include "game/CrossingRules.h"
@@ -42,6 +43,7 @@ namespace Crossings
 		constexpr auto       RUN_AFTER = 1s;        // the stage's own fragment first
 		constexpr auto       RUN_MOST = 60s;        // a run not heard to end is taken to have
 		constexpr auto       FOLLOW_WITHIN = 120s;  // our player's followers come to them once they have arrived
+		constexpr auto       ASK_HOME_EVERY = 300s;
 		constexpr auto       OLDER_AFTER = 5s;      // after a load, or once in a session
 		constexpr std::size_t MOST_LATER = 32;
 		constexpr std::size_t MOST_STACKS = 16;
@@ -95,6 +97,8 @@ namespace Crossings
 		std::uint64_t                    runs = 0;
 		std::map<std::uint32_t, Clock::time_point> madeAt;
 
+		std::optional<Clock::time_point> carrierGone;  // whoever sails home has been missing since
+		std::optional<Clock::time_point> askedHome;
 		std::vector<RE::ObjectRefHandle> following;
 		Place                            followTo;
 		Clock::time_point                followUntil{};
@@ -284,15 +288,15 @@ namespace Crossings
 			}
 		}
 
-		// Every quest that runs here, or (a_past) ever did.
-		void ReadAll(bool a_past)
+		// Every quest that runs here, or (a_shutIn) every one there is.
+		void ReadAll(bool a_shutIn)
 		{
 			const auto data = RE::TESDataHandler::GetSingleton();
 			if (!data) {
 				return;
 			}
 			for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
-				if (!quest || !(QuestFlags::Runs(*quest) || (a_past && quest->currentStage != 0))) {
+				if (!quest || !MustRead(QuestFlags::Runs(*quest), a_shutIn)) {
 					continue;
 				}
 				if (known.contains(quest->GetFormID())) {
@@ -424,8 +428,14 @@ namespace Crossings
 			});
 		}
 
+		bool Waits(RE::Actor* a_actor)
+		{
+			const auto values = a_actor->AsActorValueOwner();
+			return values && values->GetActorValue(RE::ActorValue::kWaitingForPlayer) != 0.0f;
+		}
+
 		// Our player's followers who are with them: in the same place, or in one that only leads back there.
-		std::vector<RE::ObjectRefHandle> WithUs(const Place& a_place)
+		std::vector<RE::ObjectRefHandle> WithUs(const Place& a_place, bool a_home)
 		{
 			std::vector<RE::ObjectRefHandle> out;
 			const auto                       lists = RE::ProcessLists::GetSingleton();
@@ -436,12 +446,32 @@ namespace Crossings
 				for (const auto& handle : *handles) {
 					const auto actor = handle.get();
 					if (actor && !actor->IsPlayerRef() && actor->IsPlayerTeammate() && !actor->IsDead() && !Followers::IsFriends(actor->GetFormID()) &&
+						ComesAlong(a_home, Waits(actor.get())) &&
 						GoTo::LeadsBackTo(GoTo::PlaceOf(actor.get()), a_place)) {
 						out.push_back(actor->GetHandle());
 					}
 				}
 			}
 			return out;
+		}
+
+		BringRules::Answer HomeNow(RE::PlayerCharacter* a_player, const BringRules::State& a_state, Clock::time_point a_now)
+		{
+			const auto since = [&](const auto& a_since) { return a_since ? Seconds{ a_now - *a_since } : Seconds{ 0 }; };
+			return Refuse(a_state, { .enemyNear = EnemyNear(a_player), .fight = since(fightSince), .held = since(heldSince) });
+		}
+
+		// Whether one whom the quest's way home takes along is there to be talked to (Now::carried).
+		bool Carried(const RE::TESQuest* a_quest, const Leg* a_home, const Place& a_there)
+		{
+			const auto it = a_quest && a_home ? known.find(a_quest->GetFormID()) : known.end();
+			return it != known.end() && std::ranges::any_of(it->second, [&](const Found& a_one) {
+				return a_one.shape.stage == a_home->stage && std::ranges::any_of(a_one.shape.along, [&](const std::string& a_who) {
+					const auto ref = Held(a_quest, a_one.script, a_who);
+					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+					return actor && !actor->IsDead() && !actor->IsDisabled() && !actor->IsPlayerTeammate() && GoTo::LeadsBackTo(GoTo::PlaceOf(actor), a_there);
+				});
+			});
 		}
 
 		void Go(Clock::time_point a_now)
@@ -461,8 +491,7 @@ namespace Crossings
 			const auto to = open.leave ? WayHome(*one, MarkerNow(one->Home()), AnyPlace(), Has) : MarkerNow(out).value_or(out ? out->at : Spot{});
 			auto       state = Bring::Ours({ to ? to->place.cell : 0, to ? to->place.world : 0, to ? to->x : 0.0f, to ? to->y : 0.0f, to ? to->z : 0.0f, 0.0f });
 			state.placeKnown = to && to->Known() && Has(to->place);
-			const auto since = [&](const auto& a_since) { return a_since ? Seconds{ a_now - *a_since } : Seconds{ 0 }; };
-			const auto answer = open.leave ? Refuse(state, { .enemyNear = EnemyNear(player), .fight = since(fightSince), .held = since(heldSince) }) : BringRules::Refuse(state);
+			const auto answer = open.leave ? HomeNow(player, state, a_now) : BringRules::Refuse(state);
 			if (answer != BringRules::Answer::kCame) {
 				last = std::format("refused ({})", BringRules::AnswerName(answer));
 				logs::info("Crossings: our player stays where they are ({})", BringRules::AnswerName(answer));
@@ -470,7 +499,7 @@ namespace Crossings
 				return;
 			}
 			const auto from = SpotOf(player);
-			following = WithUs(open.leave && out ? out->at.place : from.place);
+			following = WithUs(open.leave && out ? out->at.place : from.place, open.leave);
 			followTo = to->place;
 			followUntil = a_now + FOLLOW_WITHIN;
 			if (open.go) {
@@ -491,6 +520,9 @@ namespace Crossings
 		{
 			if (following.empty()) {
 				return;
+			}
+			if (followUntil == Clock::time_point{}) {  // from a save made on the way
+				followUntil = a_now + FOLLOW_WITHIN;
 			}
 			if (GoTo::PlaceOf(a_player) != followTo) {
 				if (a_now > followUntil) {
@@ -536,10 +568,20 @@ namespace Crossings
 				const auto home = one.Home();
 				const auto there = [&](const Place& a_place) { return a_place != Place{} && GoTo::LeadsBackTo(a_place, out->at.place); };
 				const auto who = std::ranges::find_if(friends, [&](const auto& a_one) { return a_one.state && there({ .cell = a_one.state->cell, .world = a_one.state->worldspace }); });
+				bool carried = false;
+				if (one.sailed && there(here.place)) {
+					if (Carried(quest, home, out->at.place)) {
+						carrierGone.reset();
+					} else if (!carrierGone) {
+						carrierGone = a_now;
+					}
+					carried = !carrierGone || a_now - *carrierGone < CARRIER_LATE;
+				}
 				const CrossingRules::Now now{ .there = there(here.place),
 					.groupThere = who != friends.end(),
 					.runs = quest && QuestFlags::Runs(*quest),
-					.homeDone = home && (home->part != Part::kNone || (quest && Done(quest, home->stage))) };
+					.homeDone = home && (home->part != Part::kNone || (quest && Done(quest, home->stage))),
+					.carried = carried };
 				if (MayLeave(one, now)) {
 					next = { .leave = true, .place = PlaceName(out->at.place) };
 					nextQuest = id;
@@ -581,6 +623,13 @@ namespace Crossings
 			toldHome = next.leave ? nextQuest : 0;
 			open = std::move(next);
 			openQuest = nextQuest;
+			// Who has no key for the menu is asked, now and then.
+			if (!open.leave) {
+				askedHome.reset();
+			} else if (Config::Get().menuKey == 0 && !Menu::IsOpen() && (!askedHome || a_now - *askedHome >= ASK_HOME_EVERY) &&
+				HomeNow(a_player, Bring::Ours({ here.place.cell, here.place.world, here.x, here.y, here.z, 0.0f }), a_now) == BringRules::Answer::kCame && Menu::OpenCrossing()) {
+				askedHome = a_now;
+			}
 			// Shut in with nothing here that leads home: a quest that was over before any of this was kept may be what brought them.
 			if (!open.leave && here.place != shutIn && std::ranges::none_of(all, [&](const auto& a_one) { return a_one.second.Out() && a_one.second.Out()->at.place == here.place; })) {
 				shutIn = here.place;
@@ -605,6 +654,10 @@ namespace Crossings
 			running.reset();
 			madeAt.clear();
 			following.clear();
+			followTo = {};
+			followUntil = {};
+			carrierGone.reset();
+			askedHome.reset();
 			fightSince.reset();
 			heldSince.reset();
 			olderAt.reset();
@@ -760,7 +813,7 @@ namespace Crossings
 		std::vector<std::uint8_t> bytes;
 		{
 			std::lock_guard guard{ lock };
-			if (book.All().empty() && later.empty()) {
+			if (book.All().empty() && later.empty() && following.empty()) {
 				return;
 			}
 			const auto put = [&](std::uint32_t a_n) {
@@ -773,7 +826,24 @@ namespace Crossings
 				put(one.who);
 				put(one.to);
 			}
-			const auto rest = book.Save();
+			std::vector<std::uint32_t> along;
+			for (const auto& handle : following) {
+				if (const auto ref = handle.get()) {
+					along.push_back(ref->GetFormID());
+				}
+			}
+			put(static_cast<std::uint32_t>(along.size()));
+			for (const auto id : along) {
+				put(id);
+			}
+			put(followTo.cell);
+			put(followTo.world);
+			// The script engine's save has the run that goes on now, and ends it after a load: it is not owed once more.
+			auto as = book;
+			if (running) {
+				as.Ran(running->quest, running->stage);
+			}
+			const auto rest = as.Save();
 			bytes.insert(bytes.end(), rest.begin(), rest.end());
 		}
 		if (!a_intf->OpenRecord(COSAVE_CROSSINGS, COSAVE_CROSSINGS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
@@ -813,6 +883,18 @@ namespace Crossings
 				waiting.push_back(one);
 			}
 		}
+		std::vector<RE::ObjectRefHandle> along;
+		const auto                       many = get();
+		for (std::uint32_t i = 0; i < many && at < bytes.size(); ++i) {
+			const auto id = now(get());
+			if (const auto ref = id != 0 ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr) {
+				along.push_back(ref->GetHandle());
+			}
+		}
+		const auto cell = get(), world = get();
+		followTo = { .cell = cell != 0 ? now(cell) : 0, .world = world != 0 ? now(world) : 0 };
+		following = std::move(along);
+		followUntil = {};
 		std::lock_guard guard{ lock };
 		later = std::move(waiting);
 		if (!book.Load({ bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.end() }, now)) {

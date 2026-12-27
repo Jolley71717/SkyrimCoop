@@ -97,8 +97,9 @@ TEST("crossing home: whom the quest took there it brings home, and the mod does 
 	const auto one = book.Find(QUEST);
 	REQUIRE(one);
 	CHECK(one->sailed);
-	CHECK(!MayLeave(*one, { .there = true, .runs = true }));
-	CHECK(MayLeave(*one, { .there = true, .runs = true, .homeDone = true }));  // a friend sailed home first: their talk with the captain is gone
+	CHECK(!MayLeave(*one, { .there = true, .runs = true, .carried = true }));
+	CHECK(MayLeave(*one, { .there = true, .runs = true }));  // the captain is dead, switched off or elsewhere
+	CHECK(MayLeave(*one, { .there = true, .runs = true, .homeDone = true, .carried = true }));  // a friend sailed home first: their talk with the captain is gone
 	CHECK(MayLeave(*one, { .there = true, .runs = false }));                   // the quest ended
 }
 
@@ -131,6 +132,22 @@ TEST("crossing home: a missing marker, a missing place and no return spot each l
 	one.back = {};
 	CHECK(*WayHome(one, std::nullopt, town, Has) == town);
 	CHECK(!WayHome(one, std::nullopt, std::nullopt, Has));
+}
+
+TEST("crossing home: whom a friend brought there with the quest never begun has it too, and leaves nobody of theirs behind")
+{
+	CHECK(MustRead(true, false));
+	CHECK(!MustRead(false, false));
+	CHECK(MustRead(false, true));  // whatever its stage, none among them
+	Book book;
+	book.Learned(QUEST, Legs());
+	REQUIRE(book.Find(QUEST));
+	CHECK(MayLeave(*book.Find(QUEST), { .there = true }));
+	CHECK(*WayHome(*book.Find(QUEST), std::nullopt, std::nullopt, Has) == DOCK);
+	CHECK(ComesAlong(true, true));
+	CHECK(ComesAlong(true, false));
+	CHECK(ComesAlong(false, false));
+	CHECK(!ComesAlong(false, true));  // told to wait somewhere at home
 }
 
 TEST("crossing home: a script that can't be read any more, or a marker that is gone, takes nothing away")
@@ -248,6 +265,17 @@ TEST("crossing world: a friend's stage has it run once, in the order of the stag
 	CHECK(!again.Next());
 }
 
+TEST("crossing world: nothing is run for a quest that takes its player only to places with a way out")
+{
+	Book book;
+	book.Made(QUEST, OUT);
+	auto legs = Legs();
+	legs.front().away = false;
+	book.Learned(QUEST, legs);
+	CHECK(book.Find(QUEST)->legs.front().part == Part::kOwed);
+	CHECK(!book.Next());
+}
+
 TEST("crossing world: our own player's run is the world's, and is not run again")
 {
 	auto book = Sailed();
@@ -329,7 +357,7 @@ TEST("crossing shape: a function that moves the player to a marker of its own an
 {
 	const auto shape = ShapeOf(Sail());
 	REQUIRE(shape);
-	CHECK((*shape == Shape{ "SetSail", OUT, "::There_var", { "::Captain_var", "::Ship_var" } }));
+	CHECK((*shape == Shape{ "SetSail", OUT, "::There_var", { "::Captain_var", "::Ship_var" }, { "::Mate_var" } }));
 
 	auto cast = Sail();  // the player by way of a variable of another type
 	cast.code[5] = Method("MoveTo", "::temp3", "::NoneVar", { "::There_var" });

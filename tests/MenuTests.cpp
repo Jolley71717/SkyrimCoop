@@ -1515,6 +1515,14 @@ TEST("menu: the question whether to go after a friend begins on no, and a key pr
 	const Command close{ .kind = Command::Kind::kClose };
 	const auto    no = Select(model, world, "stay");
 	CHECK((no && *no == close));
+
+	world.crossing = { .leave = true, .place = "Japhet's Folly" };  // the way home, for who has no key for the menu
+	model.OpenCrossing();
+	const auto home = model.Show(world);
+	REQUIRE(home.rows.size() == 2);
+	CHECK(home.rows[0].label == "Leave Japhet's Folly");
+	CHECK(home.rows[home.focus].id == "stay");
+	CHECK(!home.body.empty());
 }
 
 TEST("menu: every row of every page is known to end something or not to")

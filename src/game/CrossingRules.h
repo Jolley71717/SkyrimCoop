@@ -42,6 +42,7 @@ namespace CrossingRules
 		std::uint16_t            stage = 0;
 		std::string              marker;    // the variable that holds where it puts the player
 		std::vector<std::string> switches;  // the variables of what it switches on
+		std::vector<std::string> along;     // ... of whom else it moves: the way home is the talk of one of these
 
 		friend bool operator==(const Shape&, const Shape&) = default;
 	};
@@ -88,6 +89,10 @@ namespace CrossingRules
 				if (Named(i.args[0], { "MoveTo" }) && is(on)) {
 					++moves;
 					out.marker = i.args.size() > 3 ? source(i.args[3]) : std::string{};
+				} else if (Named(i.args[0], { "MoveTo" })) {
+					if (auto who = source(on); !who.empty() && std::ranges::find(out.along, who) == out.along.end()) {
+						out.along.push_back(std::move(who));
+					}
 				} else if (Named(i.args[0], { "Enable", "EnableNoWait" }) && !is(on)) {
 					if (auto what = source(on); !what.empty()) {
 						out.switches.push_back(std::move(what));
@@ -177,6 +182,7 @@ namespace CrossingRules
 		bool groupThere = false;  // ... another of the session's players is
 		bool runs = false;        // the quest runs here
 		bool homeDone = false;    // the stage of its way home is done here
+		bool carried = false;     // one whom its way home takes along, and who is none of our player's own, is there and alive
 	};
 
 	// There: once the world has its ship, as long as one of the group is there and the quest has not brought them home.
@@ -186,11 +192,21 @@ namespace CrossingRules
 		return out && out->part == Part::kRun && !a_now.there && a_now.groupThere && !a_now.homeDone;
 	}
 
-	// Home: whenever our player is there, but for one whom the quest took there and can still bring home.
+	// Home: whenever our player is there, but for one whom the quest took there and can still bring home: it runs, and whoever sails is
+	// there to be talked to.
 	[[nodiscard]] inline bool MayLeave(const Crossing& a_one, const Now& a_now)
 	{
-		return a_one.Out() && a_now.there && (!a_one.sailed || !a_now.runs || a_now.homeDone);
+		return a_one.Out() && a_now.there && (!a_one.sailed || !a_now.runs || a_now.homeDone || !a_now.carried);
 	}
+	inline constexpr Seconds CARRIER_LATE{ 60.0 };  // whoever sails comes a little after our player: gone for this long is gone
+
+	// Whether a quest's scripts are read: each that runs here, and all there are for a player found where there is no way out. They may
+	// have been brought there with the quest never begun in their world.
+	[[nodiscard]] constexpr bool MustRead(bool a_runs, bool a_shutIn) { return a_runs || a_shutIn; }
+
+	// Who comes along with our player: on the way home everybody of theirs who is there, one told to wait too, as nobody could fetch
+	// them later; on the way there not one who was told to wait.
+	[[nodiscard]] constexpr bool ComesAlong(bool a_home, bool a_waits) { return a_home || !a_waits; }
 
 	// Where the way home leads, the first that this game has: the quest's marker where it stands now, where it stood, where our
 	// player left from, any place they know that has a way out (a_any). a_has: whether this game has that place.
@@ -386,7 +402,7 @@ namespace CrossingRules
 		{
 			for (const auto& [quest, one] : all) {
 				const auto leg = std::ranges::find(one.legs, Part::kOwed, &Leg::part);
-				if (leg != one.legs.end() && leg->known) {
+				if (leg != one.legs.end() && leg->known && one.Out()) {  // only a quest that takes its player where there is no way out
 					return std::pair{ quest, *leg };
 				}
 			}
