@@ -2245,6 +2245,8 @@ namespace WorldObjects
 		}
 	}
 
+	const PexRead::Script* ScriptFile(std::string_view a_type) { return ScriptOf(a_type); }
+
 	void ReadScripts(std::vector<std::string> a_types, std::function<void(const std::string&, const PexRead::Script*, double)> a_each)
 	{
 		if (a_types.empty()) {

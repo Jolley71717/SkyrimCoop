@@ -7,6 +7,7 @@
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
 #include "game/CellLists.h"
+#include "game/Bosses.h"
 #include "game/Changes.h"
 #include "game/Conversations.h"
 #include "game/Crime.h"
@@ -2879,10 +2880,11 @@ namespace NpcSync
 					NoteFight(npc.id, a_now);
 				}
 				// (or a script leads its boss here, and moves it too: one game runs both)
-				const bool ledHere = Fights::LeadsHere(actor.get());
+				const bool shaped = actor->IsInCombat() && Bosses::Shaped(actor.get());  // how far his script has come is known where he is run
+				const bool ledHere = Fights::LeadsHere(actor.get()) || (shaped && facts.owner == NpcRules::Owner::kUs);
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped) || ledHere;
 				facts.ledThere = facts.fighting && !ledHere && facts.owner == NpcRules::Owner::kOther &&
-								 FightRules::StaysInFight(Fights::Led(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
+								 FightRules::StaysInFight(Fights::Led(actor.get()) || Bosses::Shaped(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
 				facts.sought = Crime::Concerned(npc.id);
 				facts.sent = sentHere.contains(key);
 				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
@@ -3405,7 +3407,8 @@ namespace NpcSync
 								.twin = copy.twin,
 								.known = !Horses::Friends(key) && their != theirMade.end() && !their->second.source.Gone() && !copy.OldBody(),
 								.there = there,
-								.body = copy.bodyBack || (held && held->IsDead()) });
+								.body = copy.bodyBack || (held && held->IsDead()),
+								.doubled = there && Bosses::IsDouble(copy.placedBase) });
 							if (letGo != MadeRules::LetGo::kTakeAway) {
 								if (held) {
 									copyByActor.erase(held.get());

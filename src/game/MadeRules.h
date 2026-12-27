@@ -164,6 +164,7 @@ namespace MadeRules
 		bool known = false;   // its maker said what made it (kNpcMades), and has not said it is gone: no summon or mount
 		bool there = false;   // its actor is in our world with its 3D
 		bool body = false;    // a body, or one placed as that and dead in a moment
+		bool doubled = false;  // a boss here makes his doubles of what it is: the next to run him makes new ones (BossRules.h)
 	};
 
 	enum class LetGo : std::uint8_t
@@ -178,7 +179,7 @@ namespace MadeRules
 		if (a_facts.twin) {
 			return LetGo::kUnpair;
 		}
-		return a_facts.placed && a_facts.known && a_facts.there && !a_facts.body ? LetGo::kAdopt : LetGo::kTakeAway;
+		return a_facts.placed && a_facts.known && a_facts.there && !a_facts.body && !a_facts.doubled ? LetGo::kAdopt : LetGo::kTakeAway;
 	}
 
 	// What an adopted copy is said as: what its maker said made it, where it stands here now, made of the NPC it was

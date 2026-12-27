@@ -33,6 +33,7 @@
 #include "ApartRules.h"
 #include "game/NewGame.h"
 #include "game/Fights.h"
+#include "game/Bosses.h"
 #include "game/HitWord.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
@@ -541,6 +542,7 @@ namespace Session
 			Minds::Started(playerId);
 			Fights::Started(playerId);
 			HitWord::Started();
+			Bosses::Started();
 			Changes::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
@@ -595,6 +597,7 @@ namespace Session
 			Minds::Clear();
 			Fights::Clear();
 			HitWord::Clear();
+			Bosses::Clear();
 			Changes::Clear();
 			Dragons::Clear();
 			Allies::Clear();
@@ -2019,6 +2022,7 @@ namespace Session
 			GameThread::Stage("Fights::Frame");  // after the NPCs that changed hands
 			Fights::Frame();
 			HitWord::Frame();
+			Bosses::Frame();
 			GameThread::Stage("Crime::Frame");
 			Crime::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");

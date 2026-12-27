@@ -56,11 +56,15 @@ namespace ChangeRules
 	// once, before the next look at what is loaded lets go of it, but the others are told only when a creature's script remembers
 	// it: that comes some frames later, and without it the disable was a quest's. It is held on until it is drawn again. The times
 	// are play's (scripts stand still in a menu that stops the game).
+	// One a boss's own script takes away for a jump (BossRules.h) is told of as soon as it is gone, for a moment: it is held from the call on,
+	// before it is gone. Away longer than a jump, it is let go of, so that another game has it: there it was never out of the world.
 	class Taken
 	{
 	public:
 		static constexpr auto REMEMBERED_BY = 10s;
 		static constexpr auto DRAWN_BY = 10s;
+		static constexpr auto GONE_BY = 3s;       // a jump begins
+		static constexpr auto JUMP_LASTS = 30s;  // ... and ends (a few seconds, in the game's own scripts)
 
 		enum class Do : std::uint8_t
 		{
@@ -80,12 +84,19 @@ namespace ChangeRules
 			bool drawn = false;
 		};
 
-		explicit Taken(Clock::duration a_since) : since(a_since) {}
+		explicit Taken(Clock::duration a_since, bool a_jump = false) : jump(a_jump), since(a_since) {}
 
 		[[nodiscard]] Do Look(const Now& a_now, Clock::duration a_at)
 		{
 			switch (state) {
 			case State::kHeld:
+				if (jump && a_now.ours && !a_now.dead) {
+					if (a_now.disabled) {
+						state = State::kSaid;
+						return Do::kSay;
+					}
+					return a_at - since > GONE_BY ? Do::kLeave : Do::kNothing;
+				}
 				if (!a_now.ours || !a_now.disabled || a_now.dead) {
 					return Do::kLeave;
 				}
@@ -99,7 +110,7 @@ namespace ChangeRules
 					return Do::kLost;
 				}
 				if (a_now.disabled) {
-					return Do::kNothing;
+					return jump && a_at - since > JUMP_LASTS ? Do::kLost : Do::kNothing;
 				}
 				state = State::kBack;
 				since = a_at;
@@ -119,6 +130,7 @@ namespace ChangeRules
 			kSaid,
 			kBack,
 		};
+		bool            jump = false;
 		State           state = State::kHeld;
 		Clock::duration since{};
 	};

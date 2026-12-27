@@ -40,6 +40,9 @@ namespace Changes
 	[[nodiscard]] bool NamesCreature(const RE::EffectSetting* a_base);
 	// An effect took hold on an actor here (the magic target hook). Any thread.
 	void Touched(RE::MagicTarget* a_target, const RE::MagicTarget::AddTargetData& a_data);
+	// The script of a boss takes him out of our world for a moment (Bosses): if this game runs him he is held through it, and the
+	// others keep him unseen meanwhile. Any thread.
+	void Jumps(std::uint32_t a_npc);
 	// A friend struck an NPC we run: one that stands for a changed NPC hears it as struck by our player.
 	void Struck(RE::Actor* a_actor);
 

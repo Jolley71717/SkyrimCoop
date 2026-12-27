@@ -1,0 +1,181 @@
+#include "Test.h"
+
+#include "SourceTree.h"
+#include "game/BossRules.h"
+#include "game/ChangeRules.h"
+#include "game/FightRules.h"
+#include "game/MadeRules.h"
+
+#include <chrono>
+#include <map>
+#include <string>
+#include <vector>
+
+// A boss whose script jumps him about or makes doubles of him (src/game/BossRules.h). The scripts here are made up, in the shapes
+// the game's own have.
+
+namespace
+{
+	using namespace BossRules;
+	using namespace std::chrono_literals;
+	using PexRead::Function;
+	using PexRead::Instruction;
+	using PexRead::Script;
+
+	Instruction On(std::string a_name, std::string a_on, std::string a_result = "::nonevar", std::vector<std::string> a_args = {})
+	{
+		Instruction i{ .op = PexRead::kCallMethod, .args = { std::move(a_name), std::move(a_on), std::move(a_result) } };
+		i.args.insert(i.args.end(), a_args.begin(), a_args.end());
+		return i;
+	}
+	Instruction Set(std::string a_to, std::string a_from) { return { .op = PexRead::kAssign, .args = { std::move(a_to), std::move(a_from) } }; }
+	Instruction Not(std::string a_to, std::string a_from) { return { .op = 10, .args = { std::move(a_to), std::move(a_from) } }; }
+	Instruction Rest() { return { .op = PexRead::kCallStatic, .args = { "utility", "Wait", "::nonevar", "" } }; }
+	Instruction Go(int a_by) { return { .op = PexRead::kJump, .args = { "" }, .numbers = { a_by } }; }
+	Instruction Unless(std::string a_if, int a_by) { return { .op = PexRead::kJumpUnless, .args = { std::move(a_if), "" }, .numbers = { -1, a_by } }; }
+
+	const std::vector<Instruction> JUMP{ On("SetGhost", "self"), On("Disable", "self"), Rest(), On("MoveTo", "self", "::nonevar", { "Spot" }), On("SetGhost", "self"), On("Enable", "self") };
+	const std::vector<Instruction> DOUBLE{ On("PlaceActorAtMe", "Point", "::temp1", { "::Base_var", "", "" }), Set("::Double_var", "::temp1") };
+	const Function                 HIT{ .name = "OnHit", .code = { On("Jump", "self") } };
+
+	Shape Of(std::vector<Function> a_functions, std::string a_parent = "Actor")
+	{
+		std::map<std::string, Script> all{ { "actor", { .name = "Actor" } }, { "referencealias", { .name = "ReferenceAlias" } }, { "quest", { .name = "Quest" } } };
+		all["child"] = { .name = "Child", .parent = "Boss" };
+		all["boss"] = { .name = "Boss", .parent = std::move(a_parent), .variables = { { "::Double_var", "Actor" }, { "::Base_var", "ActorBase" } }, .functions = std::move(a_functions) };
+		return ShapeOf("child", [&](std::string_view a_n) -> const Script* { const auto it = all.find(PexRead::Lowered(a_n)); return it == all.end() ? nullptr : &it->second; });
+	}
+	Function Fn(std::string a_name, std::vector<Instruction> a_code) { return { .name = std::move(a_name), .locals = { { "::temp0", "Actor" }, { "::temp1", "Actor" }, { "local", "Actor" } }, .code = std::move(a_code) }; }
+}
+
+TEST("bosses: a jump is out of the world, moved and back in one function of a script that answers blows")
+{
+	CHECK(Of({ HIT, Fn("Jump", JUMP) }).jumps);
+	CHECK(!Of({ HIT, Fn("Jump", JUMP) }).partly);
+	CHECK(!Of({ Fn("Jump", JUMP) }).jumps);  // a dummy, a crowd: nobody fights it
+	CHECK(!Of({ HIT, Fn("Jump", JUMP) }, "Quest").Any());
+	const auto apart = Of({ HIT, Fn("Away", { On("Disable", "self"), On("MoveTo", "self") }), Fn("Back", { On("Enable", "self") }) });
+	CHECK(!apart.jumps && apart.partly);  // gone until somebody has him back, maybe never
+	const auto other = Of({ HIT, Fn("Jump", { On("Disable", "Friend"), On("MoveTo", "Friend"), On("Enable", "Friend") }) });
+	CHECK(!other.Any() && !other.partly);
+}
+
+TEST("bosses: a script on a quest's alias does it to whoever is in the alias")
+{
+	const auto get = On("GetActorRef", "self", "::temp0");
+	CHECK(Of({ HIT, Fn("Jump", { get, On("Disable", "::temp0"), get, On("MoveTo", "::temp0"), get, On("Enable", "::temp0") }) }, "ReferenceAlias").jumps);
+	CHECK(!Of({ HIT, Fn("Jump", { get, On("Disable", "::temp0"), get, On("MoveTo", "::temp0"), Set("::temp0", "Friend"), On("Enable", "::temp0") }) }, "ReferenceAlias").jumps);
+}
+
+TEST("bosses: doubles are placed by a script that answers blows, and kept in its own variables")
+{
+	const auto shape = Of({ HIT, Fn("Split", DOUBLE) });
+	CHECK((shape.places && shape.bases == std::vector<std::string>{ "::base_var" } && shape.waits.empty()));
+	CHECK((!Of({ Fn("Split", DOUBLE) }).places));  // an ambush
+	const auto loose = Of({ HIT, Fn("Split", { DOUBLE[0], Set("local", "::temp1") }) });
+	CHECK(!loose.places && loose.partly);
+}
+
+TEST("bosses: a wait that only a double ends is known, and only while one of them is none")
+{
+	const std::vector<Instruction> wait{ On("IsDisabled", "::Double_var", "::temp0"), Not("::temp0", "::temp0"), Unless("::temp0", 3), Rest(), Go(-4), On("SetStage", "Quest") };
+	const auto                     shape = Of({ HIT, Fn("Split", DOUBLE), Fn("OnDeath", wait) });
+	CHECK((shape.waits == std::vector<Wait>{ { "ondeath", { "::double_var" } } }));
+	CHECK(StuckIn(shape, "OnDeath", [](const std::string& a_v) { return a_v == "::double_var"; }) != nullptr);
+	CHECK(StuckIn(shape, "OnDeath", [](const std::string&) { return false; }) == nullptr);
+	CHECK(StuckIn(shape, "Split", [](const std::string&) { return true; }) == nullptr);
+	// one its own clock or its quest ends too goes on by itself
+	const std::vector<Instruction> clock{ Unless("fighting", 6), On("IsDead", "::Double_var", "::temp0"), Unless("::temp0", 2), On("Split", "self"), Rest(), Go(-5), On("SetStage", "Quest") };
+	CHECK(Of({ HIT, Fn("Split", DOUBLE), Fn("OnUpdate", clock) }).waits.empty());
+}
+
+TEST("bosses: where he is a copy the jump and the doubles are left out, where he is run they are made and told")
+{
+	const Shape both{ .jumps = true, .places = true };
+	for (const auto call : { Call::kOut, Call::kMove, Call::kGhost, Call::kPlace }) {
+		CHECK(Judge(both, call, { .onOwn = true, .copy = true }) == Answer::kLeaveOut);
+		CHECK(Judge({ .partly = true }, call, { .onOwn = true, .copy = true }) == Answer::kMake);
+		CHECK(Judge(both, call, { .onOwn = true }) == (call == Call::kOut ? Answer::kTell : Answer::kMake));
+	}
+	CHECK(Judge(both, Call::kPlace, { .copy = true }) == Answer::kLeaveOut);  // beside a mark
+	CHECK(Judge(both, Call::kOut, { .copy = true }) == Answer::kMake);        // a double's, a door's
+	CHECK(Judge(both, Call::kOut, { .onOwn = true, .copy = true, .ending = true }) == Answer::kMake);
+	CHECK(Judge(both, Call::kOut, { .onOwn = true, .ending = true }) == Answer::kMake);
+	CHECK(IsEnding("ondying") && IsEnding("OnDeath") && !IsEnding("OnUpdate"));
+}
+
+TEST("bosses: a runner that changes or crashes in the middle of a jump leaves him out of no game's world")
+{
+	const Shape shape{ .jumps = true };
+	struct Game
+	{
+		bool copy = false, disabled = false;
+	};
+	// the call that puts him back is not one the rule can leave out, so a script always makes it
+	const auto step = [&](Game& a_game, int a_step) {
+		if (a_step == 0 && Judge(shape, Call::kOut, { .onOwn = true, .copy = a_game.copy }) != Answer::kLeaveOut) {
+			a_game.disabled = true;
+		} else if (a_step == 2) {
+			a_game.disabled = false;
+		}
+	};
+	for (int change = 0; change <= 3; ++change) {
+		Game ours{}, theirs{ .copy = true };
+		for (int n = 0; n < 3; ++n) {
+			if (n == change) {
+				std::swap(ours.copy, theirs.copy);
+			}
+			step(ours, n);
+			step(theirs, n);
+			CHECK(n == 2 || !theirs.disabled || change == 0);
+		}
+		CHECK(!ours.disabled && !theirs.disabled);
+		Game crashed{}, left{ .copy = true };  // ours is gone for good: the other's was never out of its world
+		step(crashed, 0);
+		step(left, 0);
+		CHECK(crashed.disabled && !left.disabled);
+	}
+}
+
+TEST("bosses: a jump is held from the call on, told while he is gone, and let go of when it lasts too long")
+{
+	using ChangeRules::Taken;
+	using Do = Taken::Do;
+	Taken jump{ 10s, true };
+	CHECK(jump.Look({}, 10s) == Do::kNothing);  // called, not gone yet
+	CHECK(jump.Look({ .disabled = true }, 11s) == Do::kSay);
+	CHECK(jump.Look({ .disabled = true }, 12s) == Do::kNothing);
+	CHECK(jump.Look({}, 14s) == Do::kEnd);
+	CHECK(jump.Look({ .drawn = true }, 15s) == Do::kLeave);
+	Taken never{ 0s, true };
+	CHECK(never.Look({}, Taken::GONE_BY + 1s) == Do::kLeave);
+	Taken stays{ 0s, true };
+	CHECK(stays.Look({ .disabled = true }, 1s) == Do::kSay);
+	CHECK(stays.Look({ .disabled = true }, Taken::JUMP_LASTS) == Do::kNothing);
+	CHECK(stays.Look({ .disabled = true }, Taken::JUMP_LASTS + 1s) == Do::kLost);
+	Taken handed{ 0s, true };
+	CHECK(handed.Look({ .disabled = true }, 1s) == Do::kSay);
+	CHECK(handed.Look({ .ours = false, .disabled = true }, 2s) == Do::kLost);
+	Taken effect{ 0s };  // an effect's is as it was
+	CHECK(effect.Look({ .disabled = true }, 1s) == Do::kNothing);
+}
+
+TEST("bosses: a double its maker left behind goes, another made NPC stays")
+{
+	using MadeRules::LetGo;
+	CHECK(MadeRules::OnLetGo({ .placed = true, .known = true, .there = true }) == LetGo::kAdopt);
+	CHECK(MadeRules::OnLetGo({ .placed = true, .known = true, .there = true, .doubled = true }) == LetGo::kTakeAway);
+	CHECK(MadeRules::OnLetGo({ .placed = false, .twin = true, .known = true, .there = true, .doubled = true }) == LetGo::kUnpair);  // our own NPC is never taken away
+}
+
+TEST("bosses: the game's side asks only of what takes him away, before anything else is asked")
+{
+	const auto keeps = SourceTree::Read("src/game/Keeps.cpp");
+	const auto at = keeps.find("std::optional<BossRules::Call> BossCall");
+	const auto body = at == std::string::npos ? std::string{} : keeps.substr(at, keeps.find("bool Judge(", at) - at);
+	CHECK(body.find("kDisable") != std::string::npos && body.find("kEnable") == std::string::npos);
+	CHECK(body.find("on.IsBool() && on.GetBool()") != std::string::npos);
+	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
+	CHECK(npcs.find(".doubled = there && Bosses::IsDouble(") != std::string::npos);
+	CHECK(npcs.find("Fights::Led(actor.get()) || Bosses::Shaped(actor.get())") != std::string::npos);
+}

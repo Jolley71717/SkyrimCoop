@@ -47,6 +47,7 @@ namespace Changes
 		std::unordered_map<RE::FormID, bool>           names;    // effects looked at
 		std::mutex                                     touchedLock;
 		std::unordered_map<RE::FormID, Clock::duration> touched;  // until when, in play
+		std::set<RE::FormID>                            jumping;  // Jumps, under touchedLock too
 		std::atomic<Clock::duration::rep>               played{ 0 };  // play in this session: no time while the game is stopped
 		Clock::time_point                               lastFrame{};
 
@@ -281,6 +282,28 @@ namespace Changes
 			}
 		}
 
+		// ... or a boss's own script takes him away for a jump: held from its call on.
+		void TendJumps(Clock::duration a_now)
+		{
+			std::set<RE::FormID> ids;
+			{
+				std::scoped_lock l{ touchedLock };
+				ids.swap(jumping);
+			}
+			for (const auto id : ids) {
+				const Key  key{ id, 0 };
+				const auto actor = Find(key);
+				if (!actor || actor->IsDeleted() || actor->IsDead() || FormIds::IsRuntime(id) || held.size() >= MAX_CHANGED || NpcSync::RunnerOf(key) != ourId) {
+					continue;
+				}
+				if (const auto old = held.find(key); old != held.end() && old->second.Said()) {
+					continue;  // away already
+				}
+				held.insert_or_assign(key, ChangeRules::Taken{ a_now, true });
+				NpcSync::Hold(key, true);
+			}
+		}
+
 		void TendHeld(const SendFn& a_send, Clock::duration a_now)
 		{
 			using Do = ChangeRules::Taken::Do;
@@ -298,7 +321,7 @@ namespace Changes
 					ended.erase(key);
 					a_send(Protocol::Encode(Protocol::NpcChanged{ .key = key, .changed = true }), true);
 					++counts.said;
-					logs::info("Changes: {:08X} is changed: a script took it out of our world after an effect on it", key.id);
+					logs::info("Changes: {:08X} is out of our world by a script: the others keep theirs unseen", key.id);
 				} else if (what == Do::kEnd || what == Do::kLost) {
 					logs::info("Changes: {:08X} is itself again", key.id);
 					ended.insert(key);
@@ -341,6 +364,7 @@ namespace Changes
 		words.clear();
 		std::scoped_lock l{ touchedLock };
 		touched.clear();
+		jumping.clear();
 	}
 
 	void Frame(const SendFn& a_send)
@@ -356,6 +380,7 @@ namespace Changes
 		lastFrame = now;
 		const Clock::duration play{ played.load() };
 		TendTouched(play);
+		TendJumps(play);
 		TendHeld(a_send, play);
 		for (const auto& key : std::exchange(ended, {})) {
 			a_send(Protocol::Encode(Protocol::NpcChanged{ .key = key }), true);
@@ -444,6 +469,7 @@ namespace Changes
 		owed.clear();
 		std::scoped_lock l{ touchedLock };
 		touched.clear();
+		jumping.clear();
 	}
 
 	bool NamesCreature(const RE::EffectSetting* a_base)
@@ -476,6 +502,14 @@ namespace Changes
 		std::scoped_lock l{ touchedLock };
 		if (touched.size() < MAX_TOUCHED || touched.contains(ref->GetFormID())) {
 			touched[ref->GetFormID()] = Clock::duration{ played.load(std::memory_order_relaxed) } + ChangeRules::TOUCH_LASTS;
+		}
+	}
+
+	void Jumps(std::uint32_t a_npc)
+	{
+		if (active) {
+			std::scoped_lock l{ touchedLock };
+			jumping.insert(a_npc);
 		}
 	}
 

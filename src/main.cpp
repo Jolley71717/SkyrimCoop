@@ -76,6 +76,7 @@
 #include "game/Dragons.h"
 #include "game/Effects.h"
 #include "game/Fights.h"
+#include "game/Bosses.h"
 #include "game/HitWord.h"
 #include "game/Minds.h"
 #include "game/Party.h"
@@ -234,6 +235,7 @@ namespace
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
 		HitWord::ForgetWorld();
+		Bosses::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -311,6 +313,7 @@ namespace
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
 		HitWord::ForgetWorld();
+		Bosses::ForgetWorld();
 		Dragons::ForgetWorld(true);
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -798,6 +801,7 @@ namespace
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
 		HitWord::ForgetWorld();
+		Bosses::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
