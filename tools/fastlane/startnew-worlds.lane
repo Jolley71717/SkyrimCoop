@@ -108,7 +108,7 @@ expect engine 14 3d == 1 60
 wait 5
 dev 'console setstage MQ101 900' -- out of the opening in that world
 dev 'quest NN01'
-expect reply 'quest=NN01 .* current=0 ' -- not begun in this world
+expect reply 'quest=NN01 .* current=10 .* done=10 ' -- not begun with the friend in this world: the game itself begins this quest at 10
 wait until game 'our own opening is over: in the session.s world [(]' 90 -- as one who joins: it did not begin with the session's
 bot friend --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 200 --seconds 40 --do 5:queststage:C9BA0:15
 wait until bot:friend 'do queststage C9BA0 15' 30 -- a friend does a step of a quest
