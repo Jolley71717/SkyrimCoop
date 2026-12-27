@@ -1022,6 +1022,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodeQuestReset(a_data, true); msg && welcomed) {
 					if (msg->playerId != playerId) {
 						QuestSync::HostReset(msg->playerId);
+						Guards::HostReset();
 						QuestRewards::HostReset(msg->playerId);  // ... and the rewards heard from its world before are dropped
 					} else {
 						WorldObjects::HostReset();

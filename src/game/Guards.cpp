@@ -194,19 +194,37 @@ namespace Guards
 
 	void ForgetWorld()
 	{
-		words.NewWorld();
+		words.NewWorld(false);
 		std::scoped_lock l{ callLock };
 		calls.clear();
 	}
 
+	void AfterLoad(bool a_worked)
+	{
+		if (a_worked && QuestSync::ResetDue()) {
+			words.NewWorld(true);
+		}
+	}
+
+	void HostReset()
+	{
+		words.Clear();
+	}
+
 	void Heard(const Protocol::NpcGuard& a_msg)
 	{
+		if (QuestSync::AwaitsReset()) {
+			return;  // the host's own game, whose reset is not back yet: a word of the world before
+		}
 		++counts.heard;
 		words.Heard({ a_msg.key, a_msg.guard }, a_msg.on);
 	}
 
 	void Frame(const SendFn& a_send)
 	{
+		if (QuestSync::ResetDue()) {
+			return;  // the host's new world is not said yet: the server would forget our words with the old world's
+		}
 		std::vector<Call> now;
 		{
 			std::scoped_lock l{ callLock };

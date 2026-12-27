@@ -20,8 +20,12 @@ namespace Guards
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::NpcGuard& a_msg);
 	void Clear();
-	// A load or a new game.
+	// A load or a new game begins.
 	void ForgetWorld();
+	// ... and our player is in that world (after QuestSync's). The host's game forgets the session's words: they were of the last one.
+	void AfterLoad(bool a_worked);
+	// The host is in another world (kQuestReset): the words so far were the last one's, and the server has forgotten them too.
+	void HostReset();
 	// A script just set it so (any thread). a_id: the NPC for kGhost, its base record for the others.
 	void Called(Protocol::Guard a_guard, std::uint32_t a_id, bool a_on);
 

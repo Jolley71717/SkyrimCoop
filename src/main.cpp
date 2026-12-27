@@ -260,6 +260,7 @@ namespace
 		WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 		Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
 		QuestSync::AfterLoad(a_worked);  // ... and its quests: the host says them again, a friend asks for the session's
+		Guards::AfterLoad(a_worked);     // ... and whom scripts let be hurt: the host's world is the session's
 		QuestRewards::AfterLoad(a_worked);  // ... and its quest rewards: what our player got before is of another world
 		WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 		Rest::AfterLoad();
@@ -315,6 +316,7 @@ namespace
 		const bool other = WorldRecord::NewGame();
 		WorldObjects::AfterLoad(other);
 		QuestSync::AfterLoad(true);
+		Guards::AfterLoad(true);
 		QuestRewards::AfterLoad(true);
 		WorldClock::AfterLoad();
 		Rest::AfterLoad();

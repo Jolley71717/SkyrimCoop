@@ -6,6 +6,7 @@
 #include "ServerFixture.h"
 #include "game/GuardRules.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -87,15 +88,33 @@ TEST("guards: one never taken off is the runner's to put on, and an NPC that is 
 	CHECK((book.All() == std::vector{ Word(false, Guard::kGhost, OTHER) }));
 }
 
-TEST("guards: the book has an end, and what is in it can still change")
+TEST("guards: a full book lets its oldest word go for a new one, and what is in it can still change")
 {
 	GuardBook::Book book;
+	const auto      has = [&](std::uint32_t a_id) { return std::ranges::any_of(book.All(), [&](const NpcGuard& a_w) { return a_w.key.id == a_id; }); };
 	for (std::uint32_t i = 0; i < GuardBook::MAX_WORDS; ++i) {
+		CHECK(book.Say(ANN + i % 8, Word(false, Guard::kGhost, { 0x1000 + i, 0 }), false) == Took::kNews);
+	}
+	CHECK(book.Say(ANN, Word(true, Guard::kGhost, { 0x1000, 0 }), false) == Took::kNews);  // said anew: not the oldest any more
+	CHECK(book.All().size() == GuardBook::MAX_WORDS);
+	CHECK(book.Say(ANN, Word(false), false) == Took::kNews);
+	CHECK(book.All().size() == GuardBook::MAX_WORDS);
+	CHECK(has(ELF.id));
+	CHECK(has(0x1000));
+	CHECK(!has(0x1001));
+}
+
+TEST("guards: one player's words are so many and no more, and take the place of nobody else's")
+{
+	GuardBook::Book book;
+	CHECK(book.Say(BOB, Word(false), true) == Took::kNews);
+	for (std::uint32_t i = 0; i < 2 * GuardBook::MAX_WORDS; ++i) {
 		CHECK(book.Say(ANN, Word(false, Guard::kGhost, { 0x1000 + i, 0 }), false) == Took::kNews);
 	}
-	CHECK(book.Say(ANN, Word(false), false) == Took::kSame);
-	CHECK(book.All().size() == GuardBook::MAX_WORDS);
-	CHECK(book.Say(ANN, Word(true, Guard::kGhost, { 0x1000, 0 }), false) == Took::kNews);
+	const auto all = book.All();
+	CHECK(all.size() == GuardBook::MAX_WORDS_EACH + 1);
+	CHECK(std::ranges::find(all, Word(false)) != all.end());
+	CHECK(std::ranges::any_of(all, [](const NpcGuard& a_w) { return a_w.key.id == 0x1000 + 2 * GuardBook::MAX_WORDS - 1; }));  // the last one said
 }
 
 TEST("guards: a game makes a word once, when the NPC is there, alive and a shared quest's")
@@ -112,11 +131,29 @@ TEST("guards: a game makes a word once, when the NPC is there, alive and a share
 	CHECK(words.Make(of, Here{ .shown = true, .ofQuest = true, .on = true }) == std::optional{ false });
 	CHECK(words.Waiting().empty());
 	CHECK(!words.Make(of, Here{ .shown = true, .ofQuest = true, .on = true }));  // once: a later script of ours is said, not fought
-	words.NewWorld();
+	words.NewWorld(false);
 	CHECK(words.Make(of, Here{ .shown = true, .ofQuest = true, .on = true }) == std::optional{ false });
-	words.NewWorld();
+	words.NewWorld(false);
 	CHECK(!words.Make(of, Here{ .shown = true, .ofQuest = true }));  // the save has him so
 	CHECK(words.Waiting().empty());
+}
+
+TEST("guards: the host's load of a save from before a script took it off makes no word of the world that is gone")
+{
+	using GuardRules::Here;
+	GuardRules::Words    words;
+	const GuardRules::Of heard{ ELF, Guard::kInvulnerable };
+	const GuardRules::Of ours{ OTHER, Guard::kGhost };
+	const Here           safe{ .shown = true, .ofQuest = true, .on = true };
+	words.Heard(heard, false);
+	CHECK(words.Make(heard, safe) == std::optional{ false });
+	CHECK(words.Ours(ours, false));
+	words.NewWorld(false);  // SKSE's word that a load begins, whoever's it is
+	words.NewWorld(true);
+	CHECK(words.Waiting().empty());
+	CHECK(!words.Make(heard, safe));  // still safe there, and saved so
+	CHECK(!words.Make(ours, safe));
+	CHECK(words.Ours(heard, false));  // the script runs again in that world: news once more
 }
 
 TEST("guards: what a script did is told wherever the NPC is, as long as it lives and a shared quest holds it")
@@ -193,4 +230,29 @@ TEST("guards server: the others hear it, the sayer named; a late script is answe
 	f.fake->Deliver(1, Protocol::Encode(Word(false, Guard::kGhost, { 0xFF000801, 1 })));  // one a game made: each its own
 	REQUIRE(f.fake->Settle());
 	CHECK(Words(f, 2).empty());
+}
+
+TEST("guards server: the host's new world forgets every word, and one said before its game heard of it is dropped")
+{
+	Fixture f;
+	Join(f, 1);
+	Join(f, 2);
+	REQUIRE(f.fake->Settle());
+	(void)Words(f, 1);
+	f.fake->Deliver(2, Protocol::Encode(Word(false)));
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 1).size() == 1);
+
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
+	f.fake->Deliver(2, Protocol::Encode(Word(false, Guard::kGhost, OTHER)));  // on its way as the host loaded
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 1).empty());
+	Join(f, 3);
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 3).empty());
+
+	f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(2, Protocol::Encode(Word(false, Guard::kGhost, OTHER)));
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 1).size() == 1);
 }
