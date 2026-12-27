@@ -93,7 +93,7 @@ namespace ControlsRule
 	// every row that is a scene of the quest (or a script that takes seconds). It is over, whatever ended it (the player who began
 	// it died, loaded or left the session), once no scene of the quest has played here for SCENE_OVER, or one plays on and on with
 	// no new stage for SCENE_STUCK: all of it play in which our player can neither move nor is asked anything. No row is without
-	// this end: a quest that never gives the controls back would keep our player for good.
+	// this end: a quest that never gives the controls back would keep our player for good. A quest that has stopped is over at once.
 	inline constexpr auto SCENE_OVER = std::chrono::seconds{ 90 };
 	inline constexpr auto SCENE_STUCK = std::chrono::minutes{ 10 };
 	// Moved by the game, or seated for a quest that carries them, our player is under way, a scene playing or not: nothing is over
@@ -196,6 +196,16 @@ namespace ControlsRule
 		[[nodiscard]] std::optional<Why> Match(std::size_t a_row, const Here& a_here) const
 		{
 			const auto& row = ROWS[a_row];
+			// Its quest took them and has stopped since, or was finished by a friend: nothing of it can come any more. A loaded save's
+			// is most often over for long, and rightly: only one that never came to its giving stage says something, and later.
+			if (!a_here.running && !row.loadOnly) {
+				if (tookThem[a_row]) {
+					return a_here.given ? Why::kGivenAlready : a_here.past ? Why::kPassed : Why::kSceneOver;
+				}
+				if (sinceLoad && a_here.taken && row.take != 0 && !a_here.given && !a_here.past && off >= SCENE_OVER + row.wait) {
+					return Why::kSceneOver;
+				}
+			}
 			// It took them, nothing of it goes on here, and the stage that gives them back never came. A row for a loaded save says
 			// nothing in play.
 			if (over[a_row] && (sinceLoad || (tookThem[a_row] && !row.loadOnly))) {
@@ -207,9 +217,8 @@ namespace ControlsRule
 			if (row.loadOnly) {
 				return a_here.given && a_here.taken && sinceLoad ? std::optional{ Why::kGivenAlready } : std::nullopt;
 			}
-			// Its quest may have ended since it took them (a friend's end of it). A loaded save's says nothing then: it may be
-			// long over.
-			if (a_here.taken && !a_here.given && a_here.past && (tookThem[a_row] || (sinceLoad && a_here.running))) {
+			// A loaded save's says nothing once its quest has ended: it may be long over.
+			if (a_here.taken && !a_here.given && a_here.past && (tookThem[a_row] || sinceLoad) && a_here.running) {
 				return Why::kPassed;
 			}
 			if (!a_here.running || !a_here.taken || !(tookThem[a_row] || sinceLoad)) {
