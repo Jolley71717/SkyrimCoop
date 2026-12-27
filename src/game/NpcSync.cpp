@@ -20,6 +20,7 @@
 #include "game/Fights.h"
 #include "game/Followers.h"
 #include "game/HorseRules.h"
+#include "game/HitWord.h"
 #include "game/Horses.h"
 #include "game/Furniture.h"
 #include "game/Guards.h"
@@ -5622,6 +5623,7 @@ namespace NpcSync
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
 			Changes::Struck(actor.get());
+			HitWord::Landed(actor.get(), by, hit.flags);  // after what it took, as its scripts would find it
 			if (theirs && !actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}

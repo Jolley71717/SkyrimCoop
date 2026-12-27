@@ -76,6 +76,7 @@
 #include "game/Dragons.h"
 #include "game/Effects.h"
 #include "game/Fights.h"
+#include "game/HitWord.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/PingWheelHud.h"
@@ -232,6 +233,7 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
+		HitWord::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -308,6 +310,7 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
+		HitWord::ForgetWorld();
 		Dragons::ForgetWorld(true);
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -556,6 +559,7 @@ namespace
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		Effects::Install();  // the scripts' word of an effect told already (says why if not)
 		Fights::Install();  // what scripts hear of a fight, and whose script leads a boss (says why if not)
+		HitWord::Install();  // the blows the engine reports itself
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
@@ -793,6 +797,7 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Fights::ForgetWorld();
+		HitWord::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
