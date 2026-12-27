@@ -288,6 +288,7 @@ notice.password_for_now = Votre nouveau mot de passe est valable jusqu'à la fer
 notice.password_lost = Le mot de passe enregistré est illisible sur ce PC. Saisissez-le à nouveau dans les réglages.
 notice.no_answer = Steam ne vous a pas fait entrer dans la partie de votre ami. Demandez une invitation ou réessayez.
 notice.no_menu = Le menu de SkyrimCoop n'a pas pu être chargé. Réinstallez le mod.
+notice.menu_kept_out = Le menu de SkyrimCoop ne se charge pas. Dans Skyrim.ini, mettez bInvalidateOlderFiles=1 sous [Archive].
 report.written = Rapport de bug SkyrimCoop : {file}. Dossier : menu SkyrimCoop, « À propos ».
 report.after_problem = Le jeu a planté ou figé. Voir « À propos » dans le menu SkyrimCoop{key}.
 report.failed = Le rapport de bug SkyrimCoop n'a pas pu être écrit. SkyrimCoop.log indique pourquoi.

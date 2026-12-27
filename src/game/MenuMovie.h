@@ -1,6 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // The menu's movie file, Data/Interface/SkyrimCoop/Menu.swf: an empty stage of 1280 by 720, which the plugin draws on
@@ -10,6 +14,35 @@
 // The format: Adobe's "SWF File Format Specification", version 19. Skyrim's player runs ActionScript 2 movies.
 namespace MenuMovie
 {
+	// Why the game did not load it. A file outside the archives is found only when bInvalidateOlderFiles (Skyrim.ini,
+	// [Archive]) is on as the game starts (+65DE40, read at +65E02E; SE +5B7640). It is on by itself where no ini names it.
+	enum class Why : std::uint8_t
+	{
+		kMissing,  // no such file: installing the mod again brings it
+		kKeptOut,  // it is there, and the game's setting keeps it out
+		kUnknown,  // it is there and let in, and does not load: a broken file, perhaps
+	};
+
+	// a_letIn: the setting as the game has it; none: it could not be read, and is not blamed.
+	[[nodiscard]] constexpr Why WhyNot(bool a_there, std::optional<bool> a_letIn)
+	{
+		return !a_there ? Why::kMissing : a_letIn == false ? Why::kKeptOut : Why::kUnknown;
+	}
+
+	// The line on the screen (a text's key): what the player can do about it.
+	[[nodiscard]] constexpr std::string_view NoticeOf(Why a_why)
+	{
+		return a_why == Why::kKeptOut ? "notice.menu_kept_out" : "notice.no_menu";
+	}
+
+	// The log's line: both facts, whatever the cause.
+	[[nodiscard]] inline std::string LogOf(std::string_view a_file, bool a_there, std::optional<bool> a_letIn)
+	{
+		const auto why = WhyNot(a_there, a_letIn);
+		return std::format("{} could not be loaded: the file is {}, bInvalidateOlderFiles is {}: {}", a_file, a_there ? "there" : "not there", !a_letIn ? "not known" : *a_letIn ? "1" : "0",
+			why == Why::kKeptOut ? "set it to 1 in Skyrim.ini, under [Archive]" : "install the mod again");
+	}
+
 	[[nodiscard]] inline std::vector<std::uint8_t> Make()
 	{
 		constexpr std::uint8_t  VERSION = 8;
