@@ -18,6 +18,17 @@ namespace ControlsRule
 {
 	using Clock = std::chrono::steady_clock;
 
+	// Where a script leaves our player standing without controls, when no trigger box can be asked for it: one that deletes itself
+	// as it takes them, or a move to another place.
+	struct Spot
+	{
+		std::uint32_t space = 0;   // the cell, or the world out of doors (Skyrim.esm); 0: none
+		float         x = 0.0f;
+		float         y = 0.0f;
+		float         z = 0.0f;
+		float         reach = 0.0f;
+	};
+
 	// A quest that takes the player's movement and gives it back by another stage.
 	struct Row
 	{
@@ -32,6 +43,11 @@ namespace ControlsRule
 		bool                 loadOnly = false; // only for a save made without the controls; its quest may have stopped since
 		bool                 rides = false;    // our player sits on or in what carries them between its two stages
 		std::uint16_t        past = 0;         // the quest at this stage or a higher one went past its giving stage; 0: not told so
+		Spot                 spot{};           // instead of a trigger box
+		bool                 quiet = false;    // its giving stage done, a scene of it that still plays here has SCENE_OVER to give them back
+
+		// Taken by a place our player is in, whatever the quest's stage.
+		[[nodiscard]] constexpr bool ByPlace() const { return trigger != 0 || spot.space != 0; }
 	};
 	inline constexpr std::array ROWS{
 		// Mercer, in Irkngthand: TG08BEncounterTrigger01Script takes the controls and sets 35 at whatever stage the quest is;
@@ -60,6 +76,13 @@ namespace ControlsRule
 		// is not past it our player's own scene is on, and sets it itself
 		Row{ .quest = "MQ201", .take = 95, .give = 100, .wait = std::chrono::seconds{ 60 }, .rides = true, .past = 102 },
 		Row{ .quest = "DA01", .take = 75, .give = 85, .wait = std::chrono::seconds{ 60 }, .past = 80 },
+		// the Companions' ceremony, in the yard behind their hall: C02CeremonyTriggerScript (the box 000734BE, which deletes itself) takes
+		// them while the quest runs, whatever its stage; the end of the ceremony's scene gives them back and sets 20. A friend may have
+		// been through it, and the quest runs on to 200, which stops that scene and gives nothing back
+		Row{ .quest = "C02", .give = 20, .spot = { .space = 0x0001A26F, .x = 29536.0f, .y = -4080.0f, .z = -2624.0f, .reach = 400.0f }, .quiet = true },
+		// Astrid's shack: pDBEntranceQuestScript brings a sleeper there without controls until DB02 30, and only the talk she begins
+		// gives them back. She begins it before DB02 10 alone, which that talk sets: not when a friend had it, nor dead (220)
+		Row{ .quest = "DB02", .give = 10, .past = 220, .spot = { .space = 0x00050F1E, .x = 1764.0f, .y = 1049.0f, .z = 7519.0f, .reach = 2000.0f } },
 	};
 
 	// A row's quest as this game has it now.
@@ -69,7 +92,7 @@ namespace ControlsRule
 		bool taken = false;      // its taking stage is done (never for a trigger alone)
 		bool given = false;      // its giving stage is done
 		bool past = false;       // the quest went past its giving stage (Row::past), done or not
-		bool atTrigger = false;  // our player is by its trigger
+		bool atTrigger = false;  // our player is by its trigger, or in its spot
 		bool inHall = true;      // our player is in its hall (true when it has none, or the cell is not known)
 		bool scene = false;      // a scene of the quest plays here
 		std::uint16_t current = 0;  // the quest's stage
@@ -137,6 +160,7 @@ namespace ControlsRule
 			couldMove = a_player.canMove;
 			const auto step = last ? std::min<Clock::duration>(a_now - *last, LONGEST_LOOK) : Clock::duration{ 0 };
 			last = a_now;
+			dark = a_player.canMove || wentOff ? Clock::duration{ 0 } : dark + step;
 			sinceLoad = !a_player.canMove && (first || sinceLoad);
 			on = a_player.canMove ? on + step : Clock::duration{ 0 };
 			if (on >= LASTING) {
@@ -166,7 +190,9 @@ namespace ControlsRule
 					takenAt[k] = a_now;
 				}
 				// a stage done long ago says nothing of who took the controls now
-				tookThem[k] = !a_player.canMove && (tookThem[k] || (takenAt[k] && a_now - *takenAt[k] <= JUST_TAKEN) || (wentOff && ROWS[k].take == 0 && here.atTrigger));
+				tookThem[k] = !a_player.canMove && (tookThem[k] || (takenAt[k] && a_now - *takenAt[k] <= JUST_TAKEN) || (wentOff && ROWS[k].take == 0 && here.atTrigger) ||
+					// a script that takes them and only then moves our player to its spot, a load in between
+					(ROWS[k].spot.space != 0 && here.atTrigger && !sinceLoad && dark <= JUST_TAKEN));
 			}
 			if (again) {
 				off = Clock::duration{ 0 };
@@ -211,8 +237,11 @@ namespace ControlsRule
 			if (over[a_row] && (sinceLoad || (tookThem[a_row] && !row.loadOnly))) {
 				return Why::kSceneOver;
 			}
-			if (row.trigger != 0) {
-				return a_here.given && a_here.atTrigger ? std::optional{ Why::kGivenAlready } : std::nullopt;
+			if (row.ByPlace()) {
+				if (!a_here.atTrigger || (row.quiet && a_here.scene && off < SCENE_OVER)) {
+					return std::nullopt;
+				}
+				return a_here.given ? std::optional{ Why::kGivenAlready } : a_here.past ? std::optional{ Why::kPassed } : std::nullopt;
 			}
 			if (row.loadOnly) {
 				return a_here.given && a_here.taken && sinceLoad ? std::optional{ Why::kGivenAlready } : std::nullopt;
@@ -230,6 +259,7 @@ namespace ControlsRule
 		std::optional<Clock::time_point>                             last;
 		Clock::duration                                              off{};
 		Clock::duration                                              on{};
+		Clock::duration                                              dark{};             // off, whatever has our player
 		Clock::duration                                              way{};              // moved by the game
 		bool                                                         couldMove = false;  // as of the last look
 		bool                                                         sinceLoad = false;  // off at the first look, and ever since

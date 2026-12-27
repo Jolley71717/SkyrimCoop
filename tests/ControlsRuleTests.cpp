@@ -358,7 +358,7 @@ TEST("controls: a stage that gives them back and was left out here: given back 6
 		}
 	}
 	for (const auto& row : ROWS) {
-		CHECK((row.past != 0) == (row.quest == "MQ201" || row.quest == "DA01"));
+		CHECK((row.past != 0) == (row.quest == "MQ201" || row.quest == "DA01" || row.quest == "DB02"));
 		CHECK((row.past == 0 || row.past > row.take));
 	}
 }
@@ -435,7 +435,7 @@ TEST("controls: no row keeps our player for good: whoever began it died, loaded 
 			Play  play;
 			auto& here = play.heres[k];
 			here.running = true;
-			here.atTrigger = row.trigger != 0;
+			here.atTrigger = row.ByPlace();
 			play.Run(5);
 			here.taken = row.take != 0;
 			here.current = row.take;
@@ -468,7 +468,7 @@ TEST("controls: no row keeps our player for good: whoever began it died, loaded 
 		saved.running = true;
 		saved.taken = row.take != 0;
 		saved.current = row.take;
-		saved.atTrigger = row.trigger != 0;
+		saved.atTrigger = row.ByPlace();
 		load.player.canMove = false;
 		int        at = 0;
 		const auto back = load.Run(1000, seconds{ 1 }, &at);
@@ -490,7 +490,7 @@ TEST("controls: a quest that stops, or is finished by a friend, while it holds o
 			Play  play;
 			auto& here = play.heres[k];
 			here.running = here.scene = true;
-			here.atTrigger = row.trigger != 0;
+			here.atTrigger = row.ByPlace();
 			play.Run(5);
 			here.taken = row.take != 0;
 			play.player.canMove = false;
@@ -529,7 +529,7 @@ TEST("controls: under way, no scene playing, is not over: carried by a dragon or
 		Play  play;
 		auto& here = play.heres[a_row];
 		here.running = true;
-		here.atTrigger = ROWS[a_row].trigger != 0;
+		here.atTrigger = ROWS[a_row].ByPlace();
 		play.Run(5);
 		here.taken = ROWS[a_row].take != 0;
 		play.player.canMove = false;
@@ -593,6 +593,111 @@ TEST("controls: Maro's trigger near by is not what took them when they went off 
 	play.Run(5);
 	here.atTrigger = true;
 	CHECK(!play.Run(1000).has_value());
+}
+
+TEST("controls: the Companions' yard walked into after a friend's ceremony: given back, and a ceremony that still plays has its time")
+{
+	const auto yard = [](bool a_scene) {
+		Play  play;
+		auto& here = play.heres[RowOf("C02")];
+		here.running = true;
+		here.given = true;  // the friend's 20
+		here.scene = a_scene;
+		play.Run(5);
+		here.atTrigger = true;
+		play.player.canMove = false;
+		return play;
+	};
+	{
+		auto       play = yard(false);
+		int        at = 0;
+		const auto back = play.Run(200, seconds{ 1 }, &at);
+		REQUIRE(back.has_value());
+		CHECK(ROWS[back->row].quest == "C02");
+		CHECK(back->why == Why::kGivenAlready);
+		CHECK(at == 30);
+	}
+	{
+		auto play = yard(true);
+		int  at = 0;
+		CHECK(play.Run(200, seconds{ 1 }, &at).has_value());  // one that hangs keeps nobody for good
+		CHECK(at == 90);
+	}
+	{
+		// held in the ceremony, and the friend brings the quest to its end: its scene is stopped
+		Play  play;
+		auto& here = play.heres[RowOf("C02")];
+		here.running = here.scene = true;
+		play.Run(5);
+		here.atTrigger = true;
+		play.player.canMove = false;
+		CHECK(!play.Run(60).has_value());
+		here.given = true;
+		here.running = here.scene = false;
+		int at = 0;
+		CHECK(play.Run(200, seconds{ 1 }, &at).has_value());
+		CHECK(at <= 31);
+	}
+	auto away = yard(false);
+	away.heres[RowOf("C02")].atTrigger = false;
+	CHECK(!away.Run(1000).has_value());  // something else took them, elsewhere
+}
+
+TEST("controls: Astrid's shack: a sleeper she has no word for is given them back, one she can still speak to waits for her")
+{
+	const auto shack = [](bool a_given, bool a_past, bool a_running) {
+		Play  play;
+		auto& here = play.heres[RowOf("DB02")];
+		here.running = a_running;
+		here.given = a_given;
+		here.past = a_past;
+		play.Run(5);
+		play.player.canMove = false;  // taken by the bed, and brought there after it
+		play.Run(1);
+		here.atTrigger = true;
+		return play;
+	};
+	{
+		auto       play = shack(true, false, true);  // a friend had her talk
+		const auto back = play.Run(40);
+		REQUIRE(back.has_value());
+		CHECK(ROWS[back->row].quest == "DB02");
+		CHECK(back->why == Why::kGivenAlready);
+	}
+	for (const bool running : { true, false }) {
+		auto       play = shack(false, true, running);  // a friend killed her
+		const auto back = play.Run(40);
+		REQUIRE(back.has_value());
+		CHECK(back->row == RowOf("DB02"));
+	}
+	{
+		auto play = shack(false, false, true);
+		CHECK(!play.Run(60).has_value());
+		play.player.busy = true;  // she speaks, for as long as our player likes
+		CHECK(!play.Run(1000).has_value());
+		play.player.busy = false;
+		CHECK(play.Run(200).has_value());  // she never came to it
+	}
+	{
+		// a save made there, and loaded
+		Play  load;
+		auto& here = load.heres[RowOf("DB02")];
+		here.past = true;
+		here.atTrigger = true;
+		load.player.canMove = false;
+		CHECK(load.Run(40).has_value());
+	}
+	{
+		// off for long elsewhere, then in the shack: not the shack's
+		Play  play;
+		auto& here = play.heres[RowOf("DB02")];
+		here.running = true;
+		play.Run(5);
+		play.player.canMove = false;
+		play.Run(10);
+		here.atTrigger = true;
+		CHECK(!play.Run(1000).has_value());
+	}
 }
 
 TEST("controls: the peace council's talks stop with our player at the table: given back two minutes later, not while they go on")

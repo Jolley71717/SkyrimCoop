@@ -39,6 +39,14 @@ namespace ControlsBack
 			return same && trigger->GetPosition().GetDistance(a_player->GetPosition()) <= AT_TRIGGER;
 		}
 
+		bool AtSpot(const RE::PlayerCharacter* a_player, const ControlsRule::Spot& a_spot)
+		{
+			const auto cell = a_player->GetParentCell();
+			const auto world = a_player->GetWorldspace();
+			const bool there = a_spot.space != 0 && cell && (cell->IsInteriorCell() ? cell->GetFormID() == a_spot.space : world && world->GetFormID() == a_spot.space);
+			return there && a_player->GetPosition().GetDistance({ a_spot.x, a_spot.y, a_spot.z }) <= a_spot.reach;
+		}
+
 		// A scene of the quest plays in this game (BGSScene::isPlaying, as Scene.IsPlaying answers).
 		bool ScenePlays(std::string_view a_quest)
 		{
@@ -61,7 +69,7 @@ namespace ControlsBack
 				here.taken = quest->first;
 				here.given = quest->second;
 				here.past = row.past != 0 && quest->current >= row.past;
-				here.atTrigger = AtTrigger(a_player, row.trigger);
+				here.atTrigger = AtTrigger(a_player, row.trigger) || AtSpot(a_player, row.spot);
 				here.inHall = row.hall == 0 || !cell || cell->GetFormID() == row.hall;
 				here.scene = ScenePlays(row.quest);
 				here.current = quest->current;
