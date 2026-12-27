@@ -2159,7 +2159,7 @@ namespace DevCommands
 			// through it
 			const auto root = actor->Get3D();
 			add("culled", root ? flag(root->GetAppCulled()) : "none");
-			add("ghost", !actor->IsGhost() ? "none" : actor->extraList.HasType(RE::ExtraDataType::kGhost) ? "saved" : "told");
+			add("ghostBy", !actor->IsGhost() ? "none" : actor->extraList.HasType(RE::ExtraDataType::kGhost) ? "saved" : "told");
 			const auto controller = actor->GetCharController();
 			add("walkThrough", controller ? flag(controller->flags.all(RE::CHARACTER_FLAGS::kNoCharacterCollisions)) : "none");
 			// marked for the engine to end the form as its cell lets go of it (EngineDelete)

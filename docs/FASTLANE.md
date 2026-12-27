@@ -206,7 +206,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `minds` `mindLeft` | how many timed effects on its mind (calm, fear, fury, courage, turn undead, paralysis, Dragonrend) are in force on it, and the longest's seconds left |
 | `ghost` `restrained` `mayFly` | whether blows and spells pass through it, whether its life state is restrained, and whether it may fly: what a quest can hold a dragon by |
 | `essential` | the actor's essential bit, as the engine worked it out last |
-| `culled` `walkThrough` `ghost` `disabled` | its 3D there but not drawn; other characters walk through it; whether the engine lets anything hit it (`none`: all does; `saved`: nothing, by the game's own flag, which a save keeps; `told`: nothing, with no such flag); switched off |
+| `culled` `walkThrough` `ghostBy` `disabled` | its 3D there but not drawn; other characters walk through it; whether the engine lets anything hit it (`none`: all does; `saved`: nothing, by the game's own flag, which a save keeps; `told`: nothing, with no such flag); switched off |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `package` `pathing` | the AI package it runs (its form id); whether it follows a path (`none`: not loaded, or riding) |
