@@ -607,6 +607,9 @@ namespace AltarRules
 				Begin(a_batch.session);
 			}
 			for (const auto& altar : a_batch.altars) {
+				if (altar.each) {
+					continue;  // no altar: one that every world has its own item for (HeldRules.h)
+				}
 				std::vector<Told> word;
 				for (const auto& one : altar.things) {
 					word.push_back({ { one.base, one.count, one.via }, one.playerId == a_ourId ? 0 : one.playerId, one.stamp });

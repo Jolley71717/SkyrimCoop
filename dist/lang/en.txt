@@ -403,6 +403,7 @@ rest.why_down = down
 talk.line = {speaker}: {line}
 talk.busy = {name} is talking with {player}.
 talk.another = another player
+held.theirs = It isn't yours, {player} put it there and gets it back.
 looks.missing = {player} uses items from mods you don't have ({mods}). You see other ones.
 
 quest.other_version = Your {plugin} is another version. Quests that differ are yours alone.

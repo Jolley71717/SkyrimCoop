@@ -90,12 +90,12 @@ namespace PuzzleStates
 			return cell && cell->IsAttached();
 		}
 
-		// Whether how it stands is nobody else's word: a door's, a trap's, a trigger area's and an altar's are.
+		// Whether how it stands is nobody else's word: a door's, a trap's, a trigger area's, an altar's and what holds an item (Held) are.
 		bool May(RE::TESObjectREFR* a_ref)
 		{
 			return a_ref && RefRules::Shareable(a_ref->GetFormID()) && !a_ref->IsDeleted() && a_ref->GetBaseObject() && !a_ref->Is(RE::FormType::ActorCharacter) &&
 			       !a_ref->GetBaseObject()->Is(RE::FormType::Door) && !a_ref->extraList.HasType(RE::ExtraDataType::kPrimitive) && !Traps::IsTrap(a_ref) &&
-			       WorldObjects::AltarOf(a_ref).named.empty();
+			       WorldObjects::AltarOf(a_ref).named.empty() && !WorldObjects::HeldAt(a_ref);
 		}
 
 		struct Bound

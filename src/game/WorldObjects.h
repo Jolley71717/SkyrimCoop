@@ -2,9 +2,11 @@
 
 #include "Protocol.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -90,6 +92,11 @@ namespace WorldObjects
 	[[nodiscard]] std::vector<Altars::Place> AltarsOf(RE::TESObjectREFR* a_ref);
 	// ... a_ref alone.
 	[[nodiscard]] Altars::Place AltarOf(RE::TESObjectREFR* a_ref);
+
+	// What a_ref holds for whoever uses it (docs/DESIGN.md, "Things that hold an item"), by its own scripts; none: nothing. Any thread.
+	[[nodiscard]] std::optional<Held::Place> HeldAt(RE::TESObjectREFR* a_ref);
+	// Every placed thing with a script bound now that holds something. For the developer channel: it reads many scripts.
+	[[nodiscard]] std::vector<Held::Place> HeldThings();
 
 	// a_count of a_base left our player's inventory (the container event's sinks, any thread): how many of them were their
 	// own, which the session hears of as it does of any move of our player's, and how many were lent, which it never does

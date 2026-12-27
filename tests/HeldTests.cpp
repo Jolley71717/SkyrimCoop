@@ -502,6 +502,122 @@ TEST("held: a friend's gem taken out is the friend's again, and whoever takes it
 	CHECK(group.games[0].world.hall.Bag() == 1);
 }
 
+TEST("held: a gem whose owner is away when it is taken out is in their own world once, whatever save they come back with")
+{
+	const auto one = [](const Halls& a_group, std::size_t a_who, int a_bag) {
+		const auto& hall = a_group.games[a_who].world.hall;
+		return hall.Bag() == a_bag && hall.Own() == 1 && !hall.full[0];
+	};
+	for (const bool before : { true, false }) {  // the save they load: from before they laid it, or after
+		Halls group;
+		group.Adds(1, false);
+		group.Adds(0, false);
+		if (before) {
+			group.Saves(0);
+		}
+		group.Uses(0, 0);
+		group.Settles();
+		if (!before) {
+			group.Saves(0);
+		}
+		group.Leaves(0);
+		group.Uses(1, 0);  // nobody is kept from it
+		group.Settles();
+		CHECK(!group.games[1].world.hall.full[0]);
+		CHECK(group.games[1].world.hall.Bag() == 0);
+		group.Loads(0);
+		group.Joins(0);
+		group.Settles();
+		CHECK(one(group, 0, 1));
+	}
+	// Loaded in the session, after it came back.
+	Halls group;
+	group.Adds(1, false);
+	group.Adds(0, false);
+	group.Uses(0, 0);
+	group.Settles();
+	group.Saves(0);
+	group.Uses(1, 0);
+	group.Settles();
+	CHECK(one(group, 0, 1));
+	group.Loads(0);
+	group.Settles();
+	CHECK(one(group, 0, 1));
+}
+
+TEST("held: a gem whose owner never comes back holds nobody up, and stays in the owner's own world")
+{
+	Halls group;
+	group.Adds(1, false);
+	group.Adds(1, false);
+	group.Adds(0, false);
+	group.Uses(0, 0);
+	group.Settles();
+	group.Leaves(0);
+	group.Uses(1, 0);
+	group.Settles();
+	group.Uses(1, 0);  // their own
+	group.Settles();
+	CHECK(group.games[1].world.hall.own[0]);
+	CHECK(group.games[2].world.hall.full[0]);
+	CHECK(group.games[0].world.hall.Own() == 1);
+	CHECK(group.games[0].world.hall.full[0]);
+	group.Uses(0, 0);  // alone, in their own world
+	CHECK(group.games[0].world.hall.Bag() == 1);
+}
+
+TEST("held: two who take a gem out at once leave the socket empty for all, and the gem with who laid it")
+{
+	Halls group;
+	group.Adds(1, false);
+	group.Adds(0, false);
+	group.Adds(0, false);
+	group.Uses(0, 0);
+	group.Settles();
+	group.Uses(1, 0);
+	group.Uses(2, 0);
+	group.Settles();
+	CHECK(group.games[0].world.hall.Bag() == 1);
+	CHECK(group.games[1].world.hall.Bag() == 0);
+	CHECK(group.games[2].world.hall.Bag() == 0);
+	for (const auto& game : group.games) {
+		CHECK(!game.world.hall.full[0]);
+	}
+}
+
+TEST("held: another gem in the socket than the session's is taken out first, and one gem changed for another is news")
+{
+	constexpr std::uint32_t GREEN = CUBE + 1;
+	const auto              word = [](std::uint32_t a_base, std::uint32_t a_turn) {
+        return Protocol::Altar{ .ref = 0x100, .playerId = 2, .things = { { a_base, 1 } }, .cell = PLACE, .each = true, .turn = a_turn };
+	};
+	Each book;
+	book.Session(true);
+	book.Moved(0x100, CUBE, PLACE, true, true, Who::kNobody, T0);  // ours, from before this session
+	book.Heard(word(GREEN, 1), false, true, T0);
+	CHECK(book.LaidBy(0x100) == 2);
+	CHECK((book.Owes(0x100) == std::optional{ Run{} }));
+	CHECK(book.GivesUs(0x100, false));
+	book.Moved(0x100, CUBE, PLACE, false, false, Who::kNobody, T0);
+	CHECK((book.Owes(0x100) == std::optional{ Run{ GREEN, 1 } }));
+	book.Moved(0x100, GREEN, PLACE, true, false, Who::kNobody, T0);
+	CHECK(!book.Owes(0x100));
+	CHECK(!book.GivesUs(0x100, false));
+
+	// Our player takes the green one out and lays the blue one before the first is told.
+	book.Moved(0x100, GREEN, PLACE, false, false, Who::kOurs, T0);
+	book.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0 + 1s);
+	const auto said = book.Say(T0 + 1s + HeldRules::SETTLE);
+	REQUIRE(said.size() == 1);
+	REQUIRE(said[0].things.size() == 1);
+	CHECK(said[0].things[0].base == CUBE);
+	// ... and the same one laid again is none.
+	book.Heard(word(CUBE, 2), true, false, T0 + 6s);
+	book.Moved(0x100, CUBE, PLACE, false, false, Who::kOurs, T0 + 7s);
+	book.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0 + 8s);
+	CHECK(book.Say(T0 + 8s + HeldRules::SETTLE).empty());
+}
+
 TEST("held: whatever two or three players lay, take, leave, load and join late, no world has fewer cubes than the quest gave it, nor a gem more or less than it had, and all stand alike")
 {
 	std::mt19937 dice{ 53 };

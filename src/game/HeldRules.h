@@ -21,7 +21,8 @@
 // - one certain thing (a reference of the plugin: a quest's Dwemer cube, which every world has its own of) comes to our player,
 //   whoever laid it, so nobody is ever short of one the quest needs;
 // - one of a kind (a gem) comes to our player if it was theirs, and to nobody here if a friend's was laid: that friend has it
-//   back in their own game. So a bag and what of it lies in things are the same in number, whatever anybody does.
+//   back in their own game, at once or whenever they are next near it. So a bag and what of it lies in things are the same in
+//   number, whatever anybody does, and anyone may empty a socket to lay another kind there, whoever laid the first.
 //
 // How a thing stands here is known from what its script took and gave. One nobody has touched is not known: told of nothing, a
 // full one gives and an empty one does nothing, and either way it is empty after.
@@ -55,21 +56,22 @@ namespace HeldRules
 	class Each
 	{
 	public:
-		// The thing's script took one of a_base (it is full now), or gave it (it is empty). a_own: it came out of our player's bag.
+		// The thing's script took one of a_base (it is full now), or gave it (it is empty). a_own: it came out of our player's bag. For
+		// certain things a_base is one and the same whichever of them it was: any fills the thing for all.
 		void Moved(std::uint32_t a_ref, std::uint32_t a_base, std::uint32_t a_cell, bool a_took, bool a_own, Who a_who, Clock::time_point a_now)
 		{
 			const auto one = a_base != 0 ? At(a_ref) : nullptr;
 			if (!one) {
 				return;
 			}
-			one->base = a_base;
 			one->cell = a_cell != 0 ? a_cell : one->cell;
 			if (a_who == Who::kOurs) {
 				if (!one->use) {
-					one->use = Use{ .before = !a_took };  // it took one, so it was empty
+					one->use = Use{ .before = !a_took, .base = a_base };  // it took one, so it was empty
 				}
 				one->use->last = a_now;
 			}
+			one->base = a_base;
 			one->full = a_took;
 			one->own = a_took && a_own;
 		}
@@ -81,6 +83,13 @@ namespace HeldRules
 			return a_certain || it == things.end() || it->second.full != true || it->second.own;
 		}
 
+		// Who the session says laid what lies there; 0: nobody, or not known.
+		[[nodiscard]] std::uint32_t LaidBy(std::uint32_t a_ref) const
+		{
+			const auto it = things.find(a_ref);
+			return it != things.end() && it->second.word == true ? it->second.by : 0;
+		}
+
 		// Our player's uses that are over and changed something, as the session is to hear them.
 		[[nodiscard]] std::vector<Protocol::Altar> Say(Clock::time_point a_now)
 		{
@@ -90,7 +99,7 @@ namespace HeldRules
 					continue;
 				}
 				const auto use = *std::exchange(one.use, std::nullopt);
-				if (!in || one.full == use.before || one.cell == 0) {
+				if (!in || (one.full == use.before && (!use.before || one.base == use.base)) || one.cell == 0) {
 					continue;
 				}
 				one.said = a_now;
@@ -121,13 +130,13 @@ namespace HeldRules
 				return;
 			}
 			const bool full = !a_word.things.empty();
-			const bool known = one->word == full;
+			const auto base = full ? a_word.things.front().base : 0;
+			const bool known = one->word == full && one->wordBase == base;
 			one->word = full;
 			one->turn = a_word.turn;
 			one->tries = 0;
-			if (full) {
-				one->base = a_word.things.front().base;
-			}
+			one->wordBase = base;
+			one->by = full ? a_word.playerId : 0;
 			// It was filled for all, and a friend filled theirs again: something else had emptied it there (a quest's scene), and here
 			// too, maybe. What we know is not to be gone by.
 			const bool atOnce = one->said && a_now - *one->said < SAME_TIME;
@@ -144,10 +153,11 @@ namespace HeldRules
 				return std::nullopt;
 			}
 			const auto& one = it->second;
-			if (!one.word || one.use || one.full == one.word || one.tries >= MOST_TRIES) {
+			const bool other = one.word == true && one.full == true && one.base != one.wordBase;  // another gem: out with it first
+			if (!one.word || one.use || (one.full == one.word && !other) || one.tries >= MOST_TRIES) {
 				return std::nullopt;
 			}
-			return Run{ *one.word ? one.base : 0, *one.word ? 1u : 0u };
+			return *one.word && !other ? Run{ one.wordBase, 1 } : Run{};
 		}
 		void Tried(std::uint32_t a_ref)
 		{
@@ -192,6 +202,8 @@ namespace HeldRules
 			in = a_in;
 			for (auto& [ref, one] : things) {
 				one.word.reset();
+				one.wordBase = 0;
+				one.by = 0;
 				one.said.reset();
 				one.turn = 0;
 				one.tries = 0;
@@ -267,17 +279,20 @@ namespace HeldRules
 		struct Use
 		{
 			bool              before = false;  // whether it was full
+			std::uint32_t     base = 0;        // ... of what
 			Clock::time_point last{};
 		};
 		struct One
 		{
 			std::optional<bool>              full;  // here; none: not known
 			bool                             own = false;  // ... with what our player had
-			std::uint32_t                    base = 0;
+			std::uint32_t                    base = 0;     // what lies there, or did last
 			std::uint32_t                    cell = 0;
 			std::optional<Use>               use;   // our player's, not said yet
 			std::optional<Clock::time_point> said;
-			std::optional<bool>              word;  // the session's
+			std::optional<bool>              word;  // the session's: full or not, of what, and who said so
+			std::uint32_t                    wordBase = 0;
+			std::uint32_t                    by = 0;
 			std::uint32_t                    turn = 0;
 			std::uint8_t                     tries = 0;
 		};

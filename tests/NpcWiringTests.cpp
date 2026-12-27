@@ -118,6 +118,22 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 	}
 }
 
+TEST("held wiring: what a thing that holds an item does near it is no use's effect, nor its state a puzzle piece's")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto world = read("WorldObjects.cpp");
+	CHECK(Body(world, "void ReadUse(").contains("if(held){Held::OurUse(std::move(*held));}else{a_event.baseline=EnableReads(a_ref);}"));
+	const auto look = Body(world, "void Look(");
+	const auto stops = look.find("if(a_event.holds||held){");
+	REQUIRE(stops != std::string::npos);
+	CHECK(stops < look.find("PuzzleStates::Used("));
+	CHECK(stops < look.find("capture.Begin("));
+	CHECK(Body(read("PuzzleStates.cpp"), "bool May(").contains("&&!WorldObjects::HeldAt(a_ref);"));
+	CHECK(Body(read("Held.cpp"), "void Begin(").contains("if(!Loaded(ref)||AtItsDoor(ref)){return;}"));
+}
+
 TEST("pair wiring: a stand-in and a copy a kill move had are handed back where it left them, not put in place")
 {
 	const auto root = SourceTree::Root();

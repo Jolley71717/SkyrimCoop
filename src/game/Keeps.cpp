@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
@@ -217,6 +218,7 @@ namespace Keeps
 			kHold,        // a row of StageMoves::HOLD_CALLS
 			kEnable,      // ObjectReference.Enable, EnableNoWait
 			kDisable,     // ObjectReference.Disable, DisableNoWait
+			kRumble,      // Game.ShakeController, which ObjectReference.RampRumble, a script, calls too
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -263,6 +265,7 @@ namespace Keeps
 				// both natives of ObjectReference, put there by +A4A610 (SE +998840)
 				add("ObjectReference", "Disable", Act::kDisable);
 				add("ObjectReference", "DisableNoWait", Act::kDisable);
+				add("Game", "ShakeController", Act::kRumble);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -381,12 +384,16 @@ namespace Keeps
 					++buttons;
 				}
 			}
+			const bool box = message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox);
+			if (Held::Own(a_stack, a_origin.giver, a_origin.by) && !Held::Shows(a_stack, box)) {
+				return true;  // our own run for the session's word: our player used nothing
+			}
 			std::lock_guard guard{ lock };
 			const bool friends = FriendsRun(a_origin, a_stack);
 			if (friends && Altars::Nobodys(a_stack, a_origin.giver, a_origin.by)) {
 				return true;  // nobody used it: a line in the corner is for nobody too
 			}
-			if (!UseRules::HidesBox(friends, message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox), buttons)) {
+			if (!UseRules::HidesBox(friends, box, buttons)) {
 				return false;
 			}
 			++counts.friendsBoxes;
@@ -442,12 +449,15 @@ namespace Keeps
 				}
 				return true;
 			}
-			if (a_asked.act == Act::kCountItem && !Altars::Answers()) {  // many scripts count: only a friend's run is told otherwise
+			if (a_asked.act == Act::kCountItem && !Altars::Answers() && !Held::Answers()) {  // many scripts count: only a friend's run is told otherwise
 				return true;
 			}
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (a_asked.act == Act::kRumble) {  // in our own run for the session's word: our player used nothing
+				return !origin.object || !Held::Own(a_stack.stackID, origin.giver, origin.by);
+			}
 			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {  // whoever's script it is: a trigger box's too
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
@@ -485,6 +495,14 @@ namespace Keeps
 						return false;
 					}
 					laidBefore = say->laid;
+				}
+				const Held::Call held{ .act = call.act == Altars::Act::kCount ? Held::Act::kCount : call.act == Altars::Act::kTake ? Held::Act::kTake : Held::Act::kGive,
+					.stack = call.stack, .object = call.object, .user = call.user, .friends = call.friends, .on = call.on, .form = call.form };
+				if (const auto say = Held::Judge(held)) {
+					if (!say->made && held.act == Held::Act::kCount) {
+						a_answer = say->answer;
+					}
+					return say->made;  // laid there and taken back: no gift, and no second one
 				}
 			}
 			if (a_asked.act == Act::kCountItem) {

@@ -10,6 +10,7 @@
 #include "game/AltarScripts.h"
 #include "game/ContainerEvent.h"
 #include "game/GameThread.h"
+#include "game/HeldScripts.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -71,6 +72,7 @@ namespace WorldObjects
 			Clock::time_point                            at{};
 			UseRules::LendPick                           pick;
 			std::vector<std::pair<std::uint32_t, bool>>  baseline;
+			bool                                         holds = false;  // it holds an item (Held)
 		};
 
 		std::mutex         queueLock;
@@ -1101,9 +1103,115 @@ namespace WorldObjects
 			return scriptTakes.try_emplace(key, std::move(takes)).first->second;
 		}
 
+		// The variables of a script's type that lead to what it holds for the player (HeldScripts), read once.
+		std::mutex                                                    heldLock;
+		std::unordered_map<std::string, std::vector<HeldScripts::Path>> scriptHolds;
+		std::vector<HeldScripts::Path>                                HoldsOf(const std::string& a_type)
+		{
+			const auto key = PexRead::Lowered(a_type);
+			{
+				std::lock_guard guard{ heldLock };
+				if (const auto it = scriptHolds.find(key); it != scriptHolds.end()) {
+					return it->second;
+				}
+			}
+			auto            holds = HeldScripts::Of(key, [](std::string_view a_name) { return ScriptOf(a_name); });
+			std::lock_guard guard{ heldLock };
+			return scriptHolds.try_emplace(key, std::move(holds)).first->second;
+		}
+
+		// What those variables name now, in the scripts bound to a_ref: a kind of item, or one certain thing (a reference, or the one a
+		// quest's alias has), each of a list or an array of them too.
+		struct HeldForm
+		{
+			RE::TESForm* base = nullptr;
+			bool         certain = false;
+		};
+		std::vector<HeldForm> HeldForms(RE::TESObjectREFR* a_ref, const std::unordered_map<std::string, std::vector<HeldScripts::Path>>& a_paths)
+		{
+			using namespace RE::BSScript;
+			std::vector<HeldForm> out;
+			const auto            vm = Internal::VirtualMachine::GetSingleton();
+			const auto            policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!a_ref || !policy) {
+				return out;
+			}
+			constexpr std::size_t MAX_FORMS = 64;
+			const auto            add = [&](RE::TESForm* a_form) {
+                const auto ref = a_form ? a_form->As<RE::TESObjectREFR>() : nullptr;
+                const auto base = ref ? ref->GetBaseObject() : a_form;
+                if (base && out.size() < MAX_FORMS) {
+                    out.push_back({ base, ref != nullptr });
+                }
+			};
+			const auto take = [&](const RE::BSTSmartPointer<Object>& a_object) {
+				if (!a_object) {
+					return;
+				}
+				const auto handle = a_object->GetHandle();
+				if (policy->HandleIsType(RE::BGSRefAlias::VMTYPEID, handle)) {
+					const auto alias = static_cast<RE::BGSRefAlias*>(policy->GetObjectForHandle(RE::BGSRefAlias::VMTYPEID, handle));
+					add(alias ? alias->GetReference() : nullptr);
+					return;
+				}
+				constexpr RE::FormType TYPES[] = { RE::FormType::Reference, RE::FormType::FormList, RE::FormType::Misc, RE::FormType::KeyMaster, RE::FormType::SoulGem,
+					RE::FormType::Book, RE::FormType::Ingredient, RE::FormType::AlchemyItem, RE::FormType::Weapon, RE::FormType::Armor, RE::FormType::Ammo,
+					RE::FormType::Scroll, RE::FormType::Light };
+				for (const auto type : TYPES) {
+					if (!policy->HandleIsType(static_cast<RE::VMTypeID>(type), handle)) {
+						continue;
+					}
+					const auto form = policy->GetObjectForHandle(type, handle);
+					if (const auto list = form ? form->As<RE::BGSListForm>() : nullptr) {
+						for (const auto one : list->forms) {
+							add(one);
+						}
+					} else {
+						add(form);
+					}
+					return;
+				}
+			};
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			const auto it = vm->attachedScripts.find(handle);
+			if (it == vm->attachedScripts.end()) {
+				return out;
+			}
+			for (const auto& script : it->second) {
+				const auto type = script.get() ? script.get()->GetTypeInfo() : nullptr;
+				const auto of = type && type->GetName() ? a_paths.find(PexRead::Lowered(type->GetName())) : a_paths.end();
+				if (of == a_paths.end()) {
+					continue;
+				}
+				for (const auto& path : of->second) {
+					const Object*   object = script.get();
+					const Variable* value = nullptr;
+					for (const auto& step : path) {
+						object = !value ? object : value->IsObject() ? value->GetObject().get() : nullptr;
+						value = object ? object->GetVariable(RE::BSFixedString{ step }) : nullptr;
+						if (!value) {
+							break;
+						}
+					}
+					if (value && value->IsObject()) {
+						take(value->GetObject());
+					} else if (const auto array = value && value->IsObjectArray() ? value->GetArray() : nullptr) {
+						for (std::uint32_t k = 0; k < array->size() && k < MAX_FORMS; ++k) {
+							if ((*array)[k].IsObject()) {
+								take((*array)[k].GetObject());
+							}
+						}
+					}
+				}
+			}
+			return out;
+		}
+
 		// What our player's use of a_ref lends: the items its scripts name that our player holds (UseRules::PickLent).
 		// ... and says it holds of what the altars it reaches take.
-		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref, const std::vector<Altars::Place>& a_altars)
+		// Not what a_ref holds an item of its own for (Held): each world lays its own.
+		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref, const std::vector<Altars::Place>& a_altars, const std::optional<Held::Place>& a_held)
 		{
 			std::vector<UseRules::Named> named;
 			for (const auto& altar : a_altars) {
@@ -1115,6 +1223,9 @@ namespace WorldObjects
 				const auto kind = KindOf(form);
 				if (kind == UseRules::ItemKind::kNotItem || !RefRules::Shareable(form->GetFormID())) {
 					continue;  // not an item, or one made as the game ran (no other game has it)
+				}
+				if (a_held && std::ranges::find(a_held->bases, form->GetFormID()) != a_held->bases.end()) {
+					continue;
 				}
 				named.push_back({ form->GetFormID(), kind, Held(Player(), form->As<RE::TESBoundObject>()) });
 			}
@@ -1855,11 +1966,18 @@ namespace WorldObjects
 					// effects, said after). Both were read in the activate event's sink, before the mechanism's script ran
 					// (a script that takes the item, plays an animation or disables a wall in that frame is caught); read
 					// now only when the sink did not.
-					const auto pick = a_event.read ? a_event.pick : LendFor(ref, AltarsOf(ref));
+					const auto held = a_event.read ? std::nullopt : HeldAt(ref);
+					const auto pick = a_event.read ? a_event.pick : LendFor(ref, AltarsOf(ref), held);
 					const auto at = a_event.read ? a_event.at : a_now;
 					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.Said() };
 					a_send(Protocol::Encode(use));
 					++counts.usesSent;
+					if (a_event.holds || held) {
+						// What it does near it is said by nobody: each world's own script does that as it fills or empties its own, when
+						// nobody is in the way (Held). Said, a gem taken out here would close a friend's portal behind them.
+						logs::info("World: our player used {:08X}, which holds an item, use {}: each game's own script does what follows", a_event.ref, use.seq);
+						return;
+					}
 					PuzzleStates::Used(a_event.ref);
 					for (const auto& item : pick.lent) {
 						useCounts.lentSent += item.count;
@@ -1980,9 +2098,15 @@ namespace WorldObjects
 			ownUseAt.store(a_event.at.time_since_epoch().count(), std::memory_order_relaxed);
 			mirror.OurUse();
 			auto altars = AltarsOf(a_ref);
-			a_event.pick = LendFor(a_ref, altars);
+			auto held = HeldAt(a_ref);
+			a_event.pick = LendFor(a_ref, altars, held);
+			a_event.holds = held.has_value();
 			Altars::OurUse(std::move(altars));
-			a_event.baseline = EnableReads(a_ref);
+			if (held) {
+				Held::OurUse(std::move(*held));
+			} else {
+				a_event.baseline = EnableReads(a_ref);
+			}
 			a_event.read = true;
 		}
 
@@ -2861,6 +2985,9 @@ namespace WorldObjects
 		Keeps::BeforeUse();
 		Lend(standIn, a_use.lent);
 		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
+		if (auto held = HeldAt(ref)) {
+			Held::FriendsUse(std::move(*held));
+		}
 		ActionLog::Did("use", ref);
 		// A lever that is furniture: its own activation turns away whoever is not the player (+26F340; SE +21A4B0, ID 17034),
 		// so its scripts are sent the use, once, and what it activates in turn is seen to after (StartChildren).
@@ -2965,6 +3092,85 @@ namespace WorldObjects
 		}
 		if (out.named.empty()) {
 			out.scripts.clear();  // it takes a gem, a key: lent
+		}
+		return out;
+	}
+
+	std::optional<Held::Place> HeldAt(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref || !RefRules::Shareable(a_ref->GetFormID()) || Traps::IsTrap(a_ref)) {
+			return std::nullopt;
+		}
+		Held::Place                                                     out{ .ref = a_ref->GetFormID() };
+		std::unordered_map<std::string, std::vector<HeldScripts::Path>> paths;
+		for (const auto& script : ScriptsOf(a_ref)) {
+			if (script.alias) {
+				continue;
+			}
+			if (auto of = HoldsOf(script.type); !of.empty()) {
+				paths.try_emplace(PexRead::Lowered(script.type), std::move(of));
+				out.scripts.push_back(script.type);
+			}
+		}
+		if (paths.empty()) {
+			return std::nullopt;
+		}
+		for (const auto& [base, certain] : HeldForms(a_ref, paths)) {
+			const auto kind = KindOf(base);
+			// Armor and weapons are an altar's (AltarOf); one made as the game ran no other game has.
+			if (kind == UseRules::ItemKind::kNotItem || kind == UseRules::ItemKind::kGear || !RefRules::Shareable(base->GetFormID())) {
+				continue;
+			}
+			out.certain = out.certain || certain;
+			if (std::ranges::find(out.bases, base->GetFormID()) == out.bases.end()) {
+				out.bases.push_back(base->GetFormID());
+			}
+		}
+		if (out.bases.empty()) {
+			return std::nullopt;
+		}
+		if (const auto cell = a_ref->GetParentCell()) {  // as AltarOf
+			const auto world = cell->IsInteriorCell() ? nullptr : a_ref->GetWorldspace();
+			out.cell = world ? world->GetFormID() : cell->GetFormID();
+		}
+		return out;
+	}
+
+	std::vector<Held::Place> HeldThings()
+	{
+		using namespace RE::BSScript;
+		std::vector<Held::Place> out;
+		const auto               vm = Internal::VirtualMachine::GetSingleton();
+		const auto               policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+		if (!policy) {
+			return out;
+		}
+		std::vector<std::pair<RE::FormID, std::string>> bound;
+		{
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			for (const auto& [handle, scripts] : vm->attachedScripts) {
+				if (!policy->HandleIsType(static_cast<RE::VMTypeID>(RE::FormType::Reference), handle)) {
+					continue;
+				}
+				const auto form = policy->GetObjectForHandle(RE::FormType::Reference, handle);
+				for (const auto& script : scripts) {
+					const auto type = form && script.get() ? script.get()->GetTypeInfo() : nullptr;
+					if (type && type->GetName()) {
+						bound.emplace_back(form->GetFormID(), type->GetName());
+					}
+				}
+			}
+		}
+		std::set<RE::FormID> refs;
+		for (const auto& [ref, type] : bound) {
+			if (!HoldsOf(type).empty()) {
+				refs.insert(ref);
+			}
+		}
+		for (const auto ref : refs) {
+			if (auto place = HeldAt(RE::TESForm::LookupByID<RE::TESObjectREFR>(ref))) {
+				out.push_back(std::move(*place));
+			}
 		}
 		return out;
 	}

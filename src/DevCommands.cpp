@@ -29,6 +29,7 @@
 #include "game/Guards.h"
 #include "game/Scenes.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
 #include "game/LooksTry.h"
@@ -1114,6 +1115,12 @@ namespace DevCommands
 		std::string AltarsCommand(std::string_view a_args)
 		{
 			return Altars::Command(a_args);
+		}
+
+		// held [<ref> | all]: things that hold an item for whoever uses them; all: each one the rule takes in, in the log (Held)
+		std::string HeldCommand(std::string_view a_args)
+		{
+			return Held::Command(a_args);
 		}
 
 		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
@@ -2328,6 +2335,7 @@ namespace DevCommands
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
 			{ "altars", AltarsCommand },
+			{ "held", HeldCommand },
 			{ "record", RecordCommand },
 			{ "puzzle", PuzzleCommand },
 			{ "talk", TalkCommand },

@@ -20,6 +20,7 @@
 #include "game/Guards.h"
 #include "game/Scenes.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 #include "game/Bodies.h"
 #include "game/Chat.h"
 #include "game/Damage.h"
@@ -242,6 +243,7 @@ namespace
 		MapShare::AfterLoad();            // no read of our map across the load is news
 		WorldRecord::BeforeLoad();        // a load that fails even so leaves this world's record standing
 		Altars::BeforeLoad();             // ... and what lies on its altars
+		Held::BeforeLoad();               // ... and in what holds an item
 		SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
 		LootSync::BeforeLoad(load.Name());  // which of our moves were on their way as it was made is known by its name
 		QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
@@ -270,6 +272,7 @@ namespace
 		Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 		Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
 		Altars::AfterLoad(a_worked);  // ... and its altars
+		Held::AfterLoad(a_worked);    // ... and what holds an item
 	}
 
 	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
@@ -326,6 +329,8 @@ namespace
 		Traps::AfterLoad(other);
 		Altars::RevertCoSave();  // nothing lies on a new world's altars
 		Altars::AfterLoad(true);
+		Held::RevertCoSave();
+		Held::AfterLoad(true);
 		CheckSteam();
 	}
 
@@ -668,7 +673,7 @@ namespace
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
 	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
-	// take armor or weapons, and whose it is (Altars). Nothing else of a
+	// take armor or weapons, and whose it is (Altars), and in what holds an item (Held). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -682,6 +687,7 @@ namespace
 		LootSync::WriteKept(a_intf);
 		HouseChests::WriteCoSave(a_intf);
 		Altars::WriteCoSave(a_intf);
+		Held::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
 	}
@@ -722,6 +728,8 @@ namespace
 				HouseChests::ReadCoSave(a_intf, version, length);
 			} else if (type == Altars::COSAVE_ALTARS) {
 				Altars::ReadCoSave(a_intf, version, length);
+			} else if (type == Held::COSAVE_HELD) {
+				Held::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
@@ -762,6 +770,7 @@ namespace
 		LootSync::RevertCoSave();
 		HouseChests::RevertCoSave();
 		Altars::RevertCoSave();
+		Held::RevertCoSave();
 		Houses::ForgetWorld();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
