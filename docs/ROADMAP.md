@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.6.1)
+## In the newest version (0.7.0)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -37,7 +37,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Dropped items in your saves (new in 0.3.3) | An item you drop in a session is no longer lost or doubled when you save, load or leave: it comes back where it lay, or in your pack if that place is gone. If a friend picks it up after you saved and you load that save outside the session, you each have one. Tried on 1.7.104 with a bot as the friend. Saves from older versions aren't repaired |
 | The pit in A Dying Wish (new in 0.3.3) | If a friend had opened its exit door and you went in that way, you can walk out again by that door while you are in a session. Tried on 1.7.104 with a bot as the friend |
 | Quitting in a fight (new in 0.3.3) | The most common crash when you quit in a fight, with the enemy under your crosshair, is fixed. Quitting during a session in a fight can still crash Skyrim as it closes. Tried on 1.7.104 |
-| Start a new game together (new in 0.4.0) | From the main menu, friends meet in a waiting room and begin at the same moment. Each of you plays the Helgen opening in your own game |
+| Start a new game together (new in 0.4.0) | From the main menu, friends meet in a waiting room and begin at the same moment. Each of you plays the Helgen opening in your own game. Since 0.7.0 friends who ride at the same time sit in your wagon, and a line says when they are in the keep and in the cave. Tried on 1.7.104 with a scripted friend |
 | Quest catch-up (new in 0.4.0) | A friend who joins later catches up with the quests the group has done |
 | The world as it is, for a late friend (new in 0.4.0) | Doors, levers and bridges you have used are moved for them too |
 | Catch-up XP (new in 0.4.0) | A player below the average level earns more from using skills until they catch up. The host sets how much |
@@ -53,7 +53,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Werewolves and vampire lords (new in 0.4.0) | Friends see them |
 | Looks from RaceMenu (new in 0.4.0) | Body sliders and sculpted faces show on your character in a friend's game, if you both have the same mods. Tattoos and body paint too, since 0.4.2 |
 | Sleeping and waiting (new in 0.4.0) | The hours pass once everyone has agreed |
-| Text chat, pings, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map. Since 0.4.3 a ping says "look here", "enemy here" or "going here", and pings show on the compass. Next: answers ("on my way") and a wheel to choose a ping from (written, not tested in a game yet) |
+| Text chat, pings, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map. Since 0.4.3 a ping says "look here", "enemy here" or "going here", and pings show on the compass. Since 0.7.0 you choose a ping from a wheel and answer a friend's with "on my way". Tried on 1.7.104 with a scripted friend |
 | A friend above or below you (new in 0.4.3) | A small arrow next to their marker on the compass |
 | Bring friends to me (new in 0.4.0) | F8 asks every free friend to come to you |
 | Friendly fire, duels and one difficulty (new in 0.4.0) | Rules the host sets |
@@ -70,6 +70,8 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | The dragon priest masks (new in 0.6.0) | A mask on its altar in Labyrinthian lies there for the whole group, and each player gets their own Konahrik. Tried on 1.7.104 with a scripted friend |
 | Dragon fights with two players (mended in 0.6.1) | One player's game no longer freezes when archers aim at a dragon that a friend's game runs |
 | Friends' creatures are no enemies (new in 0.6.1) | Your game no longer takes a friend's summoned creatures, raised dead and followers for enemies. You and your companions leave them alone, real enemies can fight them, and whoever they strike can fight back. Seen in one real game on each of 1.5.97, 1.6.640, 1.6.1170 and 1.7.104, with a scripted friend |
+| Give away what you enchanted yourself (new in 0.7.0) | Drop a weapon or armor you enchanted, and a friend can pick it up with your enchantment. Tried on 1.7.104 with a scripted friend |
+| Scenes and shouts in quests (mended in 0.7.0) | One game leads a quest's scene and the others follow it, so it no longer waits for good, and a quest hears your shout at somebody a friend's game moves. Tried on 1.7.104 with a scripted friend in the Nightingales' oath, a Greybeards' lesson and the fight with Alduin |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -102,7 +104,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.6.1) |
+| Version | Newest version (0.7.0) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |
