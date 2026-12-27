@@ -26,15 +26,21 @@ need reply 'quest=DLC2MQ06 id=040179D7 .*current=0 ' -- his quest is not begun
 dev console set DLC2SoulStealCount to 0 -- scene: he stole none
 dev console startquest DLC2MQ06
 wait 3
-dev console setstage DLC2MQ06 10
+dev console setstage DLC2MQ06 10 -- it brings two of his dragons in
+wait 3
+dev console setstage DLC2MQ06 250 -- and this one the third, which the rider tames
 wait 3
 dev console setstage DLC2MQ06 300 -- scene: before the ride
 wait 3
 dev 'quest DLC2MQ06'
 expect reply 'quest=DLC2MQ06 .*current=300 '
+dev console setessential 04039B6B 0 -- scene: as stage 400 has it; until then the third can't die
 dev console 04019ACC.kill -- scene: no dragon is left
 dev console 0401D573.kill
 dev console 0401D572.kill
+expect engine 04019ACC dead == 1 10
+expect engine 0401D573 dead == 1 10
+expect engine 0401D572 dead == 1 10
 bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2739 --y 16894 --z 10553 --radius 0 --seconds 900
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 log F bot:friend 'welcomed as player ([0-9]+)'
