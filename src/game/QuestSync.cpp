@@ -2754,6 +2754,12 @@ namespace QuestSync
 
 	bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest) { return a_quest && QuestRules::OnlyItsPlayerBegins(FactsOf(a_quest)); }
 
+	bool RunsWithNone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages)
+	{
+		const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		return quest && Runs(quest) && !quest->IsCompleted() && std::ranges::none_of(a_stages, [&](std::uint16_t a_stage) { return StageDone(quest, a_stage); });
+	}
+
 	bool SharesQuest(std::uint32_t a_questId)
 	{
 		const auto quest = QuestOf(a_questId);

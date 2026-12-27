@@ -1303,6 +1303,16 @@ namespace WorldObjects
 			return !held->aliases.empty();
 		}
 
+		// ... and so what a use did to it is remembered nowhere (UseRules::KEPT_THOUGH_HELD: but for a few, while their quest needs them).
+		bool Unkept(RE::TESObjectREFR* a_ref, std::uint8_t a_what)
+		{
+			if (!QuestHolds(a_ref)) {
+				return false;
+			}
+			const auto row = UseRules::KeptBy(a_ref->GetFormID(), a_what);
+			return !row || !QuestSync::RunsWithNone(row->quest, row->ends);
+		}
+
 		// This world has it so now: it goes in the world's record, and no older word on it waits. A quest's is remembered nowhere.
 		void Stands(const Protocol::UseMark& a_mark, bool a_quest)
 		{
@@ -1329,7 +1339,7 @@ namespace WorldObjects
 			Protocol::UseEffect effect{ .ref = a_ref->GetFormID(), .what = a_what };
 			effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
 			effect.cell = WorldRecord::CellOf(a_ref);
-			effect.quest = QuestHolds(a_ref);
+			effect.quest = Unkept(a_ref, a_what);
 			if (!capture.Add(a_seq, effect.ref, a_what, a_event, a_at, effect.cell, effect.quest)) {
 				return false;
 			}
@@ -1378,7 +1388,7 @@ namespace WorldObjects
 		void PieceChanged(RE::TESObjectREFR* a_ref, Protocol::UseEffect a_effect, bool a_session, Clock::time_point a_now)
 		{
 			a_effect.cell = WorldRecord::CellOf(a_ref);
-			a_effect.quest = QuestHolds(a_ref);
+			a_effect.quest = Unkept(a_ref, a_effect.what);
 			Stands(Protocol::MarkOf(a_effect), a_effect.quest);
 			logs::info("World: {:08X}, which a use moved before, {} now", a_effect.ref,
 				a_effect.what == Protocol::UseEffect::kAnim ? std::format("played '{}'", a_effect.event) : a_effect.what == Protocol::UseEffect::kDisable ? "is disabled" : "is enabled");
@@ -1489,7 +1499,7 @@ namespace WorldObjects
 				}
 				const auto ref = Find(id);
 				logs::info("World: {:08X}, switched back and forth before, rests {}; said so", id, disabled ? "disabled" : "enabled");
-				pieceSays.Add({ .ref = id, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, .cell = WorldRecord::CellOf(ref), .quest = QuestHolds(ref) }, a_now);
+				pieceSays.Add({ .ref = id, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, .cell = WorldRecord::CellOf(ref), .quest = Unkept(ref, disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable) }, a_now);
 			}
 		}
 
@@ -1561,7 +1571,7 @@ namespace WorldObjects
 				due.push_back(std::move(make));
 			}
 			for (const auto& effect : mirror.TakeMatched()) {
-				Stands(Protocol::MarkOf(effect), effect.quest || QuestHolds(Find(effect.ref)));
+				Stands(Protocol::MarkOf(effect), effect.quest || Unkept(Find(effect.ref), effect.what));
 			}
 			for (const auto& make : due) {
 				const auto& effect = make.effect;
@@ -1573,7 +1583,7 @@ namespace WorldObjects
 					continue;
 				}
 				const auto mark = Protocol::MarkOf(effect);
-				const bool quest = effect.quest || QuestHolds(ref);
+				const bool quest = effect.quest || Unkept(ref, effect.what);
 				if (Traps::IsTrap(ref)) {
 					++useCounts.refusedKind;  // a trap is made by its own word (src/game/Traps.h), never by a use's effect
 					continue;
@@ -1651,7 +1661,7 @@ namespace WorldObjects
 				}
 				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
 			};
-			if (Traps::IsTrap(ref) || QuestHolds(ref)) {
+			if (Traps::IsTrap(ref) || Unkept(ref, a_mark.on == Protocol::UseMark::kEnabled ? Protocol::UseEffect::kEnable : Protocol::UseEffect::kDisable)) {
 				cant(a_mark);
 				return a_mark;
 			}

@@ -83,6 +83,19 @@ TEST("use: a hit on a thing that answers hits begins a watch, once while it last
 	CHECK(!HitBegins({ .shareable = true, .answers = true, .watched = true }));
 }
 
+TEST("use: what a quest holds is kept for nobody, but the area the last root switches on")
+{
+	using UseRules::KeptBy;
+	const auto row = KeptBy(0x00079AF9, UseEffect::kEnable);
+	REQUIRE(row);
+	CHECK(row->quest == "T03");
+	CHECK((row->ends == std::array<std::uint16_t, 4>{ 50, 70, 75, 200 }));
+	CHECK(!KeptBy(0x00079AF9, UseEffect::kDisable));
+	CHECK(!KeptBy(0x00079AF9, UseEffect::kAnim));
+	CHECK(!KeptBy(0x00041511, UseEffect::kEnable));  // the root itself is in no quest's hands
+	CHECK(!KeptBy(0, UseEffect::kEnable));
+}
+
 TEST("use: a use goes with its number and the items it lends, and comes back naming who used it")
 {
 	CHECK(Protocol::VERSION >= 16);

@@ -363,6 +363,20 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));
 }
 
+TEST("use wiring: whether a use's word is kept is asked in one place")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto text = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp"));
+	std::size_t asked = 0;
+	for (auto at = text.find("QuestHolds("); at != std::string::npos; at = text.find("QuestHolds(", at + 1)) {
+		++asked;
+	}
+	CHECK(asked == 2);  // what it is, and Unkept
+	const auto unkept = Body(text, "bool Unkept(");
+	CHECK(unkept.contains("return!row||!QuestSync::RunsWithNone(row->quest,row->ends);"));
+}
+
 TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ours, taken up again or sent out as it is back")
 {
 	const auto root = SourceTree::Root();

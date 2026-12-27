@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -88,6 +89,9 @@ namespace QuestSync
 	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).
 	void PlayerJoined(std::uint32_t a_playerId);
 	void PlayerLeft(std::uint32_t a_playerId);
+
+	// Whether a quest runs in this game with none of a_stages done. Main thread.
+	[[nodiscard]] bool RunsWithNone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages);
 
 	// For quest rewards (src/game/QuestRewards.h): what this game is with a quest (shared here, started, the session's
 	// stages of it still to make, the last one made), whether the session shares a quest here, and whether this game

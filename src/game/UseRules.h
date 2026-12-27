@@ -490,8 +490,30 @@ namespace UseRules
 	inline constexpr std::size_t MAX_PER_USE = 64;  // effects one use says (past it, counted, not said)
 	inline constexpr std::size_t MAX_WATCHED = 4;   // uses watched at once (a fifth ends the oldest's watch)
 
-	// The uses our player made, each watched WATCH_FOR: what happens near its mechanism is its effect (the newest use's,
-	// when two are watched; the game decides by reach). Said in batches every SEND_EVERY, the rest when the watch ends.
+	// A thing a quest holds is remembered nowhere: its quest says where it stands. But for these, which the quest never puts back
+	// for one who was not there: the area behind the Eldergleam's last root is switched on by that root's opening alone. Kept
+	// switched on while the quest runs and none of `ends` is done: past the last root, or once the group took the sapling instead, it
+	// would set a stage that is none of the tale's any more. Never kept switched off.
+	struct HeldRow
+	{
+		std::uint32_t    ref = 0;  // Skyrim.esm's
+		std::string_view quest;
+		std::array<std::uint16_t, 4> ends{};
+	};
+	inline constexpr HeldRow KEPT_THOUGH_HELD[] = {
+		{ 0x00079AF9, "T03", { 50, 70, 75, 200 } },
+	};
+	// The row a_ref is kept by when a_what is done to it; none for one that is not kept.
+	[[nodiscard]] constexpr const HeldRow* KeptBy(std::uint32_t a_ref, std::uint8_t a_what)
+	{
+		for (const auto& row : KEPT_THOUGH_HELD) {
+			if (row.ref == a_ref && a_what == UseEffect::kEnable) {
+				return &row;
+			}
+		}
+		return nullptr;
+	}
+
 	// Our player's hit on a thing whose own script answers hits (a root that opens to one blade alone): no stand-in makes it, for
 	// its script asks who hit with what; what it does near it is watched and said as a use's is.
 	struct HitFacts
@@ -504,6 +526,8 @@ namespace UseRules
 	};
 	[[nodiscard]] constexpr bool HitBegins(const HitFacts& a_facts) { return a_facts.shareable && !a_facts.actor && !a_facts.trap && a_facts.answers && !a_facts.watched; }
 
+	// The uses our player made, each watched WATCH_FOR: what happens near its mechanism is its effect (the newest use's,
+	// when two are watched; the game decides by reach). Said in batches every SEND_EVERY, the rest when the watch ends.
 	class Capture
 	{
 	public:
