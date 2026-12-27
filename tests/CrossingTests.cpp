@@ -483,7 +483,7 @@ TEST("landing: who stayed behind is kept over a save, and a save of a version wi
 	CHECK(bytes.size() == before.size() + 12);
 	Book loaded;
 	REQUIRE(loaded.Load(bytes, Same));
-	CHECK(loaded.LeftBehind() == std::set<std::uint32_t>{ 0xA2C94, 0x1348E });
+	CHECK((loaded.LeftBehind() == std::set<std::uint32_t>{ 0xA2C94, 0x1348E }));
 	CHECK(loaded.All().size() == book.All().size());
 	loaded.Settled(0x1348E);
 	CHECK(loaded.LeftBehind().size() == 1);
