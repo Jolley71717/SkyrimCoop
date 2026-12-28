@@ -1,0 +1,51 @@
+# Mikrul's last fight (dunGauldursonQST, Reachwater Rock): his one jump and his end with a friend. About two minutes.
+#   tools\fastlane\fastlane.ps1 mikrulend
+#
+# CLAIM    The friend's game runs him: our game makes no jump of its own, and as he falls there the story goes on here to his brother.
+# ENGINE   Read in the game's data. Stage 111 begins his fight in every game: his script makes him a ghost, takes him out of the world, moves him to his
+#          place and has him back. His death has him risen and laid by, and sets 119; three seconds later 120.
+# SCENE    The console starts the quest and sets 111; our player can't die. The friend is the bot, which has no scripts.
+# HAPPENED `bosses`: out= counts what our script asked for and did not get, jumps= those our game made.
+# BACK     Load a save after it.
+title Mikrul jumps once for both players, and his fall takes the story on
+step setup
+need game
+dev godmode on
+dev 'quest dunGauldursonQST'
+need reply 'quest=dunGauldursonQST .*current=0 '
+dev console coc ReachwaterRock01
+wait 8
+expect engine 14 3d == 1 60
+place 14 2373 14 156 90 -- scene: before the brothers
+expect engine 000ECECC 3d == 1 30 -- scene: he is there
+dev console startquest dunGauldursonQST
+bot friend --live 1 --x 2373 --y -160 --z 156 --cell 00015226 --worldspace 0 --radius 0 --seconds 300 --do '2:claim:ECECC:fight;6:claim:ECECC:fight;10:claim:ECECC:fight;14:claim:ECECC:fight;18:claim:ECECC:fight;22:claim:ECECC:fight;26:claim:ECECC:fight;30:claim:ECECC:fight;34:claim:ECECC:fight;38:claim:ECECC:fight;42:claim:ECECC:fight;46:claim:ECECC:fight;50:claim:ECECC:fight;54:claim:ECECC:fight;58:claim:ECECC:fight'
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until bot:friend 'owner 000ECECC player [0-9]+ \(ours\)' 25 -- scene: the friend's game runs him
+tell bot:friend keep ECECC AB6FF
+wait 3
+step theirs
+need game
+set OUT 'bosses' ' out=([0-9]+) '
+set JUMPS 'bosses' ' jumps=([0-9]+) '
+dev console setstage dunGauldursonQST 111 -- scene: his fight begins
+watch 20 ' out=${OUT+3} ' bosses '^.+$'
+expect reply ' out=${OUT+3} ' -- happened: our script asked to have him a ghost, gone and moved
+wait 4
+dev bosses
+expect reply ' jumps=$JUMPS ' -- check: and our game made no jump of it
+dev npcs 000ECECC
+expect reply ' role=copy ' -- happened: he is the friend's all the while
+watch 5 ' copy=1 disabled=0 ' 'bosses 000ECECC' '^.+$'
+expect reply ' copy=1 disabled=0 ' -- check: he stands in our world
+step falls
+need game
+tell bot:friend died ECECC -- he falls in the friend's game, by the friend
+watch 30 ' done=\S*\b120\b' 'quest dunGauldursonQST' '^.+$'
+expect reply ' done=\S*\b120\b' -- check: our script had his end, and the story goes on to his brother
+tell bot:friend quit
+expect exit bot:friend 0
+dev console coc RiverwoodSleepingGiantInn
+wait 8
+expect engine 14 3d == 1 60
+dev godmode off
