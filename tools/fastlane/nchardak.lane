@@ -186,7 +186,7 @@ wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept no
 wait 8
 dev drops count 040173BB
 expect reply 'count=3$' -- check: a cube handed back in the friend's game goes neither out of our bag nor into it
-expect game none 'Held: 0401C717 is run once more' -- check: its script never ran for the refused use
+expect game none 'Held: 0401C71[7] is run once more' -- check: its script never ran for the refused use
 
 step boilers
 need game

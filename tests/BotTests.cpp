@@ -73,6 +73,16 @@ TEST("bot record: a recorded state's line reads back as the same sample, its tim
 	CHECK(Replay::Since(0xFFFFFFF0u, 0x10u) == 0x20u);
 }
 
+TEST("bot script: a piece moved near another mechanism names the one used")
+{
+	const auto p = BotScript::Parse("1 piece 3C7D7 Forward 142F1 by:1C717\n2 piece 3C7D7 on 142F1\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 2);
+	CHECK((p.actions[0].ref == 0x3C7D7 && p.actions[0].player == 0x1C717 && p.actions[0].flags == 0 && !p.actions[0].on));
+	CHECK(p.actions[1].player == 0);
+	CHECK(!BotScript::Parse("1 piece 3C7D7 Forward 142F1 by:0\n").error.empty());
+}
+
 TEST("bot script: lines read in time order, + after the line before, each with its words")
 {
 	const auto p = BotScript::Parse(
