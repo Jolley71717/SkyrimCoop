@@ -1,0 +1,6 @@
+0.8.2 plays together with 0.8.0 and 0.8.1, but everybody should update, because the fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
+In Bloodline, a friend who is still outside when you walk into Harkon's hall is no longer locked out. They can fight, the door stays open to them and they walk in by themselves.
+If your save already has you outside that locked door, you are put inside the hall after about 10 to 20 seconds.
+If you say yes to Harkon, stay in the session until his lesson is over. If you leave earlier, a friend in the hall can stay shut in there and unable to fight. A fix for that is being worked on.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.2 has only been tried there, in two real games on one PC and in one game alone. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
