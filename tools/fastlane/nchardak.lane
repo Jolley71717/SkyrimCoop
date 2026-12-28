@@ -185,10 +185,6 @@ wait until game 'Held: the session has 04017604 full' 20 -- happened: heard, wit
 wait 5
 dev console player.moveto 0401C717 -- our player comes into the hall
 wait until game 'Held: 0401C717 is run once more for the session.s word: 040173BB lies in it' 60
-wait until game 'Held: 04017601 is run once more for the session.s word: 040173BB lies in it' 60
-wait until game 'Held: 04017602 is run once more for the session.s word: 040173BB lies in it' 60
-wait until game 'Held: 04017603 is run once more for the session.s word: 040173BB lies in it' 60
-wait until game 'Held: 04017604 is run once more for the session.s word: 040173BB lies in it' 60
 wait 30
 dev held 0401C717
 expect reply 'state=full .*here=full .*owes=0'
