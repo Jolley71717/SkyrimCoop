@@ -466,4 +466,11 @@ namespace BossRules
 		const auto it = std::ranges::find_if(a_shape.waits, [&](const Wait& a_w) { return PexRead::Same(a_w.function, a_function) && std::ranges::any_of(a_w.placed, a_none); });
 		return it == a_shape.waits.end() ? nullptr : &*it;
 	}
+
+	// How long a spare double has stood, of play: the script that waits for it stands still while the game is paused, and one freed by then
+	// would never tell it that it is gone. A long step is a load or a stall, and counts a second.
+	[[nodiscard]] constexpr std::chrono::steady_clock::duration Aged(std::chrono::steady_clock::duration a_age, std::chrono::steady_clock::duration a_step, bool a_paused)
+	{
+		return a_paused ? a_age : a_age + std::min<std::chrono::steady_clock::duration>(a_step, std::chrono::seconds{ 1 });
+	}
 }

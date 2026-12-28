@@ -339,6 +339,27 @@ namespace PuzzleStates
 			return out;
 		}
 
+		// Said once for each thing: its puzzle is not shared for a number no message holds.
+		void TellNumber(std::uint32_t a_used, const PuzzleGroup& a_group)
+		{
+			static std::mutex              toldLock;
+			static std::set<std::uint32_t> told;
+			for (const auto& part : a_group.parts) {
+				for (const auto& script : part.scripts) {
+					for (const auto& value : script.values) {
+						if (value.kind != PuzzleValue::kFloat || Protocol::PuzzleRealFits(value.real)) {
+							continue;
+						}
+						std::lock_guard guard{ toldLock };
+						if (told.insert(a_used).second) {
+							logs::warn("Puzzles: {:08X} is not shared: {} of {} on {:08X} is {}, more than is sent", a_used, value.name, script.type, part.ref, value.real);
+						}
+						return;
+					}
+				}
+			}
+		}
+
 		// The group of a thing our player used, as it stands. a_rest: only while it is at rest.
 		Reading ReadGroup(RE::TESObjectREFR* a_ref, PuzzleGroup& a_group, bool a_rest = true)
 		{
@@ -378,7 +399,11 @@ namespace PuzzleStates
 				}
 				a_group.parts.push_back(std::move(part));
 			}
-			return Protocol::PuzzleFits(a_group) ? Reading::kRead : Reading::kNone;
+			if (!Protocol::PuzzleFits(a_group)) {
+				TellNumber(a_ref->GetFormID(), a_group);
+				return Reading::kNone;
+			}
+			return Reading::kRead;
 		}
 
 		// A word written into the scripts, each value and state as Judge found it can be. Under the lock on the bound scripts,

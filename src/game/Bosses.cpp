@@ -27,7 +27,7 @@ namespace Bosses
 		using namespace RE::BSScript;
 		using Clock = std::chrono::steady_clock;
 
-		constexpr auto SPARE_KEPT = std::chrono::seconds(30);
+		constexpr auto SPARE_KEPT = std::chrono::seconds(30);   // of play (BossRules::Aged)
 		constexpr auto SPARE_NEEDED = std::chrono::seconds(5);  // its script asks each second whether it is gone
 
 		std::atomic<bool> active{ false };
@@ -39,10 +39,11 @@ namespace Bosses
 
 		struct Spare
 		{
-			RE::ActorHandle   actor;
-			Clock::time_point until;
+			RE::ActorHandle actor;
+			Clock::duration age{};  // of play
 		};
 		std::vector<Spare> spares;  // main thread
+		Clock::time_point  sparesSeen{};
 
 		// A script found waiting for doubles there never were here: seen to in Frame, while it waits.
 		struct Stuck
@@ -187,12 +188,12 @@ namespace Bosses
 			return nullptr;
 		}
 
-		// Those whose time is up by a_at. a_last: nobody asks again (a save, our leaving), so what can't be freed now is marked, and
+		// Those a_age old. a_last: nobody asks again (a save, our leaving), so what can't be freed now is marked, and
 		// goes with its cell; at any other time it is asked for again.
-		void DeleteSpares(Clock::time_point a_at, bool a_last)
+		void DeleteSpares(Clock::duration a_age, bool a_last)
 		{
 			std::erase_if(spares, [&](const Spare& a_one) {
-				if (a_at < a_one.until) {
+				if (a_one.age < a_age) {
 					return false;
 				}
 				const auto actor = a_one.actor.get();
@@ -431,7 +432,7 @@ namespace Bosses
 				return;
 			}
 			spare->Disable();
-			spares.push_back({ spare->GetHandle(), Clock::now() + SPARE_KEPT });
+			spares.push_back({ spare->GetHandle() });
 			const auto as = ScriptObjectOf(spare);
 			if (!as) {
 				return;
@@ -451,7 +452,7 @@ namespace Bosses
 	void Clear()
 	{
 		active = false;
-		DeleteSpares(Clock::time_point::max(), true);  // the world goes on without us: none stays in it
+		DeleteSpares(Clock::duration::zero(), true);  // the world goes on without us: none stays in it
 		spares.clear();
 		std::scoped_lock l{ lock };
 		stuck.clear();  // (where our scripts had whom stays known: our world goes on)
@@ -476,10 +477,16 @@ namespace Bosses
 		for (const auto& one : waiting) {
 			Free(one);
 		}
-		DeleteSpares(Clock::now(), false);
+		const auto now = Clock::now();
+		const auto ui = RE::UI::GetSingleton();
+		for (auto& one : spares) {
+			one.age = BossRules::Aged(one.age, now - sparesSeen, ui && ui->GameIsPaused());
+		}
+		sparesSeen = now;
+		DeleteSpares(SPARE_KEPT, false);
 	}
 
-	void BeforeSave() { DeleteSpares(Clock::now() + SPARE_KEPT - SPARE_NEEDED, true); }
+	void BeforeSave() { DeleteSpares(SPARE_NEEDED, true); }
 
 	bool LeavesOut(const Stack& a_stack, BossRules::Call a_call)
 	{

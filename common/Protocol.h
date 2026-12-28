@@ -1372,6 +1372,9 @@ namespace Protocol
 		return bytes;
 	}
 
+	// Whether a script's number is one a message holds; no number at all is none.
+	[[nodiscard]] inline bool PuzzleRealFits(float a_real) { return std::abs(a_real) <= MAX_PUZZLE_REAL; }
+
 	// Whether a group is one a message holds: each thing, script and value named once and in bounds, and nothing in it unsaid.
 	[[nodiscard]] inline bool PuzzleFits(const PuzzleGroup& a_group)
 	{
@@ -1397,7 +1400,7 @@ namespace Protocol
 				}
 				for (const auto& value : script.values) {
 					if (value.name.empty() || !PuzzleNameFits(value.name) || value.kind > PuzzleValue::kFloat || (value.kind == PuzzleValue::kBool && value.whole != 0 && value.whole != 1) ||
-						(value.kind == PuzzleValue::kFloat && !(std::abs(value.real) <= MAX_PUZZLE_REAL))) {
+						(value.kind == PuzzleValue::kFloat && !PuzzleRealFits(value.real))) {
 						return false;
 					}
 				}

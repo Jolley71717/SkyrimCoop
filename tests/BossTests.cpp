@@ -334,6 +334,14 @@ TEST("bosses: a double its maker left behind goes, another made NPC stays")
 	CHECK(MadeRules::OnLetGo({ .placed = false, .twin = true, .known = true, .there = true, .doubled = true }) == LetGo::kUnpair);  // our own NPC is never taken away
 }
 
+TEST("bosses: a spare double ages as the game is played, not in a menu")
+{
+	using BossRules::Aged;
+	CHECK(Aged(4s, 16ms, false) == 4016ms);
+	CHECK(Aged(4s, 16ms, true) == 4s);  // BREAK: a menu kept open outlived the spare, and its script waited for ever
+	CHECK(Aged(4s, 1h, false) == 5s);
+}
+
 TEST("bosses: the game's side asks only of what takes him away, before anything else is asked")
 {
 	const auto keeps = SourceTree::Read("src/game/Keeps.cpp");
@@ -341,6 +349,8 @@ TEST("bosses: the game's side asks only of what takes him away, before anything 
 	const auto body = at == std::string::npos ? std::string{} : keeps.substr(at, keeps.find("bool Judge(", at) - at);
 	CHECK(body.find("kDisable") != std::string::npos && body.find("kEnable") == std::string::npos);
 	CHECK(body.find("on.IsBool() && on.GetBool()") != std::string::npos);
+	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
+	CHECK(bosses.find("BossRules::Aged(one.age, now - sparesSeen, ui && ui->GameIsPaused())") != std::string::npos);
 	const auto pex = SourceTree::Read("src/game/PexRead.h");
 	CHECK(pex.find("*a_truth = truth != 0 ? 1 : 0;") != std::string::npos);
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
