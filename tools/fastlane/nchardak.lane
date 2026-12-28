@@ -28,6 +28,11 @@ set US 'session status' 'player=([0-9]+)'
 dev console player.moveto 0401C717 -- scene: the hall, first: the pedestal by the sealed door is there only once its cell is
 wait 8
 expect engine 14 3d == 1 60
+dev console startquest DLC2MQ04
+wait 5
+dev console setstage DLC2MQ04 300 -- scene: the quest runs, before its puzzle; first of all, as it starts only while its five cubes lie untouched
+watch 60 'current=300 ' 'quest DLC2MQ04' '^.+$'
+need reply 'current=300 '
 dev console player.moveto 0401D4C2 -- scene: the pedestal by the sealed door to the workshop
 wait 8
 expect engine 14 3d == 1 60
@@ -159,11 +164,6 @@ expect reply 'count=3$'
 
 step boilers
 need game
-dev console startquest DLC2MQ04
-wait 5
-dev console setstage DLC2MQ04 300 -- scene: the quest runs, before its puzzle
-watch 60 'current=300 ' 'quest DLC2MQ04' '^.+$'
-need reply 'current=300 '
 dev console player.moveto 04017658 -- scene: our player is in the workshop
 wait 10
 expect engine 14 3d == 1 60
