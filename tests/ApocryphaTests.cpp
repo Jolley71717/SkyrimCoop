@@ -90,6 +90,11 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 		CHECK(reader.Look(false, true, false, now += 500ms) == Hold::kNothing);  // counted anew
 	}
 	CHECK(reader.Look(false, true, false, now += 1h) == Hold::kNothing);  // a stall is none of it
+	// Whom the quest does not hold there is nothing to let go of, however long they are elsewhere.
+	Reader nobody;
+	for (int i = 0; i < 200; ++i) {
+		CHECK(nobody.Look(false, false, false, now += 500ms) == Hold::kNothing);
+	}
 	// Alone nobody is made a reader.
 	Reader alone;
 	CHECK(alone.Look(true, false, false, t, false) == Hold::kNothing);

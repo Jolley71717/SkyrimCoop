@@ -151,7 +151,8 @@ TEST("bosses: the look goes on without a session, and only where our game runs h
 	const auto runs = npcs.find("bool RunsHere(");
 	CHECK(runs != std::string::npos && npcs.substr(runs, 400).find("owner != owners.end() && owner->second == ourId") != std::string::npos);
 	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
-	CHECK(bosses.find("!NpcSync::RunsHere(a_actor)") != std::string::npos);
+	const auto look = bosses.find("void Look(");
+	CHECK(look != std::string::npos && bosses.substr(look, bosses.find("\n\t\t}\n", look) - look).find("!NpcSync::RunsHere(a_actor)") != std::string::npos);
 	const auto fight = bosses.find("bool OthersFight(");
 	CHECK(fight != std::string::npos && bosses.find("other.get() == a_actor || other->IsPlayerRef()", fight) != std::string::npos);  // his own fight holds him no longer
 	CHECK(bosses.find(".fight = OthersFight(a_actor)") != std::string::npos);

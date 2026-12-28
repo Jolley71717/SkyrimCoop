@@ -1557,7 +1557,7 @@ namespace MenuModel
 			case Page::kPlayers:
 				return Text::Get("players.what");
 			case Page::kCrossing:
-				return a_world.crossing.go ? Text::Format(a_world.crossing.later ? "crossing.ask.later" : "crossing.ask.body", { { "player", a_world.crossing.who }, { "place", a_world.crossing.place } }) : Text::Get("crossing.leave.what");
+				return a_world.crossing.go ? Text::Format(a_world.crossing.later ? "crossing.later.body" : "crossing.ask.body", { { "player", a_world.crossing.who }, { "place", a_world.crossing.place } }) : Text::Get("crossing.leave.what");
 			case Page::kRest:
 				return Text::Get("rest.menu.what");
 			case Page::kMain:

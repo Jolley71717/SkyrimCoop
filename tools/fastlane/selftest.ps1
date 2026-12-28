@@ -454,9 +454,9 @@ dev fake foe 9
 shoot 1348A 5 within 3 until 'fake blows' 'fell=1' -- too late
 step twice
 need game
-dev fake set swimming 0_swimming=told
+dev fake set swimming 1_swimming=told
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
-expect engine `$COPY swimming == 0 -- it is said twice
+expect engine `$COPY swimming == 1 -- it is said twice
 step deleted
 need game
 dev fake set swimming 0

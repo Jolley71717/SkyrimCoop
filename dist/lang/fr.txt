@@ -361,7 +361,7 @@ go.why.air = en l'air ou sur une monture inconnue
 go.why.closed = aucune sortie là-bas
 
 crossing.ask.body = Une quête a emmené {player} ici : {place}. Aucune route n'y mène. Voulez-vous y aller aussi ?
-crossing.ask.later = Une quête a emmené {player} ici : {place}. Ce lieu appartient à une partie de l'histoire plus avancée que la vôtre. Aucune route n'y mène. Voulez-vous y aller aussi ?
+crossing.later.body = Une quête a emmené {player} ici : {place}. Ce lieu appartient à une partie de l'histoire plus avancée que la vôtre. Aucune route n'y mène. Voulez-vous y aller aussi ?
 crossing.go = Aller ici : {place}
 crossing.go.what = Vous emmène avec vos compagnons auprès de l'ami qui s'y trouve pour une quête. Vous pourrez revenir par ce menu.
 crossing.go.alone = Vous y emmène. Vos compagnons restent sur place. Vous pourrez revenir par ce menu.

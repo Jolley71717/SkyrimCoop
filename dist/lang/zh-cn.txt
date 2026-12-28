@@ -361,7 +361,7 @@ go.why.air = 在空中或骑着未知的坐骑
 go.why.closed = 那里没有出路
 
 crossing.ask.body = 任务把 {player} 带到了 {place}。没有道路通往那里。你也要去吗？
-crossing.ask.later = 任务把 {player} 带到了 {place}。那里属于比你的进度更靠后的剧情。没有道路通往那里。你也要去吗？
+crossing.later.body = 任务把 {player} 带到了 {place}。那里属于比你的进度更靠后的剧情。没有道路通往那里。你也要去吗？
 crossing.go = 前往 {place}
 crossing.go.what = 把你和你的随从送到因任务在那里的好友身边。你可以从这个菜单返回。
 crossing.go.alone = 把你送到那里。你的随从会留下。你可以从这个菜单返回。
