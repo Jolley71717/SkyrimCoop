@@ -2,6 +2,7 @@
 
 #include "SourceTree.h"
 
+#include "game/QuitContacts.h"
 #include "game/QuitSearchRules.h"
 
 // The game's path searches put on hold at the quit (src/game/QuitSearchRules.h): asked for once, waited for, never beyond the limit.
@@ -100,6 +101,35 @@ TEST("quit searches: with no manager the game is not touched")
 	CHECK(result.outcome == QuitSearchRules::Outcome::kNoManager);
 	CHECK(game.asked == 0);
 	CHECK(game.steps == 0);
+}
+
+TEST("quit contacts: whoever still waits on the list is forgotten, and a list that is not as read is left alone")
+{
+	using QuitContacts::Judge;
+	using QuitContacts::What;
+	constexpr std::uintptr_t LIST = 0x1000;
+	constexpr auto           COUNT = LIST + QuitContacts::COUNT_AT;
+	CHECK(Judge(LIST, COUNT, 0) == What::kEmpty);
+	CHECK(Judge(LIST, COUNT, 1) == What::kForget);
+	CHECK(Judge(LIST, COUNT, QuitContacts::MOST) == What::kForget);
+	CHECK(Judge(LIST, COUNT, QuitContacts::MOST + 1) == What::kNotAsRead);
+	CHECK(Judge(LIST, COUNT + 8, 1) == What::kNotAsRead);
+	CHECK(Judge(COUNT, LIST, 1) == What::kNotAsRead);
+}
+
+TEST("quit contacts: the list is looked at after the game's shutdown, not before")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto text = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "GameThread.cpp"));
+	const auto call = text.find("void ShutdownCall()");
+	REQUIRE(call != std::string::npos);
+	const auto body = text.substr(call, text.find("struct Site", call) - call);
+	const auto down = body.find("shutdown();");
+	const auto forget = body.find("QuitContacts::Forget();");
+	REQUIRE(down != std::string::npos);
+	REQUIRE(forget != std::string::npos);
+	CHECK(forget > down);
 }
 
 // Code that only runs in the game, checked where it is written: the quit asks for the hold, after the rest of our own steps.
