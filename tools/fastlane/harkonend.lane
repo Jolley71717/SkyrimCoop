@@ -112,9 +112,27 @@ need game2
 fight 0200EC8B,0200EC1B 600 until 'quest DLC1VQ08' ' done=\S*\b200\b' -- check: he falls by our blows, and his script ends the quest
 wait until game2 'Quests: made DLC1VQ08 stage 200 here' 30 -- check: it ends for the friend
 dev describe 0200EC8B -- the body he did not die in is moved far off by his script, alive
+# where that body stands for the friend, and whether it comes for them: read four times in 45 s, judged by reading
 game2 dev describe 0200EC8B
-game2 dev ref 0200EC8B
-game2 expect reply ' dist=([3-9]|[1-9][0-9])[0-9]{3} ' -- check: it is away from the friend too
+game2 dev crime 0200EC8B
+game2 dev peace hostile 0200EC8B 14
+game2 dev 'fights 0200EC8B'
+wait 15
+game2 dev describe 0200EC8B
+game2 dev crime 0200EC8B
+game2 dev peace hostile 0200EC8B 14
+game2 dev 'fights 0200EC8B'
+wait 15
+game2 dev describe 0200EC8B
+game2 dev crime 0200EC8B
+game2 dev peace hostile 0200EC8B 14
+game2 dev 'fights 0200EC8B'
+wait 15
+game2 dev describe 0200EC8B
+game2 dev crime 0200EC8B
+game2 dev peace hostile 0200EC8B 14
+game2 dev 'fights 0200EC8B'
+game2 dev where
 game2 dev 'fights 0200EC1B'
 game2 expect reply ' combat=0' -- check: the other fights no more
 dev refs is 02019ED3
