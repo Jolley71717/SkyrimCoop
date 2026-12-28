@@ -3,9 +3,13 @@
 #include "ActionLog.h"
 #include "game/Altars.h"
 #include "game/BeastBlood.h"
+#include "game/Bosses.h"
 #include "game/Crossings.h"
 #include "game/BeastBloodRules.h"
+#include "game/Held.h"
 #include "game/CharacterCalls.h"
+#include "game/ControlsBack.h"
+#include "game/ControlsRule.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
 #include "game/QuestGifts.h"
@@ -145,6 +149,49 @@ namespace Keeps
 			return out;
 		}
 
+		// The plugin of whatever a script on this stack stands on (a quest, an object, an effect), when it is not the game's own:
+		// ControlsRule::Net leaves alone what such a one takes. Empty: all of them are the game's, or what they stand on is not known.
+		// A script a mod puts on a thing of the game's counts as the game's.
+		std::string ForeignPlugin(const Stack& a_stack)
+		{
+			const auto vm = VM::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			for (const auto* frame = policy ? a_stack.top : nullptr; frame; frame = frame->previousFrame) {
+				const auto object = frame->self.IsObject() ? frame->self.GetObject() : nullptr;
+				if (!object) {
+					continue;
+				}
+				const auto handle = object->GetHandle();
+				const auto of = [&](RE::VMTypeID a_type) -> void* { return policy->HandleIsType(a_type, handle) ? policy->GetObjectForHandle(a_type, handle) : nullptr; };
+				const RE::TESForm* form = nullptr;
+				const RE::TESForm* spell = nullptr;
+				for (const auto type : { RE::FormType::Quest, RE::FormType::Info, RE::FormType::Scene, RE::FormType::Reference, RE::FormType::ActorCharacter, RE::FormType::Package, RE::FormType::Perk }) {
+					if (!form) {
+						form = static_cast<RE::TESForm*>(of(static_cast<RE::VMTypeID>(type)));
+					}
+				}
+				if (!form) {
+					if (const auto effect = static_cast<RE::ActiveEffect*>(of(RE::ActiveEffect::VMTYPEID))) {
+						form = effect->GetBaseObject();
+						spell = effect->spell;
+					} else if (const auto alias = static_cast<RE::BGSBaseAlias*>(of(RE::BGSRefAlias::VMTYPEID))) {
+						form = alias->owningQuest;
+					}
+				}
+				const auto ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
+				if (ref && !ref->GetFile(0)) {
+					form = ref->GetBaseObject();  // made in play
+				}
+				for (const auto* one : { form, spell }) {
+					const auto file = one ? one->GetFile(0) : nullptr;
+					if (file && !ControlsRule::GamesOwn(file->GetFilename())) {
+						return std::string{ file->GetFilename() };
+					}
+				}
+			}
+			return {};
+		}
+
 		// The form a script's event was told first (OnLocationChange: the location left). 0: none.
 		std::uint32_t FirstForm(const Stack& a_stack)
 		{
@@ -260,6 +307,10 @@ namespace Keeps
 			kDisable,     // ObjectReference.Disable, DisableNoWait
 			kTravel,      // Game.EnableFastTravel
 			kSetGlobal,   // GlobalVariable.SetValue, which SetValueInt, Mod and the Value property come to
+			kRumble,      // Game.ShakeController, which ObjectReference.RampRumble, a script, calls too
+			kGhost,       // Actor.SetGhost
+			kPlace,       // ObjectReference.PlaceActorAtMe
+			kWait,        // Utility.Wait
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -311,6 +362,11 @@ namespace Keeps
 				add("ObjectReference", "DisableNoWait", Act::kDisable);
 				// the native: +A39EC0, ID 55923 (SE +988450, ID 55352), put there by +A39F10 (SE +9884A0)
 				add("GlobalVariable", "SetValue", Act::kSetGlobal);
+				add("Game", "ShakeController", Act::kRumble);
+				// natives of a boss's jump and doubles (Bosses): SetGhost made by +A0B9E0 (SE +955590), PlaceActorAtMe put there by +A4A610 (SE +998840)
+				add("Actor", "SetGhost", Act::kGhost);
+				add("ObjectReference", "PlaceActorAtMe", Act::kPlace);
+				add("Utility", "Wait", Act::kWait);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -458,16 +514,20 @@ namespace Keeps
 					++buttons;
 				}
 			}
+			const bool box = message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox);
+			if (Held::Own(a_stack, a_origin.giver, a_origin.by) && !Held::Shows(a_stack, box)) {
+				return 0;  // our own run for the session's word: our player used nothing
+			}
 			std::lock_guard guard{ lock };
 			const bool friends = FriendsRun(a_origin, a_stack);
 			if (friends && Altars::Nobodys(a_stack, a_origin.giver, a_origin.by)) {
 				return 0;  // nobody used it: a line in the corner is for nobody too
 			}
-			const auto box = UseRules::BoxOf(friends, message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox), buttons, objectRuns.Open(a_stack, a_origin.giver));
-			if (box == UseRules::Box::kShown) {
+			const auto what = UseRules::BoxOf(friends, box, buttons, objectRuns.Open(a_stack, a_origin.giver));
+			if (what == UseRules::Box::kShown) {
 				return std::nullopt;
 			}
-			const bool open = box == UseRules::Box::kLeftOpen;
+			const bool open = what == UseRules::Box::kLeftOpen;
 			if (open) {
 				objectRuns.LeaveOpen(a_stack, a_origin.giver);
 				anyOpen = true;
@@ -515,11 +575,51 @@ namespace Keeps
 		}
 
 		// The game's own call, or none: the function answers nothing, as one that does nothing, or a_answer.
+		// What a call is of a boss's jump or doubles (BossRules.h): what brings him back is none.
+		std::optional<BossRules::Call> BossCall(const Asked& a_asked, const StackFrame& a_frame)
+		{
+			switch (a_asked.act) {
+			case Act::kDisable:
+				return BossRules::Call::kOut;
+			case Act::kPlace:
+				return BossRules::Call::kPlace;
+			case Act::kGhost:
+				{
+					const auto& on = a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame());
+					return on.IsBool() && on.GetBool() ? std::optional{ BossRules::Call::kGhost } : std::nullopt;
+				}
+			case Act::kHold:
+				return a_asked.function == "MoveTo" ? std::optional{ BossRules::Call::kMove } : std::nullopt;
+			default:
+				return std::nullopt;
+			}
+		}
+
 		bool Judge(const Asked& a_asked, Stack& a_stack, std::optional<std::int32_t>& a_answer)
 		{
 			const auto* frame = a_stack.top;
 			if (!frame) {
 				return true;
+			}
+			if (a_asked.act == Act::kWait) {
+				Bosses::Waits(a_stack);
+				return true;
+			}
+			if (const auto call = BossCall(a_asked, *frame); call && Bosses::LeavesOut(a_stack, *call)) {
+				return false;
+			}
+			if (a_asked.act == Act::kGhost || a_asked.act == Act::kPlace) {
+				return true;
+			}
+			if (a_asked.hold && a_asked.hold->hold == StageMoves::Hold::kControls) {
+				const auto page = frame->GetPageForFrame();
+				const auto takes = [&](std::uint32_t a_index) {
+					const auto& one = frame->GetStackFrameVariable(a_index, page);
+					return one.IsBool() && one.GetBool();
+				};
+				if (takes(0) || takes(6)) {  // movement, activating: a mod may take the camera or the fight alone
+					ControlsBack::Taken(ForeignPlugin(a_stack));
+				}
 			}
 			if (a_asked.hold && a_asked.hold->ofPlayer) {  // the game moves many things; ours is told at once
 				const auto moved = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
@@ -563,12 +663,15 @@ namespace Keeps
 				logs::info("Keeps: {} would bar our player's form of a vampire lord: not done here", Told(from));
 				return false;
 			}
-			if (a_asked.act == Act::kCountItem && !Altars::Answers()) {  // many scripts count: only a friend's run is told otherwise
+			if (a_asked.act == Act::kCountItem && !Altars::Answers() && !Held::Answers()) {  // many scripts count: only a friend's run is told otherwise
 				return true;
 			}
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (a_asked.act == Act::kRumble) {  // in our own run for the session's word: our player used nothing
+				return !origin.object || !Held::Own(a_stack.stackID, origin.giver, origin.by);
+			}
 			if (origin.quest != 0 && !origin.line && origin.scene == 0 && (a_asked.act == Act::kSetStage || a_asked.act == Act::kHold) && Crossings::OurRun(origin.quest, origin.function)) {
 				const auto who = frame->self.IsObject() ? frame->self.Unpack<RE::TESForm*>() : nullptr;
 				if (a_asked.act == Act::kSetStage && who && who->GetFormID() == origin.quest) {
@@ -605,6 +708,22 @@ namespace Keeps
 					return false;
 				}
 			}
+			// a stage's fragment that asks our world what another player's game answers (BranchRules)
+			if (origin.quest != 0 && !origin.line && origin.scene == 0 && a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
+				if (quest && quest->GetFormID() == origin.quest && !QuestSync::MayBranch(QuestName(origin.quest), stage)) {
+					logs::info("Keeps: {} would set its stage {} by our own world: left out, the session's answer is made", QuestName(origin.quest), stage);
+					return false;
+				}
+			}
+			if (origin.quest != 0 && !origin.line && origin.scene == 0 && a_asked.act == Act::kStartScene) {
+				const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr;
+				if (scene && !QuestSync::MayBranchScene(scene->GetFormID())) {
+					logs::info("Keeps: {} would start the scene {:08X} by our own world: left out, the session's is started", QuestName(origin.quest), scene->GetFormID());
+					return false;
+				}
+			}
 			if (a_asked.act == Act::kShow) {
 				a_answer = origin.object ? FriendsBox(origin, a_stack.stackID, *frame) : std::nullopt;
 				return !a_answer;
@@ -638,6 +757,14 @@ namespace Keeps
 						return false;
 					}
 					laidBefore = say->laid;
+				}
+				const Held::Call held{ .act = call.act == Altars::Act::kCount ? Held::Act::kCount : call.act == Altars::Act::kTake ? Held::Act::kTake : Held::Act::kGive,
+					.stack = call.stack, .object = call.object, .user = call.user, .friends = call.friends, .on = call.on, .form = call.form };
+				if (const auto say = Held::Judge(held)) {
+					if (!say->made && held.act == Held::Act::kCount) {
+						a_answer = say->answer;
+					}
+					return say->made;  // laid there and taken back: no gift, and no second one
 				}
 			}
 			if (a_asked.act == Act::kCountItem) {
@@ -949,6 +1076,9 @@ namespace Keeps
 				if (!function && asked->act == Act::kShow) {
 					continue;  // the type is there once a script uses it: asked again before each use; no part of the guard over stages
 				}
+				if (!function && (asked->act == Act::kGhost || asked->act == Act::kPlace || asked->act == Act::kWait)) {
+					continue;  // a boss's own (Bosses): nothing of our player is kept by it
+				}
 				if (!function && unlinked) {
 					now.unlinked.push_back(std::format("{}.{}", asked->type, asked->function));
 					continue;
@@ -1083,18 +1213,21 @@ namespace Keeps
 		return out;
 	}
 
+	namespace
+	{
+		int balconyRefused = 0;  // how often what remains of the balcony's roof did not take its animation, in this world
+	}
+
 	void AfterLoad()
 	{
-		if (installed) {
-			AskAll();
-		}
+		balconyRefused = 0;
+		BeforeUse();
 	}
 
 	void BalconyFrame()
 	{
 		static std::chrono::steady_clock::time_point next{};
 		static std::chrono::steady_clock::time_point asked{};
-		static int                                   refused = 0;
 		const auto                                   now = std::chrono::steady_clock::now();
 		const auto                                   player = RE::PlayerCharacter::GetSingleton();
 		if (now < next || !player || !player->Is3DLoaded()) {
@@ -1138,15 +1271,15 @@ namespace Keeps
 		if (!remains->NotifyAnimationGraph(RE::BSFixedString{ "Stage2" })) {  // engine-direct: all that a script's PlayAnimation does with a thing that is no actor, +A47370, and it says whether the graph took it
 			// Asked again: without it the way stays shut, and the roof is the sign of that. Drawn and refused three times it is most
 			// likely in that position already, and the roof would stay for good.
-			if (++refused == 1) {
+			if (++balconyRefused == 1) {
 				logs::info("Keeps: the hall before the balcony: what remains of its roof did not take its animation, asked again");
 			}
-			if (refused < 3) {
+			if (balconyRefused < 3) {
 				return;
 			}
-			logs::warn("Keeps: the hall before the balcony is opened without that animation, refused {} times", refused);
+			logs::warn("Keeps: the hall before the balcony is opened without that animation, refused {} times", balconyRefused);
 		}
-		refused = 0;
+		balconyRefused = 0;
 		for (const auto id : KeepRules::BALCONY_OFF) {
 			if (const auto ref = data->LookupForm<RE::TESObjectREFR>(id, PLUGIN); ref && !ref->IsDisabled()) {
 				Disable(ref);
@@ -1164,7 +1297,9 @@ namespace Keeps
 
 	void BeforeUse()
 	{
-		AfterLoad();
+		if (installed) {
+			AskAll();
+		}
 	}
 
 	bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near)
@@ -1261,6 +1396,22 @@ namespace Keeps
 		RE::BSTSmartPointer<IStackCallbackFunctor> none;
 		ActionLog::Did("disable", a_thing);
 		return vm && thing && vm->DispatchMethodCall1(thing, "Disable", RE::MakeFunctionArguments(false), none);
+	}
+
+	bool EndScene(RE::BGSScene* a_scene)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       scene = ObjectOf(a_scene, "Scene");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && scene && vm->DispatchMethodCall1(scene, "Stop", RE::MakeFunctionArguments(), none);
+	}
+
+	bool BeginScene(RE::BGSScene* a_scene)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       scene = ObjectOf(a_scene, "Scene");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && scene && vm->DispatchMethodCall1(scene, "ForceStart", RE::MakeFunctionArguments(), none);
 	}
 
 	bool GiveRace(RE::Actor* a_actor, RE::TESRace* a_race)

@@ -2527,3 +2527,11 @@ TEST("npc combat rules: nothing is said of the health of one that lives here and
 	CHECK(raised < asked);
 	CHECK(asked < said);
 }
+
+TEST("npc death: a hold on a death is ended where a script began it, and no other")
+{
+	CHECK(CopyHealth::HeldByScript(1, 1));
+	CHECK(CopyHealth::HeldByScript(3, 1));   // kills wait
+	CHECK(!CopyHealth::HeldByScript(1, 0));  // the engine's own, for a kill move
+	CHECK(!CopyHealth::HeldByScript(0, 1));  // nothing is held
+}

@@ -175,23 +175,36 @@ namespace ApocryphaRules
 
 	// The Black Books' own quest sends home only whom it holds as its reader, and it takes no friend who came another way: the book
 	// would take their controls and leave them there. Whether to have it hold our player now, or nobody (ReaderLeftOut).
+	// One who leaves by a move to a friend, not by a book, is its reader still, and the quest answers the next time they go down,
+	// wherever that is: it takes them "home" and gives them their controls in the middle of it. So it is to let go of them.
 	class Reader
 	{
 	public:
 		static constexpr auto AGAIN = 5s;  // the script machine answers later
+		static constexpr auto AWAY = 30s;  // of play: a book just read holds its reader before they are there, and its own way out ends after it
 
-		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now)
+		// a_session: whom no book brought is held in one alone. a_paused: the game stands still, and its scripts.
+		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now, bool a_session = true, bool a_paused = false)
 		{
-			if (!a_there || a_held != a_leftOut || (asked && a_now - *asked < AGAIN)) {
+			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
+			last = a_now;
+			away = !a_there && a_held ? away + step : Clock::duration{ 0 };
+			if (away >= AWAY) {
+				away = {};  // refused, or not done: once more after the same wait
+				return Hold::kLetGo;
+			}
+			if (!a_session || !a_there || a_held != a_leftOut || (asked && a_now - *asked < AGAIN)) {
 				return Hold::kNothing;
 			}
 			asked = a_now;
 			return a_leftOut ? Hold::kLetGo : Hold::kHold;
 		}
-		void Forget() { asked.reset(); }
+		void Forget() { *this = {}; }
 
 	private:
 		std::optional<Clock::time_point> asked;
+		std::optional<Clock::time_point> last;
+		Clock::duration                  away{};  // held, and not there
 	};
 
 	// The stage that raises his book is his death scene's, or a friend's word. A game that has neither (its friend was lost in the

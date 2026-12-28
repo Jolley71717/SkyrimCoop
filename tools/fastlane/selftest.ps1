@@ -40,6 +40,13 @@ public class FakeSkyrimGame
 	public volatile bool crashed;  // from the next command on it answers nothing and takes no connection
 	bool joined, aim = true;
 	public bool menu;
+	int blows, fallsAt, steps;  // presses of the attack trigger; how many of them the foe (0001348A) takes (fake foe <n>); walks begun
+	int quick, alone;  // presses that were no draw of a bow; after so many questions (fake blows) it falls by itself (fake alone <n>)
+	bool misses, deletes, lying, deaf, early;  // nothing hurts it; it is gone right after its death was seen; no session counts arrows; it falls as the bow is drawn
+	List<System.Diagnostics.Stopwatch> drawn = new List<System.Diagnostics.Stopwatch>();
+	int Arrows() { int n = 0; foreach (var d in drawn) { if (d.ElapsedMilliseconds >= 1400) { n++; } } return n; }
+	int Struck() { int n = quick; foreach (var d in drawn) { if (d.ElapsedMilliseconds >= 1900) { n++; } } return misses ? 0 : n; }  // an arrow flies for half a second
+	bool Fell() { return (fallsAt > 0 && Struck() >= fallsAt) || (alone < 0) || (early && drawn.Count > 0); }
 	int looks, onces;  // onces: how often `fake once` came
 	string smooth = "good";
 	int reads, goneIn;
@@ -205,7 +212,7 @@ public class FakeSkyrimGame
 			if (w.Length == 2 && w[1] == "flush") { return "flushed"; }
 			return "error: usage: log [path | flush]";
 		case "fake":
-			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3]; return "set"; }
+			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3].Replace('_', ' '); return "set"; }
 			if (w.Length == 3 && w[1] == "reused") { reused = w[2] == "on"; return "reused " + w[2]; }
 			if (w.Length == 3 && w[1] == "body") { body = w[2] == "off" ? null : w[2].Split(';'); played = null; standIn.Remove("gone"); return "body"; }
 			if (w.Length == 3 && w[1] == "pace") { pace = int.Parse(w[2]); return "pace " + pace; }
@@ -215,6 +222,13 @@ public class FakeSkyrimGame
 			if (w.Length == 3 && w[1] == "jump") { jump = w[2] == "off" ? null : w[2].Split(','); jumpAt = 0; return "jump"; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "awards") { awards = c.Substring(c.IndexOf("awards ") + 7); return "awards"; }
+			if (w.Length == 3 && w[1] == "foe") { fallsAt = int.Parse(w[2]); blows = steps = quick = alone = 0; misses = deletes = lying = deaf = early = false; drawn.Clear(); hx = 5000; hy = 5000; hz = 0; return "foe"; }
+			if (w.Length == 2 && w[1] == "blows") { if (alone > 0 && --alone == 0) { alone = -1; } return "blows=" + blows + " steps=" + steps + " fell=" + (Fell() ? 1 : 0); }
+			if (w.Length == 3 && w[1] == "alone") { alone = int.Parse(w[2]); return "alone"; }
+			if (w.Length == 2 && w[1] == "misses") { misses = true; return "misses"; }
+			if (w.Length == 2 && w[1] == "deletes") { deletes = true; return "deletes"; }
+			if (w.Length == 2 && w[1] == "deaf") { deaf = true; return "deaf"; }
+			if (w.Length == 2 && w[1] == "early") { early = true; return "early"; }
 			if (w.Length == 3 && w[1] == "life") { life = w[2]; return "ok"; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
@@ -231,12 +245,22 @@ public class FakeSkyrimGame
 			if (w.Length < 2) { return "error: usage"; }
 			var what = c.Substring(9).Trim().ToLowerInvariant();
 			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine life=" + life; }
-			if (what == "0001348a") { if (strolls) { hx -= 84; } return "what=ref found=1 id=0001348A x=" + F(hx) + " y=" + F(hy) + " z=" + F(hz) + " rz=" + F(ha) + " 3d=1"; }
+			if (what == "1348a") { what = "0001348a"; }
+			if (what == "0001348a" && lying) { return "what=" + what + " found=0"; }
+			if (what == "0001348a") { if (deletes && Fell()) { lying = true; } if (strolls) { hx -= 84; } return "what=ref found=1 id=0001348A x=" + F(hx) + " y=" + F(hy) + " z=" + F(hz) + " rz=" + F(ha) + " 3d=1 dead=" + (Fell() ? 1 : 0) + " health=" + (100 - Struck()); }
 			if (what == "ff000801" && reused) { return "what=base found=1 id=FF000801 face=58E81D07 charState=0"; }
 			if (what == "standin" || what == "standin 2" || what == "ff000801") { return StandIn(); }
 			if (what == "name:horse" || what == "1abcd" || what == "0001abcd") { return "what=name found=1 id=0001ABCD 3d=1 rider=none mounted=0"; }
 			return "what=" + what + " found=0";
+		case "walkto":
+			if (w.Length == 1) { return "not walking; last: arrived"; }
+			if (w[1] == "0001348A") { steps++; hx = 1060; hy = 2000; hz = -50; return "walking"; }  // it is the foe that comes here
+			return w[1] == "stop" ? "stopped; last: arrived" : "error: no such reference";
+		case "pathto": return "stopped";
+		case "shots": return "shots active=" + (deaf ? 0 : 1) + " hooked=1/1 | ours seen=" + (7 + Arrows()) + " sent=7 byKind=- npc=3 dual=0 coalesced=2 dropped=1 notOurs=0";
 		case "lookat":
+			if (w.Length == 1) { return "looking off=" + (aim ? "0.4" : "40.0") + " pitchOff=-0.2 on=" + (aim ? 1 : 0); }
+			if (w[1] == "0001348A") { return "looking at " + w[1]; }
 			if (w.Length >= 2 && w[1] == "stop") { return "stopped looking"; }  // the view stays where it turned to
 			if (w.Length >= 2 && (w[1] == "0001ABCD" || w[1] == "FF000801")) { looks++; return "looking at " + w[1]; }
 			return "error: no such reference";
@@ -245,7 +269,7 @@ public class FakeSkyrimGame
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
 		case "godmode": File.AppendAllText(Path.Combine(saves, "..", "godmode"), c + "\n"); return "godmode=" + (c == "godmode on" ? "1 was=0" : "0 was=1");
 		case "use": menus = "ContainerMenu,HUD_Menu"; return "used";
-		case "pad": if (c == "pad button b" && menus != "HUD_Menu") { menus = "HUD_Menu"; File.AppendAllText(Path.Combine(saves, "..", "shut"), c + "\n"); } return "ok";
+		case "pad": if (c.StartsWith("pad trigger r ")) { blows++; if (w.Length > 4 && int.Parse(w[4]) >= 1400) { drawn.Add(System.Diagnostics.Stopwatch.StartNew()); } else { quick++; } } if (c == "pad button b" && menus != "HUD_Menu") { menus = "HUD_Menu"; File.AppendAllText(Path.Combine(saves, "..", "shut"), c + "\n"); } return "ok";
 		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" || c == "savenow script" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } if (quitLine != "") { Log(quitLine); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
@@ -300,6 +324,13 @@ function Write-Archive([int]$cut = 0) {
 	[IO.File]::WriteAllBytes((Join-Path $env:SKYRIMCOOP_DATA 'one.bsa'), [byte[]]$m.ToArray()[0..($m.Length - 1 - $cut)])
 }
 Write-Archive
+# the second game of a lane with two, with a token of its own
+$token2File = Join-Path $work 'dev2.token'
+$token2 = [Guid]::NewGuid().ToString('N')
+Set-Content -Path $token2File -Value $token2 -Encoding ascii
+$game2 = New-Object FakeSkyrimGame($token2, (Join-Path $work 'SkyrimCoop2.log'))
+$env:SKYRIMCOOP_DEV_TOKEN2 = $token2File
+$env:SKYRIMCOOP_DEV_PORT2 = "$($game2.Port)"
 
 function Write-Lane([string]$name, [string]$text) {
 	$p = Join-Path $work "$name.lane"
@@ -350,6 +381,104 @@ frobnicate the game
 	Test-Case 'and one that does not is taken' @($whole, '-Check') 0
 	$noline = Write-Lane 'noline' "title joins through a line it never cuts`nstep one`nneed game`ndev session join 127.0.0.1:`$LINE`nwait until game 'Drops: told' 5"
 	Test-Case '$LINE in a lane with no line directive is refused' @($noline, '-Check') 2 @('\$LINE is set by no line before it')
+
+	# fight and shoot: what does not read, and every end there is.
+	foreach ($no in "fight 1348A until 'fake blows' 'fell=1'", "fight 1348A 601 until 'fake blows' 'fell=1'", "fight 1348A 30 until 'fake blows' 'x*'", "shoot 1348A,x 3 until 'fake blows' 'fell=1'", "shoot 1348A 61 until 'fake blows' 'fell=1'", "shoot 1348A 0 until 'fake blows' 'fell=1'", "shoot 1348A 2 within 1 until 'fake blows' 'fell=1'") {
+		Test-Case "a line that does not read: $no" @((Write-Lane 'nofight' "title t`nstep one`nneed game`n$no"), '-Check') 2 @(' wants <ref>')
+	}
+	$fight = Write-Lane 'fight' @"
+title a fight of our player's own
+step won
+need game
+dev fake foe 6
+fight BAD01,1348A 30 reach 200 until 'describe 1348A' ' dead=1' -- it falls
+dev fake blows
+expect reply 'blows=6 steps=1 ' -- by six blows, once we were there
+step already
+need game
+fight 1348A 30 until 'describe 1348A' ' dead=1' -- it lies there
+dev fake foe 1 -- not run
+step time
+need game
+dev fake foe 0
+fight 1348A 3 until 'fake blows' 'fell=1' -- it never falls
+step down
+need game
+dev fake life 8
+fight 1348A 30 until 'fake blows' 'fell=1' -- we fall
+step shot
+need game
+dev fake life 0
+dev fake foe 2
+shoot 1348A 3 until 'fake blows' 'fell=1' -- the second arrow
+step many
+need game
+dev fake foe 2
+shoot BAD01,1348A 3 until 'fake blows' 'fell=1' -- the one who is there
+step missed
+need game
+dev fake foe 9
+shoot 1348A 1 until 'fake blows' 'fell=1' -- one is too few
+step blind
+need game
+dev fake aim off
+shoot 1348A 1 until 'fake blows' 'fell=1' -- it is never aimed at
+step flown
+need game
+shoot BAD01,1348A 2 until 'fake blows' 'fell=1' -- none is aimed at
+step nobody
+need game
+shoot BAD01,BAD02 2 within 3 until 'fake blows' 'fell=1' -- nobody is there
+step last
+need game
+dev fake aim on
+dev fake foe 0
+"@
+	# Each of these passed once with nothing of ours in it.
+	$alone = Write-Lane 'alone' @"
+title what falls by itself is no fight won
+step walks
+need game
+dev fake foe 0
+dev fake alone 2
+fight 1348A 30 until 'fake blows' 'fell=1' -- it fell as we came
+step misses
+need game
+dev fake foe 0
+dev fake misses
+dev fake alone 5
+fight 1348A 30 until 'fake blows' 'fell=1' -- no blow hurt it
+step early
+need game
+dev fake foe 0
+dev fake early
+shoot 1348A 2 until 'fake blows' 'fell=1' -- the bow was still drawn
+step deaf
+need game
+dev fake foe 1
+dev fake deaf
+shoot 1348A 2 until 'fake blows' 'fell=1' -- nobody counts the arrow
+step slow
+need game
+dev fake foe 9
+shoot 1348A 5 within 3 until 'fake blows' 'fell=1' -- too late
+step twice
+need game
+dev fake set swimming 1_swimming=told
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine `$COPY swimming == 1 -- it is said twice
+step deleted
+need game
+dev fake set swimming 0
+dev fake foe 1
+dev fake deletes
+fight 1348A 30 until 'fake blows' 'fell=1' -- one blow, and it is gone
+step last
+need game
+dev fake foe 0
+"@
+	Test-Case 'fight and shoot: nothing of ours in it is a FAIL' @($alone) 1 @('FAIL +it fell as we came: it was so with no blow of ours that hurt anybody \(of 0\)', 'FAIL +no blow hurt it: it was so with no blow of ours that hurt anybody \(of [1-9]', 'FAIL +the bow was still drawn: it was so before an arrow of ours had left', 'FAIL +nobody counts the arrow: the game counts arrows in a session only', 'FAIL +too late: 3 s are over', 'FAIL +it is said twice: describe names swimming twice', 'PASS +one blow, and it is gone: after 1 blows, 1 of them')
+	Test-Case 'fight and shoot: each ends, and says how' @($fight) 1 @('PASS +it falls: after 6 blows, 6 of them', 'PASS +by six blows', 'FAIL +it lies there: it was so before the first blow', 'FAIL +it never falls: 3 s are over after [1-9]', 'FAIL +we fall: our player is down', 'PASS +the second arrow: with arrow 2', 'PASS +the one who is there: with arrow 2', 'FAIL +none is aimed at: 2 draws, 0 arrows that left, changed nothing \(the view did not come onto it 2 times\)', 'FAIL +nobody is there: 3 s are over, 0 arrows', 'FAIL +one is too few: 1 draws, 1 arrows that left, changed nothing', 'FAIL +it is never aimed at: the view never came onto it in 5 s') @('> fake foe 1:')
 
 	# No game (nothing on the dev channel's port): the bot and server checks run, the game's are SKIP, exit 0.
 	$free = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $free.Start(); $nothing = $free.LocalEndpoint.Port; $free.Stop()
@@ -1363,13 +1492,15 @@ watch 30 'sit=3' 'describe standin' ' sit=\S+' 'where' 'nothing like it'
 expect reply 'sit=3 \| -$' -- ended by its regex
 "@
 	Test-Case 'watch: readings until its regex or its time, the last one judged' @($watch) 0 @('watched for [34] s, and /sit=3/ never came', 'PASS +its last reading', 'watched for [01] s, until /sit=3/', 'PASS +ended by its regex') @('  FAIL  ')
+	$bad = Write-Lane 'watch-trimmed' "title one that never ends`nstep one`nwatch 5 ' role=run ' 'npcs 14' 'role=\S+ '"
+	Test-Case 'watch, a space around the one word kept: exit 2 in -Check' @($bad, '-Check') 2 @('watch never ends by')
 	foreach ($case in @(@('no pair', "watch 5 'x=1' 'where'"), @('an end that matches nothing at all', "watch 5 'x*' 'where' 'cell'"))) {
 		$bad = Write-Lane 'watch-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "watch, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @('watch wants <seconds>', 'does not read')
 	}
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
-			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
+			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, game2, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
 			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {
 		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')
@@ -1474,6 +1605,51 @@ expect engine 14 3d == 1 -- judged with nobody there
 	}
 
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
+	# two games: each line goes to the game it names, and their logs and values are their own
+	$two = Write-Lane 'two' @'
+title two games
+step both
+need game
+need game2
+dev 'fake set inWater 1'
+game2 dev 'fake set charState 3'
+set ONE 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $ONE inWater == 1 -- the first game's own value
+game2 set COPY 'describe standin' 'id=([0-9A-F]{8})'
+game2 expect engine $COPY charState == 3 -- the second game's own value
+dev 'fake log only the first says this'
+game2 dev 'fake log only the second says this'
+wait until game2 'only the second' 3 -- the second game's log
+expect game has 'only the first' -- the first game's log
+expect game2 none 'only the first' -- not in the second's
+game2 expect rules $COPY body 2 -- the second game's samples
+game2 expect samples some charState == 3 -- of the second game
+expect together 14 14 10 -- the same place in both
+expect together 14 $COPY 10 -- not the same place
+'@
+	Test-Case 'two games: each line in the game it names' @($two) 1 @('the second game joined', "PASS.*the first game's own value: inWater=1", "PASS.*the second game's own value: charState=3", "PASS.*the second game's log", "PASS.*the first game's log", "PASS.*not in the second's", 'PASS.*of the second game', 'PASS.*the same place in both: 0 units', 'FAIL.*not the same place: [0-9.]+ units apart', 'game2> fake set charState 3') @("FAIL.*own value", 'SKIP')
+	$keep2 = $env:SKYRIMCOOP_DEV_PORT2; $env:SKYRIMCOOP_DEV_PORT2 = "$nothing"
+	$half = Write-Lane 'half' @'
+title one game of two
+step one
+expect engine 14 3d == 1 -- the first alone
+game2 expect engine 14 3d == 1 -- the second is asked
+expect together 14 14 10 -- both are asked
+step rest
+need game2
+expect engine 14 3d == 1 -- not reached
+'@
+	Test-Case 'the second game not there: its lines SKIP, exit 3' @($half) 3 @('no second game', 'PASS.*the first alone', 'SKIP.*the second is asked', 'SKIP.*both are asked', 'SKIP.*step rest: no game2') @('  FAIL  ', 'PASS.*not reached')
+	$env:SKYRIMCOOP_DEV_PORT2 = $keep2
+	$proof2 = Write-Lane 'proof2' "title x`nstep one`nexpect engine 14 3d == 1`nexpect game2 none 'said hello'"
+	Test-Case 'a none on the second game wants proof of the second, not the first' @($proof2, '-Check') 2 @('shows game2 at work')
+	$proof3 = Write-Lane 'proof3' "title x`nstep one`nexpect engine 14 sit == 3`ngame2 expect engine 14 sit == 0"
+	Test-Case 'nothing in one game is not proved by something in the other' @($proof3, '-Check') 2 @('wants sit to be anything but nothing')
+	$bad2 = Write-Lane 'bad2' "title x`nstep one`ngame2 bot x --run 1"
+	Test-Case 'game2 before what is no line for a game: does not read' @($bad2, '-Check') 2 @('game2 wants dev, set')
+	$crash2 = Write-Lane 'crash2' "title x`nstep one`ngame2 expect engine 14 3d == 1 -- it runs`ngame2 dev 'fake crash'"
+	Test-Case 'the second game gone at the end: FAIL' @($crash2) 1 @('PASS.*it runs', 'FAIL.*the second game still answers')
+
 	$crash = Write-Lane 'crash' @"
 title a game that went down wrote nothing bad
 step one
@@ -1554,7 +1730,7 @@ expect game none 'boom' -- nothing bad
 	Test-Case 'quit: no game there: SKIP, never a silent pass' @($basic, '-Quit') 3 @('SKIP.*the game ends well') @() $nothing
 	Test-Case 'quit: not with -NoGame' @($quitLane, '-Quit', '-NoGame') 2 @('not with -NoGame')
 } finally {
-	$game.Stop()
+	$game.Stop(); $game2.Stop()
 	Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_PORT, Env:SKYRIMCOOP_DATA -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_TOKEN -ErrorAction SilentlyContinue

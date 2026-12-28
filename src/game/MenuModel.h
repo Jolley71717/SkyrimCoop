@@ -101,7 +101,10 @@ namespace MenuModel
 		bool        go = false;
 		bool        leave = false;
 		std::string place;
-		std::string who;  // go: the friend who is there
+		std::string who;  // go: the friend who is there, or nobody
+		bool        landing = false;  // go: the end of a ride, where no follower comes along
+		bool        later = false;    // ... of a later part of the story than our player's
+		bool        book = false;     // ... whose way home is a book there, not this menu
 	};
 
 	struct World
@@ -1191,7 +1194,7 @@ namespace MenuModel
 				if (!one.go && !one.leave) {
 					return;
 				}
-				auto& row = add("cross", one.go ? "crossing.go" : "crossing.leave", one.go ? "crossing.go.what" : "crossing.leave.what", a_world.inWorld);
+				auto& row = add("cross", one.go ? "crossing.go" : "crossing.leave", !one.go ? "crossing.leave.what" : one.book ? "crossing.go.book" : one.landing ? "crossing.go.alone" : "crossing.go.what", a_world.inWorld);
 				row.label = Text::Format(one.go ? "crossing.go" : "crossing.leave", { { "place", one.place } });
 				row.which = one.go ? 1 : 2;
 			};
@@ -1554,7 +1557,7 @@ namespace MenuModel
 			case Page::kPlayers:
 				return Text::Get("players.what");
 			case Page::kCrossing:
-				return a_world.crossing.go ? Text::Format("crossing.ask.body", { { "player", a_world.crossing.who }, { "place", a_world.crossing.place } }) : Text::Get("crossing.leave.what");
+				return a_world.crossing.go ? Text::Format(a_world.crossing.later ? "crossing.later.body" : "crossing.ask.body", { { "player", a_world.crossing.who }, { "place", a_world.crossing.place } }) : Text::Get("crossing.leave.what");
 			case Page::kRest:
 				return Text::Get("rest.menu.what");
 			case Page::kMain:

@@ -1,0 +1,109 @@
+#include "game/Awaited.h"
+
+#include "ActionLog.h"
+#include "game/AwaitedRule.h"
+#include "game/Console.h"
+#include "game/Keeps.h"
+#include "game/LocalPlayer.h"
+#include "game/NpcSync.h"
+#include "game/QuestSync.h"
+#include "game/Scenes.h"
+
+#include <array>
+#include <format>
+#include <string>
+
+namespace Awaited
+{
+	namespace
+	{
+		using AwaitedRule::Clock;
+		using AwaitedRule::ROWS;
+
+		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
+
+		std::array<AwaitedRule::Watch, ROWS.size()> watches;
+		Clock::time_point                           nextLook{};
+		std::uint32_t                               placed = 0;
+
+		AwaitedRule::Seen Look(const AwaitedRule::Row& a_row, RE::Actor* a_who, RE::TESObjectREFR* a_marker)
+		{
+			AwaitedRule::Seen out;
+			const auto quest = QuestSync::StagesHere(a_row.quest, a_row.from, a_row.brought);
+			const auto later = QuestSync::StagesHere(a_row.later, a_row.until, 0);
+			if (!quest || !(quest->first || quest->second) || !later || !a_who || !a_marker) {
+				return out;
+			}
+			out.from = quest->first;
+			out.brought = quest->running && quest->second;
+			const auto scene = RE::TESForm::LookupByID<RE::BGSScene>(a_row.scene);
+			out.behind = scene && scene->isPlaying && scene->currentPhaseIndex < a_row.ends && !Scenes::LedElsewhere(a_who);
+			out.past = later->first || later->current >= a_row.until;
+			out.there = !a_who->IsDeleted() && !a_who->IsDead();
+			out.off = a_who->IsDisabled();
+			out.friends = NpcSync::OthersCopy(a_who);
+			if (a_who->GetWorldspace() == a_marker->GetWorldspace()) {
+				out.away = a_who->GetPosition().GetDistance(a_marker->GetPosition());
+			}
+			return out;
+		}
+	}
+
+	void Frame()
+	{
+		const auto now = Clock::now();
+		if (now < nextLook) {
+			return;
+		}
+		const auto ui = RE::UI::GetSingleton();
+		if (!LocalPlayer::InWorld() || (ui && ui->GameIsPaused())) {
+			return;
+		}
+		nextLook = now + LOOK_EVERY;
+		for (std::size_t k = 0; k < ROWS.size(); ++k) {
+			const auto& row = ROWS[k];
+			const auto  who = RE::TESForm::LookupByID<RE::Actor>(row.ref);
+			const auto  marker = RE::TESForm::LookupByID<RE::TESObjectREFR>(row.marker);
+			const auto  seen = Look(row, who, marker);
+			switch (watches[k].Look(row, seen, now)) {
+			case AwaitedRule::Do::kNothing:
+				break;
+			case AwaitedRule::Do::kPlace: {
+				ActionLog::Did("move to a reference", who);
+				who->MoveTo(marker);  // while they are off still, as the quest's own scripts do
+				const bool on = !seen.off || Keeps::Enable(who);
+				++placed;
+				if (watches[k].Tries() > AwaitedRule::MOST_TRIES) {
+					break;  // once a minute from now on: said already
+				}
+				logs::info("Quests: {} ({:08X}) was {} here though {} {} is done: a friend's game brought them, so ours is put where they wait{}", row.what, row.ref,
+					seen.off ? "off" : "somewhere else", row.quest, row.from, on ? "" : " (the script engine took no call to switch them on)");
+				break;
+			}
+			case AwaitedRule::Do::kSetStage: {
+				const auto why = Console::Run(std::format("setstage {} {}", row.quest, row.from));
+				logs::info("Quests: {} {} was done for {} s of play and {} is off here: whoever had them there is gone, so {} is set here{}{}", row.quest, row.brought,
+					AwaitedRule::STAGE_LOOKS, row.what, row.from, why.empty() ? "" : ", which did not run: ", why);
+				break;
+			}
+			case AwaitedRule::Do::kEndScene: {
+				const bool asked = Keeps::EndScene(RE::TESForm::LookupByID<RE::BGSScene>(row.scene));
+				logs::info("Quests: the scene {:08X} of {} stood still here though its {} is done: ended, so that {} can be talked to{}", row.scene, row.quest, row.from, row.what,
+					asked ? "" : " (the script engine took no call)");
+				break;
+			}
+			}
+		}
+	}
+
+	void ForgetWorld()
+	{
+		watches = {};
+		nextLook = {};
+	}
+
+	std::string Describe()
+	{
+		return std::format("placed={}", placed);
+	}
+}

@@ -78,6 +78,7 @@ expect engine 0200EC1B dead == 1 8 -- check: dead here though a script held his 
 wait 4
 dev npcs deaths 0200EC1B
 expect reply '^deaths=1$' -- check: and the engine told of it, once
+expect game none '.* is dead in the session and still lives here: killed again' -- check: by the first word of it
 step handover
 need game
 dev 'fights 0200EC8B'

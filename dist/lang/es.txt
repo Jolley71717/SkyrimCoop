@@ -288,6 +288,7 @@ notice.password_for_now = Tu nueva contraseña vale hasta que cierres el juego. 
 notice.password_lost = La contraseña guardada no se puede leer en este PC. Escríbela de nuevo en los ajustes.
 notice.no_answer = Steam no te ha dejado entrar en la partida de tu amigo. Pide una invitación o inténtalo otra vez.
 notice.no_menu = No se ha podido cargar el menú de SkyrimCoop. Instala el mod de nuevo.
+notice.menu_kept_out = El menú de SkyrimCoop no carga. En Skyrim.ini, pon bInvalidateOlderFiles=1 en [Archive].
 report.written = Informe de error de SkyrimCoop: {file}. Carpeta: menú de SkyrimCoop, "Acerca de".
 report.after_problem = El juego falló o se colgó. Mira "Acerca de" en el menú SkyrimCoop{key}.
 report.failed = No se ha podido escribir el informe de error de SkyrimCoop. SkyrimCoop.log dice por qué.
@@ -360,8 +361,11 @@ go.why.air = en el aire o en una montura desconocida
 go.why.closed = allí no hay salida
 
 crossing.ask.body = Una misión ha llevado a {player} a {place}. Ningún camino llega hasta allí. ¿Quieres ir también?
+crossing.later.body = Una misión ha llevado a {player} a {place}. Ese lugar pertenece a una parte de la historia posterior a la tuya. Ningún camino llega hasta allí. ¿Quieres ir también?
 crossing.go = Ir a {place}
 crossing.go.what = Te lleva con tus seguidores hasta el amigo que está allí por una misión. Puedes volver desde este menú.
+crossing.go.alone = Te lleva hasta allí. Tus seguidores se quedan. Puedes volver desde este menú.
+crossing.go.book = Te lleva hasta allí. Tus seguidores se quedan. Un libro te trae de vuelta cuando termina el combate.
 crossing.leave = Salir de {place}
 crossing.leave.what = Te lleva a casa con tus seguidores. También funciona a solas y después de la misión.
 crossing.not_now = Ahora no
@@ -416,6 +420,7 @@ rest.why_down = en el suelo
 talk.line = {speaker}: «{line}»
 talk.busy = {name} está hablando con {player}.
 talk.another = otro jugador
+held.theirs = No es tuyo, {player} lo puso ahí y lo recupera.
 looks.missing = {player} lleva cosas de mods que no tienes ({mods}). Verás otras en su lugar.
 quest.other_version = Tu {plugin} es de otra versión. Las misiones que difieren son solo tuyas.
 quest.mods_apart = Las misiones de los mods no se comparten en esta sesión. El registro dice por qué.

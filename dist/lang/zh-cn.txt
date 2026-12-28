@@ -288,6 +288,7 @@ notice.password_for_now = 新密码在关闭游戏前有效。未能安全地保
 notice.password_lost = 无法在这台电脑上读取已保存的密码。请在设置中重新输入。
 notice.no_answer = Steam 没能让你进入好友的游戏。请让好友邀请你，或再试一次。
 notice.no_menu = 无法载入 SkyrimCoop 菜单。请重新安装模组。
+notice.menu_kept_out = 无法载入 SkyrimCoop 菜单。请在 Skyrim.ini 的 [Archive] 下设置 bInvalidateOlderFiles=1。
 report.written = SkyrimCoop 错误报告：{file}。所在文件夹见 SkyrimCoop 菜单的“关于”。
 report.after_problem = 游戏崩溃或卡死了。请看 SkyrimCoop 菜单{key}的“关于”。
 report.failed = 无法生成 SkyrimCoop 错误报告。原因见 SkyrimCoop.log。
@@ -360,8 +361,11 @@ go.why.air = 在空中或骑着未知的坐骑
 go.why.closed = 那里没有出路
 
 crossing.ask.body = 任务把 {player} 带到了 {place}。没有道路通往那里。你也要去吗？
+crossing.later.body = 任务把 {player} 带到了 {place}。那里属于比你的进度更靠后的剧情。没有道路通往那里。你也要去吗？
 crossing.go = 前往 {place}
 crossing.go.what = 把你和你的随从送到因任务在那里的好友身边。你可以从这个菜单返回。
+crossing.go.alone = 把你送到那里。你的随从会留下。你可以从这个菜单返回。
+crossing.go.book = 把你送到那里。你的随从会留下。战斗结束后，那里的一本书会送你回来。
 crossing.leave = 离开 {place}
 crossing.leave.what = 把你和你的随从送回去。独自一人或任务结束后也可以使用。
 crossing.not_now = 暂时不去
@@ -416,6 +420,7 @@ rest.why_down = 已倒下
 talk.line = {speaker}：{line}
 talk.busy = {name}正在与{player}交谈。
 talk.another = 另一名玩家
+held.theirs = 这不是你的，是{player}放在那里的，会还给对方。
 looks.missing = {player}穿戴或手持的物品来自你没有的模组（{mods}）。你看到的是替代物品。
 quest.other_version = 你的{plugin}版本与会话中的不同。有差异的任务不会共享。
 quest.mods_apart = 本次会话不共享模组添加的任务。原因见日志。

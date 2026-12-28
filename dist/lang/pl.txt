@@ -288,6 +288,7 @@ notice.password_for_now = Nowe hasło działa do zamknięcia gry. Nie udało si�
 notice.password_lost = Zapisanego hasła nie da się odczytać na tym komputerze. Wpisz je ponownie w ustawieniach.
 notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
 notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
+notice.menu_kept_out = Menu SkyrimCoop się nie wczytuje. W Skyrim.ini ustaw bInvalidateOlderFiles=1 w sekcji [Archive].
 report.written = Zgłoszenie błędu SkyrimCoop: {file}. Folder: menu SkyrimCoop, „O modzie”.
 report.after_problem = Awaria lub zawieszenie gry. Zobacz „O modzie” w menu SkyrimCoop{key}.
 report.failed = Nie udało się zapisać zgłoszenia błędu SkyrimCoop. Powód jest w SkyrimCoop.log.
@@ -360,8 +361,11 @@ go.why.air = w powietrzu lub na nieznanym wierzchowcu
 go.why.closed = stamtąd nie ma wyjścia
 
 crossing.ask.body = Zadanie zabrało gracza {player} w to miejsce: {place}. Nie prowadzi tam żadna droga. Chcesz też tam wyruszyć?
+crossing.later.body = Zadanie zabrało gracza {player} w to miejsce: {place}. Należy ono do dalszej części fabuły niż twoja. Nie prowadzi tam żadna droga. Chcesz też tam wyruszyć?
 crossing.go = Wyrusz do: {place}
 crossing.go.what = Przenosi ciebie i twoich towarzyszy do znajomego, który jest tam w ramach zadania. Wrócisz przez to menu.
+crossing.go.alone = Przenosi cię tam. Twoi towarzysze zostają. Wrócisz przez to menu.
+crossing.go.book = Przenosi cię tam. Twoi towarzysze zostają. Po walce wrócisz dzięki księdze, która tam jest.
 crossing.leave = Opuść: {place}
 crossing.leave.what = Przenosi ciebie i twoich towarzyszy z powrotem. Działa też w pojedynkę i po zadaniu.
 crossing.not_now = Nie teraz
@@ -416,6 +420,7 @@ rest.why_down = na ziemi
 talk.line = {speaker}: „{line}”
 talk.busy = {name} rozmawia teraz z: {player}.
 talk.another = inny gracz
+held.theirs = To nie twoje, {player} ma to z powrotem u siebie.
 looks.missing = {player} używa rzeczy z modów, których nie masz ({mods}). Widzisz inne.
 quest.other_version = Masz inną wersję {plugin}. Zadania, które się różnią, są tylko twoje.
 quest.mods_apart = Zadania dodane przez mody nie są wspólne w tej sesji. Powód jest w dzienniku.

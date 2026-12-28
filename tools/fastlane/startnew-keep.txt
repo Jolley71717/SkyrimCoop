@@ -1,0 +1,21 @@
+# A friend in Helgen Keep beside our player (startnew.lane, step keep): up the hall's stairs and down again, a turn round our player,
+# then a weapon drawn, some swings, a jump, sneaking, and on into the cave. The points are on the game's own way.
+0 place 0005DE24 0 563 4748 -127
+0 race 00013746
+0 cart keep
+0 apart on
+0 speed 100
+8 path 410 4584 -128 322 4468 -124 298 4369 -110 281 4278 -62 340 4237 -61 286 4158 -23 234 4098 11 150 4043 41 76 4026 74
+22 speed 300
+22 path 150 4043 41 234 4098 11 286 4158 -23 340 4237 -61 281 4278 -62 298 4369 -110 322 4468 -124 410 4584 -128 563 4748 -128 632 4746 -127
+34 draw on
+40 swing
+42 swing
+44 swing
+47 jump
+50 sneak on
+50 speed 80
+50 goto 563 4748 -127
+58 sneak off
+62 cart cave
+80 apart off

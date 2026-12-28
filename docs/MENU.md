@@ -36,7 +36,7 @@ The game does not pause while the menu is open, because the other players' games
 
 ## On the rig
 
-The developer command `menu` says what the menu shows (`open`, `page`, `focus`, `rows`), never a name, a password or an address. `menu open`, `menu close` and `menu press down select` work it without a keyboard. `titleWidth=0` means the game did not find the font, `movie=failed` that the movie file is missing, `held=1` that the player's controls are held.
+The developer command `menu` says what the menu shows (`open`, `page`, `focus`, `rows`), never a name, a password or an address. `menu open`, `menu close` and `menu press down select` work it without a keyboard. `titleWidth=0` means the game did not find the font, `movie=failed` that the movie did not load (the log says whether the file is there and whether the game's `bInvalidateOlderFiles` lets it in), `held=1` that the player's controls are held.
 
 For pictures of texts, without what they tell having happened:
 

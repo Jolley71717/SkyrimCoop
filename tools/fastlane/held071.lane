@@ -1,23 +1,27 @@
-# Two places that take our player's controls whatever a friend has done of their quest (docs/DESIGN.md, "Controls a quest never gives
-# back"): the yard behind the Companions' hall, and Astrid's shack.
+# Three places that take our player's controls whatever a friend has done of their quest (docs/DESIGN.md, "Controls a quest never gives
+# back"): the yard behind the Companions' hall, Astrid's shack, and the last hall of the Chantry.
 #
 # CLAIM    Our player walks into the yard after a friend's ceremony, and later sleeps after a friend had Astrid's talk: both times they
-#          can walk again. And once the friend has the shack's key, they are set before its door.
-# COVERS   ControlsRule::ROWS, the rows C02 and DB02; ControlsBack's AtSpot; ShutInRules::ROWS, DB02 40.
+#          can walk again. And once the friend has the shack's key, they are set before its door. In the hall, whose end a friend had
+#          first, they walk but can open nothing: a minute after its scenes they can.
+# COVERS   ControlsRule::ROWS, the rows C02 and DB02; ControlsBack's AtSpot; ShutInRules::ROWS, DB02 40; ControlsRule::Net and
+#          CanAct.
 # ENGINE   Read in the game's scripts: the box 000734BE takes the controls while C02 runs, whatever its stage, and only the ceremony's
 #          end gives them back; C02 200 stops the ceremony. DBEntranceQuest 20 has the next sleep bring our player to the shack without
 #          controls; Astrid begins her talk only before DB02 10, and gives the key of the door in one at 30, which sets 40.
+#          DLC1_BF_DunTempleQST 700 takes activating and goes on to 800 and 810 by itself; 810 gives movement back, and only DLC1VQ07
+#          135 the rest. Activating is the handler's switch (+7AE150), and activating= reads that.
 # SCENE    The console begins the quests here; the friend's words make C02 20 and 200, and DB02 10 and 40. Our player walks by the virtual pad
 #          and uses a bed. 200 is said once they are held: it stops our own copy of the ceremony, which could free them by itself.
 # HAPPENED movement=0 is read in the yard and in the shack: the game's own scripts took it.
 # ELSE     Something of the game could give them back. In the yard it does: within a second of 200 (seen in a game). In the shack the log's
 #          line says that we did, and once.
 # BREAK    Without the two rows nothing gives them back: the unit tests are red without each. This lane was not played on an old build.
-# BACK     Load a save after it: quests of the Companions and of the Dark Brotherhood were begun.
+# BACK     Load a save after it: quests of the Companions, of the Dark Brotherhood and of Dawnguard were begun.
 #
-# About six minutes, in a world where neither quest began (a new character will do).
+# About twelve minutes, in a world where none of these quests began (a new character will do).
 #   tools\fastlane\fastlane.ps1 held071 -GoTo 'coc RiverwoodSleepingGiantInn'
-title a friend's ceremony and a friend's talk with Astrid leave our player no place without controls
+title a friend's ceremony, talk with Astrid and end of the Chantry leave our player no place without controls
 
 step setup
 need game
@@ -26,6 +30,8 @@ dev 'quest C02'
 need reply 'quest=C02 .*enabled=0 ' -- scene: not begun
 dev 'quest DB02'
 need reply 'quest=DB02 .*enabled=0 '
+dev 'quest DLC1VQ07'
+need reply 'quest=DLC1VQ07 .*enabled=0 '
 bot friend --live 1 --radius 0 --do 1:restall:yes --seconds 600
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend is in
 dev console startquest C02
@@ -121,3 +127,43 @@ dev downed
 expect reply 'movement=1 .*controls='
 expect game count 'ShutIn: our player was shut in at ' == 1
 tell bot:friend quit
+
+step hall
+need game
+dev console startquest DLC1VQ07 -- set-up: in a world that was in a session
+wait 3
+dev console setstage DLC1VQ07 135 -- set-up: the stage that gives them back is done before ours takes them, as a friend's is
+wait 3
+dev console startquest DLC1_BF_DunTempleQST
+wait 3
+dev console player.moveto 020144EF -- set-up: before the hall
+expect engine 14 world ~ ':000BB5$' 60
+expect engine 14 3d == 1 60
+wait 5
+dev downed
+expect reply ' activating=1' -- on before it
+dev console setstage DLC1_BF_DunTempleQST 700 -- scene: Vyrthur is beaten; what follows is the game's own
+wait 15
+dev downed
+expect reply ' activating=0' -- happened: the stage took it (engine state)
+watch 420 'activating=1 ' downed ' activating=.*? holds=\S+' -- check: its scenes, then a minute; what holds them is said meanwhile
+expect reply 'activating=1 ' -- (engine state)
+wait until game 'Quests: our player.s controls were off for long .movement on, activating off.' 5
+wait 2
+dev downed
+expect reply 'movement=1 .*controls=' -- (engine state)
+expect reply ' activating=1' -- check: back (engine state)
+dev console coc RiverwoodSleepingGiantInn
+expect engine 14 3d == 1 60
+wait 5
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe'
+dev pad stick l 0 0 100
+wait 1
+dev pathto $CHEST 0.6 70 15
+wait 16
+aim $CHEST 10
+press $CHEST pad button a -- our player opens something, by their own press
+wait 2
+dev where
+expect reply 'menus=[^ ]*ContainerMenu' -- check: the handler took it
+dev pad button b

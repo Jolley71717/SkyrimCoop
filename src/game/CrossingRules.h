@@ -22,8 +22,8 @@
 // (tests/CrossingTests.cpp); the game's side is src/game/Crossings.cpp.
 //
 // "Rise in the East" sails to Japhet's Folly by a function of the quest's own script, which a talk calls: it moves the player
-// there, switches the ship and the people there on, and sets a stage; another brings them home. A friend's stage is made here
-// without that function, so the island stayed empty here and nobody could follow. So such a function is found by what it does
+// there, takes the ship out of Windhelm, and sets a stage; another brings them home. A friend's stage is made here
+// without that function, so the ship stayed here and nobody could follow. So such a function is found by what it does
 // (ShapesOf); a friend's stage has it run here once for the world, with our player and theirs left where they are; and our
 // player may cross by themselves, there while one of the group is there, and home whenever the quest does not bring them.
 //
@@ -41,7 +41,7 @@ namespace CrossingRules
 		std::string              function;
 		std::uint16_t            stage = 0;
 		std::string              marker;    // the variable that holds where it puts the player
-		std::vector<std::string> switches;  // the variables of what it switches on
+		std::vector<std::string> takesOff;  // the variables of what it switches off
 		std::vector<std::string> along;     // ... of whom else it moves: the way home is the talk of one of these
 
 		friend bool operator==(const Shape&, const Shape&) = default;
@@ -93,9 +93,9 @@ namespace CrossingRules
 					if (auto who = source(on); !who.empty() && std::ranges::find(out.along, who) == out.along.end()) {
 						out.along.push_back(std::move(who));
 					}
-				} else if (Named(i.args[0], { "Enable", "EnableNoWait" }) && !is(on)) {
+				} else if (Named(i.args[0], { "Disable", "DisableNoWait" }) && !is(on)) {
 					if (auto what = source(on); !what.empty()) {
-						out.switches.push_back(std::move(what));
+						out.takesOff.push_back(std::move(what));
 					}
 				} else if (Named(i.args[0], { "SetStage", "SetCurrentStageID" }) && Named(on, { "self" })) {
 					++stages;
@@ -248,6 +248,104 @@ namespace CrossingRules
 		return BringRules::Refuse(a_state);
 	}
 
+	// ---- the landings: a quest that carries its player on a dragon's back ----
+
+	// The ride ends where no road leads, and the quest moves its rider alone: by the flight itself, or by the stage's own fragment,
+	// which is made only for who stood near. So a friend's stage opens the same question and the same row, and the place is a
+	// marker of the game's own. Nothing has to run for the world: the stages do that.
+	struct Landing
+	{
+		std::string_view quest;
+		std::uint16_t    stage = 0;   // they have landed
+		std::uint16_t    before = 0;  // a quest short of this one stands far behind it in the story
+		std::uint16_t    over = 0;    // nothing of it goes on there any more
+		std::string_view plugin;
+		std::uint32_t    marker = 0;
+		float            within = 0.0f;  // so far about the marker is there; 0: its whole world, and what only leads back to it
+		bool             home = false;   // the menu leads home; else the quest does, for whoever is there
+	};
+	inline constexpr std::array LANDINGS{
+		// Odahviing's flight. The marker 60 puts its rider at. Nothing leads out but the portal at its end
+		Landing{ "MQ303", 60, 40, 300, "Skyrim.esm", 0x0004DE49, 0.0f, true },
+		// The ride to Miraak. The marker by the temple where the game itself puts a player who opens his book again in the middle of
+		// the fight (DLC2MQ06's own property for that): the rest of that world is other books'. His book leads home
+		Landing{ "DLC2MQ06", 350, 300, 600, "Dragonborn.esm", 0x0001FEB5, 9000.0f, false },
+	};
+
+	[[nodiscard]] constexpr const Landing* LandingOf(std::string_view a_quest)
+	{
+		for (const auto& one : LANDINGS) {
+			if (PexRead::Same(one.quest, a_quest)) {
+				return &one;
+			}
+		}
+		return nullptr;
+	}
+
+	struct LandNow
+	{
+		bool there = false;       // our player is
+		bool groupThere = false;  // another of the session's players is
+		bool offered = false;     // a friend was heard to land, in this world
+		bool reached = false;     // the landing is done here, or the quest is past it
+		bool runs = false;
+		bool over = false;
+		bool brought = false;     // our player came by a move of the mod's, or was taken along by a friend's stage
+	};
+
+	// There: to a friend; and alone too while their own quest goes on there, as nothing else would ever take them there again.
+	[[nodiscard]] constexpr bool MayGo(const Landing& a_one, const LandNow& a_now)
+	{
+		if (a_now.there || a_now.over) {
+			return false;
+		}
+		return (a_now.groupThere && (a_one.within == 0.0f || a_now.offered || a_now.reached)) || (a_now.reached && a_now.runs);
+	}
+	// Home: whoever did not fly there by themselves, whatever the quest and the session do; and those too once it is over.
+	[[nodiscard]] constexpr bool MayLeave(const Landing& a_one, const LandNow& a_now)
+	{
+		return a_one.home && a_now.there && (a_now.brought || !a_now.runs || a_now.over);
+	}
+
+	// Our player's followers who stayed behind as the mod moved them there. One who was not told to wait is never dismissed by the
+	// follower quest for being far (only a waiting one's three days are counted), but nothing of the game brings them from
+	// anywhere either, and no way home but the menu's puts our player back where they stood. So they are kept in the co-save,
+	// and fetched once our player is anywhere with a way out.
+	enum class Left : std::uint8_t
+	{
+		kKeep,    // not now
+		kFetch,
+		kForget,  // here already, or no longer to be fetched
+	};
+	inline constexpr Seconds FETCH_AFTER{ 5.0 };
+
+	struct LeftNow
+	{
+		bool ours = false;      // alive, enabled, and our player's follower still
+		bool friends = false;   // a friend has the same one now: ours waits, and follows again once they let go
+		bool waits = false;     // told to wait since
+		bool here = false;      // loaded, in our player's place
+		bool out = false;       // our player is where a way leads out, and at none of the landings, for FETCH_AFTER
+		bool free = false;      // ... up, on foot, in no fight, talk or menu
+	};
+
+	[[nodiscard]] constexpr Left OfLeft(const LeftNow& a_now)
+	{
+		if (!a_now.out) {
+			return Left::kKeep;
+		}
+		if (!a_now.ours) {
+			return Left::kForget;
+		}
+		if (a_now.friends) {
+			return Left::kKeep;
+		}
+		if (a_now.waits || a_now.here) {
+			return Left::kForget;
+		}
+		return a_now.free ? Left::kFetch : Left::kKeep;
+	}
+
 	// ---- the offer ----
 
 	inline constexpr float   OFFER_NEAR = 3000.0f;
@@ -318,6 +416,7 @@ namespace CrossingRules
 	{
 	public:
 		static constexpr std::size_t MOST = 64;
+		static constexpr std::size_t MOST_LEFT = 32;
 		static constexpr std::size_t MOST_LEGS = 8;
 		static constexpr std::size_t MOST_NAME = 128;
 
@@ -380,9 +479,9 @@ namespace CrossingRules
 			one.legs = std::move(legs);
 			Settle(a_quest);
 		}
-		// A world that got its stages from a version that did not do this: a_done(stage), and a_off(stage): all that its function
-		// switches on is off still. From the first such leg on, every later one that is done is owed too. No sign: nothing.
-		void Older(std::uint32_t a_quest, const std::function<bool(std::uint16_t)>& a_done, const std::function<bool(std::uint16_t)>& a_off)
+		// A world that got its stages from a version that did not do this: a_done(stage), and a_left(stage): all that its function
+		// switches off is on still. From the first such leg on, every later one that is done is owed too. No sign: nothing.
+		void Older(std::uint32_t a_quest, const std::function<bool(std::uint16_t)>& a_done, const std::function<bool(std::uint16_t)>& a_left)
 		{
 			const auto it = all.find(a_quest);
 			if (it == all.end()) {
@@ -390,7 +489,7 @@ namespace CrossingRules
 			}
 			bool owed = false;
 			for (auto& leg : it->second.legs) {
-				if (leg.known && leg.part == Part::kNone && a_done(leg.stage) && (owed || a_off(leg.stage))) {
+				if (leg.known && leg.part == Part::kNone && a_done(leg.stage) && (owed || a_left(leg.stage))) {
 					leg.part = Part::kOwed;
 					owed = true;
 				}
@@ -422,7 +521,18 @@ namespace CrossingRules
 		[[nodiscard]] bool IsLeg(std::uint32_t a_quest, std::string_view a_function) const
 		{
 			const auto one = Find(a_quest);
-			return one && std::ranges::any_of(one->legs, [&](const Leg& a_leg) { return a_leg.known && PexRead::Same(a_leg.function, a_function); });
+			return one && !a_function.empty() && std::ranges::any_of(one->legs, [&](const Leg& a_leg) { return a_leg.known && PexRead::Same(a_leg.function, a_function); });
+		}
+
+		// A landing (LANDINGS): the one leg of its quest, with nothing to run.
+		void Land(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_marker, const Spot& a_at)
+		{
+			if (!a_at.Known() || (!all.contains(a_quest) && all.size() >= MOST)) {
+				return;
+			}
+			auto& one = all[a_quest];
+			one.quest = a_quest;
+			one.legs = { Leg{ .stage = a_stage, .part = Part::kRun, .known = true, .away = true, .marker = a_marker, .at = a_at } };
 		}
 
 		// Our player crosses by themselves.
@@ -434,10 +544,23 @@ namespace CrossingRules
 			}
 		}
 
+		// Followers of our player's who stayed behind (OfLeft), by the reference's id.
+		void Leave(const std::set<std::uint32_t>& a_who)
+		{
+			for (const auto id : a_who) {
+				if (id != 0 && left.size() < MOST_LEFT) {
+					left.insert(id);
+				}
+			}
+		}
+		void                                         Settled(std::uint32_t a_who) { left.erase(a_who); }
+		[[nodiscard]] const std::set<std::uint32_t>& LeftBehind() const { return left; }
+
 		void Clear()
 		{
 			all.clear();
 			own.clear();
+			left.clear();
 		}
 
 		// ---- the co-save: numbers of four bytes, the lowest first ----
@@ -471,6 +594,12 @@ namespace CrossingRules
 					const auto length = (std::min)(leg.function.size(), MOST_NAME);
 					put(static_cast<std::uint32_t>(length));
 					out.insert(out.end(), leg.function.begin(), leg.function.begin() + static_cast<std::ptrdiff_t>(length));
+				}
+			}
+			if (!left.empty()) {  // after all else, and only when there are any: an older version stops before it
+				put(static_cast<std::uint32_t>(left.size()));
+				for (const auto who : left) {
+					put(who);
 				}
 			}
 			return out;
@@ -535,8 +664,18 @@ namespace CrossingRules
 					read[one.quest] = std::move(one);
 				}
 			}
+			std::set<std::uint32_t> behind;
+			if (whole && at < a_bytes.size()) {
+				const auto many = get();
+				whole = whole && many <= MOST_LEFT;
+				for (std::uint32_t i = 0; whole && i < many; ++i) {
+					behind.insert(id(get()));
+				}
+				behind.erase(0);
+			}
 			if (whole) {
 				all = std::move(read);
+				left = std::move(behind);
 			}
 			return whole;
 		}
@@ -578,6 +717,7 @@ namespace CrossingRules
 			own.erase(runs);
 		}
 
+		std::set<std::uint32_t>                                left;
 		std::map<std::uint32_t, Crossing>                      all;
 		std::map<std::uint32_t, std::map<std::uint16_t, Spot>> own;  // our own player's runs, until the scripts are read
 	};

@@ -85,6 +85,9 @@ namespace Settings
 		// as their cell comes in (src/game/RollRules.h, JudgeTurn). What was put on one before the session is lost then, and
 		// the save keeps the change, the host's too. Off until tested in a game: such an NPC stays as each save has it.
 		bool turnEnemies = false;
+		// How a puzzle stands in the session is written into its scripts here (src/game/PuzzleStates.h). Off until the write, a save, its
+		// load and a use of the puzzle after it are proven in a game: a puzzle that stands otherwise is left as it is.
+		bool writePuzzles = false;
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
@@ -281,6 +284,9 @@ namespace Settings
 		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
 			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);
+		}
+		if (const auto write = IniFile::GetValue(a_text, "bWritePuzzles")) {
+			values.writePuzzles = detail::ParseBool(*write, values.writePuzzles);
 		}
 		if (const auto turn = IniFile::GetValue(a_text, "bTurnEnemies")) {
 			values.turnEnemies = detail::ParseBool(*turn, values.turnEnemies);

@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/EntryHook.h"
 #include "game/LocalPlayer.h"
+#include "game/PuzzleStates.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
 #include "game/WorldObjects.h"
@@ -55,6 +56,7 @@ namespace WorldRecord
 			std::uint64_t trapsTold = 0;
 			std::uint64_t areasTold = 0;
 			std::uint64_t piecesTold = 0;
+			std::uint64_t puzzlesTold = 0;
 			std::uint64_t owedHere = 0;   // told ones this world is still to be brought to
 		};
 		Counts counts;
@@ -288,6 +290,45 @@ namespace WorldRecord
 		return has;
 	}
 
+	void Made(const Protocol::PuzzleGroup& a_group)
+	{
+		if (hooked && PuzzleStates::Keeps()) {
+			kept.With([&](Record& a_record) { a_record.Note(a_group); });
+		}
+	}
+
+	void Owe(const Protocol::PuzzleGroup& a_group)
+	{
+		if (hooked && PuzzleStates::Keeps() && IsHost()) {  // a friend's world owes the session nothing
+			kept.With([&](Record& a_record) { a_record.Note(a_group, true); });
+		}
+	}
+
+	bool PuzzleStood(const Protocol::PuzzlePart& a_part)
+	{
+		return hooked && PuzzleStates::Keeps() && kept.With([&](Record& a_record) { return a_record.PuzzleStood(a_part); });
+	}
+
+	void PuzzleUsed(std::uint32_t a_ref)
+	{
+		kept.With([&](Record& a_record) { a_record.PuzzleUsed(a_ref); });
+	}
+
+	void PuzzleMoved(const Protocol::PuzzlePart& a_part)
+	{
+		kept.With([&](Record& a_record) { a_record.PuzzleMoved(a_part); });
+	}
+
+	void DropPuzzles()
+	{
+		kept.With([](Record& a_record) { a_record.DropPuzzles(); });
+	}
+
+	void DropPuzzle(std::uint32_t a_ref)
+	{
+		kept.With([&](Record& a_record) { a_record.DropOwedPuzzle(a_ref); });
+	}
+
 	namespace
 	{
 		// Whether the game will put a_cell back as it is next entered.
@@ -484,6 +525,9 @@ namespace WorldRecord
 		for (auto& packet : Protocol::UseMarkBatches(kept.With([&](Record& a_record) { return a_record.OwedOf(gone); }), Protocol::MessageType::kHostMarks)) {
 			a_send(std::move(packet));
 		}
+		for (auto& group : kept.With([&](Record& a_record) { return a_record.OwedPuzzlesOf(gone); })) {
+			a_send(Protocol::Encode(Protocol::Puzzles{ .record = true, .group = std::move(group) }, Protocol::MessageType::kPuzzles));
+		}
 		// The trigger areas set off before, once the server has heard that this world is new (QuestSync's reset, sent in its own
 		// frame after this one): another world's reset clears the session's list. Our player's walks are said after this, in WorldObjects'.
 		const bool resetDue = QuestSync::ResetDue();
@@ -571,7 +615,8 @@ namespace WorldRecord
 			counts.doorsTold += said.doors.size();
 			counts.trapsTold += said.traps.size();
 			counts.piecesTold += said.marks.size();
-			counts.owedHere += said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size();
+			counts.owedHere += said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size() + said.owedPuzzles.size();
+			counts.puzzlesTold += said.puzzles.size();
 		}
 		for (auto& packet : Protocol::HostRefBatches(said.doors)) {
 			a_send(std::move(packet));
@@ -581,6 +626,9 @@ namespace WorldRecord
 		}
 		for (auto& packet : Protocol::UseMarkBatches(said.marks, Protocol::MessageType::kHostMarks)) {
 			a_send(std::move(packet));
+		}
+		for (const auto& group : said.puzzles) {
+			a_send(Protocol::Encode(Protocol::Puzzles{ .record = true, .group = group }, Protocol::MessageType::kPuzzles));
 		}
 		for (std::size_t at = 0; at < changed.size(); at += Protocol::MAX_USE_EFFECTS) {
 			Protocol::UseEffects batch;
@@ -597,8 +645,10 @@ namespace WorldRecord
 		WorldObjects::Owed(said.owedDoors);
 		WorldObjects::HeardMarks({ said.owedMarks });
 		Traps::Owed(said.owedTraps);
-		logs::info("Record: told the session of {} door(s), {} trap(s) and {} piece(s) uses moved of this world in {} cell(s); {} of them to be made here too",
-			said.doors.size(), said.traps.size(), said.marks.size(), stand.size(), said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size());
+		PuzzleStates::Owed(said.owedPuzzles);
+		logs::info("Record: told the session of {} door(s), {} trap(s), {} piece(s) uses moved and {} puzzle(s) of this world in {} cell(s); {} of them to be made here too",
+			said.doors.size(), said.traps.size(), said.marks.size(), said.puzzles.size(), stand.size(),
+			said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size() + said.owedPuzzles.size());
 	}
 
 	void BeforeLoad() { kept.BeforeLoad(); }
@@ -662,10 +712,13 @@ namespace WorldRecord
 			}
 		}
 		World();
-		const auto [bytes, doors, traps, areas, pieces] = kept.With([](Record& a_record) {
-			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps(), a_record.Areas(), a_record.Marks() };
+		if (!PuzzleStates::Keeps()) {
+			DropPuzzles();  // switched off since they were kept
+		}
+		const auto [version, bytes, doors, traps, areas, pieces, puzzles] = kept.With([](Record& a_record) {
+			return std::tuple{ a_record.SaveVersion(), a_record.Save(a_record.SaveVersion()), a_record.Doors(), a_record.Traps(), a_record.Areas(), a_record.Marks(), a_record.Puzzles() };
 		});
-		if (!a_intf->OpenRecord(COSAVE_WORLD, COSAVE_WORLD_VERSION)) {
+		if (!a_intf->OpenRecord(COSAVE_WORLD, version)) {
 			logs::warn("Co-save: could not open the world's record");
 			return;
 		}
@@ -673,7 +726,7 @@ namespace WorldRecord
 			logs::warn("Co-save: could not write the world's record");
 			return;
 		}
-		logs::info("Co-save: the world's record written ({} door(s), {} trap(s), {} trigger area(s), {} piece(s) uses moved, {} bytes)", doors, traps, areas, pieces, bytes.size());
+		logs::info("Co-save: the world's record written ({} door(s), {} trap(s), {} trigger area(s), {} piece(s) uses moved, {} puzzle(s), {} bytes)", doors, traps, areas, pieces, puzzles, bytes.size());
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -697,7 +750,10 @@ namespace WorldRecord
 			return;
 		}
 		loaded->OnlyOpens();
-		logs::info("Co-save: the world's record read ({} door(s), {} trap(s), {} trigger area(s), {} piece(s) uses moved)", loaded->Doors(), loaded->Traps(), loaded->Areas(), loaded->Marks());
+		if (!PuzzleStates::Keeps()) {
+			loaded->DropPuzzles();  // of a run that kept them: this one doesn't follow them, and they would be old by the next that does
+		}
+		logs::info("Co-save: the world's record read ({} door(s), {} trap(s), {} trigger area(s), {} piece(s) uses moved, {} puzzle(s))", loaded->Doors(), loaded->Traps(), loaded->Areas(), loaded->Marks(), loaded->Puzzles());
 		{
 			std::lock_guard guard{ lock };
 			savedNumber = saidNumber = loaded->world;
@@ -724,15 +780,15 @@ namespace WorldRecord
 	{
 		const auto words = DevLine::Words(a_args);
 		if (words.empty()) {
-			const auto [cells, doors, traps, pieces, owed, areas] = kept.With(
-				[](Record& a_record) { return std::tuple{ a_record.CellsNamed(), a_record.Doors(), a_record.Traps(), a_record.Marks(), a_record.Owed(), a_record.Areas() }; });
+			const auto [cells, doors, traps, pieces, owed, areas, puzzles] = kept.With(
+				[](Record& a_record) { return std::tuple{ a_record.CellsNamed(), a_record.Doors(), a_record.Traps(), a_record.Marks(), a_record.Owed(), a_record.Areas(), a_record.Puzzles() }; });
 			const auto  resetsSeen = kept.Seen();
 			std::string out;
 			{
 				std::lock_guard guard{ lock };
-				out = std::format("hooked={} host={} doors={} traps={} pieces={} owed={} cells={} toldCells={} decided={} resets={} forgotten={} doorsTold={} trapsTold={} piecesTold={} owedHere={} areas={} areasTold={}",
+				out = std::format("hooked={} host={} doors={} traps={} pieces={} owed={} cells={} toldCells={} decided={} resets={} forgotten={} doorsTold={} trapsTold={} piecesTold={} owedHere={} areas={} areasTold={} puzzles={} puzzlesTold={}",
 					hooked ? 1 : 0, hold.Host() ? 1 : 0, doors, traps, pieces, owed, cells.size(), told.size(), decided.load(), resetsSeen,
-					counts.forgotten, counts.doorsTold, counts.trapsTold, counts.piecesTold, counts.owedHere, areas, counts.areasTold);
+					counts.forgotten, counts.doorsTold, counts.trapsTold, counts.piecesTold, counts.owedHere, areas, counts.areasTold, puzzles, counts.puzzlesTold);
 			}
 			std::size_t stands = 0;
 			std::size_t resets = 0;
@@ -784,6 +840,16 @@ namespace WorldRecord
 				cell = moved->mark.cell;
 				piece.clear();
 				return "kept=piece " + said;
+			}
+			const auto owed = a_record.FindPuzzle(*id, true);
+			if (const auto group = owed ? owed : a_record.FindPuzzle(*id)) {
+				const auto part = group->Find(*id);
+				cell = part->cell;
+				auto text = std::format("kept=puzzle things={} owed={}", group->parts.size(), owed ? 1 : 0);
+				for (const auto& script : part->scripts) {
+					text += std::format(" {}:{}", script.type, script.state.empty() ? "-" : script.state);
+				}
+				return text;
 			}
 			return "kept=none";
 		});

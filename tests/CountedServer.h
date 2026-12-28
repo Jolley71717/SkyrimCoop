@@ -175,6 +175,7 @@ namespace CountedProtocol
 	COUNTED(DecodeQuestGifts)
 	COUNTED(DecodeQuestPlan)
 	COUNTED(DecodeQuestReset)
+	COUNTED(DecodePuzzles)
 	COUNTED(DecodeQuestReward)
 	COUNTED(DecodeQuestRules)
 	COUNTED(DecodeQuestRun)

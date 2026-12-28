@@ -288,6 +288,7 @@ notice.password_for_now = Votre nouveau mot de passe est valable jusqu'à la fer
 notice.password_lost = Le mot de passe enregistré est illisible sur ce PC. Saisissez-le à nouveau dans les réglages.
 notice.no_answer = Steam ne vous a pas fait entrer dans la partie de votre ami. Demandez une invitation ou réessayez.
 notice.no_menu = Le menu de SkyrimCoop n'a pas pu être chargé. Réinstallez le mod.
+notice.menu_kept_out = Le menu de SkyrimCoop ne se charge pas. Dans Skyrim.ini, mettez bInvalidateOlderFiles=1 sous [Archive].
 report.written = Rapport de bug SkyrimCoop : {file}. Dossier : menu SkyrimCoop, « À propos ».
 report.after_problem = Le jeu a planté ou figé. Voir « À propos » dans le menu SkyrimCoop{key}.
 report.failed = Le rapport de bug SkyrimCoop n'a pas pu être écrit. SkyrimCoop.log indique pourquoi.
@@ -360,8 +361,11 @@ go.why.air = en l'air ou sur une monture inconnue
 go.why.closed = aucune sortie là-bas
 
 crossing.ask.body = Une quête a emmené {player} ici : {place}. Aucune route n'y mène. Voulez-vous y aller aussi ?
+crossing.later.body = Une quête a emmené {player} ici : {place}. Ce lieu appartient à une partie de l'histoire plus avancée que la vôtre. Aucune route n'y mène. Voulez-vous y aller aussi ?
 crossing.go = Aller ici : {place}
 crossing.go.what = Vous emmène avec vos compagnons auprès de l'ami qui s'y trouve pour une quête. Vous pourrez revenir par ce menu.
+crossing.go.alone = Vous y emmène. Vos compagnons restent sur place. Vous pourrez revenir par ce menu.
+crossing.go.book = Vous y emmène. Vos compagnons restent sur place. Là-bas, un livre vous ramène une fois le combat terminé.
 crossing.leave = Quitter : {place}
 crossing.leave.what = Vous ramène avec vos compagnons. Fonctionne aussi seul, et après la quête.
 crossing.not_now = Pas maintenant
@@ -416,6 +420,7 @@ rest.why_down = à terre
 talk.line = {speaker} : « {line} »
 talk.busy = {name} parle avec {player}.
 talk.another = un autre joueur
+held.theirs = Ce n'est pas à vous, {player} l'a posé là et le récupère.
 looks.missing = {player} porte des objets de mods que vous n'avez pas ({mods}), remplacés ici.
 quest.other_version = Votre {plugin} est d'une autre version. Les quêtes différentes ne sont qu'à vous.
 quest.mods_apart = Les quêtes ajoutées par des mods ne sont pas partagées dans cette session. Le journal dit pourquoi.

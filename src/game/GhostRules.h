@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/StandInRules.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -35,7 +37,8 @@ namespace GhostRules
 	// ---- where a friend is ----
 
 	// Where our player is in the opening, by MQ101's stage: 75 opens the race menu, 80 follows it (the block, the dragon); 200
-	// is set inside the keep, whichever way it was entered; 500 is the bridge that falls, the cave's beginning; 900 the way out.
+	// is set inside the keep, whichever way it was entered; 500 is the bridge that falls, the cave's beginning; 900 the way out,
+	// from where the opening runs on under the sky until its quest stops.
 	[[nodiscard]] constexpr std::uint8_t PlaceAt(bool a_onCart, std::uint16_t a_stage)
 	{
 		using Part = Protocol::OpeningPart;
@@ -43,6 +46,7 @@ namespace GhostRules
 			a_stage >= 75 && a_stage < 80   ? Part::kMaking :
 			a_stage >= 200 && a_stage < 500 ? Part::kKeep :
 			a_stage >= 500 && a_stage < 900 ? Part::kCave :
+			a_stage >= 900                  ? Part::kOutside :
 											  Part::kOnFoot;
 	}
 
@@ -56,6 +60,128 @@ namespace GhostRules
 		}
 		a_farthest = a_place;
 		return a_place == Part::kMaking ? "apart.making" : a_place == Part::kKeep ? "apart.keep" : a_place == Part::kCave ? "apart.cave" : "";
+	}
+
+	// ---- on foot ----
+
+	// Where a figure walks as its friend does: from the keep to the end of the opening. Up to there each game's own scenes
+	// place its player, and there is nothing to walk beside.
+	[[nodiscard]] constexpr bool WalksAt(std::uint8_t a_place)
+	{
+		using Part = Protocol::OpeningPart;
+		return a_place == Part::kKeep || a_place == Part::kCave || a_place == Part::kOutside;
+	}
+	// How often our player's place is said: as in the shared world where a figure walks by it, else for the line alone.
+	[[nodiscard]] constexpr Clock::duration StatesEvery(std::uint8_t a_place)
+	{
+		return WalksAt(a_place) ? Clock::duration{ std::chrono::milliseconds{ 1000 / Protocol::STATES_PER_SECOND } } : Clock::duration{ SAY_EVERY };
+	}
+
+	inline constexpr float REACH = 4000.0f;   // further off no figure is made: walls stand between, but for the largest cavern
+	inline constexpr float STAYS = 4400.0f;   // and one that stands goes only past this
+	inline constexpr float STOREY = 600.0f;   // up or down
+	inline constexpr float STOREY_STAYS = 700.0f;
+
+	// Whether a friend on foot is shown. The two need not have come the same way: with Ralof or with Hadvar they begin in rooms
+	// of their own, with walls between, and each is seen once their ways meet. Whom the other fights or walks with is not here.
+	[[nodiscard]] inline bool WalksHere(std::uint8_t a_ours, std::uint8_t a_theirs, bool a_sameSpace, const Vec& a_us, const Vec& a_them, bool a_stands)
+	{
+		return WalksAt(a_ours) && a_ours == a_theirs && a_sameSpace && Flat(a_us, a_them) <= (a_stands ? STAYS : REACH) &&
+		       std::abs(a_us.z - a_them.z) <= (a_stands ? STOREY_STAYS : STOREY);
+	}
+
+	// Nothing keeps two apart who walk into each other: a figure this near our eyes is seen through, then not at all.
+	inline constexpr float NEAR_GONE = 45.0f;
+	inline constexpr float NEAR_FULL = 110.0f;
+	[[nodiscard]] inline float NearAlpha(float a_distance)
+	{
+		return std::isfinite(a_distance) ? (std::clamp)((a_distance - NEAR_GONE) / (NEAR_FULL - NEAR_GONE), 0.0f, 1.0f) : 0.0f;
+	}
+	// How far it is from our eyes or our player, whichever is nearer: one on another floor is far.
+	inline constexpr float TALL = 150.0f;
+	[[nodiscard]] inline float NearestOf(const Vec& a_figure, const Vec& a_us, const Vec& a_eyes)
+	{
+		const auto from = [&](const Vec& a_at) { return a_at.z > a_figure.z + TALL || a_at.z < a_figure.z - TALL ? REACH : Flat(a_figure, a_at); };
+		return (std::min)(from(a_us), from(a_eyes));
+	}
+
+	// A figure waits this long for its friend's face, which comes with their looks or a little after: else it would be made
+	// with another's, and again with theirs.
+	inline constexpr auto FACE_WITHIN = std::chrono::seconds{ 3 };
+	[[nodiscard]] constexpr bool MayPlace(bool a_looks, bool a_face, Clock::duration a_known)
+	{
+		return a_looks && (a_face || a_known >= FACE_WITHIN);
+	}
+
+	// A figure whose friend is not heard any more goes in this time, rather than stand there until it is taken away.
+	inline constexpr auto QUIET_FOR = std::chrono::milliseconds{ 2000 };
+	inline constexpr auto FADES_IN = std::chrono::milliseconds{ 1000 };
+	[[nodiscard]] inline float QuietAlpha(Clock::duration a_since)
+	{
+		const std::chrono::duration<float> past = a_since - QUIET_FOR;
+		return (std::clamp)(1.0f - past / std::chrono::duration<float>{ FADES_IN }, 0.0f, 1.0f);
+	}
+
+	// What of a friend's doings a figure shows: a weapon out or away, a swing, a guard raised. What the engine makes of a blow
+	// is refused at its hit frame (RemotePlayers). Not shown at all: a bow's shot, a spell and a shout, which make things of
+	// their own in the world; a stagger; two actors in one move; and any event whose name says none of these.
+	[[nodiscard]] inline bool Plays(std::string_view a_event, bool a_stagger)
+	{
+		using StandInRules::Act;
+		const auto act = StandInRules::ActOf(a_event);
+		return !a_stagger && (act == Act::kAttack || act == Act::kPower || act == Act::kBlock || act == Act::kBash || act == Act::kDraw);
+	}
+
+	// ---- all of it again, for one who has none of it ----
+
+	// The server keeps nothing of an opening, so what is said on a change alone (the face, what mods add) is said again for a
+	// friend heard for the first time, and as one comes to where our player is. A little apart, however many come.
+	class Again
+	{
+	public:
+		static constexpr auto APART = std::chrono::seconds{ 3 };
+
+		// A word of a friend: where they are, and our player.
+		void Heard(std::uint32_t a_player, std::uint8_t a_place, std::uint8_t a_ours)
+		{
+			const auto [it, first] = places.try_emplace(a_player, a_place);
+			owed = owed || first || (it->second != a_place && a_place == a_ours);
+			it->second = a_place;
+		}
+		void Left(std::uint32_t a_player) { places.erase(a_player); }
+		// Our player has come to another place: those who are there may never have been near.
+		void Moved() { owed = owed || !places.empty(); }
+
+		[[nodiscard]] bool Due(Clock::time_point a_now)
+		{
+			if (!owed || (last && a_now - *last < APART)) {
+				return false;
+			}
+			owed = false;
+			last = a_now;
+			return true;
+		}
+
+	private:
+		std::map<std::uint32_t, std::uint8_t> places;
+		std::optional<Clock::time_point>      last;
+		bool                                  owed = false;
+	};
+
+	// ---- from the figure to the friend ----
+
+	// As our own opening ends, a figure that stands stays where it is until its friend's own stand-in is drawn, and goes in that
+	// same frame; one whose friend is not here yet goes as any that is not heard (QuietAlpha).
+	[[nodiscard]] constexpr bool StaysAfter(bool a_friendDrawn, Clock::duration a_since)
+	{
+		return !a_friendDrawn && a_since < QUIET_FOR + FADES_IN;
+	}
+
+	// Whether a figure stays past the end of our own opening: from the frame it ends in, through the wait for the server's
+	// answer (ApartRules::Door is shut until then), and on in the shared world. a_inWorld: our player is in a world now.
+	[[nodiscard]] constexpr bool StaysPastEnd(bool a_onFoot, bool a_inWorld, bool a_friendDrawn, Clock::duration a_since)
+	{
+		return a_onFoot && a_inWorld && StaysAfter(a_friendDrawn, a_since);
 	}
 
 	// ---- never drawn solid ----

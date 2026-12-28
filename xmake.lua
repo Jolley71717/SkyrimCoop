@@ -24,7 +24,7 @@ end
 
 -- set project constants
 set_project("SkyrimCoop")
-set_version("0.7.1")
+set_version("0.8.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -111,6 +111,16 @@ target("SkyrimCoopExitProbe")
     analyze()
     add_files("src/PluginEntry.cpp", "tests/exit/ExitProbe.cpp")
     add_shflags("/ENTRY:SkyrimCoopEntry", { force = true })
+end
+
+-- test only, never packaged: lets a second game start on one PC (tools/fastlane/games.ps1, which builds it itself). Here so
+-- tools/check-compile.ps1 sees it; a plain xmake build leaves it out.
+if is_plat("windows") then
+target("SkyrimCoopTwin")
+    set_kind("shared")
+    set_default(false)
+    add_files("tools/fastlane/twin/twin.cpp")
+    add_syslinks("user32")
 end
 
 -- the movie file the mod's menu is drawn on (src/game/MenuMovie.h): built, then run to write Menu.swf beside the DLL

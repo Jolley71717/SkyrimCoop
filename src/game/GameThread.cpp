@@ -4,6 +4,7 @@
 #include "game/CallHook.h"
 #include "game/HookTarget.h"
 #include "game/Pings.h"
+#include "game/QuitContacts.h"
 
 #include <Windows.h>
 
@@ -119,6 +120,7 @@ namespace GameThread
 				logs::error("Game thread: our end of the session failed");
 			}
 			shutdown();
+			QuitContacts::Forget();  // after it: the shutdown can add to that list
 		}
 
 		// What the game's code at a_site calls now, against the function it should call there.

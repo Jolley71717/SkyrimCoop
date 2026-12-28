@@ -8,6 +8,7 @@
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
 #include "game/CellLists.h"
+#include "game/Bosses.h"
 #include "game/Changes.h"
 #include "game/Conversations.h"
 #include "game/Crime.h"
@@ -21,6 +22,8 @@
 #include "game/Fights.h"
 #include "game/Followers.h"
 #include "game/HorseRules.h"
+#include "game/HitWord.h"
+#include "game/HitWordRules.h"
 #include "game/Horses.h"
 #include "game/Furniture.h"
 #include "game/Guards.h"
@@ -34,6 +37,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/MadeRules.h"
+#include "game/Marks.h"
 #include "game/Minds.h"
 #include "game/MoveActions.h"
 #include "game/NpcRules.h"
@@ -988,6 +992,7 @@ namespace NpcSync
 		{
 			Protocol::NpcGraph graph;
 			graph.crash = a_crash;
+			graph.mark = Marks::Of(a_actor);
 			if (a_kind == NpcRules::Kind::kDragon) {
 				graph.turnDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "TurnDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
 				graph.pitchDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "PitchDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
@@ -1224,6 +1229,7 @@ namespace NpcSync
 			if (!a_actor) {
 				return;
 			}
+			Marks::LetGo(a_actor);
 			RemotePlayers::StopLegs(a_actor);
 			const auto now = Clock::now();
 			if (const auto last = letGoAt.find(a_actor->GetFormID()); last != letGoAt.end() && now - last->second < LET_GO_AGAIN) {
@@ -2879,10 +2885,11 @@ namespace NpcSync
 					NoteFight(npc.id, a_now);
 				}
 				// (or a script leads its boss here, and moves it too: one game runs both)
-				const bool ledHere = Fights::LeadsHere(actor.get());
+				const bool shaped = (actor->IsInCombat() || Bosses::AtRefuge(actor.get())) && Bosses::Shaped(actor.get());  // how far his script has come is known where he is run
+				const bool ledHere = Fights::LeadsHere(actor.get()) || (shaped && facts.owner == NpcRules::Owner::kUs);
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped) || ledHere;
 				facts.ledThere = facts.fighting && !ledHere && facts.owner == NpcRules::Owner::kOther &&
-								 FightRules::StaysInFight(Fights::Led(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
+								 FightRules::StaysInFight(Fights::Led(actor.get()) || Bosses::Shaped(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
 				facts.sought = Crime::Concerned(npc.id);
 				facts.sent = sentHere.contains(key);
 				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
@@ -3405,7 +3412,8 @@ namespace NpcSync
 								.twin = copy.twin,
 								.known = !Horses::Friends(key) && their != theirMade.end() && !their->second.source.Gone() && !copy.OldBody(),
 								.there = there,
-								.body = copy.bodyBack || (held && held->IsDead()) });
+								.body = copy.bodyBack || (held && held->IsDead()),
+								.doubled = there && Bosses::IsDouble(copy.placedBase) });
 							if (letGo != MadeRules::LetGo::kTakeAway) {
 								if (held) {
 									copyByActor.erase(held.get());
@@ -4387,16 +4395,17 @@ namespace NpcSync
 		// A quest's script may hold an actor's death back (its StartDeferredKill) until it says so, a boss's in every game as his hall
 		// loads: the engine's kill only counts then and leaves it alive (+6A9E50, ID 37896; SE +603B30, ID 36872). For one that died
 		// in its runner's game the script here never says so: ended by the engine's own function, as the script's end is, before
-		// the kill, so that one names its killer. Kind 0 is the scripts' own; another kind is left as it is.
+		// the kill, so that one names its killer. A hold that is not a script's is left as it is (CopyHealth::HeldByScript).
 		void EndDeferredKill(RE::Actor* a_actor)
 		{
 			using EndFn = void (*)(RE::Actor*, std::uint8_t);
 			static REL::Relocation<EndFn> end{ REL::RelocationID(37664, 38618) };  // +6CC950; SE +6282A0
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			const auto high = process ? process->middleHigh : nullptr;
-			if (high && high->unk2F8 != 0) {  // how many kills wait, and one for the holding back itself
+			if (high && CopyHealth::HeldByScript(high->unk2F8, *reinterpret_cast<const std::uint8_t*>(&high->inDeferredKill))) {
 				logs::info("NPCs: {:08X}'s death was held back by a script here: it dies as its runner says", a_actor->GetFormID());
-				end(a_actor, 0);
+				high->unk2F8 = 1;  // engine-direct: the hold alone. With a kill waiting its end kills at once, in our own player's name (+728620); the kill after this names who did it
+				end(a_actor, CopyHealth::SCRIPTS_HOLD);
 			}
 		}
 
@@ -4703,6 +4712,7 @@ namespace NpcSync
 			};
 			std::vector<Flyer> flyers;
 			std::vector<std::pair<RE::NiPointer<RE::Actor>, bool>> landing;  // begun since the last tick; whether its runner stands
+			std::vector<std::pair<RE::NiPointer<RE::Actor>, std::optional<std::uint8_t>>> marks;  // copies and the value their runner's script hides them by; none: no longer
 			{
 				std::scoped_lock l{ copyLock };
 				for (auto& [key, copy] : copies) {
@@ -4715,6 +4725,9 @@ namespace NpcSync
 					const bool flies = there && Flying(actor.get());
 					const bool runnerFlies = (copy.lastDrawn.flags & Protocol::kFlying) != 0;
 					const auto fly = there ? FlyStateOf(actor.get()) : RE::FLY_STATE::kNone;
+					if (there && (copy.graph.mark || Marks::Follows(copy.actorId))) {
+						marks.emplace_back(actor, copy.graph.mark);
+					}
 					if (there) {
 						if (const auto was = std::exchange(copy.flew, fly); fly == RE::FLY_STATE::kLanding && was != fly) {
 							landing.emplace_back(actor, !runnerFlies);
@@ -4727,6 +4740,9 @@ namespace NpcSync
 						copy.flightMend = {};
 					}
 				}
+			}
+			for (const auto& [actor, mark] : marks) {
+				Marks::Follow(actor.get(), mark);
 			}
 			for (const auto& [actor, stands] : landing) {
 				if (flightsLogged++ < FLIGHTS_LOGGED) {
@@ -5216,6 +5232,7 @@ namespace NpcSync
 
 	void Clear()
 	{
+		Marks::LetAllGo();
 		WakeAll();
 		nextHomes = {};  // back at once, before their own day takes them on
 		EndBorrowed();
@@ -5634,6 +5651,10 @@ namespace NpcSync
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
 			Changes::Struck(actor.get());
+			HitWord::Landed(actor.get(), by, hit.flags);  // after what it took, as its scripts would find it
+			if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {
+				Bosses::Struck(actor.get());
+			}
 			if (theirs && !actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}
@@ -6286,6 +6307,7 @@ namespace NpcSync
 
 	void ForgetWorld()
 	{
+		Marks::LetAllGo();
 		WakeAll();  // a load that is refused leaves this world standing
 		nextHomes = {};
 		borrowing.reset();
@@ -6393,6 +6415,7 @@ namespace NpcSync
 
 	void BeforeSave()
 	{
+		Marks::LetAllGo();  // the save has what our own scripts set; a copy is given its runner's again next tick
 		WakeForSave();
 		// Our own body that shows a friend's raised one is saved as the body it is: loaded without them it lies dead. The bits
 		// alone, for as long as the save is written (the engine's setter would have its 3D and its process follow).
@@ -7022,6 +7045,16 @@ namespace NpcSync
 		std::scoped_lock l{ fightLock };
 		const auto       it = struck.find(a_id);
 		return it != struck.end() && Clock::now() - it->second < NpcRules::FIGHT_HOLD;
+	}
+
+	bool RunsHere(RE::Actor* a_actor)
+	{
+		if (!active) {
+			return true;
+		}
+		const auto key = KeyOf(a_actor);
+		const auto owner = key ? owners.find(*key) : owners.end();
+		return owner != owners.end() && owner->second == ourId;
 	}
 
 	bool OthersCopy(const RE::Actor* a_actor)

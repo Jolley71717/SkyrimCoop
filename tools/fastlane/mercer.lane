@@ -1,0 +1,107 @@
+# Mercer Frey's last fight (TG08B, Irkngthand): he is unseen when the game that runs him has him so (docs/DESIGN.md, "Unseen by a value a
+# script sets"). About three minutes. Seen in one game (1.7.104).
+#   tools\fastlane\fastlane.ps1 mercer
+#
+# CLAIM    Our script does not hide a copy of him; his runner's word does, and shows him again; once our game runs him our script hides him,
+#          and says so.
+# COVERS   MarkRules, Marks, NpcGraph::mark.
+# ENGINE   Read in the game's data. Stage 40 begins the fight: a script on an object sets his Variable07 to 1 to 6 at once, and again and
+#          again. An ability of his hides him while that is not 0, the stage is 40 to 44 and Brynjolf is charmed; the game asks it again
+#          each second. The fight's scene (E6C27) charms Brynjolf once Mercer's own step in it is over.
+# SCENE    The console starts the quest, sets 1 (its own start before the fight: everyone in the hall) and 40; our player can't die. The
+#          friend is the bot, which has no scripts: it leads that scene, past his step, runs him and says the value.
+# HAPPENED puts= counts the values put on a copy: it goes up as our script sets one of its own.
+# ELSE     Before Brynjolf is charmed nobody is hidden by any value: so he is shown hidden first, and seen after. unseen= reads his invisibility from the game; no spell of his but this hides him.
+# BREAK    Without the rule our script's value stays on the copy and he is unseen while his runner says 0.
+# BACK     Mercer's quest is under way: load a save after it.
+# TWO GAMES ONLY: that a friend sees him go and come at his own moments, as both scripts run.
+title Mercer is unseen when his own game has him so, and not by ours
+step setup
+need game
+dev godmode on
+dev 'quest TG08B'
+need reply 'quest=TG08B .*current=0 ' -- his quest is not begun
+bot friend --live 1 --x 10945 --y 15476 --z -6706 --cell 000466CB --worldspace 0 --radius 0 --seconds 700
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+tell bot:friend scene E6C27 21554 1 5 22651 -- scene: the friend's game leads the fight's scene before our player is there, in its last phase: ours is never further on, and takes no lead
+wait until bot:friend 'scene 000E6C27 is ours to lead .*cast 1' 15 -- scene: and is given him to run: he greets whoever comes in, and a talk would keep him with our game
+tell bot:friend keep 22651 1B07C
+dev console coc Irkngthand04
+wait 8
+expect engine 14 3d == 1 60
+dev console startquest TG08B
+wait 3
+dev console setstage TG08B 1 -- scene: everyone in the hall
+wait 5
+dev console coc Irkngthand04 -- it moves our player too
+wait 8
+expect engine 14 3d == 1 60
+expect engine 00022651 3d == 1 30 -- scene: he is there
+tell bot:friend mark 22651 0
+watch 15 ' follows=1 ' 'marks 22651' '^.+$'
+expect reply 'mark=7 value=0 unseen=0 follows=1 ' -- scene: the copy goes by his runner's value
+step theirs
+need game
+dev npcs 00022651
+need reply ' role=copy ' -- scene: he is the friend's still, whatever he had to say to our player
+tell bot:friend mark 22651 3
+dev console setstage TG08B 40 -- scene: the fight begins, and our script with it
+wait 2
+# He stands 90 beside the friend, now at the mark (94F69) he walks to once he has spoken: the scene before the fight waits in every game until he is
+# within 150 of it, and the fight's own, which charms Brynjolf, comes after. Not before stage 40: at 37 he would greet our player there, and be ours.
+tell bot:friend at 11316 14896 -7288
+wait until game 'Scenes: 00052851 is over here' 90 -- scene: his talk before the fight is over
+wait until game 'Scenes: 000E6C27 plays here' 30 -- scene: and the fight's own scene plays
+watch 60 ' value=3 unseen=1 ' 'marks 22651' '^.+$'
+expect reply ' value=3 unseen=1 follows=1 ' -- check: his runner has him unseen
+wait 30 -- the 5 to 15 s our script waits between two retreats are over
+set PUTS 'marks 22651' ' puts=([0-9]+)'
+tell bot:friend mark 22651 0
+watch 10 ' value=0 unseen=0 ' 'marks 22651' '^.+$'
+expect reply ' value=0 unseen=0 follows=1 ' -- check: and seen again
+watch 90 ' puts=${PUTS+2}$' 'marks 22651' '^.+$'
+expect reply ' puts=${PUTS+2}$' -- happened: one for his runner's 0, and one because our script would hide him again
+wait 3
+dev 'marks 22651'
+expect reply ' value=0 unseen=0 follows=1 ' -- check: he stays seen, as his runner has it
+dev npcs 00022651
+expect reply ' role=copy ' -- happened: he was the friend's all the while
+tell bot:friend mark 22651 5
+watch 20 ' value=5 unseen=1 ' 'marks 22651' '^.+$'
+expect reply ' value=5 unseen=1 follows=1 ' -- check: unseen a second time
+tell bot:friend mark 22651 0
+watch 10 ' value=0 unseen=0 ' 'marks 22651' '^.+$'
+expect reply ' value=0 unseen=0 follows=1 ' -- check: and seen again
+tell bot:friend mark 22651 off
+watch 10 ' follows=0 ' 'marks 22651' '^.+$'
+expect reply ' follows=0 ' -- check: his runner says no value any longer: the copy is let go of
+tell bot:friend mark 22651 0
+watch 10 ' follows=1 ' 'marks 22651' '^.+$'
+expect reply ' value=0 .*follows=1 ' -- happened: and follows again
+tell bot:friend sceneover E6C27
+step ours
+need game
+bot second --live 1 --watch 00022651 --x 10945 --y 15476 --z -6706 --cell 000466CB --worldspace 0 --radius 0 --seconds 500
+wait until bot:second 'welcomed as player ([0-9]+)' 15
+tell bot:friend quit
+expect exit bot:friend 0
+watch 30 ' role=run ' 'npcs 00022651' '^.+$'
+expect reply ' role=run ' -- happened: our game runs him now
+watch 90 ' value=[1-6] unseen=1 follows=0 ' 'marks 22651' '^.+$'
+expect reply ' value=[1-6] unseen=1 follows=0 ' -- check: our script hides him
+wait until bot:second 'npc 00022651 mark [1-6] ' 15 -- check: and the friend is told
+watch 60 ' value=0 unseen=0 follows=0 ' 'marks 22651' '^.+$'
+expect reply ' value=0 unseen=0 follows=0 ' -- check: he comes back
+wait until bot:second 'npc 00022651 mark 0 ' 15 -- check: and the friend is told that too
+watch 90 ' value=[1-6] unseen=1 follows=0 ' 'marks 22651' '^.+$'
+expect reply ' value=[1-6] unseen=1 follows=0 ' -- check: our script hides him a second time
+wait until bot:second 'npc 00022651 mark [1-6] ' 15 -- check: the friend is told
+watch 60 ' value=0 unseen=0 follows=0 ' 'marks 22651' '^.+$'
+expect reply ' value=0 unseen=0 follows=0 ' -- check: and he comes back
+wait until bot:second 'npc 00022651 mark 0 ' 15 -- check: the friend is told
+tell bot:second quit
+expect exit bot:second 0
+dev console coc RiverwoodSleepingGiantInn -- away from him, or our player dies as it can again
+wait 8
+expect engine 14 3d == 1 60
+dev godmode off

@@ -116,6 +116,8 @@ bot's flag left out, before it counts.
 | `place <ref> <x> <y> <z> <angle>` | puts it there (`console player.setpos` and `setangle` for 14, else `moveto` beside our player and `setangle`), then reads `describe <ref>` until place, height and facing are right in two looks a second apart (20 units sideways, 25 up or down, 45 degrees); not so in 5 s, it is moved once more (one who walks off is slowed first, and the answer says how far it goes in a second); still not, the check fails with what was read after each move. For a scene's set-up, before what is judged, never during it |
 | `placed <ref\|'standin N'> <x> <y> <z> <angle>` | the same two looks for up to 10 s, and nobody is moved: for a friend's stand-in, which the bot places |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
+| `fight <ref>[,<ref>...] <seconds> [reach <units>] until <command> <regex>` | our player fights the nearest of them that is there and alive, by the pad: `walkto` (`pathto` when that got stuck), `lookat <ref> aim`, `pad trigger r`, every fifth blow a held one, until the command's answer matches ([below](#a-fight-of-the-lanes-own)) |
+| `shoot <ref>[,<ref>...] <arrows> [within <seconds>] until <command> <regex>` | `lookat <ref> aim` until the view is within 3 degrees, the trigger held 1.4 s and let go, then the command for 3 s; the drawn bow is the lane's to give |
 | the game's log | `log path` once, `log flush` before each read |
 
 `ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
@@ -204,7 +206,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `minds` `mindLeft` | how many timed effects on its mind (calm, fear, fury, courage, turn undead, paralysis, Dragonrend) are in force on it, and the longest's seconds left |
 | `ghost` `restrained` `mayFly` | whether blows and spells pass through it, whether its life state is restrained, and whether it may fly: what a quest can hold a dragon by |
 | `essential` | the actor's essential bit, as the engine worked it out last |
-| `culled` `walkThrough` `ghost` `disabled` | its 3D there but not drawn; other characters walk through it; whether the engine lets anything hit it (`none`: all does; `saved`: nothing, by the game's own flag, which a save keeps; `told`: nothing, with no such flag); switched off |
+| `culled` `walkThrough` `ghostBy` `disabled` | its 3D there but not drawn; other characters walk through it; whether the engine lets anything hit it (`none`: all does; `saved`: nothing, by the game's own flag, which a save keeps; `told`: nothing, with no such flag); switched off |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `package` `pathing` | the AI package it runs (its form id); whether it follows a path (`none`: not loaded, or riding) |
@@ -260,6 +262,24 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
   `console save SkyrimCoopLane<name>`: a save of its own, which the runner deletes at the end. The game's own autosaves in
   between are not looked after: play on from a save of your own, never from one made while lanes ran.
 
+## A fight of the lane's own
+
+`fight` and `shoot` play a fight by real input, so a lane need not kill its boss by the console. Each ends, and its line says how:
+the answer matches after a blow or an arrow of ours (PASS, with the blows and seconds); or it FAILS and stops the step: the time or the arrows are over, our player
+died or is down, nobody of them was there and alive for 20 s, one could not be reached for 40 s (counted anew when he flies or is moved 300 units off), the view did not come onto it, the
+question was refused, or the answer matched with nothing of ours before it. The stick, the view and the trigger are let go at every end.
+
+What is ours: a blow counts when the one struck has less `health` than before the press, or is dead, in a look within the blow's time; an
+arrow when the game counted one more launched (`shots`, which counts in a session only) and the answer was still no after that press
+and before the count. A boss who moves on by himself is a FAIL so. A friend's blow in the same half second would count for ours. What
+can also end by its own clock (Harkon's shield) wants `within`, and a check of something only the arrow does.
+
+The question goes to the game that fights; `game ` or `game2 ` before it asks the other one: `game2 shoot <ref> 3 until 'game ref
+<shield>' ' enabled=0 '`. The lane arms our player, draws the weapon and plugs the pad in first (see `harkon`). It takes a moderate
+weapon where a script waits for a boss's health to pass a mark. `aim` looks 80 units above a reference's place: something much
+taller, smaller or hung elsewhere can't be hit so. One who stands where no way leads is shot, not struck; one who flies about is struck where he lands, as few arrows hit him. Of several, each arrow is for
+the nearest that is there and alive, and one the view did not come onto costs a draw only. The self-test plays each end against a faked game.
+
 ## The lanes
 
 | Lane | Where to stand | What it checks |
@@ -290,6 +310,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `keylock` | anywhere (it jumps to Riverwood's inn and `WarehouseTraps`); load a save again after | not played yet: a friend's lock that needs a key locks nothing here, near or far, nor in a save made then and loaded alone, and what we do to that door is not told to them, while a lock of our own world's is (it writes and loads a save of its own, `SkyrimCoopLaneKeyLock`) |
 | `triggers` | a save whose player was never in Bleak Falls Barrow, High Gate Ruins or Folgunthur; load it again after | an area a friend walks into starts here too, once; one of ours is told; one set off while we were away starts for us alone; a gate one opens stays open; with our own game hosting, the areas set off are in its save (it writes and loads its own, `SkyrimCoopLaneTriggers`, `SkyrimCoopLaneTriggersTwo` and `SkyrimCoopLaneTriggersGate`), and one set off after that save stays set off in the session once it is loaded; a gate opened after a save stays open once that save is loaded, whoever walks in again, a friend or our player, and when the session's list comes only behind our walk |
 | `pillars` | anywhere, in a game that has not opened the pillar gate of Bleak Falls Barrow; load a save after it | the pillar lever, which is furniture, works once for a friend's press, ours is told, and nobody is said to sit in it |
+| `puzzle` | anywhere, in a game that has not opened the pillar gate of Bleak Falls Barrow; load a save after it | not played yet: a pillar turned while our game hosts is said with its lever, written into an older save of ours (the writing is switched on for the run), is so after a save and a load, and still turns when used (it writes and loads its own, `SkyrimCoopLanePuzzle` and `SkyrimCoopLanePuzzleAfter`) |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
 | `drops` | anywhere (it jumps to `WarehouseBookshelves`); load the save again after | seven ingots dropped in a session and back in our world as we leave it are seven after a save and a load, a tempered, enchanted and named dagger is whole, and stolen ingots are stolen still; five dropped, taken up again and three dropped in their place while the line to the server is cut are three in the session, not five |
@@ -297,6 +318,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `dropsaved` | in a game started anew, with the saves `dropsaves` moved aside put back (its first lines say how) | the same saves read with nothing of them in memory |
 | `dropslope` | anywhere (it jumps about and travels far off); load a save again after | an item our player dropped, back in our world while they are far away, lies where it lay (a slope, indoors, a village, a river) and is taken whole: from a save loaded outside the session and after leaving; loaded within the session there is one of it; where no place can be used it is in the pack |
 | `dropowner` | anywhere (it jumps to Riverwood's inn and a warehouse nobody owns); load a save again after | a dropped item taken in an inn is no theft, a friend's, our own or one back after the session: the game's own theft check and who fights our player (the bounty is written down only: it read 0 after a real theft too); a stolen one stays stolen; a real theft last, so that the checks are seen to notice one |
+| `landing` | anywhere (it jumps to a test hall), neither Dragonborn's last quest nor the flight to Skuldafn begun; it writes and loads a save of its own | a friend far away is not held by the ride to Miraak, is asked once, stays on "Not now", follows by the menu's row; a follower who stayed behind comes once our player is out; the same to Skuldafn with a quest not begun, and home from there alone after a load |
 | `crossing` | anywhere (it jumps to Windhelm's docks), in a fresh world; it writes and loads a save of its own | a friend sails to Japhet's Folly: the island is switched on here with our player left where they are, they are asked and go, and come home by the menu alone, after a load, with the quest stopped |
 | `crime` | anywhere, no bounty in Whiterun's hold (it jumps to Riverwood's inn); load a save again after | a theft before an NPC a friend runs: the NPC comes over to our game, the bounty is our player's, the NPC is angry with nobody else; the friend is told, and told again once it is paid; when a friend hits the NPC it stays on our player; a friend's own news leaves us without a bounty |
 | `theft` | anywhere, no bounty in Whiterun's hold (it jumps to Riverwood's inn); load a save after | our player steals a thing of the inn before its people, with a friend in the session: it is taken, marked stolen, booked by the game and priced, and the friend hears whose bounty it is; then the same without a session |
@@ -314,6 +336,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `houses` | anywhere (it jumps to Breezehome and to Hjerim), in a save where neither is ours; it writes and loads saves of its own and ends Blood on Ice, load yours after | who may use a house's chests: a friend's chest and bookshelf open while they let everyone and not when they don't, one a quest needs until it is done; our tempered dagger comes back once as the chest closes with its menu open, and again after a save and a load; a bought house is ours, after a load too; the chest Blood on Ice needs is open until the quest is done. `house` says it all. What a friend's game does at our chests takes a second game |
 | `housepick` | anywhere (it jumps to Breezehome), in a save where it is not ours, the mod's own files loaded | the friends an owner picks: a friend's chest stays shut until they choose our player and opens by the same press then; our own rule and the switch on the friend's page set in the menu, and the friend's game told each time |
+| `held` | anywhere, in a save that never was in Nchardak or the Forgotten Vale (it jumps to both); it writes and loads a save of its own, load yours after | a cube a friend lays fills the pedestal here with none taken from us, and we take it out again, with a cube of our own; a gem a friend lays opens the portal here, goes back to them when we take it out; ours goes into our own socket when a friend lays theirs, and comes back out of it; a load brings a thing back to how the session has it |
 | `altars` | anywhere (it jumps to Bromjunaar's sanctuary), in a save whose player never laid a mask there; it writes and loads a save of its own, load yours after | a friend's mask lies on its bust here too and ours stays with us; ours, laid, is told, and stays when a friend takes their own off their own bust; a load that undid it is told; one who took a mask and loads a save from before that, friend or ours, is handed it; a word alone is made by the bust's own script; Konahrik is there for our player after a friend took theirs. `altars` says what lies where. Played and passed, the steps `undo` and `door` too |
 | `pickup` | anywhere (it jumps to Esbern's vault in Riften and to Riverwood); load a save again after | a loose thing the friend takes is out of our world, one taken in a room our player is not in as they come there; one of ours is told to the friend, once; so is a plant we harvest; of a thing both take at once each has one; a weapon off a rack that our player put down stays when a friend takes theirs |
 | `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
@@ -350,7 +373,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `embassy` | anywhere (it jumps to Riverwood's inn, Whiterun and the embassy), a save in which "Diplomatic Immunity" is not begun; load it again after | what our player puts by for the embassy is kept: the friend's next stage waits while the container is open, and what comes too late goes on to the kitchen's chest, to Delphine's, or, once, into the bag when her door is locked, and what they keep there later stays; a far player's step to another town does not end the embassy; one left in the hall is brought to the friend past the doors, or set in the kitchen when nobody is, and one alone there after the group has left is set outside. Not Malborn's own scenes nor a second real game |
 | `valor` | anywhere (it jumps to the Hall of Valor), a save in which "Dragonslayer" is not begun; load it again after | nobody is left in the Hall of Valor when its doors lock: one still inside is brought to the friend on the field, or set before the doors; whoever is still in Sovngarde goes home when a friend far away ends the story. Not a second real game, nor the fight and the farewell |
 | `doors` | anywhere (it jumps to Solitude and Markarth), a save in which `DB09` and `DA10` are not begun; load it again after | nobody is left behind the doors a quest locks in the Emperor's tower in Solitude and the abandoned house in Markarth: our player is set before them. Not a second real game |
-| `held071` | anywhere with `-GoTo 'coc RiverwoodSleepingGiantInn'` (it jumps to Whiterun), in a world where `C02` and `DB02` never began; load a save again after | the yard behind the Companions' hall after a friend's ceremony, and Astrid's shack after a friend had her talk, give our player's controls back; and once a friend has the shack's key, our player is set before its door |
+| `held071` | anywhere with `-GoTo 'coc RiverwoodSleepingGiantInn'` (it jumps to Whiterun), in a world where `C02`, `DB02` and `DLC1VQ07` never began; load a save again after | the yard behind the Companions' hall after a friend's ceremony, and Astrid's shack after a friend had her talk, give our player's controls back; and once a friend has the shack's key, our player is set before its door; in the Chantry's last hall (this step puts the quest at that stage by the console), whose end a friend had first, they can open things again a minute after its scenes |
 | `leftout` | anywhere (it jumps to Riverwood's inn), a save in which "The Black Star" is not begun; load it again after | a stage left out here for a far friend does not keep our player's controls: they come back alone, and our player is not moved |
 | `latescene` | anywhere (it jumps to Riverwood's inn and to Snow Veil Sanctum), a save in which "Speaking With Silence" is not begun; load it again after | a scene our player comes to 20 s after the friend plays to its end: the friend's stages neither begin it late nor end it in the middle |
 | `pastscene` | the same | a player whose own quest is before that scene, joining a session past it, is brought to the quest's end without it, and the box in the ruin does not start it again |
@@ -418,8 +441,15 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `changes` | anywhere (it jumps to Riverwood's inn); writes a save of its own; load a save after | an NPC a friend's spell turned into something is unseen in ours and seen again, also when the friend leaves meanwhile, when we go away meanwhile, and in a save made meanwhile; our spell makes an animal of an NPC a friend's game ran, the friend is told, and it comes back alive. Not played yet |
 | `shouts` | anywhere (it jumps to High Hrothgar, then to the Throat of the World), the main story's MQ105 and MQ206 not begun; load a save again after | our player's shout on somebody a friend's game runs: the first lesson (MQ105 25), three phantoms (90), Dragonrend on Alduin (MQ206 180); nothing hurts him before it, our fire does while it holds, and nothing again once it is over |
 | `odahviing` | anywhere (it jumps to Dragonsreach), the main story's MQ301 not begun; load a save again after | Odahviing in a friend's game, ours switched off by stage 120, is seen here; ours, turned on the friend by their blow, fights "the player" for his quest's script (`fights`) |
+| `trap` | anywhere (it jumps to Dragonsreach and Riverwood's inn), the main story's MQ301 not begun; it writes a save of its own (`SkyrimCoopLaneTrap`) and loads it at its end | Odahviing trapped in a friend's game while our player is far away, and the friend gone before the scene is over: our game ends it, he is in the trap here too, held, and the talk with him takes the main quest on. About five minutes. |
+| `talks` | anywhere (it jumps to High Hrothgar), the main story's MQ302 not begun; load a save again after | a friend bargains at the peace talks, and our own world would answer otherwise: the friend's answer is made here and not ours, one scene plays, and the talks go on by it. About four minutes. |
 | `harkon` | anywhere (it jumps to his hall), Dawnguard's last quest not begun; load a save again after | Harkon run by a friend's game: his script does not begin here, our blows leave him the friend's, his other body dies here on the friend's word though a script holds its death back, and let go of he is led by our script |
-| `harkonswap` | the same | Harkon left by his runner in his other body: this game's script is put on it, goes on, and asks for his first body |
+| `harkonend` | two real games ([below](#two-games)), Dawnguard's last quest begun in neither | Harkon fought to his end with the pad, three times at his shrine, where the friend's arrow from Auriel's Bow brings his shield down in the game that runs him; the quest's end and the opened door in both |
+| `sigdis` | anywhere (it jumps to `ReachwaterRock01`), the Gauldur brothers' last quest not begun; load a save after it | Sigdis run by a friend: our script makes none of his doubles or jumps; the friend crashes in the middle of a jump: he stands here, to be hit; run by our game: three doubles, the jump told once, a double gone by the friend's blow and by our arrow, none left at his fall; our player shoots, as no way leads up to his ledges |
+| `haknir` | anywhere (it jumps to `DLC2GyldenhulBarrow01`), Haknir's quest not begun; load a save after it. `sigdis` may follow in the same game | Haknir left at his refuge by a friend who goes: he comes out within seconds, to where our own script had him; then alone, a wave of his crew's: he waits it out and his own script has him back |
+| `karstaag` | anywhere (it goes to Solstheim), his quest not begun; load a save after it. May follow `haknir` and `sigdis` in the same game | a friend strikes Karstaag, whom our game runs, and our player nobody: above 80 of 100 of his health no wraith comes, below it three |
+| `mercer` | anywhere (it goes to Irkngthand), his quest not begun; load a save after it | Mercer, whom the friend's game runs, is not hidden by our own script, is unseen and seen again as his runner says, and once our game runs him our script hides him and the friend is told |
+| `harkonswap` | the same as `harkon` | Harkon left by his runner in his other body: this game's script is put on it, goes on, and asks for his first body |
 | `minds` | anywhere (it jumps to Riverwood's inn, then to open ground); load the save again after | a friend's Calm on our NPC, and one who joins hears of it; an NPC paralysed in a friend's game is paralysed here once ours; Ice Spike's Deep Freeze with and without its perk; a fury in a friend's game shown and ended on our copy; our own Calm sent to the game that runs the NPC. Not played yet |
 | `menustill` | anywhere outdoors (it goes to cell Tamriel 10,0); load the save again after | an NPC our game runs stands still for the friend while our player's journal is open, is let go of after 5 seconds, walks on in the friend's game from where he stood, and comes back the same way |
 | `menuedges` | as `menustill` | the friend in a menu too, the menu shut as the NPC is let go of, the friend leaving with him, and a fight: he is run by one game, and the fight goes on |
@@ -637,7 +667,43 @@ watch 130 'current=10 ' 'describe 00029985' 'package=\S+| x=\S+' 'quest MS06Star
 The runner asks each dev command once a second and keeps every match of the regex after it; of `server` or `bot:<name>` it keeps
 the newest line of the step that matches. It ends at the seconds given, or when the first regex matches the reading. A reading
 is shown when it differs from the one before it, and all of them stay in the run's folder (`watch-NN-<step>.txt`, with
-`-KeepLogs` or on a FAIL). It judges nothing by itself: the last reading is the reply an `expect reply` after it looks at.
+`-KeepLogs` or on a FAIL). It judges nothing by itself: the last reading is the reply an `expect reply` after it looks at. What is kept is
+trimmed, and the end is looked for in that alone: ' role=run ' never matches a kept 'role=\S+ ' (`-Check` refuses that). Keep the whole
+answer, `'^.+$'`, when more than the one word is looked for.
+
+## Two games
+
+Two real copies of the game on this one PC, each with the mod, in one session: what the player of one does is judged on
+its stand-in in the other. For private testing on this PC only.
+
+    tools\fastlane\games.ps1 start 1 [-Dll <SkyrimCoop.dll>]
+    tools\fastlane\games.ps1 start 2 [-Dll <the same>]
+    (travel in each: `console cow Tamriel 10 0` and the like, until `where` answers a place)
+    tools\fastlane\fastlane.ps1 twogames
+    tools\fastlane\games.ps1 stop all
+
+Hold the `game` lock, and `quiet` for the smoothness checks. `games.ps1` refuses beside a game it did not start or
+beside Fallout 4, and with Steam not running. Each game has a home of its own (ini files, saves, logs, token) under
+`%LOCALAPPDATA%\SkyrimCoopGames`: the user's saves are neither read nor written. What it changes in the game's folder
+(SkyrimCoop.ini, SkyrimCoop.dll, a test-only plugin) is put back when the games are gone, also after a crash or a killed
+script; `games.ps1 restore` does it by hand. `games-selftest.ps1` tests that with a faked game.
+
+The game's own check for a second window of itself is answered "none" by the test-only plugin, in memory
+(`twin/twin.cpp`). It is no ownership check: Steam and its checks are not touched, and if Steam refuses, stop there.
+
+In a lane:
+
+- `need game2`: the rest of the step needs the second game.
+- `game2 dev|set|aim|press|place|placed|fight|shoot|expect ...`: that line goes to the second game. Its values and samples are its own.
+- `game2` as a source: `wait until game2 '<regex>'`, `expect game2 none '<regex>'`.
+- `expect together <ref> <ref in game2> <max units> [seconds]`: the two stand in the same place within the seconds.
+- What proves a check about one game never proves one about the other.
+
+A game that does not quit is ended after 60 s, with every thread's stack written to its home first (`stacks.ps1`). A game
+with its sound switched off (`bEnableAudio=0`) was seen to hang so each time it was asked by `qqq`; `games.ps1` turns
+the volume to 0 instead. That this quits cleanly is not yet seen.
+
+Not yet seen in the game: `twogames.lane`. Its lines are read and tested against two faked games only. `harkonend.lane` was played with two real games.
 
 ## Gaps
 

@@ -1,0 +1,119 @@
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+// Someone a quest has wait in one place for our player to talk to, who is not there in this game because a friend's game did
+// what brings them (docs/DESIGN.md, "Who a quest has waiting"): the rules only, Awaited.cpp reads and changes the game.
+//
+// The Fallen (MQ301): stage 120 switches Odahviing off in every game and puts him where he comes from. The game of who calls him
+// switches him on (its quest script, no stage), fights him and has him in the trap, and sets 200. A friend's game has the stages only.
+// There he stayed off till 230, which the talk with him sets: with nobody else's Odahviing to talk to, the main quest ended
+// there. The next quest's 20 switches him on, but not in the trap: he was moved to where he comes from. Off or that far from the
+// trap he never is by the game's own doing, from 200 until the ride (MQ303 50) begins.
+//
+// 200 itself is set by the scene of his fight, some seconds after he set off the trap (180), in the caller's game. If they are gone
+// in between, nobody's comes: a friend's own scene waits for him to be there, and after 180 nothing calls him any more. So with
+// him off here and 180 done for a while, 200 is set here. And that scene, still at a step before the one that ends in 200 once 200 is
+// done, can only stand still, and would keep him from talking: it is ended, as 220 does.
+namespace AwaitedRule
+{
+	using Clock = std::chrono::steady_clock;
+
+	struct Row
+	{
+		std::string_view quest;
+		std::uint16_t    from = 0;   // from this stage of it on they wait ...
+		std::string_view later;
+		std::uint16_t    until = 0;  // ... until this one of the later quest, or a higher one
+		std::uint32_t    ref = 0;
+		std::uint32_t    marker = 0;  // where: the game's own marker
+		float            range = 0.0f;  // units from it that are too far
+		std::string_view what;       // for the log
+		std::uint16_t    brought = 0;  // the stage of the first quest just before `from`, which a scene ends in it
+		std::uint32_t    scene = 0;    // that scene
+		std::uint32_t    ends = 0;     // ... and its phase, from 0, that sets `from`
+	};
+
+	// The marker is the one the next quest's stage for testing puts him at (MQ303 1). Out of the trap he waits some 2000 units from it, and
+	// where 120 puts him is some 14000 away.
+	inline constexpr std::array ROWS{
+		Row{ "MQ301", 200, "MQ303", 50, 0x00045921, 0x00046F03, 8000.0f, "Odahviing", 180, 0x00046EF5, 12 },
+	};
+
+	struct Seen
+	{
+		bool                 from = false;     // the first quest's stage is done here
+		bool                 past = false;     // the later quest is at its stage, or higher
+		bool                 there = false;    // the reference is in this game, neither deleted nor dead
+		bool                 off = false;      // it is disabled
+		bool                 friends = false;  // another player's game runs it now: it says where it is
+		std::optional<float> away;             // units from the marker; none: in another world
+		bool                 brought = false;  // the first quest runs, and its stage before is done
+		bool                 behind = false;   // the scene plays here, led by no other game, at a phase before the one that sets `from`
+	};
+
+	enum class Do
+	{
+		kNothing,
+		kPlace,     // put it at the marker, and switch it on if it is off
+		kSetStage,  // `from`: nobody else will
+		kEndScene,  // it stands still, with them in it
+	};
+
+	[[nodiscard]] constexpr bool Missing(const Row& a_row, const Seen& a_seen)
+	{
+		return a_seen.from && !a_seen.past && a_seen.there && (a_seen.off || (!a_seen.friends && (!a_seen.away || *a_seen.away > a_row.range)));
+	}
+
+	// Never by the game's own doing for long: whoever calls him has him there, on, when he sets off the trap.
+	[[nodiscard]] constexpr bool Unended(const Seen& a_seen) { return a_seen.brought && !a_seen.from && !a_seen.past && a_seen.there && a_seen.off; }
+	[[nodiscard]] constexpr bool Stands(const Seen& a_seen) { return a_seen.from && !a_seen.past && a_seen.there && !a_seen.off && a_seen.behind; }
+
+	inline constexpr std::chrono::seconds SETTLES{ 10 };   // for the script engine to have done it, and the game to have it stand there
+	inline constexpr int                  MOST_TRIES = 3;  // so soon after one another
+	inline constexpr std::chrono::seconds LATER{ 60 };     // after those: a script of the quest may take them away for as long as our player is elsewhere
+	inline constexpr int                  STAGE_LOOKS = 60;  // looks in a row, one a second of play: the caller's scene has set it long before
+	inline constexpr int                  SCENE_LOOKS = 30;
+
+	class Watch
+	{
+	public:
+		[[nodiscard]] Do Look(const Row& a_row, const Seen& a_seen, Clock::time_point a_now)
+		{
+			unended = Unended(a_seen) ? unended + 1 : 0;
+			stands = Stands(a_seen) ? stands + 1 : 0;
+			if (unended >= STAGE_LOOKS) {
+				unended = 0;
+				return Do::kSetStage;
+			}
+			if (!Missing(a_row, a_seen)) {
+				if (!placed || a_now - *placed >= SETTLES) {
+					placed.reset();
+					tries = 0;
+				}
+				if (stands >= SCENE_LOOKS) {
+					stands = 0;
+					return Do::kEndScene;
+				}
+				return Do::kNothing;
+			}
+			if (placed && a_now - *placed < (tries < MOST_TRIES ? SETTLES : LATER)) {
+				return Do::kNothing;
+			}
+			++tries;
+			placed = a_now;
+			return Do::kPlace;
+		}
+		[[nodiscard]] int Tries() const { return tries; }
+
+	private:
+		std::optional<Clock::time_point> placed;
+		int                              tries = 0;
+		int                              unended = 0;  // looks in a row
+		int                              stands = 0;
+	};
+}

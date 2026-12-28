@@ -1516,6 +1516,18 @@ TEST("menu: the question whether to go after a friend begins on no, and a key pr
 	const auto    no = Select(model, world, "stay");
 	CHECK((no && *no == close));
 
+	world.crossing.landing = true;
+	world.crossing.later = true;  // far behind the friend: said in the question, and asked all the same
+	model.OpenCrossing();
+	const auto later = model.Show(world);
+	REQUIRE(later.rows.size() == 2);
+	CHECK(later.rows[later.focus].id == "stay");
+	CHECK(later.body != view.body);
+	CHECK(later.body.contains("Lydia"));
+	CHECK(later.rows[0].what != view.rows[0].what);  // no follower comes along
+	world.crossing.book = true;
+	CHECK(model.Show(world).rows[0].what != later.rows[0].what);
+
 	world.crossing = { .leave = true, .place = "Japhet's Folly" };  // the way home, for who has no key for the menu
 	model.OpenCrossing();
 	const auto home = model.Show(world);
@@ -1736,4 +1748,49 @@ TEST("menu: the first page says in a session what the ping key does, by its name
 	world.apart = false;
 	world.settings.pingKey = 0;
 	CHECK(model.Show(world).body.find(Text::Format("menu.pings", { { "key", Text::Get("value.none") } })) == std::string::npos);
+}
+
+TEST("menu: when its movie does not load, the line on the screen and the log name the cause: no file, or the game's setting")
+{
+	using MenuMovie::LogOf;
+	using MenuMovie::NoticeOf;
+	using MenuMovie::Why;
+	using MenuMovie::WhyNot;
+	CHECK(WhyNot(false, true) == Why::kMissing);
+	CHECK(WhyNot(false, false) == Why::kMissing);  // the setting alone would not bring it back
+	CHECK(WhyNot(false, std::nullopt) == Why::kMissing);
+	CHECK(WhyNot(true, false) == Why::kKeptOut);
+	CHECK(WhyNot(true, true) == Why::kUnknown);
+	CHECK(WhyNot(true, std::nullopt) == Why::kUnknown);
+	CHECK(NoticeOf(Why::kMissing) == "notice.no_menu");
+	CHECK(NoticeOf(Why::kKeptOut) == "notice.menu_kept_out");
+	CHECK(NoticeOf(Why::kUnknown) == "notice.no_menu");
+	CHECK(LogOf("M.swf", true, false) == "M.swf could not be loaded: the file is there, bInvalidateOlderFiles is 0: set it to 1 in Skyrim.ini, under [Archive]");
+	CHECK(LogOf("M.swf", false, true) == "M.swf could not be loaded: the file is not there, bInvalidateOlderFiles is 1: install the mod again");
+	CHECK(LogOf("M.swf", false, false) == "M.swf could not be loaded: the file is not there, bInvalidateOlderFiles is 0: install the mod again");
+	CHECK(LogOf("M.swf", true, std::nullopt).find("bInvalidateOlderFiles is not known") != std::string::npos);
+
+	// The player is told the setting as they have to write it, in every language.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::size_t languages = 0;
+	for (const auto& file : std::filesystem::directory_iterator{ *root / "dist" / "lang" }) {
+		const auto text = SourceTree::Read(file.path());
+		const auto at = text.find("notice.menu_kept_out = ");
+		REQUIRE(at != std::string::npos);
+		const auto line = text.substr(at, text.find('\n', at) - at);
+		for (const auto word : { "SkyrimCoop", "Skyrim.ini", "[Archive]", "bInvalidateOlderFiles=1" }) {
+			if (line.find(word) == std::string::npos) {
+				Test::Fail(__FILE__, __LINE__, std::format("{}: notice.menu_kept_out lacks {}", file.path().filename().string(), word));
+			}
+		}
+		++languages;
+	}
+	CHECK(languages == 14);
+
+	// and the menu asks for both facts and says what they mean
+	const auto code = SourceTree::Read(*root / "src" / "game" / "Menu.cpp");
+	CHECK(code.find("GetSetting(\"bInvalidateOlderFiles:Archive\")") != std::string::npos);
+	CHECK(code.find("MenuMovie::NoticeOf(MenuMovie::WhyNot(there, letIn))") != std::string::npos);
+	CHECK(code.find("MenuMovie::LogOf(file, there, letIn)") != std::string::npos);
 }

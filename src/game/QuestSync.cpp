@@ -8,6 +8,7 @@
 
 #include "DevLine.h"
 #include "game/BeastBlood.h"
+#include "game/BranchRules.h"
 #include "game/BusyRules.h"
 #include "game/Console.h"
 #include "game/Crossings.h"
@@ -176,6 +177,8 @@ namespace QuestSync
 			bool                    asked = false;
 		};
 		std::vector<OwedSwitch> owedSwitches;
+		std::mutex            branchLock;  // the script engine's threads ask
+		BranchRules::Branches branches;    // under it
 
 		// A thing an object of a quest gives, given to our player as the quest was made here to its end (HANDED_THINGS).
 		struct Handed
@@ -1934,7 +1937,7 @@ namespace QuestSync
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
 				here.hold = here.hold || Apocrypha::WaitsTillLeft(EditorId(quest), a_entry.index);  // what a friend's leaving ends there
-				here.otherEnd = !here.has && EndsAnotherWay(quest, a_entry.index);
+				here.otherEnd = !here.has && (EndsAnotherWay(quest, a_entry.index) || BranchRules::OtherAnswer(EditorId(quest), a_entry.index, DidStage));
 				{
 					const auto row = RowNow(quest, a_entry.index);
 					const auto file = FileRule(quest, a_entry.index);
@@ -2044,6 +2047,10 @@ namespace QuestSync
 						busyWatch.Opens(Clock::now());
 					}
 					++counts.made;
+					{
+						std::lock_guard guard{ branchLock };
+						branches.Made(name, a_entry.index);
+					}
 					lastMade = std::format("{} {}", name, a_entry.index);
 					logs::info("Quests: made {} stage {} here (the session's word)", name, a_entry.index);
 					Crossings::Made(a_entry.questId, a_entry.index, a_reporter);
@@ -2520,9 +2527,52 @@ namespace QuestSync
 			}
 		}
 
+		// Whether a stage done here is ours to say, and not an answer another player's game gives (BranchRules).
+		bool TellsBranch(const Entry& a_entry, bool a_did)
+		{
+			const auto quest = a_entry.kind == Entry::kStage ? QuestOf(a_entry.questId) : nullptr;
+			if (!quest) {
+				return true;
+			}
+			std::lock_guard guard{ branchLock };
+			if (a_did) {
+				branches.Did(EditorId(quest), a_entry.index);
+			}
+			return branches.Tells(EditorId(quest), a_entry.index, othersIn);
+		}
+
+		void PartBranches()
+		{
+			std::lock_guard guard{ branchLock };
+			branches.Parted();
+		}
+
+		// What a fragment was kept from here is made as the session has it, or by our own world when nobody says.
+		void StepBranches(Clock::time_point a_now)
+		{
+			std::vector<BranchRules::Due> due;
+			{
+				std::lock_guard guard{ branchLock };
+				due = branches.Take(othersIn, host, a_now, [](std::string_view a_editorId, std::uint16_t a_stage) { return DidStage(a_editorId, a_stage); });
+			}
+			for (const auto& one : due) {
+				if (one.stage != 0) {
+					const bool ran = Run(std::format("setstage {} {}", one.editorId, one.stage));
+					logs::info("Quests: {} {} is set here by our own world: nobody in the session answered{}", one.editorId, one.stage, ran ? "" : " (the game did not take it)");
+				}
+				if (one.scene != 0) {
+					const bool begun = Keeps::BeginScene(RE::TESForm::LookupByID<RE::BGSScene>(one.scene));
+					logs::info("Quests: {}: the scene {:08X} begins here, as the session has it{}", one.editorId, one.scene, begun ? "" : " (the game did not take it)");
+				}
+			}
+		}
+
 		// A stage done here: reported, held for the session's word, or this game's own.
 		void OfferStage(const Entry& a_entry, Clock::time_point a_now, std::vector<Entry>& a_news)
 		{
+			if (!TellsBranch(a_entry, true)) {
+				return;
+			}
 			switch (ApartSay(a_entry.questId, a_now)) {
 			case QuestRules::Apart::Say::kReport:
 				if (view.Offer(a_entry)) {
@@ -2573,7 +2623,8 @@ namespace QuestSync
 			friendStarts.Clear();
 			checks.clear();
 			wordsLost.clear();
-		owedSwitches.clear();
+			owedSwitches.clear();
+			PartBranches();
 			owedWords.clear();  // the save loaded has its own words; the session's word owes them again
 			handed.clear();     // ... and its own things
 			// What happened before is in the world as it is, not news; its stages were set here all the same (a stop ends
@@ -2784,6 +2835,18 @@ namespace QuestSync
 	bool LeftNothing(const RE::TESQuest* a_quest, std::uint16_t a_stage, std::string_view a_function, std::uint32_t a_from)
 	{
 		return a_quest && QuestRules::LeftNothing(EditorId(a_quest), a_stage, a_function, a_from, othersIn);
+	}
+
+	bool MayBranch(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		std::lock_guard guard{ branchLock };
+		return branches.MayStage(a_editorId, a_stage, othersIn, Clock::now());
+	}
+
+	bool MayBranchScene(std::uint32_t a_scene)
+	{
+		std::lock_guard guard{ branchLock };
+		return branches.MayScene(a_scene, othersIn, Clock::now());
 	}
 
 	bool DidStage(std::string_view a_editorId, std::uint16_t a_stage)
@@ -3596,7 +3659,7 @@ namespace QuestSync
 		if (now >= nextPoll) {
 			nextPoll = now + POLL_EVERY;
 			for (const auto& entry : Polled()) {
-				if (ApartSay(entry.questId, now) == QuestRules::Apart::Say::kReport && view.Offer(entry)) {
+				if (TellsBranch(entry, false) && ApartSay(entry.questId, now) == QuestRules::Apart::Say::kReport && view.Offer(entry)) {
 					news.push_back(entry);
 				}
 			}
@@ -3712,6 +3775,7 @@ namespace QuestSync
 		}
 		StepWords(now);
 		StepSwitches(now);
+		StepBranches(now);
 		BeastBlood::Tick();
 		StepHanded(now);
 		for (const auto& held : maker.TakeHeld()) {
@@ -3784,12 +3848,19 @@ namespace QuestSync
 			if (entry.questId == 0 || (host && a_batch.playerId == 0 && keeper.OfARunOver(entry.questId))) {
 				continue;  // ... or what the session still holds of a job that ended here while the connection was lost
 			}
+			if (const auto quest = entry.kind == Entry::kStage ? QuestOf(entry.questId) : nullptr) {
+				std::lock_guard guard{ branchLock };
+				branches.Said(EditorId(quest), entry.index);
+			}
 			if (!view.Heard(entry, ours)) {
 				continue;
 			}
 			++counts.heard;
 			if (ours) {
 				continue;  // our own report, now the session's: this game has it
+			}
+			if (entry.kind == Entry::kStage) {
+				Crossings::Heard(entry.questId, entry.index, a_batch.playerId);
 			}
 			maker.Add(entry, a_batch.playerId, now, nearAtStep);
 		}
@@ -3870,6 +3941,7 @@ namespace QuestSync
 		checks.clear();
 		wordsLost.clear();
 		owedSwitches.clear();
+		PartBranches();
 		owedWords.clear();
 		// the host's runs come again with its world; a radiant job this game ran for a run the new world does not have is
 		// stopped here once the runs had START_WAIT to come (StopOrphans)
@@ -4071,6 +4143,10 @@ namespace QuestSync
 		sessionWorld.Loaded();
 		keeper.Forsake();
 		Forget();
+		{
+			std::lock_guard guard{ branchLock };
+			branches.Clear();  // what the world before owed
+		}
 		seen.clear();  // the loaded world's stages are its own
 		// the jobs that ran for the session's runs in the loaded world (its co-save; none for a new game): stopped here
 		// when no run claims them once the session's runs are asked for again
@@ -4215,6 +4291,7 @@ namespace QuestSync
 			Reopen(false, Clock::now());
 		}
 		TakeAsPast();  // or a long time away fills the queue, and which jobs went on is not known
+		StepBranches(Clock::now());  // an answer the session left out here and never gave
 	}
 
 	void Clear()

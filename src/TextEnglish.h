@@ -311,6 +311,7 @@ namespace Text
 		{ "notice.password_lost", "Your saved password can't be read on this PC. Enter it again in the settings." },
 		{ "notice.no_answer", "Steam did not let you into your friend's game. Ask for an invite, or try again." },
 		{ "notice.no_menu", "The SkyrimCoop menu could not be loaded. Install the mod again." },
+		{ "notice.menu_kept_out", "The SkyrimCoop menu can't load. In Skyrim.ini, set bInvalidateOlderFiles=1 under [Archive]." },  // the game's own setting keeps files outside its archives out
 		{ "report.written", "SkyrimCoop bug report written: {file}. Folder: see \"About\" in the SkyrimCoop menu." },
 		{ "report.after_problem", "The game crashed or froze. See \"About\" in the SkyrimCoop menu{key}." },  // {key}: " (F1)", or nothing with no key set. Short: the HUD's one line shrinks a longer one
 		{ "report.failed", "The SkyrimCoop bug report could not be written. SkyrimCoop.log says why." },
@@ -394,8 +395,11 @@ namespace Text
 		// --- A quest that takes its player where no road leads (src/game/Crossings.cpp): the question, the menu's rows, the
 		// lines. {place} is the game's own name of it ---
 		{ "crossing.ask.body", "A quest has taken {player} to {place}. No road leads there. Go there too?" },
+		{ "crossing.later.body", "A quest has taken {player} to {place}. That belongs to a later part of the story than yours. No road leads there. Go there too?" },
 		{ "crossing.go", "Go to {place}" },
 		{ "crossing.go.what", "Takes you and your followers to the friend who is there for a quest. You can go home from this menu." },
+		{ "crossing.go.alone", "Takes you there. Your followers stay behind. You can go home from this menu." },
+		{ "crossing.go.book", "Takes you there. Your followers stay behind. A book there takes you home once the fight is over." },
 		{ "crossing.leave", "Leave {place}" },
 		{ "crossing.leave.what", "Takes you and your followers home. This works alone too, and after the quest." },
 		{ "crossing.not_now", "Not now" },
@@ -455,6 +459,8 @@ namespace Text
 		{ "talk.line", "{speaker}: {line}" },
 		{ "talk.busy", "{name} is talking with {player}." },
 		{ "talk.another", "another player" },
+		// Our player took out of a socket what a friend had laid there (src/game/Held.cpp); the friend's name, or talk.another.
+		{ "held.theirs", "It isn't yours, {player} put it there and gets it back." },
 
 		// --- Looks (src/net/Session.cpp): what a friend wears or holds is from mods this game doesn't have ---
 		{ "looks.missing", "{player} uses items from mods you don't have ({mods}). You see other ones." },

@@ -14,6 +14,7 @@
 #include "game/Chat.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
+#include "game/MenuMovie.h"
 #include "game/NewGame.h"
 #include "game/Rest.h"
 #include "game/TextShowRules.h"
@@ -322,7 +323,7 @@ namespace Menu
 			world.duelWith = Duels::Ours().With();
 			world.horseLent = Horses::AnyLent();
 			if (const auto& crossing = Crossings::Now(); crossing.go || crossing.leave) {
-				world.crossing = { crossing.go, crossing.leave, crossing.place, crossing.who };
+				world.crossing = { crossing.go, crossing.leave, crossing.place, crossing.who, crossing.landing, crossing.later, crossing.book };
 			}
 			world.duelAsks = Duels::Ours().Asks();
 			world.duelAsked = Duels::Ours().Asked();
@@ -899,8 +900,14 @@ namespace Menu
 		}
 		open = true;
 		if (movieFailed) {
-			logs::error("Menu: Data/Interface/{}.swf could not be loaded: install the mod again", MOVIE);
-			Session::Tell(Text::Note{ "notice.no_menu" });
+			const auto      file = std::format("Data/Interface/{}.swf", MOVIE);
+			std::error_code ec;
+			const bool      there = std::filesystem::exists(file, ec);
+			const auto      ini = RE::INISettingCollection::GetSingleton();
+			const auto      setting = ini ? ini->GetSetting("bInvalidateOlderFiles:Archive") : nullptr;
+			const auto      letIn = setting ? std::optional{ setting->GetBool() } : std::nullopt;
+			logs::error("Menu: {}", MenuMovie::LogOf(file, there, letIn));
+			Session::Tell(Text::Note{ std::string{ MenuMovie::NoticeOf(MenuMovie::WhyNot(there, letIn)) } });
 			Hide();
 			Closed("no movie");
 			return;

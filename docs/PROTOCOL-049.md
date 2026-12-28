@@ -9,7 +9,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 104 to 109 | Start new with friends, names, bring my friends | `kRoomWord`, `kRoom`, `kRoomStart`, `kApart`, `kName`, `kBring` |
 | 110 | Catch-up XP | `kSkillShare` |
 | 111 | Looks from mods | `kModLook` |
-| 112 | Friends in the opening (protocol 52) | `kOpening`: the message it carries, one of `kPlayerState`, `kPlayerLooks`, `kPlayerFace`, `kPlayerActions` and `kModLook`, and whether that player rides; between games in their openings alone |
+| 112 | Friends in the opening (protocol 52; on foot too since 53) | `kOpening`: the message it carries, one of `kPlayerState`, `kPlayerLooks`, `kPlayerFace`, `kPlayerActions` and `kModLook`, and whether that player rides; between games in their openings alone |
 | 113, 114 | Sneaking as two (protocol 50) | `kSneakSelf` (skill, light, gear and noise, and whether they move and run, without which noise and gear count for nothing), `kSneakSeen` |
 | 115 to 119 | free | |
 | 120 to 124 | Shared enemy rolls | `kMyLevel`, `kSessionLevel`, `kZoneLevels`, `kRolls`, `kSessionRolls` |
@@ -31,7 +31,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 184 | Levers and pillars of the host's world | `kHostMarks` |
 | 185 to 188 | Asking before a player joins | `kJoinRule`, `kJoinWait`, `kJoinRequests`, `kJoinAnswer` |
 | 189 to 194 | free | |
-| 195 to 197 | Levers and pillars moved by a use | `kUseMarks`, `kPieceChanges`, `kPieceMarks`; 198 and 199 kept for them |
+| 195 to 197 | Levers and pillars moved by a use | `kUseMarks`, `kPieceChanges`, `kPieceMarks` |
+| 198, 199 | How puzzles stand (since protocol 52), and that a thing of one has moved on with no use (since 53) | `kPuzzles`, `kPuzzleWords` |
 | 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
 | 207 | What a ping means, that it is gone (from 0.4.3; an older game or server passes over it), and since protocol 52 who is on their way to it: a field more, whose ping the word answers | `kPingWord` |
@@ -101,6 +102,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKGF` | 1 | `QuestGifts::COSAVE_GIFTS` | gifts of quests' objects our player had, and those that wait |
 | `SKRL` | 1 | `SharedRolls::COSAVE_HARDER` | NPCs rolled above our player's level, to be put back (docs/DESIGN.md, "Shared enemy rolls") |
 | `SKGV` | 1 | `SharedRolls::COSAVE_GIFTS` | levelled NPCs our player gave to or took from |
+| `SKHD` | 1, new | `Held::COSAVE_HELD` | things that hold an item: how each thing stands, a count (4), then for each its reference (4), what lies there or did last (4), its cell (4), and 0 empty, 1 full, 2 full of our player's own, 3 not known, with a run of ours about to fill it, 4 not known, and a friend's if anything lies there, 5 that and 3 at once, 6 as 3, and our player's own if one lies there still (4) |
 | `SKWD` | 3 (1 and 2 are still read) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192; and last the pieces uses moved (version 3): a count (4), then for each its reference (4), its cell (4), enabled or not (1), which parts are owed (1), its last animation's length (1) and name, oldest first, at most 4096. Version 1 has neither areas nor pieces, version 2 no pieces. This layout must not change |
 
 ## The trampoline

@@ -64,6 +64,7 @@ namespace PexRead
 		std::uint8_t             op = 0;
 		std::vector<std::string> args;  // a name; a text, a number or a truth value reads as ""
 		std::vector<std::int32_t> numbers{};  // of each argument: a whole number's value, -1 for anything else
+		std::vector<std::int8_t>  truths{};   // of each argument: a truth value's, 0 or 1; -1 for anything else
 	};
 
 	struct Named
@@ -137,8 +138,8 @@ namespace PexRead
 				}
 				return names[index];
 			}
-			// A value: a name's text, "" for any other. a_number: a whole number's, for a call's count of arguments.
-			std::string Value(std::uint32_t* a_number = nullptr)
+			// A value: a name's text, "" for any other. a_number: a whole number's, for a call's count of arguments; a_truth: a truth value's.
+			std::string Value(std::uint32_t* a_number = nullptr, std::int8_t* a_truth = nullptr)
 			{
 				switch (U8()) {
 				case 0:
@@ -160,8 +161,13 @@ namespace PexRead
 					Skip(4);
 					return {};
 				case 5:
-					Skip(1);
-					return {};
+					{
+						const auto truth = U8();
+						if (a_truth) {
+							*a_truth = truth != 0 ? 1 : 0;
+						}
+						return {};
+					}
 				default:
 					failed = true;
 					return {};
@@ -171,7 +177,9 @@ namespace PexRead
 			void Argument(Instruction& a_to)
 			{
 				std::uint32_t number = 0xFFFFFFFF;
-				a_to.args.push_back(Value(&number));
+				std::int8_t   truth = -1;
+				a_to.args.push_back(Value(&number, &truth));
+				a_to.truths.push_back(truth);
 				a_to.numbers.push_back(static_cast<std::int32_t>(number));
 			}
 

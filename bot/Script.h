@@ -73,6 +73,7 @@
 //   sceneover HEX          it is over in its game
 //   scenesilent HEX        it still plays, but its game says no more of it (a load, a freeze)
 //   guard HEX ghost|invulnerable|essential on|off   a script in its game made that NPC so, or took it off (NpcGuard)
+//   mark HEX 0..31|off     that NPC, one it keeps, is hidden by this value of its script's in its game (NpcGraph::mark)
 //   raise HEX [SHARE]   its player's spell has that body up again, at SHARE of its health (1) (NpcUp); said again: its health.
 //                          Its game runs it then: keep HEX BASE has it stand beside the bot
 //   fell HEX               and it lies again
@@ -117,6 +118,8 @@
 //   altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ...   says its player laid those on that altar, or (-) took them off, as a game does
 //                          after its player's use (kAltars), in the cell the bot is in. What is taken is the one the session has
 //                          there; own: one of the bot's own that it does not count
+//   altar HEX each [ITEM:COUNT]   says that thing, of whose item every world has its own (a cube's pedestal), is full now, of
+//                          ITEM, or without one empty, as a game does a moment after its player's use of it
 //   askaltars [N]          asks for all the session has on altars again, as a game does after a load: of a save from before its
 //                          player's last N changes to altars since it last asked, else of one that holds them all. The first ask
 //                          tells the bot which session it is in, so one goes before any with an N
@@ -131,7 +134,8 @@
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
 //   apart on|off           apart from the world now, or back
 //   cart on|off            in its own opening, it rides the cart to Helgen, or is on foot (kOpening, said each second while apart)
-//   cart making|keep|cave  ... or is there: makes its character, is in the keep, in the cave under it
+//   cart making|keep|cave|out  ... or is there: makes its character, is in the keep, in the cave under it, outside again. From the keep on it is
+//                          said twenty times a second and walks there as in the world; what it does and wears is said there too
 //   room                   opens the waiting room (the server takes it only from the host: --host-identity, --identity)
 //   start                  starts the new game once everyone in the room is ready (the host's)
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
@@ -345,6 +349,7 @@ namespace BotScript
 		kSceneOver,
 		kSceneSilent,
 		kGuard,
+		kMark,
 		kGetUp,
 		kDown,
 		kHelp,
@@ -592,16 +597,16 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 86400.0f) {
 				return bad("opening SECONDS");
 			}
-		} else if (const auto place = verb == "cart" && n == 1 ? std::string{ a_words[1] } : std::string{}; place == "making" || place == "keep" || place == "cave") {
+		} else if (const auto place = verb == "cart" && n == 1 ? std::string{ a_words[1] } : std::string{}; place == "making" || place == "keep" || place == "cave" || place == "out") {
 			using Part = Protocol::OpeningPart;
 			a.verb = Verb::kCart;
 			a.on = false;
-			a.value = place == "making" ? Part::kMaking : place == "keep" ? Part::kKeep : Part::kCave;
+			a.value = place == "making" ? Part::kMaking : place == "keep" ? Part::kKeep : place == "cave" ? Part::kCave : Part::kOutside;
 		} else if (verb == "apart" || verb == "cart") {
 			a.verb = verb == "apart" ? Verb::kApart : Verb::kCart;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
 			if (!on) {
-				return bad(std::string(verb) + (verb == "cart" ? " on|off|making|keep|cave" : " on|off"));
+				return bad(std::string(verb) + (verb == "cart" ? " on|off|making|keep|cave|out" : " on|off"));
 			}
 			a.on = *on;
 		} else if (verb == "room" || verb == "start") {
@@ -892,7 +897,8 @@ namespace BotScript
 		} else if (verb == "altar") {
 			a.verb = Verb::kAltar;
 			bool ok = n >= 2 && n <= 1 + Protocol::MAX_ALTAR_THINGS && Hex(a_words[1], a.ref);
-			for (std::size_t i = 2; ok && i < a_words.size(); ++i) {
+			a.on = ok && a_words[2] == "each";
+			for (std::size_t i = a.on ? 3 : 2; ok && i < a_words.size(); ++i) {
 				std::string_view word = a_words[i];
 				if (!word.starts_with('-')) {
 					ok = Lent(word, a.lent.emplace_back());
@@ -909,8 +915,8 @@ namespace BotScript
 				took.base = item.base;
 				took.count = item.count;
 			}
-			if (!ok) {
-				return bad("altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ...");
+			if (!ok || (a.on && (a.lent.size() > 1 || !a.took.empty()))) {
+				return bad("altar HEX ITEM:COUNT|-ITEM:COUNT[:own] ... | altar HEX each [ITEM:COUNT]");
 			}
 		} else if (verb == "askaltars") {
 			a.verb = Verb::kAskAltars;
@@ -1230,6 +1236,12 @@ namespace BotScript
 			}
 			a.index = static_cast<std::uint8_t>(kind - std::begin(kinds));
 			a.on = a_words[3] == "on";
+		} else if (verb == "mark") {
+			a.verb = Verb::kMark;
+			a.on = n == 2 && a_words[2] != "off";
+			if (n != 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || (a.on && (!Replay::detail::Number(a_words[2], a.count) || a.count > Protocol::MOST_MARK))) {
+				return bad("mark HEX 0..31|off");
+			}
 		} else if (verb == "raise" || verb == "fell") {
 			a.verb = verb == "raise" ? Verb::kRaise : Verb::kFell;
 			const bool share = verb == "raise" && n == 2;

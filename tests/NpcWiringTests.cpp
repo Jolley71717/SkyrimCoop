@@ -3,6 +3,7 @@
 #include "SourceTree.h"
 
 #include <cctype>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -168,6 +169,29 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 	CHECK(Body(scenes, "void Clear(").contains("elsewhere.Clear();"));
 }
 
+TEST("held wiring: what a thing that holds an item does near it is no use's effect, nor its state a puzzle piece's")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto world = read("WorldObjects.cpp");
+	CHECK(Body(world, "void ReadUse(").contains("if(held){Held::OurUse(std::move(*held));}a_event.baseline=EnableReads(a_ref);"));
+	const auto look = Body(world, "void Look(");
+	CHECK(look.contains("constboolholds=a_event.holds||held;if(!holds){PuzzleStates::Used(a_event.ref);}"));
+	CHECK(look.contains("capture.Begin(use.seq,a_event.ref,at,holds?UseRules::Capture::Tells::kWaits:UseRules::Capture::Tells::kYes);"));
+	CHECK(Body(world, "void DecideHeld(").contains("capture.Decide(use.seq,!*kept)"));
+	// A friend's use reaches none of its scripts that hold: theirs is not run for one who has nothing to lay here.
+	const auto use = Body(world, "void Use(const Protocol::Activation& a_use, std::optional<Clock::time_point> a_heldSince)");
+	const auto stops = use.find("if(constautoheld=HeldAt(ref)){");
+	REQUIRE(stops != std::string::npos);
+	CHECK(stops < use.find("ref->ActivateRef(standIn"));
+	// What its item switches by a link (a portal's door) is no kept piece's.
+	CHECK(Body(world, "Protocol::UseMark TryMark(").contains("Protocol::UseEffect::kDisable)||HeldLink(ref)){cant(a_mark);"));
+	CHECK(Body(world, "void FollowPieces(").contains("if(HeldLink(ref)){"));
+	CHECK(Body(read("PuzzleStates.cpp"), "bool May(").contains("&&!WorldObjects::HeldAt(a_ref);"));
+	CHECK(Body(read("Held.cpp"), "void Begin(").contains("if(!Loaded(ref)||AtItsDoor(ref)){return;}"));
+}
+
 TEST("pair wiring: a stand-in and a copy a kill move had are handed back where it left them, not put in place")
 {
 	const auto root = SourceTree::Root();
@@ -320,7 +344,8 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
 	const auto code = read("RemotePlayers.cpp");
 	CHECK(Body(code, "void Looked(").contains("TakeAway(a_playerId,remote,\"theirbodychanged\",true);"));
-	CHECK(Body(code, "bool FaceStep(").contains("TakeAway(a_id,a_remote,\"theirfacechanged\",true);"));
+	CHECK(Body(code, "bool FaceStep(").contains("a_goes(\"theirfacechanged\");returntrue;"));
+	CHECK(code.contains("[&](std::string_view a_why) { TakeAway(id, remote, a_why, true); }"));
 	CHECK(Body(code, "void TakeAway(").contains("grave.standsFor=a_id;"));
 	CHECK(Body(code, "void TakeAway(").contains("a_replaced?Clock::duration::zero():"));
 	CHECK(Body(code, "void Tend(").contains("constboolstands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now);if(!stands||!attached){LooksGo(a_grave,actor.get());}"));
@@ -388,7 +413,7 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	// a run left open does nothing more: asked before the altars, the gifts, the stages and what follows
 	const auto open = judge.find("if(a_asked.act!=Act::kCountItem&&LeftOpen(origin,a_stack.stackID,a_asked)){returnfalse;}");
 	REQUIRE(open != std::string::npos);
-	for (const auto later : { "Altars::Judge(call)", "QuestGifts::Set(", "Act::kStartScene", "JudgeHold(", "marks.Stage(", "Act::kCharacter" }) {
+	for (const auto later : { "Altars::Judge(call)", "QuestGifts::Set(", "if(a_asked.act==Act::kStartScene){", "JudgeHold(", "marks.Stage(", "Act::kCharacter" }) {
 		CHECK((judge.find(later) != std::string::npos && open < judge.find(later)));
 	}
 	CHECK(judge.contains("if((a_asked.act==Act::kEnable||a_asked.act==Act::kDisable)&&anyOpen&&LeftOpen(OriginOf(a_stack),a_stack.stackID,a_asked)){returnfalse;}"));
@@ -541,4 +566,121 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	CHECK(Body(players, "bool EffectHolds(").contains("holds(a_effect.baseEffect->conditions))&&holds(a_effect.conditions);"));
 	CHECK(Body(read("NpcSync.cpp"), "void Raised(").contains("Allies::LookSoon();"));
 	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));
+}
+
+TEST("figure wiring: what is said of a friend's opening reaches their figure alone, never their stand-in in the shared world")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const std::filesystem::path& a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	// The session hands it to the openings' side and to nobody else.
+	const auto session = read(std::filesystem::path{ "net" } / "Session.cpp");
+	const auto begin = session.find("case Protocol::MessageType::kOpening:");
+	REQUIRE(begin != std::string::npos);
+	const auto heard = session.substr(begin, session.find("break;", begin) - begin);
+	CHECK(heard.contains("OpeningGhosts::Heard(*msg)"));
+	CHECK(!heard.contains("RemotePlayers::"));
+	// And that side knows none of the ways into a stand-in.
+	const auto openings = read(std::filesystem::path{ "game" } / "OpeningGhosts.cpp");
+	for (const auto way : { "Moved(", "Looked(", "Faced(", "ModLooked(", "Acted(", "Joined(", "Renamed(" }) {
+		CHECK(!openings.contains(std::string{ "RemotePlayers::" } + way));
+	}
+	// Each of a figure's own ways keeps to the figures' book.
+	const auto friends = read(std::filesystem::path{ "game" } / "RemotePlayers.cpp");
+	for (const auto head : { "void FigureMoved(", "bool FigureLooked(", "void FigureFaced(", "void FigureModLooked(", "void FigureActed(", "Remote& FigureOf(", "RE::Actor* PlaceFigure(",
+			 "bool TendFigure(", "void ForgetFigure(", "bool WalkFigure(" }) {
+		const auto body = Body(friends, head);
+		CHECK(!body.contains("players"));
+		CHECK(!body.contains("byActor"));
+	}
+	// It is not named to the session's other parts as a friend's stand-in is.
+	CHECK(!Body(friends, "RE::NiPointer<RE::Actor> StandInOf(").contains("figures"));
+}
+
+TEST("figure wiring: a figure's swing is no blow, no stagger, no noise, and nobody detects it")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto friends = read("RemotePlayers.cpp");
+	// The blow: the engine's strike, whose noise is made in it, is reached only for one that is no figure.
+	CHECK(Body(friends, "bool HitFrameHook(").contains("if(!RefusesBlow(a_actor)){returnoriginalHitFrame("));
+	CHECK(Body(friends, "bool AnticipateHook(").contains("returnRefusesBlow(a_actor)||originalAnticipate("));
+	CHECK(Body(friends, "bool ArrowHook(").contains("returnRefusesBlow(a_actor)||originalArrow("));
+	CHECK(Body(friends, "RefusesBlow(RE::Actor* a_actor)").contains("!ghostIds.Contains(a_actor->GetFormID())"));
+	CHECK(Body(friends, "bool FiguresReady(").contains("GhostsReady()&&blowsHooked"));
+	CHECK(Body(friends, "RE::Actor* PlaceFigure(").contains("if(!FiguresReady()"));
+	// The stagger: only what GhostRules::Plays lets through is kept, and never one's size.
+	const auto acted = Body(friends, "void FigureActed(");
+	CHECK(acted.contains("if(GhostRules::Plays(action.event,action.stagger.has_value()))"));
+	CHECK(acted.contains("NpcRules::Event{action.event,std::nullopt}"));
+	// The detection: every figure that stands is among those nobody sees or hears, before it is tended.
+	const auto openings = read("OpeningGhosts.cpp");
+	CHECK(Body(openings, "void PublishIds(").contains("OutOfSight::KeepDrawn(ids);"));
+	CHECK(Body(openings, "void Place(").contains("PublishIds();"));
+	CHECK(Body(read("OutOfSight.cpp"), "DetectionHook(").contains("(a_this&&Has(a_this->GetFormID()))||(a_other&&Has(a_other->GetFormID()))"));
+	// And no save holds one, nor the copy of a preset it stands on.
+	CHECK(Body(friends, "void BeforeSave(").contains("if(KeepOutOfSave(actor)&&(!preset||KeepOutOfSave(base))){"));
+}
+
+TEST("figure wiring: a figure's weapon stays out as its friend's does, and only a swing its graph took is counted")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto friends = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RemotePlayers.cpp"));
+	// What holds the engine's sheathe off asks one book: a figure's own update writes in it as a stand-in's does.
+	CHECK(Body(friends, "void NoteDrawn(").contains("drawnIds.Shown(a_actor->GetFormID(),a_drawn);"));
+	CHECK(Body(friends, "void UpdateHook(").contains("NoteDrawn(a_this,drawn);"));
+	const auto walk = Body(friends, "bool WalkFigure(");
+	CHECK(walk.contains("constbooldrawn=(to.flags&Protocol::kWeaponDrawn)!=0;"));
+	CHECK(walk.contains("NoteDrawn(a_this,drawn);"));
+	CHECK(Body(friends, "void GhostGoes(").contains("drawnIds.Gone(a_id);"));  // its id is given to something else after
+	const auto played = walk.find("std::erase_if(actions,[&](constauto&a_action){return!Reactions::Play(a_this,a_action);});");
+	REQUIRE(played != std::string::npos);
+	CHECK(walk.find("played.Add(action.name);") > played);
+}
+
+TEST("figure wiring: a figure still standing in the shared world is nobody there: not shared, not pinged, not struck")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto friends = read("RemotePlayers.cpp");
+	// The scan of the NPCs passes over whatever is ours: a figure left out of that would be said to the friends as an NPC made here.
+	CHECK(Body(friends, "bool IsOurs(").contains("||ghosts.contains(actor)"));
+	CHECK(read("NpcSync.cpp").contains("RemotePlayers::IsOurs(actor.get()) || RemotePlayers::IsPutBy(id)"));
+	const auto pings = read("Pings.cpp");
+	CHECK(Body(pings, "bool ShowsNobody(").contains("RemotePlayers::IsOurs(actor)&&RemotePlayers::PlayerOf(actor)==0"));
+	CHECK(Body(pings, "ActorsNear(const RE::Actor*").contains("!ShowsNobody(a_actor.get())"));
+	CHECK(Body(pings, "Look LookedAt(").contains("!ShowsNobody(target.get())"));
+	const auto hit = Body(read("PlayerHits.cpp"), "void HitMe(");
+	CHECK(hit.find("IsFigureId(a_target->GetFormID())") < hit.find("originalHitMe("));
+	// Who is near, for the rest, the trips, the ways to a friend and the compass: the friends' own book, which holds no figure.
+	for (const auto head : { "std::vector<Friend> Friends(", "RE::NiPointer<RE::Actor>>> StandIns(", "std::uint32_t PlayerOf(", "FriendStates(", "std::string NameOf(", "std::size_t Count(" }) {
+		CHECK(!Body(friends, head).contains("figures"));
+		CHECK(!Body(friends, head).contains("ghosts"));
+	}
+}
+
+TEST("figure wiring: nothing of a figure stays past a load, the main menu or the game's end")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto openings = read("OpeningGhosts.cpp");
+	const auto friends = read("RemotePlayers.cpp");
+	const auto forgotten = Body(openings, "void ForgetWorld(");
+	CHECK(forgotten.contains("Record(false);"));
+	CHECK(forgotten.contains("PublishIds();"));
+	const auto standIns = Body(friends, "void ForgetStandIns(");
+	CHECK(standIns.contains("for(auto&[id,figure]:figures){forget(figure);}"));
+	CHECK(standIns.contains("walkers.clear();"));
+	CHECK(standIns.contains("ghosts.clear();"));
+	// Out of the world, by a door, a load or the menu: in the opening and after it.
+	CHECK(Body(openings, "void Frame(").contains("inWorld=ours&&LocalPlayer::InWorld();if(!inWorld||!NewGame::InOpening()){"));
+	CHECK(Body(openings, "void After(").contains("GhostRules::StaysPastEnd(figure.way==Way::kFoot,inWorld,seen,"));
+	// The opening's last frames, before the server has answered, go by the same rule: else none is left for After.
+	CHECK(Body(openings, "void Frame(").contains("GhostRules::StaysPastEnd(figure.way==Way::kFoot,inWorld,false,"));
+	// What RaceMenu keeps of one is taken back before the game ends, as a stand-in's is.
+	CHECK(Body(friends, "void ReplacedLooksGo(").contains("figures"));
 }

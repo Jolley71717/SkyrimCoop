@@ -26,6 +26,7 @@
 #include "game/Face.h"
 #include "game/Beasts.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 #include "game/Bodies.h"
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
@@ -34,6 +35,8 @@
 #include "ApartRules.h"
 #include "game/NewGame.h"
 #include "game/Fights.h"
+#include "game/Bosses.h"
+#include "game/HitWord.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
@@ -45,6 +48,7 @@
 #include "game/Pickups.h"
 #include "game/RaceMenu.h"
 #include "game/Traps.h"
+#include "game/PuzzleStates.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -153,6 +157,7 @@ namespace Session
 		std::array<ModLooks::Settle, Protocol::MOD_LOOK_KINDS> modLooksSettle;
 		ModLooks::Outbox                                       modLooksOut;
 		TokenBucket                                            modLooksPace{ 2.0, 32.0 };
+		TokenBucket                                            modLooksThere{ ApartRules::OUR_MOD_LOOK_BURST, ApartRules::OUR_MOD_LOOK_PER_SECOND };  // in our own opening, besides
 		std::uint64_t                                          modLooksSent = 0;
 		std::size_t                                            modLooksLeft = 0;
 		std::size_t                                            overlaysLeft = 0;
@@ -281,6 +286,24 @@ namespace Session
 				put(Protocol::ModLookKind::kDyes, ModLooks::EncodeDyes(*read));
 			}
 			put(Protocol::ModLookKind::kShapes, BodyShapes::EncodePrints(WornShapes::Ours()));
+		}
+
+		// The same for a figure of our player, while they play their own opening. What the shared world has of it is said afresh as
+		// our game comes back into it (EnterWorld), so the two never mix.
+		void SayModLooksThere(bool a_again, const std::function<void(std::vector<std::uint8_t>)>& a_say)
+		{
+			const auto now = Clock::now();
+			if (a_again) {
+				ForgetModLooks();
+				nextFace = {};
+			}
+			if (now >= nextFace) {
+				nextFace = now + FACE_EVERY;
+				ReadModLooks(Face::Editing());
+			}
+			while (!modLooksOut.Empty() && modLooksPace.Take(now) && modLooksThere.Take(now)) {
+				a_say(Protocol::Encode(*modLooksOut.Next()));
+			}
 		}
 
 		void Reset()
@@ -540,6 +563,8 @@ namespace Session
 			Effects::Started(playerId);
 			Minds::Started(playerId);
 			Fights::Started(playerId);
+			HitWord::Started();
+			Bosses::Started();
 			Changes::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
@@ -561,6 +586,7 @@ namespace Session
 			Pickups::Welcomed(playerId, a_back);  // ... and what players took from the world: the server sends what it holds
 			Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
 			Altars::Welcomed(playerId, playerId == hostId);  // ... and what lies on its altars
+			Held::Welcomed(playerId, playerId == hostId);    // ... and in what holds an item
 			if (playerId == hostId) {
 				// The server has not heard which world this is yet: what it sends now may be of another, so it is asked for again
 				// once it has (WorldRecord::OldWorld).
@@ -593,6 +619,8 @@ namespace Session
 			Effects::Clear();
 			Minds::Clear();
 			Fights::Clear();
+			HitWord::Clear();
+			Bosses::Clear();
 			Changes::Clear();
 			Dragons::Clear();
 			Allies::Clear();
@@ -648,6 +676,7 @@ namespace Session
 			}
 			Traps::Clear();     // what was made here stays made: this world's now
 			Altars::Clear();
+			Held::Clear();
 		}
 
 		// Another player is out of the world we share: they left, or their own opening began.
@@ -692,7 +721,7 @@ namespace Session
 		{
 			if (a_word.playerId == playerId) {
 				if (door.Answered(a_word)) {
-					OpeningGhosts::Clear();  // the friends still in theirs are shown no more
+					OpeningGhosts::Over();  // the friends still in theirs are shown no more
 					const bool joins = NewGame::PlayedTogether();
 					logs::info("Session: our own opening is over: in the session's world{} ({} other player(s) still in theirs)", joins ? ", which began with ours" : "", othersApart.size());
 					EnterWorld(joins);
@@ -946,6 +975,7 @@ namespace Session
 					WorldObjects::HostWorldNew();
 					Traps::HostWorldNew();
 					Altars::HostWorldNew();
+					Held::HostWorldNew();
 				}
 				break;
 			case Protocol::MessageType::kRefRefused:
@@ -971,6 +1001,11 @@ namespace Session
 			case Protocol::MessageType::kUseMarks:
 				if (const auto msg = Protocol::DecodeUseMarks(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
 					WorldObjects::HeardMarks(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPuzzleWords:
+				if (const auto msg = Protocol::DecodePuzzles(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
+					PuzzleStates::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kPieceMarks:
@@ -1928,9 +1963,11 @@ namespace Session
 		const bool opening = NewGame::Look();  // in a session or not
 		if (!client) {
 			GameThread::Stage("Downed::Frame");
+			PuzzleStates::Alone();
 			WorldObjects::Alone();  // the world's record is kept outside a session too
 			Traps::Alone();
 			Altars::Alone();
+			Held::Alone();
 			QuestSync::Alone();
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
@@ -1962,9 +1999,11 @@ namespace Session
 		}
 		AnswerChallenge();
 		if (!welcomed || door.Shut()) {
+			PuzzleStates::Alone();
 			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
 			Traps::Alone();
 			Altars::Alone();
+			Held::Alone();
 			QuestSync::Alone();
 		}
 		if (welcomed) {
@@ -1978,7 +2017,7 @@ namespace Session
 		}
 		if (welcomed && door.Shut()) {
 			GameThread::Stage("OpeningGhosts::Frame");
-			OpeningGhosts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			OpeningGhosts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); }, SayModLooksThere);
 		}
 		if (welcomed && !door.Shut()) {
 			GameThread::Stage("PlayerActions::Sample");
@@ -1991,6 +2030,8 @@ namespace Session
 			WorldRecord::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("WorldObjects::Frame");
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("PuzzleStates::Frame");
+			PuzzleStates::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestSync::Frame");
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestGifts::Frame");
@@ -2019,6 +2060,8 @@ namespace Session
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Fights::Frame");  // after the NPCs that changed hands
 			Fights::Frame();
+			HitWord::Frame();
+			Bosses::Frame();
 			GameThread::Stage("Crime::Frame");
 			Crime::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");
@@ -2081,12 +2124,17 @@ namespace Session
 			Traps::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("Altars::Frame");
 			Altars::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the uses: what one left lying is said after it
+			GameThread::Stage("Held::Frame");
+			Held::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 		} else {
 			GameThread::Stage("Downed::Frame");
 			Downed::Frame(0, {});
 		}
 		GameThread::Stage("RemotePlayers::Frame");
 		RemotePlayers::Frame();
+		if (!door.Shut()) {
+			OpeningGhosts::After();  // a figure left of our opening goes in the frame its friend is seen in
+		}
 		GameThread::Stage("StandInPeace::Frame");
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop
 		if (welcomed && !door.Shut()) {

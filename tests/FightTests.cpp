@@ -92,6 +92,47 @@ TEST("fights: a boss put in his fight far from our player has his script begin a
 	CHECK(book.Due(Runs(Whose::kNobody), Fights(true), Stands(true), t + 61s).empty());  // he came a moment ago: a friend may run him
 	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 62s) == std::vector<std::uint32_t>{ BOSS });
 }
+TEST("fights: a session that ends while a boss far away is still to be told: he is told as he stands here, played alone")
+{
+	const auto t = Clock::now();
+	Book       book;
+	CHECK(book.Heard(BOSS, true, true, false, t) == Do::kHold);
+	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(false), t + 1s).empty());  // BREAK: the session's last look told him wherever he was
+	book.Left();
+	CHECK(book.Owed(BOSS));  // BREAK: and forgot the rest
+	CHECK(book.Heard(BOSS, true, true, false, t + 2s) == Do::kHold);
+	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(false), t + 1h).empty());
+	CHECK(book.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 2h) == std::vector<std::uint32_t>{ BOSS });
+	CHECK(book.Count() == 0);
+	Book over;
+	CHECK(over.Heard(BOSS, true, true, false, t) == Do::kHold);
+	over.Left();
+	CHECK(over.Due(Runs(Whose::kUs), Fights(false), Stands(false), t + 1s).empty());
+	CHECK(over.Count() == 0);  // he fights no more
+}
+
+TEST("fights: a save made while a boss is still to be told keeps that, and waits for his fight to begin again")
+{
+	const auto t = Clock::now();
+	Book       book;
+	CHECK(book.Waiting().empty());
+	CHECK(book.Heard(BOSS, true, true, false, t) == Do::kHold);
+	CHECK(book.Waiting() == std::vector<std::uint32_t>{ BOSS });
+
+	Book load;
+	load.Loaded(BOSS, t);
+	CHECK(load.Due(Runs(Whose::kUs), Fights(false), Stands(false), t + 1h).empty());
+	CHECK(load.Owed(BOSS));
+	CHECK(load.Due(Runs(Whose::kUs), Fights(false), Stands(true), t + 1h + 5s).empty());  // he has only just come
+	CHECK(load.Heard(BOSS, true, true, false, t + 1h + 6s) == Do::kHold);
+	CHECK(load.Due(Runs(Whose::kUs), Fights(true), Stands(true), t + 1h + 6s).size() == 1);
+
+	Book none;
+	none.Loaded(BOSS, t);
+	CHECK(none.Due(Runs(Whose::kUs), Fights(false), Stands(true), t + LOADED_FOR).empty());
+	CHECK(none.Count() == 0);  // he stands there and fights nobody: his next fight is told as ever
+}
+
 TEST("fights: whoever else a boss's script moves is run where the script leads him, while he fights")
 {
 	constexpr std::uint32_t QUEST = 0x02007C25;
@@ -201,12 +242,20 @@ TEST("fights: the game's side asks these rules where it has to")
 	// A kill by the session's word ends what holds the copy's death back first, so its killer stays named.
 	CHECK(has(npcs, "EndDeferredKill(actor.get());ActionLog::Did(\"kill\",actor);actor->KillImpl(by,0.0f,true,false);"));
 	CHECK(has(npcs, "EndDeferredKill(actor.get());if(tries%2==1){"));
+	CHECK(has(npcs, "high->unk2F8=1;"));  // no kill in our own player's name
+	CHECK(has(npcs, "end(a_actor,CopyHealth::SCRIPTS_HOLD);"));
 	CHECK(session.find("NpcSync::Frame(") < session.find("Fights::Frame()"));
 	CHECK(has(session, "Fights::Clear();"));
 	const auto fights = Packed(SourceTree::Read(*root / "src/game/Fights.cpp"));
 	CHECK(has(fights, "book.BodyFights(id,other.quest->GetFormID());"));
 	CHECK(has(fights, "other.alias->ForceRefTo(actor);"));
+	CHECK(has(fights, "due=book.Due(whose,InFight,Stands,now);"));
+	CHECK(has(fights, "(session||waits.load(std::memory_order_relaxed))"));
+	CHECK(has(fights, "TellDue(true);}std::scoped_lockl{lock};book.Left();"));
 	CHECK(has(start, "Fights::Install();"));
+	CHECK(has(start, "Fights::Alone();"));
+	CHECK(has(start, "Fights::WriteCoSave(a_intf);"));
+	CHECK(has(start, "Fights::ReadCoSave(a_intf,version,length);"));
 	const auto first = start.find("Fights::ForgetWorld();");
 	CHECK(first != std::string::npos);
 	CHECK(start.find("Fights::ForgetWorld();", first + 1) != std::string::npos);  // a load, and a new game

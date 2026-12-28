@@ -222,6 +222,7 @@ namespace
 		case V::kSceneOver:
 		case V::kSceneSilent:
 		case V::kGuard:
+		case V::kMark:
 		case V::kKillMove:
 		case V::kFinish:
 		case V::kKnock:
@@ -501,8 +502,15 @@ int main(int argc, char* argv[])
 	bool                                        inMenu = false;  // --menu: said last
 	Protocol::PlayerStatus                      itsStatus;       // as last said (level, --menu)
 	std::map<std::uint32_t, Protocol::NpcState> lastHeard;  // the watched NPCs' last states
-	const auto sayWatched = [](NpcWatch::Watch& a_watch, const Protocol::NpcState& a_npc, std::uint32_t a_runner, Clock::time_point a_now) {
+	std::map<std::uint32_t, std::uint8_t>       markHeard;  // of the watched NPCs that have one
+	const auto sayWatched = [&](NpcWatch::Watch& a_watch, const Protocol::NpcState& a_npc, std::uint32_t a_runner, Clock::time_point a_now) {
 		const auto& s = a_npc.state;
+		if (const auto mark = a_npc.graph.mark) {
+			const auto [it, first] = markHeard.try_emplace(a_npc.key.id, *mark);
+			if (first || std::exchange(it->second, *mark) != *mark) {
+				std::cout << std::format("npc {:08X} mark {} (player {})", a_npc.key.id, *mark, a_runner) << std::endl;
+			}
+		}
 		for (const auto& what : a_watch.Heard(a_runner, { s.x, s.y, s.z }, a_now)) {
 			std::cout << std::format("npc {:08X} {} at {:.0f},{:.0f},{:.0f}", a_npc.key.id, what, s.x, s.y, s.z) << std::endl;
 		}
@@ -543,6 +551,7 @@ int main(int argc, char* argv[])
 	std::set<std::uint32_t>                lentOut;  // horse mine: those of its spawns that others ride, no states of them
 	std::vector<Protocol::HorseOwner>      horseBook;
 	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
+	std::map<std::uint32_t, std::uint8_t>  marks;  // mark: the values some of them are hidden by
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::map<std::uint32_t, Protocol::Scene> scenes;  // scene: those that play in its game, as last said
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
@@ -638,6 +647,8 @@ int main(int argc, char* argv[])
 	// Its looks, as a game says them (a stand-in is only placed once its player's looks are known: SpaceRules::Judge): a man
 	// in iron with an iron sword, all of Skyrim.esm (index 00 in any load order), of his race; and a face for it when he was given one:
 	// the preset's own head parts, no tints, a body of A7867A.
+	// What it says of itself: in its own opening to those in theirs alone.
+	const auto sayOurs = [&](std::vector<std::uint8_t> a_said) { Net::Send(peer, apart ? openingPart(std::move(a_said)) : std::move(a_said), true); };
 	const auto sendLooks = [&] {
 		if (mirror && (!mirrorLooks || !mirrorFace)) {
 			return;  // whom it looks like has not been heard yet
@@ -662,13 +673,9 @@ int main(int argc, char* argv[])
 			looks.right = hands->first;
 			looks.left = hands->second;
 		}
-		if (apart) {
-			Net::Send(peer, openingPart(Protocol::Encode(looks)), true);  // for those in their own opening too, and no more than these
-			return;
-		}
-		Net::Send(peer, Protocol::Encode(looks), true);
+		sayOurs(Protocol::Encode(looks));
 		if (mirror) {
-			Net::Send(peer, Protocol::Encode(*mirrorFace), true);
+			sayOurs(Protocol::Encode(*mirrorFace));
 			std::cout << "mirrors player " << mirrored << ": race " << std::format("{:08X}", mirrorFace->race) << ", " << mirrorFace->tints.size() << " tints" << std::endl;
 			return;
 		}
@@ -678,7 +685,7 @@ int main(int argc, char* argv[])
 			face.morphs.fill(std::bit_cast<float>(Protocol::FACE_UNSET));
 			face.presets.fill(Protocol::FACE_UNSET);
 			face.bodyTint = Protocol::PackColor(0xA7, 0x86, 0x7A, 0xFF);
-			Net::Send(peer, Protocol::Encode(face), true);
+			sayOurs(Protocol::Encode(face));
 		}
 	};
 	const auto goApart = [&](bool a_on) {
@@ -1064,7 +1071,7 @@ int main(int argc, char* argv[])
 			break;
 		case V::kAltar:
 			{
-				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .stamp = ++altarStamp };
+				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .stamp = a_action.on ? 0 : ++altarStamp, .each = a_action.on };
 				for (const auto& item : a_action.lent) {
 					altar.things.push_back({ .base = item.base, .count = item.count });
 				}
@@ -1286,7 +1293,7 @@ int main(int argc, char* argv[])
 			{
 				Protocol::PlayerActions swing;
 				swing.actions.push_back({ .sentMs = Protocol::SentMs(a_now), .event = "attackStart" });
-				Net::Send(peer, Protocol::Encode(swing), true);
+				sayOurs(Protocol::Encode(swing));
 			}
 			break;
 		case V::kSit:
@@ -1438,7 +1445,7 @@ int main(int argc, char* argv[])
 				if (a_action.verb == V::kAct) {
 					Protocol::PlayerActions acts;
 					acts.actions.push_back({ .sentMs = Protocol::SentMs(a_now), .event = a_action.event, .stagger = stagger });
-					Net::Send(peer, Protocol::Encode(acts), true);
+					sayOurs(Protocol::Encode(acts));
 				} else {
 					Protocol::NpcReactions reactions;
 					reactions.reactions.push_back({ .key = key(a_action.ref), .event = a_action.event, .stagger = stagger });
@@ -1480,6 +1487,13 @@ int main(int argc, char* argv[])
 			break;
 		case V::kSceneSilent:
 			scenes.erase(a_action.ref);
+			break;
+		case V::kMark:
+			if (a_action.on) {
+				marks[a_action.ref] = static_cast<std::uint8_t>(a_action.count);
+			} else {
+				marks.erase(a_action.ref);
+			}
 			break;
 		case V::kGuard:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcGuard{ .key = key(a_action.ref), .guard = static_cast<Protocol::Guard>(a_action.index), .on = a_action.on }), true);
@@ -1819,7 +1833,7 @@ int main(int argc, char* argv[])
 							const auto known = openingPlaces.find(msg->playerId);
 							if (known == openingPlaces.end() || known->second != msg->place) {
 								openingPlaces[msg->playerId] = msg->place;
-								std::cout << std::format("player {} in their opening: {}", msg->playerId, msg->place == Protocol::OpeningPart::kRiding ? "rides" : msg->place == Protocol::OpeningPart::kMaking ? "makes the character" : msg->place == Protocol::OpeningPart::kKeep ? "in the keep" : msg->place == Protocol::OpeningPart::kCave ? "in the cave" : "on foot") << std::endl;
+								std::cout << std::format("player {} in their opening: {}", msg->playerId, msg->place == Protocol::OpeningPart::kRiding ? "rides" : msg->place == Protocol::OpeningPart::kMaking ? "makes the character" : msg->place == Protocol::OpeningPart::kKeep ? "in the keep" : msg->place == Protocol::OpeningPart::kCave ? "in the cave" : msg->place == Protocol::OpeningPart::kOutside ? "outside again" : "on foot") << std::endl;
 							}
 						}
 						break;
@@ -2410,6 +2424,18 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kPuzzleWords:
+						if (const auto msg = Protocol::DecodePuzzles(data)) {
+							std::string line = std::format("puzzle {} thing(s){}", msg->group.parts.size(), msg->moved ? " moved on" : "");
+							for (const auto& part : msg->group.parts) {
+								line += std::format(" {:08X}", part.ref);
+								for (const auto& script : part.scripts) {
+									line += std::format(" {}:{}", script.type, script.state.empty() ? "-" : script.state);
+								}
+							}
+							std::cout << line << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kRemoteLoot:
 						if (const auto msg = Protocol::DecodeLootBatch(data)) {
 							for (const auto& e : msg->entries) {
@@ -2552,18 +2578,36 @@ int main(int argc, char* argv[])
 			goApart(false);
 		}
 
-		// In its own opening: where it is, for others in theirs, as a game says it (OpeningGhosts.cpp).
+		// Where its walker is and how it goes.
+		const auto walks = [&](Protocol::PlayerState& state) {
+			state.x = walker.at.x;
+			state.y = walker.at.y;
+			state.z = walker.at.z + walker.Rise() - (swimming ? depth : 0.0f);
+			state.heading = facing ? *facing : walker.heading;
+			state.speed = walker.moved;
+			// The way it goes against the way it faces: 0 ahead, 64 right, 128 back, 192 left (a strafe, a backpedal).
+			state.direction = facing && walker.moved > 0.0f ? Protocol::PackDirection((walker.heading - *facing) / (2.0f * std::numbers::pi_v<float>)) : std::uint8_t{ 0 };
+			std::uint8_t flags = Protocol::kNone;
+			flags |= sneaking ? Protocol::kSneaking : 0;
+			flags |= sprinting ? Protocol::kSprinting : 0;
+			flags |= drawn ? Protocol::kWeaponDrawn : 0;
+			flags |= walker.InAir() ? Protocol::kJumping : 0;
+			flags |= swimming ? Protocol::kSwimming : 0;
+			flags |= swimming && under ? Protocol::kUnderwater : 0;
+			flags |= mount ? Protocol::kMounted : 0;
+			state.flags = flags;
+		};
+
+		// In its own opening: where it is, for others in theirs, as a game says it (OpeningGhosts.cpp): as often as in the world
+		// from the keep on, once a second before.
 		if (apart && now >= nextOpening) {
-			nextOpening = now + std::chrono::seconds(1);
+			nextOpening = now + (openingPlace >= Protocol::OpeningPart::kKeep ? std::chrono::milliseconds(50) : std::chrono::milliseconds(1000));
 			Protocol::PlayerState state;
 			state.sequence = ++sequence;
 			state.cell = cell;
 			state.worldspace = cell ? 0 : worldspace;
 			state.sentMs = Protocol::SentMs(now);
-			state.x = walker.at.x;
-			state.y = walker.at.y;
-			state.z = walker.at.z;
-			state.heading = walker.heading;
+			walks(state);
 			Net::Send(peer, openingPart(Protocol::Encode(state)), false);
 			if (now >= nextOpeningLooks) {
 				nextOpeningLooks = now + std::chrono::seconds(5);
@@ -2596,22 +2640,7 @@ int main(int argc, char* argv[])
 					std::cout << "replay done: " << replay.size() << " samples over " << replay.back().ms << " ms" << std::endl;
 				}
 			} else {
-				state.x = walker.at.x;
-				state.y = walker.at.y;
-				state.z = walker.at.z + walker.Rise() - (swimming ? depth : 0.0f);
-				state.heading = facing ? *facing : walker.heading;
-				state.speed = walker.moved;
-				// The way it goes against the way it faces: 0 ahead, 64 right, 128 back, 192 left (a strafe, a backpedal).
-				state.direction = facing && walker.moved > 0.0f ? Protocol::PackDirection((walker.heading - *facing) / (2.0f * std::numbers::pi_v<float>)) : std::uint8_t{ 0 };
-				std::uint8_t flags = Protocol::kNone;
-				flags |= sneaking ? Protocol::kSneaking : 0;
-				flags |= sprinting ? Protocol::kSprinting : 0;
-				flags |= drawn ? Protocol::kWeaponDrawn : 0;
-				flags |= walker.InAir() ? Protocol::kJumping : 0;
-				flags |= swimming ? Protocol::kSwimming : 0;
-				flags |= swimming && under ? Protocol::kUnderwater : 0;
-				flags |= mount ? Protocol::kMounted : 0;
-				state.flags = flags;
+				walks(state);
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
 			// The NPCs it took over walk on the way they faced, at a walk's pace.
@@ -2657,6 +2686,9 @@ int main(int argc, char* argv[])
 				}
 				for (const auto& [id, base] : kept) {
 					stand({ id, 0 }, base);
+					if (const auto mark = marks.find(id); mark != marks.end()) {
+						states.npcs.back().graph.mark = mark->second;
+					}
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}

@@ -288,6 +288,7 @@ notice.password_for_now = 新しいパスワードはゲームを終了するま
 notice.password_lost = 保存されたパスワードをこのPCで読み取れません。設定でもう一度入力してください。
 notice.no_answer = Steamからフレンドのゲームに入れませんでした。招待してもらうか、もう一度試してください。
 notice.no_menu = SkyrimCoopのメニューを読み込めませんでした。MODをもう一度インストールしてください。
+notice.menu_kept_out = SkyrimCoopのメニューを読み込めません。Skyrim.iniの[Archive]でbInvalidateOlderFiles=1にしてください。
 report.written = バグ報告を作成しました: {file}。場所: SkyrimCoopメニューの「このMODについて」。
 report.after_problem = ゲームが停止しました。SkyrimCoopメニュー{key}の「このMODについて」へ。
 report.failed = SkyrimCoopのバグ報告を作成できませんでした。理由は SkyrimCoop.log を参照してください。
@@ -360,8 +361,11 @@ go.why.air = 空中、または不明な乗り物の上
 go.why.closed = そこからは出られない
 
 crossing.ask.body = {player}はクエストで{place}へ行きました。そこへ通じる道はありません。あなたも行きますか?
+crossing.later.body = {player}はクエストで{place}へ行きました。そこはあなたの物語よりも先の場面です。そこへ通じる道はありません。あなたも行きますか?
 crossing.go = {place}へ行く
 crossing.go.what = クエストでそこにいるフレンドのところへ、従者と一緒に移動します。このメニューから帰れます。
+crossing.go.alone = そこへ移動します。従者は残ります。このメニューから帰れます。
+crossing.go.book = そこへ移動します。従者は残ります。戦いが終われば、そこにある本で帰れます。
 crossing.leave = {place}を離れる
 crossing.leave.what = 従者と一緒に帰ります。一人でも、クエストの後でも使えます。
 crossing.not_now = 今はやめる
@@ -416,6 +420,7 @@ rest.why_down = 倒れている
 talk.line = {speaker}「{line}」
 talk.busy = {name}は{player}と話しています。
 talk.another = 別のプレイヤー
+held.theirs = これはあなたの物ではありません。{player}が置いた物で、持ち主に戻ります。
 looks.missing = {player}はあなたにないMOD（{mods}）の装備を使用中です。別の装備で表示されます。
 quest.other_version = {plugin}のバージョンがセッションと異なります。内容が違うクエストは共有されません。
 quest.mods_apart = このセッションでは、MODが追加したクエストは共有されません。理由はログに記録されています。

@@ -65,6 +65,8 @@ namespace Keeps
 	bool Hand(RE::TESForm* a_thing, std::uint32_t a_count, RE::TESForm* a_instead);
 	bool Enable(RE::TESObjectREFR* a_thing);
 	bool Disable(RE::TESObjectREFR* a_thing);
+	bool EndScene(RE::BGSScene* a_scene);  // Scene.Stop, so too
+	bool BeginScene(RE::BGSScene* a_scene);  // Scene.ForceStart
 	// For BeastBlood, by the script engine as the story's own scripts do: a race for an actor; all a container holds and an outfit;
 	// a global's value. Each true once asked, not once done.
 	bool GiveRace(RE::Actor* a_actor, RE::TESRace* a_race);

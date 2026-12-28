@@ -664,7 +664,13 @@ TEST("bot script: what it laid on an altar and took off it, and asking for it al
 	CHECK((p.actions[2].on && p.actions[2].count == 5));
 	CHECK(!p.actions[3].on);
 	CHECK(p.actions[3].verb == V::kAskAltars);
-	for (const auto* bad : { "0 altar F8486\n", "0 altar 61CAB:1\n", "0 altar F8486 -\n", "0 altar F8486 -F:1:x\n", "0 askaltars x\n", "0 askaltars now\n" }) {
+	CHECK(!p.actions[0].on);
+	const auto each = BotScript::Parse("0 altar 401C717 each 40173BB:1\n1 altar 401C717 each\n");
+	CHECK(each.error.empty());
+	REQUIRE(each.actions.size() == 2);
+	CHECK((each.actions[0].on && each.actions[0].lent.size() == 1 && each.actions[0].lent[0].base == 0x40173BB));
+	CHECK((each.actions[1].on && each.actions[1].ref == 0x401C717 && each.actions[1].lent.empty()));
+	for (const auto* bad : { "0 altar F8486 each F:1 61CAB:1\n", "0 altar F8486 each -F:1\n", "0 altar F8486\n", "0 altar 61CAB:1\n", "0 altar F8486 -\n", "0 altar F8486 -F:1:x\n", "0 askaltars x\n", "0 askaltars now\n" }) {
 		CHECK(!BotScript::Parse(bad).error.empty());
 	}
 }
@@ -912,6 +918,21 @@ TEST("bot flags: --do plays a scene, ends it, and says whom a script lets be hur
 	CHECK(a.size() == 4);
 }
 
+TEST("bot flags: --do says the value a script hides an NPC by")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	CHECK(BotScript::FromFlag("--do", "1:mark:22651:3;2:mark:22651:off", a) == R::kAdded);
+	REQUIRE(a.size() == 2);
+	CHECK(a[0].verb == BotScript::Verb::kMark);
+	CHECK(a[0].ref == 0x22651);
+	CHECK(a[0].on);
+	CHECK(a[0].count == 3);
+	CHECK(!a[1].on);
+	CHECK(BotScript::FromFlag("--do", "1:mark:22651:32", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:mark:22651", a) == R::kBad);
+}
+
 TEST("bot flags: --do asks for hours, answers and rests")
 {
 	std::vector<BotScript::Action> a;
@@ -1133,12 +1154,13 @@ TEST("bot script: the waiting room of a new game together, and its own opening")
 	REQUIRE(cart.actions.size() == 2);
 	CHECK(cart.actions[0].verb == V::kCart && cart.actions[0].on);
 	CHECK(cart.actions[1].verb == V::kCart && !cart.actions[1].on);
-	CHECK(BotScript::Parse("0 cart\n").error == "line 1: wants cart on|off|making|keep|cave");
-	const auto places = BotScript::Parse("0 cart making\n1 cart keep\n2 cart cave\n");
-	REQUIRE(places.actions.size() == 3);
+	CHECK(BotScript::Parse("0 cart\n").error == "line 1: wants cart on|off|making|keep|cave|out");
+	const auto places = BotScript::Parse("0 cart making\n1 cart keep\n2 cart cave\n3 cart out\n");
+	REQUIRE(places.actions.size() == 4);
 	CHECK(places.actions[0].verb == V::kCart && !places.actions[0].on && places.actions[0].value == 2.0f);
 	CHECK(places.actions[1].value == 3.0f);
 	CHECK(places.actions[2].value == 4.0f);
+	CHECK(places.actions[3].value == 5.0f);
 	CHECK(BotScript::Parse("0 opening soon\n").error == "line 1: wants opening SECONDS");
 	CHECK(BotScript::Parse("0 room now\n").error == "line 1: wants room");
 	std::vector<BotScript::Action> flags;

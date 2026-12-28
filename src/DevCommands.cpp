@@ -30,6 +30,7 @@
 #include "game/Guards.h"
 #include "game/Scenes.h"
 #include "game/Altars.h"
+#include "game/Held.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
 #include "game/LooksTry.h"
@@ -54,6 +55,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/PuzzleStates.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -70,6 +72,7 @@
 #include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
+#include "game/Awaited.h"
 #include "game/ControlsBack.h"
 #include "game/Crime.h"
 #include "game/WayBack.h"
@@ -81,6 +84,9 @@
 #include "game/Knocks.h"
 #include "game/Dragons.h"
 #include "game/Fights.h"
+#include "game/Bosses.h"
+#include "game/Marks.h"
+#include "game/HitWord.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/Pings.h"
@@ -704,7 +710,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe() + " | awaited: " + Awaited::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run
@@ -1124,6 +1130,12 @@ namespace DevCommands
 			return WorldRecord::Command(a_args);
 		}
 
+		// puzzle | puzzle write <on | off> | puzzle ref <ref> | puzzle type <script>: how puzzles stand (PuzzleStates)
+		std::string PuzzleCommand(std::string_view a_args)
+		{
+			return PuzzleStates::Command(a_args);
+		}
+
 		// traps [near [radius] | pick <kind> [armed|spent] [radius] | ref <ref> | use <ref>]: world traps (Traps)
 		std::string TrapsCommand(std::string_view a_args)
 		{
@@ -1140,6 +1152,12 @@ namespace DevCommands
 		std::string CrossingsCommand(std::string_view a_args)
 		{
 			return Crossings::Command(a_args);
+		}
+
+		// held [<ref> | all]: things that hold an item for whoever uses them; all: each one the rule takes in, in the log (Held)
+		std::string HeldCommand(std::string_view a_args)
+		{
+			return Held::Command(a_args);
 		}
 
 		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
@@ -2142,7 +2160,7 @@ namespace DevCommands
 			// through it
 			const auto root = actor->Get3D();
 			add("culled", root ? flag(root->GetAppCulled()) : "none");
-			add("ghost", !actor->IsGhost() ? "none" : actor->extraList.HasType(RE::ExtraDataType::kGhost) ? "saved" : "told");
+			add("ghostBy", !actor->IsGhost() ? "none" : actor->extraList.HasType(RE::ExtraDataType::kGhost) ? "saved" : "told");
 			const auto controller = actor->GetCharController();
 			add("walkThrough", controller ? flag(controller->flags.all(RE::CHARACTER_FLAGS::kNoCharacterCollisions)) : "none");
 			// marked for the engine to end the form as its cell lets go of it (EngineDelete)
@@ -2313,6 +2331,9 @@ namespace DevCommands
 			{ "effects", EffectsCommand },
 			{ "minds", MindsCommand },
 			{ "fights", FightsCommand },
+			{ "hitwords", [](std::string_view) { return HitWord::Command(); } },
+			{ "bosses", [](std::string_view a_args) { return Bosses::Command(a_args); } },
+			{ "marks", [](std::string_view a_args) { return Marks::Command(a_args); } },
 			{ "dragons", DragonsCommand },
 			{ "changes", ChangesCommand },
 			{ "damage", DamageCommand },
@@ -2365,7 +2386,9 @@ namespace DevCommands
 			{ "traps", TrapsCommand },
 			{ "altars", AltarsCommand },
 			{ "crossings", CrossingsCommand },
+			{ "held", HeldCommand },
 			{ "record", RecordCommand },
+			{ "puzzle", PuzzleCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
 			{ "encounters", EncountersCommand },

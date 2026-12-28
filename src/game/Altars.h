@@ -67,6 +67,9 @@ namespace Altars
 	};
 	// None: no altar's affair.
 	[[nodiscard]] std::optional<Verdict> Judge(const Call& a_call);
+	// The script event of a use, sent to the thing alone, for its scripts of these types (Held has its own runs of it). False: the
+	// script engine took no call. Main thread.
+	bool SendUse(RE::TESObjectREFR* a_thing, RE::TESObjectREFR* a_user, const std::vector<std::string>& a_scripts);
 	// Whether a run is nobody's: what it would show is shown to nobody.
 	[[nodiscard]] bool Nobodys(std::uint32_t a_stack, std::uint32_t a_object, std::uint32_t a_user);
 
