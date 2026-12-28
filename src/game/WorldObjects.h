@@ -118,7 +118,6 @@ namespace WorldObjects
 	// friends' uses are taken back.
 	void BeforeSave();
 
-
 	// Reads compiled scripts from their files on the thread that reads ahead, one behind another and behind what the areas around
 	// our player need: a_each is called there with each one (none: it could not be read), which is not kept,
 	// and the milliseconds it took.
