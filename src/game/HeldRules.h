@@ -9,6 +9,8 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -498,21 +500,120 @@ namespace HeldRules
 				return { Do::kSay, 0 };  // nothing else of our player's
 			}
 			moved = true;
+			lent = a_has == 0;
 			return a_has != 0 ? Answer{ Do::kGame, 1 } : Answer{ Do::kSay, 1 };
 		}
-		// AddItem. a_ours: Each::GivesUs.
+		// AddItem. a_ours: Each::GivesUs. What this very run only was told of is not handed back in truth: a door's pedestal, used by a
+		// friend, would give our player a cube they never had.
 		[[nodiscard]] Answer Give(bool a_same, bool a_ours)
 		{
 			if (!a_same) {
 				return { Do::kSay, 0 };
 			}
 			moved = true;
-			return a_ours ? Answer{ Do::kGame, 1 } : Answer{ Do::kSay, 1 };
+			return a_ours && !std::exchange(lent, false) ? Answer{ Do::kGame, 1 } : Answer{ Do::kSay, 1 };
 		}
 		[[nodiscard]] bool Moved() const { return moved; }
 
 	private:
 		Run  run;
 		bool moved = false;
+		bool lent = false;  // it took one our player has not
+	};
+
+	// Friends' uses that handed the item straight back (Kept): there is no word on such a thing, and what the use did near it is more than
+	// can be seen from outside (a sealed door's script lets nobody through until it was told itself). So the thing's own script is run here
+	// once for each, told of an item (Answers), as the friend's was. Only such a use has effects that are said (UseRules::Capture::Tells),
+	// so an effect of a use of a thing that holds an item is the news of one.
+	class Passes
+	{
+	public:
+		static constexpr std::size_t  MOST_WAITING = 4;  // of one thing
+		static constexpr std::size_t  MOST_SEEN = 64;
+		static constexpr std::uint8_t MOST_RUNS = 2;
+
+		// A use's effects come in several messages. Whether this is the first of them, and the run is due.
+		bool Heard(std::uint32_t a_ref, std::uint32_t a_player, std::uint32_t a_seq)
+		{
+			const std::pair use{ a_player, a_seq };
+			if (a_ref == 0 || std::ranges::find(seen, use) != seen.end()) {
+				return false;
+			}
+			if (seen.size() >= MOST_SEEN) {
+				seen.erase(seen.begin());
+			}
+			seen.push_back(use);
+			if (static_cast<std::size_t>(std::ranges::count(due, a_ref)) >= MOST_WAITING) {
+				return false;
+			}
+			due.push_back(a_ref);
+			return true;
+		}
+
+		enum class Late : std::uint8_t
+		{
+			kWait,
+			kMade,  // a run played it
+			kPlay,  // no run did: it is played on the thing, and that is all that can be done
+		};
+		// A use from before our player came: all that is kept of it is the last animation played on the thing. A script that goes back and
+		// forth may need two runs to end there. a_played: the last one the thing played here, and when; a_rests: no use and no run of ours
+		// is under way at it.
+		Late Word(std::uint32_t a_ref, std::string_view a_event, std::optional<std::pair<std::string_view, Clock::time_point>> a_played, bool a_rests, Clock::time_point a_now)
+		{
+			auto& one = late[a_ref];
+			if (one.event != a_event) {
+				one = { .event = std::string{ a_event }, .since = a_now };
+			}
+			if (one.runs != 0 && a_played && a_played->second >= one.since && a_played->first == a_event) {
+				late.erase(a_ref);
+				return Late::kMade;
+			}
+			if (!a_rests || std::ranges::find(due, a_ref) != due.end()) {
+				return Late::kWait;
+			}
+			if (one.runs < MOST_RUNS) {
+				++one.runs;
+				due.push_back(a_ref);
+				return Late::kWait;
+			}
+			late.erase(a_ref);
+			return Late::kPlay;
+		}
+
+		// The things a run is due at now, each once: of two uses of one the second waits until the first run is over.
+		template <class Rests>
+		[[nodiscard]] std::vector<std::uint32_t> Take(Rests&& a_rests)
+		{
+			std::vector<std::uint32_t> out;
+			std::erase_if(due, [&](std::uint32_t a_ref) {
+				if (std::ranges::find(out, a_ref) != out.end() || !a_rests(a_ref)) {
+					return false;
+				}
+				out.push_back(a_ref);
+				return true;
+			});
+			return out;
+		}
+		// One whose script was in the middle of something: later.
+		void               Again(std::uint32_t a_ref) { due.push_back(a_ref); }
+		[[nodiscard]] bool Any() const { return !due.empty() || !late.empty(); }
+		void               Clear()
+		{
+			seen.clear();
+			due.clear();
+			late.clear();
+		}
+
+	private:
+		struct Waits
+		{
+			std::string       event;
+			Clock::time_point since{};
+			std::uint8_t      runs = 0;
+		};
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> seen;
+		std::vector<std::uint32_t>                           due;
+		std::unordered_map<std::uint32_t, Waits>             late;
 	};
 }
