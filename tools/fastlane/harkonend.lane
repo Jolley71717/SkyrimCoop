@@ -29,13 +29,14 @@ expect reply 'quest=DLC1VQ08 id=02007C25 .*current=0 ' -- his quest is not begun
 game2 dev 'quest DLC1VQ08'
 game2 expect reply 'quest=DLC1VQ08 id=02007C25 .*current=0 ' -- nor there
 dev console startquest DLC1VQ08
+wait 2
+dev console setstage DLC1VQ08 10 -- scene: he waits in his hall; before our player comes in, whose first steps there set 50, and 10 is not made after that
+wait until game2 'Quests: made DLC1VQ08 stage 10 here' 30
 dev console coc DLC1VampireCastleBossRoom -- scene: the first alone, so that this game runs him
 wait 8
 expect engine 14 3d == 1 60
-dev console setstage DLC1VQ08 10 -- scene: he waits in his hall
 expect engine 0200EC8B 3d == 1 30 -- scene: the one body
 expect engine 0200EC1B 3d == 1 30 -- scene: the other
-wait until game2 'Quests: made DLC1VQ08 stage 10 here' 30
 game2 dev console coc DLC1VampireCastleBossRoom -- scene: the friend comes in
 wait 8
 game2 expect engine 14 3d == 1 60

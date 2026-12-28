@@ -67,12 +67,24 @@ wait 3
 dev talk
 expect reply 'menu=1 partner=00045921' -- happened: the talk is open
 wait 12
-dev 'pad button a' -- the one thing to say, four times at most
-wait 12
+dev 'pad button a' -- the one thing to say: a press passes over one line of his, and the answer that counts comes after six or more
+wait 8
 dev 'pad button a'
-wait 12
+wait 8
 dev 'pad button a'
-wait 12
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
 dev 'pad button a'
 wait 5
 dev 'quest MQ301'

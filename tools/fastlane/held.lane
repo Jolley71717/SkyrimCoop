@@ -88,7 +88,7 @@ wait 12
 dev held 0401C717
 expect reply 'state=empty .*here=empty .*session=empty .*owes=0' -- check: empty here
 dev drops count 040173BB
-expect reply 'count=0$' -- check: and theirs did not come to us
+expect reply 'count=1$' -- check: a cube for our player again, whoever took theirs out: each world has its own, and the quest needs it
 tell bot:friend quit
 
 step gem
@@ -104,7 +104,7 @@ dev console player.additem 02019ABB 1 -- scene: a blue gem of our player's own
 wait 1
 dev drops count 02019ABB
 need reply 'count=1$'
-bot second --live 1 --cell 02000CCD --worldspace 02000BB5 --x -2400 --y 16700 --z 2061 --radius 0 --seconds 420 -- scene: a friend before the socket
+bot second --live 1 --cell 0 --worldspace 02000BB5 --x -2400 --y 16700 --z 2061 --radius 0 --seconds 420 -- scene: a friend before the socket
 wait until bot:second 'welcomed as player ([0-9]+)' 15
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
 wait 3
