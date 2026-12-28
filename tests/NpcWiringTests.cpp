@@ -623,6 +623,23 @@ TEST("figure wiring: a figure's swing is no blow, no stagger, no noise, and nobo
 	CHECK(Body(friends, "void BeforeSave(").contains("if(KeepOutOfSave(actor)&&(!preset||KeepOutOfSave(base))){"));
 }
 
+TEST("figure wiring: a figure's weapon stays out as its friend's does, and only a swing its graph took is counted")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto friends = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RemotePlayers.cpp"));
+	// What holds the engine's sheathe off asks one book: a figure's own update writes in it as a stand-in's does.
+	CHECK(Body(friends, "void NoteDrawn(").contains("drawnIds.Shown(a_actor->GetFormID(),a_drawn);"));
+	CHECK(Body(friends, "void UpdateHook(").contains("NoteDrawn(a_this,drawn);"));
+	const auto walk = Body(friends, "bool WalkFigure(");
+	CHECK(walk.contains("constbooldrawn=(to.flags&Protocol::kWeaponDrawn)!=0;"));
+	CHECK(walk.contains("NoteDrawn(a_this,drawn);"));
+	CHECK(Body(friends, "void GhostGoes(").contains("drawnIds.Gone(a_id);"));  // its id is given to something else after
+	const auto played = walk.find("std::erase_if(actions,[&](constauto&a_action){return!Reactions::Play(a_this,a_action);});");
+	REQUIRE(played != std::string::npos);
+	CHECK(walk.find("played.Add(action.name);") > played);
+}
+
 TEST("figure wiring: a figure still standing in the shared world is nobody there: not shared, not pinged, not struck")
 {
 	const auto root = SourceTree::Root();

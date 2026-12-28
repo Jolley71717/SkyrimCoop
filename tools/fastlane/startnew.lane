@@ -121,11 +121,11 @@ expect reply ' drawnFrames=[1-9][0-9]* solidFrames=0 ' -- never solid in any of 
 wait until bot:walker 'do draw on' 40
 wait 3
 dev 'newgame friends'
-expect reply ' weapon=[23] ' -- its weapon is out as its friend's is (engine state)
+expect reply ' weapon=3 ' -- its weapon is out as its friend's is, and stays out (engine state)
 wait until bot:walker 'do swing' 20
 wait 2
 dev 'newgame friends'
-expect reply ' acted=[1-9][0-9]* blowsRefused=[1-9]' -- it swung, and the engine's strike did not run
+expect reply ' weapon=3 acted=[1-9][0-9]* blowsRefused=[1-9]' -- still out; its graph took a swing, and the engine's strike did not run
 dev 'lookat stop'
 wait until bot:walker 'do cart cave' 40 -- the friend goes on into the cave
 wait until game 'goes \(they are not near us in the opening any more\): drawn for [1-9][0-9]* frames, solid in 0,' 10 -- gone from the keep

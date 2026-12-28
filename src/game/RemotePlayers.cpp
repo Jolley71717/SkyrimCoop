@@ -2015,6 +2015,15 @@ namespace RemotePlayers
 		};
 		DeedSink deedSink;
 
+		// Said in each update that shows a friend's state, of a stand-in and of a figure: whether they have it out. The engine tells
+		// an actor with no fight to put its weapon away in every update of its process (+704C70, ID 39637, whichever update it gets
+		// itself), and what turns that away (ActionHook, HoldsOffSheathe) asks this.
+		void NoteDrawn(RE::Actor* a_actor, bool a_drawn)
+		{
+			std::scoped_lock held{ drawnLock };
+			drawnIds.Shown(a_actor->GetFormID(), a_drawn);
+		}
+
 		// A figure on its feet, in its own update: put on its path each frame, as it has no controller for the engine to move it by,
 		// its legs driven by the same channels and actions as a stand-in's. False: it is none of those.
 		bool WalkFigure(RE::Actor* a_this, float a_delta)
@@ -2067,10 +2076,11 @@ namespace RemotePlayers
 				                            teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_this, event == Gait::SPRINT_START) :
 				                                                              a_this->NotifyAnimationGraph(Name(event)));  // engine-direct: a jump's own events, as a stand-in placed each frame gets them: +675110 needs a controller
 			}
-			for (const auto& action : actions) {
-				(void)Reactions::Play(a_this, action);  // GhostRules::Plays' events alone, with no stagger: none is a cast's or a shot's
-			}
-			(void)RemotePlayers::FinishDraw(a_this, (to.flags & Protocol::kWeaponDrawn) != 0);
+			// GhostRules::Plays' events alone, with no stagger: none is a cast's or a shot's. What its graph turned away is not counted.
+			std::erase_if(actions, [&](const auto& a_action) { return !Reactions::Play(a_this, a_action); });
+			const bool drawn = (to.flags & Protocol::kWeaponDrawn) != 0;
+			(void)RemotePlayers::FinishDraw(a_this, drawn);
+			NoteDrawn(a_this, drawn);
 			std::scoped_lock l{ lock };
 			if (const auto it = figures.find(playerId); it != figures.end() && it->second.standInId == a_this->GetFormID()) {
 				it->second.shown = Gait::Settle(step.shown, results);
@@ -2299,8 +2309,7 @@ namespace RemotePlayers
 			}
 			if (sample) {
 				RemotePlayers::TraceState(a_this);
-				std::scoped_lock held{ drawnLock };
-				drawnIds.Shown(a_this->GetFormID(), drawn);
+				NoteDrawn(a_this, drawn);
 			}
 		}
 
@@ -4376,6 +4385,10 @@ namespace RemotePlayers
 
 	void GhostGoes(RE::FormID a_id, RE::Actor* a_actor, RE::FormID a_base, std::chrono::steady_clock::time_point a_placedAt)
 	{
+		{
+			std::scoped_lock held{ drawnLock };
+			drawnIds.Gone(a_id);
+		}
 		{
 			std::scoped_lock l{ lock };
 			std::erase_if(ghosts, [&](const auto& a_ghost) { return a_ghost.second == a_id; });
