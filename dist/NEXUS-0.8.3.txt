@@ -1,7 +1,7 @@
 0.8.3 plays together with 0.8.0, 0.8.1 and 0.8.2, but everybody should update, because a fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
 In Bloodline, a friend is no longer locked in Harkon's hall for good when the player who said yes to Harkon leaves before his lesson is over. The doors open again after about a minute.
 Telrav no longer stops on the way to his camp at Nilheim when one or two of the guards there are already dead.
-In Beyond Death, the barrier to the Soul Cairn no longer comes back after the quest has let you through.
+In Chasing Echoes, the barrier to the Soul Cairn no longer comes back after the quest has let you through.
 In The Break of Dawn, you are no longer left locked in the last room of Kilkreath when a friend took Dawnbreaker without you.
 The fixes for Telrav, the Soul Cairn and Kilkreath also help when you play alone. If another mod has changed that part of the game, SkyrimCoop leaves it as that mod made it.
 Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.3 has only been tried there. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
