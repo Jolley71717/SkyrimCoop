@@ -61,6 +61,9 @@ FalkreathWatchtowerExterior 00009BFD 0000003C -9,-18
 ReachwaterRock01 00015226 - -
 DLC2GyldenhulBarrow01 040142F6 - -
 HelgenKeep01 0005DE24 - -
+NilheimExterior02 00009779 0000003C 26,-15
+DLC1VampireCastleDungeon02 0200285A - -
+KilkreathRuins03 00027D1C - -
 '
 place_row() { awk -v n="$1" 'NF == 4 && tolower($1) == tolower(n) { print $2, $3, $4; exit }' <<<"$PLACES"; }
 # is_at <cell> <where reply>: 0 when that player is there: in that interior, or outside in its worldspace on the cell or one next
