@@ -1,0 +1,8 @@
+0.8.1 plays together with 0.8.0, but everybody should update, because each fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
+In Nchardak, a sealed door that a friend opens with their cube now lets you through too, even without a cube. Your own cubes stay as they are.
+If a friend tries a pedestal without a cube, your pedestal and your bag stay as they were.
+Mikrul's thralls in Folgunthur now fall with him when a friend strikes the last blow.
+The water and the boilers in Nchardak, all three Gauldur brothers and the ride to the embassy have now been played with a scripted friend.
+A tip for Diplomatic Immunity. Delphine only offers the ride when you wear the party clothes and boots and no other armor.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.1 has only been tried there, in one real game with a scripted friend. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
