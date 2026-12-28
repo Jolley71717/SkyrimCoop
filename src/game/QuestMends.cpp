@@ -27,6 +27,7 @@ namespace QuestMends
 		Clock::time_point looked{};
 		std::uint32_t     opened = 0;    // looks at which the way into the Soul Cairn was opened
 		bool              open = false;  // it was at the last one
+		QuestMendRules::FortWatch fort;
 
 		// What is not the game's own in it; empty: nothing.
 		std::string Changed(const Own& a_own)
@@ -132,7 +133,7 @@ namespace QuestMends
 				return;
 			}
 			// as the quest's own IAmVampAgain does it: its word, then both off, by the script engine's own Disable. The end of the
-			// one that hurts sends its script the walk out (+2F2D70), which ends what it does to our player
+			// one that hurts sends its script the walk out (+2F2D70, ID 19801; SE +2986B0), which ends what it does to our player
 			if (const auto safe = data->LookupForm<RE::TESGlobal>(QuestMendRules::CAIRN_SAFE, QuestMendRules::WAY_IN.plugin)) {
 				safe->value = 1.0f;
 			}
@@ -147,6 +148,21 @@ namespace QuestMends
 				open = true;
 				logs::info("Mends: the way into the Soul Cairn is opened again ({} {} is done here)", QuestMendRules::CAIRN, *settled);
 			}
+		}
+
+		// In the game the battle runs in: in a session the host's.
+		void LookAtFort()
+		{
+			const auto stages = QuestSync::StagesHere(QuestMendRules::FORT, QuestMendRules::FORT_BEGUN, 0);
+			if (!fort.Look(stages && stages->running && !stages->first && stages->current < QuestMendRules::FORT_BEGUN)) {
+				return;
+			}
+			const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(QuestMendRules::FORT);
+			const auto officer = quest ? quest->GetAliasedRef(QuestMendRules::FORT_OFFICER).get() : nullptr;
+			const auto actor = officer ? officer->As<RE::Actor>() : nullptr;
+			logs::info("Mends: a fort's battle ({}) has stood at stage {} for {} s of play: the officer's word has not come (officer {:08X}{}); roles with nobody in them: {}", QuestMendRules::FORT,
+				stages->current, QuestMendRules::FORT_LONG, officer ? officer->GetFormID() : 0, !actor ? "" : actor->IsDead() ? ", dead" : actor->IsDisabled() ? ", switched off" : ", alive",
+				QuestSync::EmptyRoles(QuestMendRules::FORT));
 		}
 	}
 
@@ -175,12 +191,14 @@ namespace QuestMends
 		}
 		looked = now;
 		LookAtWay();
+		LookAtFort();
 	}
 
 	void ForgetWorld()
 	{
 		looked = {};
 		open = false;
+		fort = {};
 	}
 
 	std::string Describe()

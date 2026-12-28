@@ -120,3 +120,22 @@ TEST("mends: the way into the Soul Cairn is opened once the quest settled it, an
 	CHECK(main.contains("QuestMends::Install();") && main.contains("QuestMends::Frame();"));
 	CHECK(!SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp")).contains("QuestMends::"));  // also with no session
 }
+
+TEST("mends: a fort's battle that does not begin is said once, after five minutes, and the next one anew")
+{
+	FortWatch watch;
+	const auto said = [&](bool a_waits, std::uint32_t a_looks) {
+		int out = 0;
+		for (std::uint32_t i = 0; i < a_looks; ++i) {
+			out += watch.Look(a_waits) ? 1 : 0;
+		}
+		return out;
+	};
+	CHECK(said(true, FORT_LONG - 1) == 0);
+	CHECK(said(false, 1) == 0);  // begun, or over
+	CHECK(said(true, FORT_LONG - 1) == 0);
+	CHECK(said(true, 1) == 1);
+	CHECK(said(true, 5 * FORT_LONG) == 0);
+	CHECK(said(false, 1) == 0);
+	CHECK(said(true, 2 * FORT_LONG) == 1);
+}

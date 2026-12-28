@@ -143,4 +143,27 @@ namespace QuestMendRules
             Shape{ "DLC1VQ04QuestScript", "NoLongerAVamp", 5, { "SetValue", "Enable", "GetActorRef", "EvaluatePackage" } } } };
 
 	[[nodiscard]] constexpr bool OpensWay(bool a_settled, bool a_wall, bool a_hurt) { return a_settled && (a_wall || a_hurt); }
+
+	// ---- A fort battle that does not begin (CWFortSiegeFort) ----
+	//
+	// Only said in the log, once for each battle: why it happens is not known. Its stage 0 sets the battle up, and the word of the
+	// officer who leads it sets 10. So a battle whose officer our player has not met yet is said too: the line tells who is missing.
+	inline constexpr std::string_view FORT = "CWFortSiegeFort";
+	inline constexpr std::uint16_t    FORT_BEGUN = 10;
+	inline constexpr std::uint32_t    FORT_OFFICER = 184;  // his alias
+	inline constexpr std::uint32_t    FORT_LONG = 300;     // looks, one a second of play
+
+	class FortWatch
+	{
+	public:
+		// Whether to say it now. a_waits: the battle runs here and its stage 10 is not done.
+		[[nodiscard]] constexpr bool Look(bool a_waits)
+		{
+			looks = a_waits ? (looks > FORT_LONG ? looks : looks + 1) : 0;
+			return looks == FORT_LONG;
+		}
+
+	private:
+		std::uint32_t looks = 0;
+	};
 }
