@@ -4518,6 +4518,14 @@ namespace RemotePlayers
 		return it == players.end() ? std::string{} : it->second.name;
 	}
 
+	std::optional<bool> Vampire(std::uint32_t a_playerId)
+	{
+		constexpr RE::FormID VAMPIRE = 0x000A82BB;  // the keyword every vampire race has, the vampire lord's too
+		const auto           it = players.find(a_playerId);
+		const auto           race = it != players.end() && it->second.looks ? RE::TESForm::LookupByID<RE::TESRace>(it->second.looks->race) : nullptr;
+		return race ? std::optional{ race->HasKeywordID(VAMPIRE) } : std::nullopt;
+	}
+
 	bool GoesOn(std::uint32_t a_playerId)
 	{
 		std::scoped_lock l{ lock };

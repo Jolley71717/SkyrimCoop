@@ -46,7 +46,7 @@ TEST("shut in: only with every way out locked, from the stage that locks them to
 	const Facts all{ .shut = true, .inside = true, .locked = true };
 	CHECK(ShutIn(all));
 	for (const auto change : std::initializer_list<void (*)(Facts&)>{ [](Facts& a_f) { a_f.shut = false; }, [](Facts& a_f) { a_f.over = true; }, [](Facts& a_f) { a_f.inside = false; }, [](Facts& a_f) { a_f.locked = false; },
-			 [](Facts& a_f) { a_f.keyHere = true; } }) {
+			 [](Facts& a_f) { a_f.keyHere = true; }, [](Facts& a_f) { a_f.changed = true; } }) {
 		auto facts = all;
 		change(facts);
 		CHECK(!ShutIn(facts));
@@ -55,8 +55,8 @@ TEST("shut in: only with every way out locked, from the stage that locks them to
 
 TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over, and the embassy before and after the group has left")
 {
-	REQUIRE(ROWS.size() == 9);
-	const auto& [valor, home, before, after, tower, house, shack, killed, hall] = ROWS;
+	REQUIRE(ROWS.size() == 10);
+	const auto& [valor, home, before, after, tower, house, shack, killed, hall, kilkreath] = ROWS;
 	CHECK(std::string_view{ valor.quest } == "MQ305" && valor.shuts == 100 && valor.over == 300);
 	CHECK(valor.inside({ .cell = VALOR }) && !valor.inside({ .world = SOVNGARDE }) && !valor.inside(In(-287, 500)));
 	CHECK(std::ranges::none_of(valor.locks, [](std::uint32_t a_door) { return a_door == 0; }));
@@ -101,9 +101,22 @@ TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over,
 	CHECK(!hall.inside(Out(-174000, 148400, -12278)) && !hall.inside({ .cell = HALL }) && !hall.inside({ .world = SOVNGARDE, .x = -175977, .y = 148400 }));
 	CHECK(hall.friendOut({ .cell = HALL }, 0) && !hall.friendOut(Out(-175977, 148400, -12278), 0) && !hall.friendOut({ .cell = 0xFFFFFFFF }, 0));
 	CHECK(hall.spot.cell == HALL && hall.told == Told::kHall);
+	// Kilkreath: from the sword on, also where its stage was left out (its stand is gone then); behind the door, not before it
+	CHECK(std::string_view{ kilkreath.quest } == "DA09" && kilkreath.shuts == 450 && kilkreath.over == 0 && kilkreath.proof[0] == 0);
+	CHECK(kilkreath.gone == 0x0007F829 && kilkreath.own == &KILKREATH_DOOR && kilkreath.locks[0] == 0x0009BE57 && kilkreath.locks[1] == 0);
+	for (const float x : { 9300.0f, 10127.0f, 11296.0f, 13373.0f }) {
+		CHECK(kilkreath.inside({ .cell = KILKREATH, .x = x, .y = 2086, .z = 960 }));
+	}
+	CHECK(!kilkreath.inside({ .cell = KILKREATH, .x = 8032, .y = 2080, .z = 1388 }) && !kilkreath.inside({ .cell = KILKREATH, .x = 8900, .y = 2656, .z = 1824 }) && !kilkreath.inside({ .cell = HALL, .x = 13373 }));
+	CHECK(kilkreath.friendOut({ .cell = KILKREATH, .x = 7968, .y = 5536 }, 0) && kilkreath.friendOut(Out(-93859, 99321, -7025), 0));
+	CHECK(!kilkreath.friendOut({ .cell = KILKREATH, .x = 12000, .y = 2080 }, 0) && !kilkreath.friendOut(Out(-93596, 101317, 14262), 0));
+	CHECK(kilkreath.friendOut(Out(54000, -20000, 32000), 0));  // on a mountain elsewhere
+	CHECK(kilkreath.marker == 0x0004E4EA && kilkreath.told == Told::kHome && !kilkreath.controls);
 	for (const auto& row : ROWS) {
 		CHECK((row.plugin != nullptr) == (&row == &hall));
 		CHECK((row.waits != nullptr) == (&row == &home));
+		CHECK((row.gone != 0) == (&row == &kilkreath));
+		CHECK((row.own != nullptr) == (&row == &kilkreath));
 		CHECK((row.door != 0) + (row.marker != 0) + (row.spot.cell != 0) == 1);  // one way out for whoever is alone
 	}
 }
@@ -228,6 +241,9 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	CHECK(code.contains("a_row.inside(For(a_row, a_at))"));
 	CHECK(code.contains("a_row.friendOut(For(a_row, at), "));
 	CHECK(code.contains(".cell = IdOf(a_row, a_row.spot.cell)"));
+	CHECK(code.contains("out.shut = Done(a_row.quest, a_row.shuts) || Gone(a_row);"));
+	CHECK(code.contains("return thing && thing->IsDisabled();"));
+	CHECK(code.contains("&& QuestMends::Stands(*a_row.own) != QuestMendRules::Answer::kStands;"));
 	CHECK(code.contains("(body && body->IsDead())"));  // Astrid alive, a friend's talk with her done, gives nobody her key
 	CHECK(code.contains("&& Bring::Reachable(one.id, SpotOf(one))"));  // one in Sovngarde or a place this game lacks is passed over
 	CHECK(!code.contains("MoveOurs("));

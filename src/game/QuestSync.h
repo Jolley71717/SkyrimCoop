@@ -139,6 +139,8 @@ namespace QuestSync
 		std::uint16_t current = 0;  // the highest set
 	};
 	[[nodiscard]] std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second);
+	// The names of that quest's aliases that must be filled and hold nothing here, for the log; "none".
+	[[nodiscard]] std::string EmptyRoles(std::string_view a_editorId);
 	// Sets a stage of that quest in this world, as the console does; the session hears of it as of any of ours. Main thread.
 	bool SetStageHere(std::string_view a_editorId, std::uint16_t a_stage);
 	// Whether this game is the session's host (its world is the session's).

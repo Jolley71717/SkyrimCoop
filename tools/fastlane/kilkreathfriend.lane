@@ -1,0 +1,136 @@
+# One player takes Dawnbreaker, the friend is left behind Kilkreath's last door and is let out (docs/DESIGN.md, "Shut in behind a friend").
+# Two real games (docs/FASTLANE.md, "Two games"). About six minutes.
+#   tools\fastlane\fastlane.ps1 kilkreathfriend
+#
+# CLAIM    A friend behind the last door of Kilkreath, whose game was not in the session as the sword was taken, comes back into it and is set down at
+#          Meridia's statue; the one who took the sword hears her out in the sky, comes down there too, and both stand together.
+# COVERS   The row Kilkreath of src/game/ShutInRules.h; what is made here of stage 450 when it is left out (StageSwitches: the sword's stand).
+# ENGINE   Read in the game's data and scripts: the trigger 000CB3AC shuts and locks the door 0009BE57 behind each game's own player; the stand 0007F829
+#          sets 450 when it is used at 410; 450 takes its player to the sky, and either answer to her there sets 500, which puts them at the statue 0004E4EA.
+# SCENE    The console begins the quest, sets 410 (Malkoran dead) and opens the last door. The friend is away as the sword is taken: one who is in the session
+#          and within 4096 units goes along to the sky, and all of the room is within that.
+# HAPPENED The friend walks through the door, it locks, and they stay inside for half a minute with the sword untaken. The sword is taken with the pad.
+# ELSE     The friend could come out with the one who took the sword: that one is in the sky, and stage 450 is not made for the friend.
+# BREAK    The unit tests' planted faults ("shut in:"); 0.8.2 has no such row, by reading.
+# BACK     Both games' worlds are their own (games.ps1): the user's saves are neither read nor written.
+title one takes the sword at Kilkreath, and the friend behind the last door is let out
+
+step setup
+need game
+need game2
+dev godmode on
+game2 dev godmode on
+dev console tcai -- nobody fights
+game2 dev console tcai
+dev 'quest DA09'
+need reply 'quest=DA09 .* enabled=0 .*done=- ' -- not begun
+game2 dev 'quest DA09'
+game2 expect reply 'quest=DA09 .* enabled=0 .*done=- ' -- nor there
+game2 dev session leave
+dev session leave
+wait 3
+dev session host -- our game is the session's host: a quest an event begins reaches the friend only as the host's run
+expect reply '^hosting '
+wait 4
+dev session ask off
+game2 dev session join 127.0.0.1:7780
+wait 10
+game2 dev session status
+game2 expect reply 'welcomed=1 ' -- scene: the friend is in
+dev console coc KilkreathRuins03
+game2 dev console coc KilkreathRuins03
+wait 12
+expect engine 14 3d == 1 60
+game2 expect engine 14 3d == 1 60
+dev quests start DA09 -- scene: the game starts it as a player gains a level (its record's event), which the console's startquest can't
+wait 5
+dev 'quest DA09'
+expect reply 'quest=DA09 .* enabled=1 ' -- scene: it runs
+dev console setstage DA09 410 -- scene: Malkoran is dead, the sword is free
+wait until game2 'Quests: made DA09 stage 410 here' 60
+dev 'quest DA09'
+expect reply 'quest=DA09 .* enabled=1 .*current=410 ' -- happened: so our game has it
+game2 dev 'quest DA09'
+game2 expect reply 'quest=DA09 .* enabled=1 .*current=410 ' -- happened: and the friend's
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+game2 dev pad stick l 0 0 100
+wait 3
+
+step shut
+need game
+need game2
+dev console player.moveto 0007F829 -250 0 0 -- scene: ours before the sword
+game2 dev console 9BE57.unlock -- scene: the way in is open for the friend
+game2 dev console 9BE57.setopenstate 1
+wait 3
+game2 dev refs is 0009BE57
+game2 expect reply 'ref=0009BE57 found=1 here=1 .* open=1 locked=0 ' -- scene: so it is
+game2 place 14 8700 2080 1280 90 -- scene: before the door
+game2 dev walkto 10500 2090 0.7 60 25 -- through the door, into its trigger
+wait 12
+game2 dev refs is 0009BE57
+game2 expect reply 'ref=0009BE57 found=1 here=1 .* locked=1 ' -- happened: it is locked behind them
+wait 30
+game2 expect engine 14 x > 8992 -- check: the sword not taken yet, nobody moves them
+game2 dev downed
+game2 expect reply 'DA09:450 shut=0 over=0 inside=1 ' -- check: the way out is still to come
+
+step sword
+need game
+need game2
+game2 dev session leave -- the friend is away as it is taken
+wait 3
+game2 dev 'quest DA09'
+game2 expect reply 'quest=DA09 .* enabled=1 .*current=410 ' -- happened: their quest stands where it stood
+dev walkto 0007F829 0.5 110 10
+wait 6
+aim 0007F829
+press 0007F829 pad button a 100 -- the sword, by the pad
+watch 15 'done=\S*\b450\b' 'quest DA09' 'done=\S+'
+expect reply 'done=\S*\b450\b' -- happened: it is taken
+wait 12
+expect engine 14 3d == 1 60
+expect engine 14 z > 10000 -- happened: in Meridia's sky
+game2 dev refs is 0007F829
+game2 expect reply 'ref=0007F829 found=1 here=1 enabled=1 ' -- happened: the friend's game knows nothing of it
+game2 dev session join 127.0.0.1:7780
+wait 8
+game2 dev session status
+game2 expect reply 'welcomed=1 ' -- happened: they are back in the session
+wait until game2 'ShutIn: our player was shut in at Kilkreath .DA09 450.: ' 90 -- check
+wait 8
+game2 expect engine 14 3d == 1 60
+game2 expect engine 14 x < -93000 -- check: the friend is out, at the statue (engine state)
+game2 expect engine 14 x > -95000
+game2 expect engine 14 y > 98500
+game2 expect engine 14 y < 100500
+game2 dev downed
+game2 expect reply 'movement=1 fighting=1 ' -- check: and may do as they like
+
+step down
+need game
+need game2
+dev pad button a
+watch 8 'done=\S*\b500\b' 'quest DA09' 'done=\S+' talk ' menu=\S+' 'talk topics' '^.+$'
+dev pad button a
+watch 8 'done=\S*\b500\b' 'quest DA09' 'done=\S+' talk ' menu=\S+' 'talk topics' '^.+$'
+dev pad button a
+watch 8 'done=\S*\b500\b' 'quest DA09' 'done=\S+' talk ' menu=\S+' 'talk topics' '^.+$'
+dev pad button a
+watch 8 'done=\S*\b500\b' 'quest DA09' 'done=\S+' talk ' menu=\S+' 'talk topics' '^.+$'
+dev pad button a
+watch 8 'done=\S*\b500\b' 'quest DA09' 'done=\S+' talk ' menu=\S+' 'talk topics' '^.+$'
+dev pad button a
+watch 8 'done=\S*\b500\b' 'quest DA09' 'done=\S+' talk ' menu=\S+' 'talk topics' '^.+$'
+expect reply 'done=\S*\b500\b' -- happened: she was heard out
+wait 30
+expect engine 14 3d == 1 60
+expect engine 14 z < 0 -- happened: down again
+dev walkto stop
+expect together 14 14 1500 20 -- check: both at the statue
+dev downed
+expect reply 'movement=1 fighting=1 ' -- check: ours is free too
+game2 dev 'quest DA09'
+game2 expect reply 'quest=DA09 .*completed=1 ' -- check: the quest is over for the friend as well
+dev godmode off
+game2 dev godmode off

@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.8.2)
+## In the newest version (0.8.3)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -77,6 +77,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Friends on foot in Helgen Keep (new in 0.8.0) | You see each other in the keep, each with your own face, while you both play the opening for yourselves. Tried on 1.7.104 with a scripted friend |
 | Boss fights for the group (mended in 0.8.0) | Bosses hear a friend's blows, and one game leads their jumps and doubles. Harkon was played in two real games, Karstaag, the three Gauldur brothers, Mercer and Haknir with a scripted friend, on 1.7.104 |
 | Shared cubes and gems (new in 0.8.0) | A cube on a pedestal in Nchardak or the gem in the Forgotten Vale counts for everyone, and each player's own comes back. In 0.8.1 a sealed door a friend opens lets you through too. Tried on 1.7.104 with scripted friends |
+| Quests that got stuck (mended in 0.8.3) | Telrav goes on to his camp at Nilheim with some of its guards dead, the way into the Soul Cairn stays open, and nobody stays locked in at Kilkreath or in Harkon's hall. Tried on 1.7.104 |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -109,7 +110,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.8.2) |
+| Version | Newest version (0.8.3) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |

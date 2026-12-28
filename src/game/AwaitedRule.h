@@ -1,10 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // Someone a quest has wait in one place for our player to talk to, who is not there in this game because a friend's game did
 // what brings them (docs/DESIGN.md, "Who a quest has waiting"): the rules only, Awaited.cpp reads and changes the game.
@@ -115,5 +119,94 @@ namespace AwaitedRule
 		int                              tries = 0;
 		int                              unended = 0;  // looks in a row
 		int                              stands = 0;
+	};
+
+	// Harkon's lesson. Who takes his blood (DLC1VQ02 40) has it, and nobody else (KeepRules::MayBegin). Its end sets 180, and that 200: until
+	// then his hall is shut for a key nobody has, and whoever was in it has neither fighting nor sneaking (8). If the one he bit leaves the
+	// session before that, nobody sets it for a friend, whom he has nothing more to say to either. So 180 is set here once the one
+	// he bit has been gone for a while, or back without the lesson (Bitten), and after a long time though that can't be told.
+	inline constexpr std::string_view LESSON_STORY = "DLC1VQ02";
+	inline constexpr std::string_view LESSON = "DLC1VampireTutorial";
+	inline constexpr std::uint16_t    LESSON_TAKEN = 40, LESSON_OVER = 180, LESSON_BEGUN = 10;
+	inline constexpr int              LESSON_ALONE = 60;        // looks in a row, one a second of play
+	inline constexpr int              LESSON_LONG = 20 * 60;    // the lesson takes a few minutes
+
+	// Who took his blood, as the session said it while this game was in it.
+	class Bitten
+	{
+	public:
+		struct Player
+		{
+			std::uint32_t       id = 0;
+			std::string         name;
+			std::optional<bool> vampire;  // by the race they are shown with; none: not known yet
+		};
+
+		void Took(std::uint32_t a_id, std::string a_name) { *this = Bitten{ a_id, std::move(a_name), false }; }
+		void WeTook() { *this = Bitten{ 0, {}, true }; }
+
+		// Whether they are known to have no lesson any more: out of the session, or in it and no vampire (a save from before the bite; the
+		// bite makes one, and a vampire lord is one too). Whoever is on a loading screen is still in the session, their race kept. Our own
+		// player: asked only while they have no lesson. a_others: everybody else in the session.
+		[[nodiscard]] bool Gone(const std::vector<Player>& a_others)
+		{
+			if (ours) {
+				return true;
+			}
+			if (id == 0) {
+				return false;  // it was taken before this game came
+			}
+			auto it = std::ranges::find(a_others, id, &Player::id);
+			if (it == a_others.end() && !name.empty()) {
+				it = std::ranges::find(a_others, name, &Player::name);  // back, as another number
+				if (it != a_others.end()) {
+					id = it->id;
+				}
+			}
+			return it == a_others.end() || it->vampire == false;
+		}
+
+		Bitten() = default;
+
+	private:
+		Bitten(std::uint32_t a_id, std::string a_name, bool a_ours) :
+			id(a_id), name(std::move(a_name)), ours(a_ours) {}
+
+		std::uint32_t id = 0;
+		std::string   name;
+		bool          ours = false;
+	};
+
+	struct Lesson
+	{
+		bool taken = false;    // his blood is taken: the story runs, that stage done
+		bool over = false;     // the lesson's end is done here
+		bool ours = false;     // our own player has the lesson, or had it
+		bool friends = false;  // somebody else is in the session
+		bool gone = false;     // the one he bit is known to have no lesson any more (Bitten::Gone)
+	};
+
+	class LessonWatch
+	{
+	public:
+		// Whether to set the lesson's end here now.
+		[[nodiscard]] bool Look(const Lesson& a_seen)
+		{
+			if (!a_seen.taken || a_seen.over || a_seen.ours) {
+				alone = stood = 0;
+				return false;
+			}
+			++stood;
+			alone = a_seen.friends && !a_seen.gone ? 0 : alone + 1;
+			if (alone < LESSON_ALONE && stood < LESSON_LONG) {
+				return false;
+			}
+			alone = stood = 0;
+			return true;
+		}
+
+	private:
+		int alone = 0;  // looks in a row with nobody there who may have the lesson
+		int stood = 0;  // looks in a row
 	};
 }

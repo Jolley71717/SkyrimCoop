@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/QuestMendRules.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -75,6 +77,19 @@ namespace ShutInRules
 	}
 	[[nodiscard]] constexpr bool InHall(const At& a_at, std::uint32_t) { return a_at.cell == HALL; }
 
+	// The last room of Kilkreath, behind the door that shuts itself on whoever goes in (KilkreathRuins03), and Meridia's sky above
+	// her statue, where the one who took the sword hears her out: nobody is brought up there.
+	inline constexpr std::uint32_t KILKREATH = 0x00027D1C;
+	[[nodiscard]] constexpr bool InKilkreath(const At& a_at) { return a_at.cell == KILKREATH && a_at.x > 8992.0f; }
+	[[nodiscard]] constexpr bool OutOfKilkreath(const At& a_at, std::uint32_t)
+	{
+		const float x = a_at.x + 93900.0f, y = a_at.y - 101300.0f;
+		return !InKilkreath(a_at) && !(a_at.cell == 0 && a_at.world == TAMRIEL && a_at.z > 10000.0f && x * x + y * y < 8000.0f * 8000.0f);
+	}
+	// What shuts that door: each time our own player walks in, whatever the quest is at.
+	inline constexpr QuestMendRules::Own KILKREATH_DOOR{ "the last door of Kilkreath", "Skyrim.esm", { 0x000CB3AC, 0x0009BE57, 0x0009BE5B, 0x000C583D, 0x0007F829 },
+        { QuestMendRules::Shape{ "DA09CloseLockDoor", "OnTriggerEnter", 4, { "GetPlayer", "GetOpenState", "Activate", "Lock" } } } };
+
 	// What our player is told.
 	enum class Told : std::uint8_t
 	{
@@ -108,6 +123,10 @@ namespace ShutInRules
 		std::array<std::uint16_t, 6> proof{};
 		bool                         controls = false;  // the stage left out would have given the controls back
 		const char*                  plugin = nullptr;   // whose ids locks, door, marker, spot.cell and the cells asked about are, without its place in the load order; none: Skyrim.esm
+		// The stage may be left out here (it moves whoever did it): then it counts as done with this thing, which it takes
+		// away, switched off (QuestRules::STAGE_SWITCHES does that for a stage left out).
+		std::uint32_t              gone = 0;
+		const QuestMendRules::Own* own = nullptr;  // what of the game's the row was made for: not where another plugin changed it
 		bool                         keyOnBody = false;  // the game played alone leaves the key on a body in there: not while it is to be had
 	};
 
@@ -142,6 +161,11 @@ namespace ShutInRules
 		// to a friend. In again
 		Row{ .spotName = "the door of Harkon's hall", .quest = "DLC1VQ02", .shuts = 8, .over = 200, .inside = AtHallDoor, .locks = { 0x00002888 }, .friendOut = InHall,
 			.spot = { .cell = HALL, .x = 2816.0f, .y = -6049.0f, .z = 6915.0f }, .told = Told::kHall, .plugin = "Dawnguard.esm" },
+		// "The Break of Dawn": the last door shuts behind whoever goes in, for a key that is not in the game, and the crystal that opens
+		// it stands outside and works once. The way out is Meridia's, for the one who takes the sword (450, then 500): both stages move
+		// their player and are left out for a friend who was not near. Down to her statue, where she puts whoever took it
+		Row{ .spotName = "Kilkreath", .quest = "DA09", .shuts = 450, .over = 0, .inside = InKilkreath, .locks = { 0x0009BE57 }, .friendOut = OutOfKilkreath, .marker = 0x0004E4EA, .told = Told::kHome,
+			.gone = 0x0007F829, .own = &KILKREATH_DOOR },
 	};
 
 	struct Facts
@@ -152,9 +176,10 @@ namespace ShutInRules
 		bool locked = false;  // every way out is, for a key our player hasn't got
 		bool proven = false;  // Row::proof
 		bool keyHere = false; // Row::keyOnBody: it lies there, for our player to take
+		bool changed = false; // Row::own does not stand, or can't be told yet
 	};
 
-	[[nodiscard]] constexpr bool ShutIn(const Facts& a_facts) { return a_facts.shut && !a_facts.over && a_facts.inside && a_facts.locked && !a_facts.keyHere; }
+	[[nodiscard]] constexpr bool ShutIn(const Facts& a_facts) { return a_facts.shut && !a_facts.over && a_facts.inside && a_facts.locked && !a_facts.keyHere && !a_facts.changed; }
 
 	inline constexpr auto SETTLES = 10s;  // the friend may only just have gone through, and ours be on their heels
 	inline constexpr auto ALONE = 20s;    // with no friend to be brought to: one on a loading screen is none for a while, nor is there one while a session is being joined

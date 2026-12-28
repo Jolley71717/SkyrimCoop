@@ -7,6 +7,7 @@
 #include "Text.h"
 
 #include "DevLine.h"
+#include "game/Awaited.h"
 #include "game/BeastBlood.h"
 #include "game/BranchRules.h"
 #include "game/BusyRules.h"
@@ -2902,6 +2903,21 @@ namespace QuestSync
 		return TwoStages{ Runs(quest), done(a_first), done(a_second), Current(quest) };
 	}
 
+	std::string EmptyRoles(std::string_view a_editorId)
+	{
+		const auto  quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		std::string out;
+		for (const auto& record : quest ? RecordsOf(quest) : std::vector<QuestRunRules::AliasRecord>{}) {
+			const bool empty = record.location ? LocationOf(quest, record.aliasId) == std::optional<RE::BGSLocation*>{ nullptr } : !quest->GetAliasedRef(record.aliasId);
+			if (record.optional || !empty) {
+				continue;
+			}
+			const auto alias = AliasOf(quest, record.aliasId);
+			out += std::format("{}{} ({})", out.empty() ? "" : ", ", alias && !alias->aliasName.empty() ? alias->aliasName.c_str() : "?", record.aliasId);
+		}
+		return out.empty() ? "none" : out;
+	}
+
 	bool SetStageHere(std::string_view a_editorId, std::uint16_t a_stage) { return Run(std::format("setstage {} {}", a_editorId, a_stage)); }
 
 	bool HearsOthers() { return !QuestRules::OfAWorldGone(AwaitsReset(), worldChanged); }
@@ -3870,6 +3886,9 @@ namespace QuestSync
 				continue;
 			}
 			++counts.heard;
+			if (const auto quest = entry.kind == Entry::kStage ? QuestOf(entry.questId) : nullptr) {
+				Awaited::Heard(EditorId(quest), entry.index, a_batch.playerId, ours);
+			}
 			if (ours) {
 				continue;  // our own report, now the session's: this game has it
 			}

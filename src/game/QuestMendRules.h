@@ -1,0 +1,215 @@
+#pragma once
+
+#include "game/PexRead.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <span>
+#include <string_view>
+#include <vector>
+
+// Faults of the game's own quests that stop a quest or a player, mended (docs/DESIGN.md, "The game's own quest faults"). Free of the
+// game (tests/QuestMendTests.cpp); src/game/QuestMends.cpp reads the game and does what these decide. Each mend holds for the
+// game's own record and script alone: where a plugin has the last word on one of them, or a script reads otherwise than the one
+// the mend was made for, it steps back.
+namespace QuestMendRules
+{
+	// A function of a compiled script, told by what it calls: how many calls, and which functions, each once, as they first come.
+	struct Shape
+	{
+		std::string_view                script;
+		std::string_view                function;
+		std::size_t                     calls = 0;
+		std::array<std::string_view, 8> names{};
+	};
+
+	[[nodiscard]] inline bool Reads(const PexRead::Script* a_script, const Shape& a_shape)
+	{
+		if (!a_script) {
+			return false;
+		}
+		const PexRead::Function* found = nullptr;
+		for (const auto& function : a_script->functions) {
+			if (PexRead::Same(function.name, a_shape.function)) {
+				if (found) {
+					return false;  // in two states: not the one that was read
+				}
+				found = &function;
+			}
+		}
+		if (!found) {
+			return false;
+		}
+		std::size_t                   calls = 0;
+		std::vector<std::string_view> names;
+		for (const auto& line : found->code) {
+			const std::size_t at = line.op == PexRead::kCallStatic ? 1 : 0;
+			if ((line.op != PexRead::kCallMethod && line.op != PexRead::kCallParent && line.op != PexRead::kCallStatic) || line.args.size() <= at) {
+				continue;
+			}
+			++calls;
+			if (std::ranges::none_of(names, [&](std::string_view a_name) { return PexRead::Same(a_name, line.args[at]); })) {
+				names.emplace_back(line.args[at]);
+			}
+		}
+		const auto wanted = static_cast<std::size_t>(std::ranges::count_if(a_shape.names, [](std::string_view a_name) { return !a_name.empty(); }));
+		return calls == a_shape.calls && std::ranges::equal(names, std::span{ a_shape.names }.first(wanted), [](std::string_view a_a, std::string_view a_b) { return PexRead::Same(a_a, a_b); });
+	}
+
+	// What a mend was made for: records of one plugin, no other having the last word on any, and the scripts that act on them.
+	struct Own
+	{
+		const char*                  what;  // for the log
+		const char*                  plugin;
+		std::array<std::uint32_t, 6> records{};  // without the plugin's place in the load order
+		std::array<Shape, 2>         scripts{};
+	};
+
+	// Whether an Own is the game's own here. A placed reference that is not persistent is a form only while its cell is loaded, so
+	// one that is not there says nothing: neither that another plugin changed it nor that none did.
+	enum class Answer
+	{
+		kStands,
+		kChanged,  // for this run of the game: its data and its scripts' files stay as they are
+		kNotYet,   // a record is not loaded: to be asked again
+	};
+
+	// One of its records, as it is found now.
+	struct Record
+	{
+		bool there = false;
+		bool own = false;  // its plugin has the last word on it
+	};
+
+	[[nodiscard]] constexpr Answer Judge(std::span<const Record> a_records, bool a_scripts)
+	{
+		if (!a_scripts || std::ranges::any_of(a_records, [](const Record& a_one) { return a_one.there && !a_one.own; })) {
+			return Answer::kChanged;
+		}
+		return std::ranges::all_of(a_records, &Record::there) ? Answer::kStands : Answer::kNotYet;
+	}
+
+	// The answers given. Only one that can't change any more is kept.
+	class Answers
+	{
+	public:
+		template <class Look>
+		Answer Of(const Own& a_own, Look&& a_look)
+		{
+			if (const auto it = kept.find(&a_own); it != kept.end()) {
+				return it->second;
+			}
+			const Answer answer = a_look();
+			if (answer != Answer::kNotYet) {
+				kept.emplace(&a_own, answer);
+			}
+			return answer;
+		}
+
+	private:
+		std::map<const Own*, Answer> kept;
+	};
+
+	// ---- Telrav's camp at Nilheim (dunNilheimQST) ----
+	//
+	// At stage 20 he goes to his men by one of two packages, and its end turns him on the player (stage 30). The one wants all three
+	// guards alive, the other all three dead. With one or two dead neither holds: he stays where he is and the quest stands still.
+	// The first is made to want any of the three alive, which is what the second leaves over; all else is the game's own.
+	inline constexpr std::uint32_t GUARDS_ALIVE = 0x0001BB1D;
+	inline constexpr std::uint32_t GUARDS_DEAD = 0x00072A92;
+	inline constexpr std::uint32_t NILHEIM = 0x0001BAEC;  // the quest
+	inline constexpr std::uint16_t GET_STAGE = 58;        // the condition's functions
+	inline constexpr std::uint16_t GET_DEAD = 46;
+	inline constexpr std::uint8_t  EQUAL = 0;
+	inline constexpr std::uint8_t  NOT_EQUAL = 1;
+	inline constexpr Own           CAMP{ "Telrav's camp", "Skyrim.esm", { GUARDS_ALIVE, GUARDS_DEAD },
+        { Shape{ "PF_TelravTravelStage20_0001BB1D", "Fragment_0", 30, { "SetStage", "SetObjectiveDisplayed", "GetActorReference", "SetFactionRank", "ForceRefTo", "RemoveFromFaction", "GetPlayer", "StartCombat" } } } };
+
+	// One condition of a package.
+	struct Term
+	{
+		std::uint16_t function = 0;
+		std::uint8_t  op = 0;
+		float         value = 0.0f;
+		std::uint32_t form = 0;       // what it asks about
+		bool          onRef = false;  // of a reference it names
+		bool          either = false;  // OR with the next
+		bool          plain = true;   // no global, alias, package data or swap in it
+
+		bool operator==(const Term&) const = default;
+	};
+
+	enum class Camp
+	{
+		kMend,
+		kMended,  // so already
+		kOther,   // not what the mend was made for
+	};
+
+	// The package for the guards alive, as the game has it: the stage, then each of three references not dead, all of them.
+	[[nodiscard]] inline Camp JudgeCamp(std::span<const Term> a_terms)
+	{
+		constexpr Term STAGE{ .function = GET_STAGE, .op = EQUAL, .value = 20.0f, .form = NILHEIM };
+		if (a_terms.size() != 4 || a_terms[0] != STAGE) {
+			return Camp::kOther;
+		}
+		const auto guards = a_terms.subspan(1);
+		for (const auto& term : guards) {
+			auto one = term;
+			one.either = false;
+			if (one != Term{ .function = GET_DEAD, .op = NOT_EQUAL, .value = 1.0f, .onRef = true }) {
+				return Camp::kOther;
+			}
+		}
+		if (guards[2].either || guards[0].either != guards[1].either) {
+			return Camp::kOther;
+		}
+		return guards[0].either ? Camp::kMended : Camp::kMend;
+	}
+	// ... and which of them are joined to the next by OR.
+	inline constexpr std::array<std::size_t, 2> CAMP_EITHER{ 1, 2 };
+
+	// ---- The way into the Soul Cairn (DLC1VQ04) ----
+	//
+	// The stairs are shut by a wall and a thing that hurts, for whoever is neither a vampire nor lent a part of their soul. The quest's
+	// stages that settle it (the bite 110, turned by another 111, the soul 115) take both away, but the laboratory's own trigger
+	// puts them back each time our player walks in as neither, from stage 90 on and for ever. The only talks that offer a way
+	// belong to the quest: they are gone with its end (200), and a bite taken once sets no stage again. So a friend of the one who
+	// was bitten, and whoever was cured since, stay out of the next quest for good. Once it is settled, the way stays open.
+	inline constexpr std::string_view             CAIRN = "DLC1VQ04";
+	inline constexpr std::array<std::uint16_t, 4> CAIRN_SETTLED{ 110, 111, 115, 200 };  // any of them done here
+	inline constexpr std::uint32_t                CAIRN_WALL = 0x0000D410;  // what the two walls follow
+	inline constexpr std::uint32_t                CAIRN_HURT = 0x0000D412;
+	inline constexpr std::uint32_t                CAIRN_SAFE = 0x0000D40D;  // the quest's own word on it, for Serana's packages
+	inline constexpr Own                          WAY_IN{ "the way into the Soul Cairn", "Dawnguard.esm", { 0x00003C41, CAIRN_WALL, CAIRN_HURT, CAIRN_SAFE, 0x0000D40F, 0x000161B9 },
+        { Shape{ "DLC1VQ04LabTriggerScript", "OnTriggerEnter", 8, { "GetStage", "GetPlayer", "HasKeyword", "GetValue", "NoLongerAVamp", "IAmVampAgain" } },
+            Shape{ "DLC1VQ04QuestScript", "NoLongerAVamp", 5, { "SetValue", "Enable", "GetActorRef", "EvaluatePackage" } } } };
+
+	[[nodiscard]] constexpr bool OpensWay(bool a_settled, bool a_wall, bool a_hurt) { return a_settled && (a_wall || a_hurt); }
+
+	// ---- A fort battle that does not begin (CWFortSiegeFort) ----
+	//
+	// Only said in the log, once for each battle: why it happens is not known. Its stage 0 sets the battle up, and the word of the
+	// officer who leads it sets 10. So a battle whose officer our player has not met yet is said too: the line tells who is missing.
+	inline constexpr std::string_view FORT = "CWFortSiegeFort";
+	inline constexpr std::uint16_t    FORT_BEGUN = 10;
+	inline constexpr std::uint32_t    FORT_OFFICER = 184;  // his alias
+	inline constexpr std::uint32_t    FORT_LONG = 300;     // looks, one a second of play
+
+	class FortWatch
+	{
+	public:
+		// Whether to say it now. a_waits: the battle runs here and its stage 10 is not done.
+		[[nodiscard]] constexpr bool Look(bool a_waits)
+		{
+			looks = a_waits ? (looks > FORT_LONG ? looks : looks + 1) : 0;
+			return looks == FORT_LONG;
+		}
+
+	private:
+		std::uint32_t looks = 0;
+	};
+}

@@ -16,6 +16,7 @@
 #include "SessionLevel.h"
 #include "Text.h"
 #include "game/Apocrypha.h"
+#include "game/Awaited.h"
 #include "game/Changes.h"
 #include "game/Chat.h"
 #include "TokenBucket.h"
@@ -649,6 +650,7 @@ namespace Session
 			WorldRecord::Clear();
 			WorldObjects::Clear();
 			QuestSync::Clear();
+			Awaited::Clear();
 			QuestRewards::Clear();
 			Rest::Clear();
 			QuestGifts::Clear();
