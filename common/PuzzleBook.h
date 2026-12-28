@@ -55,7 +55,7 @@ public:
 	static constexpr std::size_t MAX_EACH_BYTES = 512 * 1024;
 
 	explicit PuzzleBook(std::size_t a_max = Protocol::MAX_PUZZLES, std::size_t a_each = MAX_EACH, std::size_t a_eachBytes = MAX_EACH_BYTES) :
-		max(a_max),
+		most(a_max),
 		each(a_each),
 		eachBytes(a_eachBytes)
 	{}
@@ -260,7 +260,7 @@ private:
 	// for it, and nobody else's.
 	[[nodiscard]] bool MakeRoom(std::uint32_t a_player, const std::vector<std::uint64_t>& a_ids, std::size_t a_bytes)
 	{
-		const bool full = a_ids.empty() && groups.size() >= max;
+		const bool full = a_ids.empty() && groups.size() >= most;
 		if (a_player == 0) {
 			return !full;
 		}
@@ -345,7 +345,7 @@ private:
 		groups.erase(a_id);
 	}
 
-	std::size_t                                      max;
+	std::size_t                                      most;
 	std::size_t                                      each;
 	std::size_t                                      eachBytes;
 	std::unordered_map<std::uint64_t, KeptGroup>     groups;

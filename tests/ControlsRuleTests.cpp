@@ -15,6 +15,7 @@
 namespace
 {
 	using ControlsRule::Clock;
+	using ControlsRule::Net;
 	using ControlsRule::ROWS;
 	using ControlsRule::Watch;
 	using ControlsRule::Why;

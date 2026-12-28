@@ -2508,8 +2508,6 @@ namespace WorldObjects
 		WakeReader();
 	}
 
-	const PexRead::Script* ScriptFile(std::string_view a_type) { return ScriptOf(a_type); }
-
 	void OnReader(std::function<void()> a_do)
 	{
 		std::lock_guard guard{ aheadLock };
