@@ -57,6 +57,7 @@ namespace Held
 		Each                                                 each;
 		Each                                                 before;  // as it was when a load was begun
 		HeldRules::Kept                                      kept;    // what our player's uses came to
+		HeldRules::Passes                                    passes;  // friends' that handed the item straight back
 		std::map<std::uint32_t, Place>                       known;  // by reference, as last read
 		std::unordered_map<std::uint32_t, Clock::time_point> quiet;
 		std::vector<Run>                                     runs;
@@ -220,6 +221,32 @@ namespace Held
 			}
 		}
 
+		// The thing's own script, run once more with our player as its user and told of a_told.
+		void Send(RE::TESObjectREFR* a_ref, const Place& a_place, const HeldRules::Run& a_told, std::string_view a_why, Clock::time_point a_now, bool a_friends = false)
+		{
+			const auto id = a_ref->GetFormID();
+			Keeps::BeforeUse();
+			const auto from = NextStack();
+			{
+				std::lock_guard guard{ lock };
+				Know(a_place);
+				runs.push_back({ .ref = id, .from = from, .to = 0xFFFFFFFF, .told = a_told, .answers = HeldRules::Answers{ a_told, a_friends }, .begun = a_now });
+				Listen(a_now);
+				++counts.runs;
+				last = std::format("run {:08X}", id);
+			}
+			ActionLog::Did("run the script of", a_ref);
+			const bool sent = Altars::SendUse(a_ref, RE::PlayerCharacter::GetSingleton(), a_place.scripts);
+			const auto to = NextStack();
+			{
+				std::lock_guard guard{ lock };
+				if (const auto it = std::ranges::find_if(runs, [&](const Run& a_r) { return a_r.ref == id && a_r.from == from; }); it != runs.end()) {
+					it->to = to;
+				}
+			}
+			logs::info("Held: {:08X} is run once more {}{}", id, a_why, sent ? "" : " (the script engine took no call)");
+		}
+
 		// Brings one thing nearer to the session's word.
 		void Begin(std::uint32_t a_ref, Clock::time_point a_now)
 		{
@@ -231,8 +258,6 @@ namespace Held
 			if (place && std::ranges::any_of(place->bases, [](std::uint32_t a_base) { return WorldObjects::LentToUs(a_base); })) {
 				return;  // a friend's, on loan to our player for a moment: it is not to be laid as theirs
 			}
-			Keeps::BeforeUse();
-			const auto from = NextStack();
 			HeldRules::Run told;
 			{
 				std::lock_guard guard{ lock };
@@ -247,29 +272,42 @@ namespace Held
 				}
 				told = *owes;
 				each.Began(a_ref, told);
-				Know(*place);
-				runs.push_back({ .ref = a_ref, .from = from, .to = 0xFFFFFFFF, .told = told, .answers = HeldRules::Answers{ told }, .begun = a_now });
-				Listen(a_now);
-				++counts.runs;
-				last = std::format("run {:08X}", a_ref);
 			}
-			ActionLog::Did("run the script of", ref);
-			const bool sent = Altars::SendUse(ref, RE::PlayerCharacter::GetSingleton(), place->scripts);
-			const auto to = NextStack();
+			Send(ref, *place, told, std::format("for the session's word: {}", told.count != 0 ? std::format("{:08X} lies in it", told.base) : "it is empty"), a_now);
+		}
+
+		// A friend's use that handed the item straight back, made here by the thing's own script.
+		void Pass(std::uint32_t a_ref, Clock::time_point a_now)
+		{
+			const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ref);
+			const auto place = Loaded(ref) ? WorldObjects::HeldAt(ref) : std::nullopt;
+			if (!place || place->full.value_or(false)) {
+				return;  // full, it is one that keeps what is laid: the session has a word on it
+			}
 			{
 				std::lock_guard guard{ lock };
-				if (const auto it = std::ranges::find_if(runs, [&](const Run& a_r) { return a_r.ref == a_ref && a_r.from == from; }); it != runs.end()) {
-					it->to = to;
+				if (each.WordOf(a_ref) == true) {
+					return;
+				}
+				if (place->busy || std::ranges::any_of(place->bases, [](std::uint32_t a_base) { return WorldObjects::LentToUs(a_base); })) {
+					Hush(a_ref, a_now + LOOK_EVERY);  // it would hear nothing now; or as in Begin
+					passes.Again(a_ref);
+					return;
 				}
 			}
-			logs::info("Held: {:08X} is run once more for the session's word: {}{}", a_ref, told.count != 0 ? std::format("{:08X} lies in it", told.base) : "it is empty",
-				sent ? "" : " (the script engine took no call)");
+			Send(ref, *place, { place->bases.front(), 1 }, "for a friend's use that kept nothing", a_now, true);
 		}
 
 		// The things at rest: neither used nor run just now. Under the lock.
 		void EraseBusy(std::vector<std::uint32_t>& a_refs)
 		{
 			std::erase_if(a_refs, [&](std::uint32_t a_ref) { return quiet.contains(a_ref) || std::ranges::find(runs, a_ref, &Run::ref) != runs.end(); });
+		}
+
+		bool Rests(std::uint32_t a_ref, Clock::time_point a_now)
+		{
+			const auto until = quiet.find(a_ref);
+			return (until == quiet.end() || until->second <= a_now) && std::ranges::find(runs, a_ref, &Run::ref) == runs.end();
 		}
 
 		// Whether a thing's script is in the middle of a use. One that is not here says nothing. Not under the lock.
@@ -300,11 +338,12 @@ namespace Held
 		void Settle(Clock::time_point a_now)
 		{
 			EndRuns(a_now);
-			std::vector<std::uint32_t> rest, open, theirs;
+			std::vector<std::uint32_t> rest, open, theirs, back;
 			bool                       look = false;
 			{
 				std::lock_guard guard{ lock };
 				theirs = std::exchange(notOurs, {});
+				back = passes.Take([&](std::uint32_t a_ref) { return Rests(a_ref, a_now); });
 				if (a_now >= nextLook) {
 					look = true;
 					nextLook = a_now + LOOK_EVERY;
@@ -324,6 +363,9 @@ namespace Held
 				RE::SendHUDMessage::ShowHUDMessage(Text::Format("held.theirs", { { "player", name.empty() ? Text::Get("talk.another") : name } }).c_str());
 			}
 			if (!WorldRecord::OldWorld()) {
+				for (const auto ref : back) {
+					Pass(ref, a_now);
+				}
 				for (const auto ref : open) {
 					Begin(ref, a_now);
 				}
@@ -336,6 +378,7 @@ namespace Held
 			known.clear();
 			quiet.clear();
 			kept.Clear();
+			passes.Clear();
 			notOurs.clear();
 			listens.store(0, std::memory_order_relaxed);
 		}
@@ -358,7 +401,11 @@ namespace Held
 					if (say.count != 0) {
 						const bool own = say.does == Do::kGame;
 						a_run.real = a_run.real || own;
-						each.Moved(a_place.ref, base, a_place.cell, true, own, Who::kNobody, Clock::now());
+						if (a_run.answers.Told()) {
+							each.Told(a_place.ref, base, a_place.cell, true);
+						} else {
+							each.Moved(a_place.ref, base, a_place.cell, true, own, Who::kNobody, Clock::now());
+						}
 					}
 					return Verdict{ .made = say.does == Do::kGame };
 				}
@@ -368,9 +415,13 @@ namespace Held
 					const auto say = a_run.answers.Give(any, each.GivesUs(a_place.ref, a_place.certain));
 					if (say.count != 0) {
 						a_run.real = a_run.real || say.does == Do::kGame;
+						if (a_run.answers.Told()) {
+							each.Told(a_place.ref, base, a_place.cell, false);
+							return Verdict{ .made = false };
+						}
 						each.Moved(a_place.ref, a_place.certain ? a_place.bases.front() : a_named.bases.front(), a_place.cell, false, false, Who::kNobody, Clock::now());
 					}
-					return Verdict{ .made = say.does == Do::kGame };
+					return Verdict{ .made = say.does == Do::kGame && !each.GivesTold(a_place.ref) };
 				}
 			}
 			return std::nullopt;
@@ -384,6 +435,10 @@ namespace Held
 			const auto now = Clock::now();
 			const auto base = a_place.certain ? a_place.bases.front() : a_named.bases.front();
 			Hush(a_place.ref, now + QUIET);
+			if (a_call.act == Act::kGive && each.GivesTold(a_place.ref)) {
+				logs::info("Held: {:08X} gives back what it was only told of before a load: not given", a_place.ref);
+				return Verdict{ .made = false };
+			}
 			++counts.uses;
 			kept.Moved(a_place.ref, a_call.stack, a_call.act == Act::kTake, now);
 			if (a_call.act == Act::kTake) {
@@ -415,6 +470,29 @@ namespace Held
 		const bool      busy = Busy(a_ref);
 		std::lock_guard guard{ lock };
 		return kept.Of(a_ref, a_at, Clock::now(), busy);
+	}
+
+	bool HandedBack(std::uint32_t a_ref, std::uint32_t a_player, std::uint32_t a_seq)
+	{
+		if (!Loaded(RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ref))) {
+			return false;  // its last animation waits for our player to come (LateWord)
+		}
+		std::lock_guard guard{ lock };
+		return passes.Heard(a_ref, a_player, a_seq);
+	}
+
+	HeldRules::Passes::Late LateWord(std::uint32_t a_ref, std::string_view a_event, std::optional<std::pair<std::string_view, Clock::time_point>> a_played)
+	{
+		const bool      busy = Busy(a_ref);
+		const auto      now = Clock::now();
+		std::lock_guard guard{ lock };
+		return passes.Word(a_ref, a_event, a_played, !busy && Rests(a_ref, now), now);
+	}
+
+	bool Passing()
+	{
+		std::lock_guard guard{ lock };
+		return passes.Any() || !runs.empty();
 	}
 
 	bool Answers() { return Clock::now().time_since_epoch().count() < listens.load(std::memory_order_relaxed); }
@@ -512,6 +590,7 @@ namespace Held
 	{
 		std::lock_guard guard{ lock };
 		each.Session(false);
+		passes.Clear();
 		active = false;
 		host = false;
 		recordDue = false;

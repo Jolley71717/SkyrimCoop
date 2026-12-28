@@ -1055,7 +1055,7 @@ int main(int argc, char* argv[])
 				if (a_action.flags != 0) {
 					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .effects = { effect } }, Protocol::MessageType::kPieceChanges), true);
 				} else {
-					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .seq = ++useSeq, .mechanism = a_action.ref, .effects = { effect } }), true);
+					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .seq = ++useSeq, .mechanism = a_action.player != 0 ? a_action.player : a_action.ref, .effects = { effect } }), true);
 				}
 			}
 			break;
