@@ -172,16 +172,21 @@ dev held 0401C717
 need reply 'state=empty'
 dev drops count 040173BB
 need reply 'count=3$' -- scene: cubes of our own that could be laid
+tell bot:friend at 100 -2750 608 0 -- the friend goes to it: from further off than 1000 their use is not heeded at all
+wait 5
 tell bot:friend use 0401C717
-wait until game 'World: player [0-9]+ used 0401C717[;,]' 20 -- happened: heard, wherever the friend stands
+wait until game 'World: player [0-9]+ used 0401C717, which holds an item' 20 -- happened
 tell bot:friend piece 0403C7D7 Forward 040142F1 by:0401C717
 wait 12
 dev held 0401C717
 expect reply 'state=empty' -- check: nothing was laid here for it
 dev drops count 040173BB
 expect reply 'count=3$' -- check: and our bag is as it was
+tell bot:friend at -1640 -3470 632 0
+wait 5
 tell bot:friend use 0401D4C2 040173BB:1
 tell bot:friend piece 0401D4C2 Forward 040142F1
+wait until game 'World: player [0-9]+ used 0401D4C2, which holds an item' 20
 wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 40 -- happened: what the friend's game said before that was heard too
 wait 8
 dev drops count 040173BB
