@@ -1034,6 +1034,33 @@ namespace QuestRules
 		return std::ranges::any_of(FREES, [&](const FreeStage& a_row) { return a_row.stage == a_stage && CompareName(a_row.editorId, a_editorId) == 0; });
 	}
 
+	// A row's stage that shuts a room behind whoever walked in, holds them there, and is set by a box each player walks through inside
+	// it: for a player who is not in that room yet it is not made, near its doer or not. They would stand outside a door locked for a
+	// key nobody has, held as if they were in. The door stays open to them, and their own walk sets the stage in their game.
+	struct RoomStage
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+		std::string_view plugin;     // the room's
+		std::uint32_t    cell = 0;   // ... without that plugin's place in the load order
+	};
+	inline constexpr std::array ROOMS{
+		// "Bloodline": the box 0201039B, a few steps into Harkon's hall, sets 8, which takes fighting and sneaking and locks the hall's door until
+		// 200. The door outside has the same lock (+301360, ID 20223). Of all stages that lock a door for a key and hold the player
+		// (questscan.ps1 -Locks, and STAGE_RULES) it is the only one set by walking in
+		RoomStage{ "DLC1VQ02", 8, "Dawnguard.esm", 0x000803 },
+	};
+
+	[[nodiscard]] constexpr const RoomStage* RoomOf(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		for (const auto& row : ROOMS) {
+			if (row.stage == a_stage && CompareName(row.editorId, a_editorId) == 0) {
+				return &row;
+			}
+		}
+		return nullptr;
+	}
+
 	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the
 	// player carries, or ENDINGS has it as a beginning. Such a stage is made as the friend does it, with them near, or not
 	// at all: made late, for a friend who comes up within FAR_WAIT, our player's scene would run behind the session's,
@@ -1058,6 +1085,7 @@ namespace QuestRules
 		std::uint16_t               current = 0;      // its current stage here (the highest set: +3D0DC0 only raises it)
 		std::optional<StageVerdict> rule;             // a stage's row in STAGE_RULES
 		bool                        reporterNear = false;  // the player who did it is near ours
+		bool                        outOfRoom = false;      // the stage shuts a room (ROOMS) our player is not in
 		bool                        holdsDoerOnly = false;  // made for every friend without what holds them (FREES)
 		bool                        begins = false;        // the stage begins a scene that plays on by itself (BeginsScene)
 		const StageEnding*          ending = nullptr;      // the stage ends what this game's own quest began and has not ended
@@ -1219,7 +1247,7 @@ namespace QuestRules
 			if (a_here.holdsDoerOnly) {
 				return Verdict::kMake;
 			}
-			if (a_here.notBegun) {
+			if (a_here.notBegun || a_here.outOfRoom) {
 				return Verdict::kFarPast;
 			}
 			if (a_here.ending && !a_here.canMove) {
@@ -1365,6 +1393,7 @@ namespace QuestRules
 			kEnds,    // made (kMake): it ends what holds our player (ENDINGS)
 			kBegins,  // it begins a scene, and they were not near as they did it: at once (BeginsScene)
 			kNotBegun,  // it ends a scene never begun here: at once, a friend near or not (StageEnding::onlyBegun)
+			kOutOfRoom,  // it shuts a room our player is not in: at once, a friend near or not (ROOMS)
 		};
 
 		// What Next decided, for the caller to make (kMake) or count.
@@ -1645,6 +1674,8 @@ namespace QuestRules
 			a_release = Release::kNone;
 			if (verdict == Verdict::kFarPast && a_here.notBegun) {
 				a_release = Release::kNotBegun;
+			} else if (verdict == Verdict::kFarPast && a_here.outOfRoom) {
+				a_release = Release::kOutOfRoom;
 			}
 			const auto moved = [&] {
 				if (a_want.quiet == Clock::time_point{} || a_here.current != a_want.current) {

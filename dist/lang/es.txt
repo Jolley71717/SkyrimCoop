@@ -473,3 +473,4 @@ shutin.valor = Las puertas del salón han quedado cerradas. Ahora estás fuera.
 shutin.home = Tu viaje allí ha terminado. Has vuelto a la montaña.
 shutin.tower = Las puertas de la torre están cerradas. Ahora estás fuera.
 shutin.house = La casa ha quedado cerrada. Ahora estás fuera, ante la puerta.
+shutin.hall = Las puertas del salón están cerradas. Ahora estás dentro.

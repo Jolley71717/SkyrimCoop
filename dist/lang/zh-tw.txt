@@ -473,3 +473,4 @@ shutin.valor = 大殿的門已被鎖死。你現在來到了門外。
 shutin.home = 你在那裡的旅程已經結束。你現在回到了山上。
 shutin.tower = 塔樓的門已鎖上。你現在來到了塔外。
 shutin.house = 這座房子已被鎖死。你現在來到了門外。
+shutin.hall = 大廳的門已鎖上。你現在來到了裡面。
