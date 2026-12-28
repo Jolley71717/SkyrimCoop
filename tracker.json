@@ -6,15 +6,39 @@
   "Some quest choices aren't shared",
   "A swimming friend can jump to one side, or look level while diving",
   "A quest to a random place that both of you had begun can point each of you somewhere else",
-  "Diplomatic Immunity and The Black Star can leave you without controls",
   "Two players can pickpocket the same item at the same moment",
   "The Respite perk's stamina reaches a healed friend only if both have the perk",
   "A weather spell isn't shared when it sets the weather already showing",
   "The Helgen opening's weather can stay if the opening is cut short",
   "A horse made by a mod or the console stays when its rider leaves the session",
-  "Skyrim can crash as it closes"
+  "Skyrim can crash as it closes",
+  "The game freezes in the first dragon fight at the watchtower",
+  "At the embassy party you can lose your gear or be locked in",
+  "You can be shut in the Hall of Valor or left behind in Sovngarde",
+  "A friend's quest step can lock you in the Emperor's Tower or the abandoned house in Markarth",
+  "In Rise in the East only one player sails to the island",
+  "The fight in the Forgotten Vale's temple may never end for the other player",
+  "Harkon's fight can go wrong when he changes his body",
+  "Somebody a quest should bring in can be missing in a friend's game",
+  "Miraak's end isn't the same for both players",
+  "Only one player can ride to Miraak, so a friend is left behind",
+  "A boss may miss some of a friend's hits",
+  "The Gauldur brothers can jump twice, and Sigdis can have six doubles",
+  "Nchardak's cubes and water aren't shared",
+  "The gem in the Forgotten Vale isn't shared",
+  "In The Fallen a friend's Odahviing can stay missing",
+  "A friend can miss the last scene of the civil war",
+  "In Season Unending both council talks can start at once",
+  "Karstaag's wraiths don't come if only your friend fights him",
+  "Mercer Frey and Haknir can jump or vanish oddly in a fight with a friend",
+  "A friend who isn't near is left behind when Odahviing flies to Skuldafn",
+  "You can be left unable to move when a friend mounts the dragon to Miraak",
+  "Haknir can stay out of reach if a friend leaves during his fight",
+  "You can get stuck in the Companions' yard if you missed the ceremony",
+  "You can get stuck in Astrid's shack",
+  "You may not be able to fight or open menus after the balcony fight in Touching the Sky"
  ],
- "updated": "2026-12-25T17:20:51+00:00",
+ "updated": "2026-12-28T23:55:27+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -26,6 +50,16 @@
   "Shipped"
  ],
  "items": [
+  {
+   "id": "a-boss-may-miss-some-of-a-friend-s-hits",
+   "title": "A boss may miss some of a friend's hits",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 317,
+   "milestone": "0.8.0",
+   "desc": "When a friend hits a boss that your game runs, the boss always loses health. If the friend's character swings or shoots past the boss in your game, the script that leads the fight doesn't notice that hit. What a boss does when hurt, such as jumping away or making doubles, may then not happen.\n\nWe found this by reading the scripts and our own code. We haven't seen it happen in a game yet.\n\nA fix is written, but not played yet.\n\nVersion 0.7.0."
+  },
   {
    "id": "a-conversation-s-reward-is-given-to-every-player",
    "title": "A conversation's reward is given to every player",
@@ -97,6 +131,26 @@
    "desc": "When a quest fails for one player it fails for everyone, instead of staying open in a friend's journal. Built for 0.3.0 and being tested."
   },
   {
+   "id": "a-friend-a-few-steps-behind-is-locked-out-of-harkon-s-hall",
+   "title": "A friend a few steps behind is locked out of Harkon's hall",
+   "kind": "feature",
+   "stage": 5,
+   "note": "",
+   "issue": 340,
+   "milestone": "0.8.2",
+   "desc": "In Bloodline (Dawnguard), when you bring Serana home and one player walks into the great hall of Castle Volkihar first, a friend who is still outside the door can find it locked. The friend also can't fight or sneak until Harkon has had his answer, or his lesson is over.\n\nWe saw this in two real games on one PC, twice.\n\n**How to get around it**\nGive Harkon your answer, and finish his lesson if you say yes. After that the door opens and your friend can fight again. \"Go to a friend\" in the mod's menu may bring the friend into the hall earlier, but we haven't tried that yet.\n\nA fix is being worked on.\n\nVersion 0.8.1."
+  },
+  {
+   "id": "a-friend-can-be-shut-in-harkon-s-hall-if-the-player-he-bit-l",
+   "title": "A friend can be shut in Harkon's hall if the player he bit leaves",
+   "kind": "feature",
+   "stage": 5,
+   "note": "",
+   "issue": 339,
+   "milestone": "0.8.3",
+   "desc": "In Bloodline (Dawnguard), Harkon offers his blood in the great hall of Castle Volkihar. If one player says yes and then leaves the session before Harkon's lesson is over, a friend who is in the hall can be left there with the doors shut and unable to fight.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\n**How to get around it**\nIf you say yes to Harkon, stay in the session until his lesson is over and the doors open. If your friend has already left, ask them to finish the lesson and join again, or load a save from before the hall. Saying no isn't affected.\n\nA fix is being worked on.\n\nVersion 0.8.1."
+  },
+  {
    "id": "a-friend-can-help-you-up-when-you-go-down",
    "title": "A friend can help you up when you go down",
    "kind": "feature",
@@ -105,6 +159,15 @@
    "issue": 104,
    "milestone": "0.2.0",
    "desc": "A co-op feature: A player brought down is helped up by a friend instead of a reload.\n\nThe work is in #51. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "a-friend-can-miss-the-last-scene-of-the-civil-war",
+   "title": "A friend can miss the last scene of the civil war",
+   "kind": "bug",
+   "stage": 0,
+   "note": "",
+   "issue": 323,
+   "desc": "The scene in the castle at the end of the civil war plays only for the player who walks in first. A friend gets the end of the quest, but not the scene.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nVersion 0.7.0."
   },
   {
    "id": "a-friend-s-character-has-their-face",
@@ -157,6 +220,16 @@
    "desc": "A co-op feature: Stand-ins: one that falls here is taken away and another placed, never dragged as a body.\n\nThe work is in #49. This issue tracks the feature until that work is merged and released."
   },
   {
+   "id": "a-friend-s-quest-step-can-lock-you-in-the-emperor-s-tower-or",
+   "title": "A friend's quest step can lock you in the Emperor's Tower or the abandoned house in Markarth",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 310,
+   "milestone": "0.7.1",
+   "desc": "When a friend moves To Kill an Empire or The House of Horrors on while you're inside, the door can lock behind you for good.\n\n**How to get around it**\nDo those steps together, or wait outside.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written and planned for 0.7.1. It still has to be played in the game.\n\nVersion 0.7.0."
+  },
+  {
    "id": "a-friend-s-quest-step-can-take-gold-or-items-from-you",
    "title": "A friend's quest step can take gold or items from you",
    "kind": "bug",
@@ -175,6 +248,16 @@
    "issue": 217,
    "milestone": "0.3.1",
    "desc": "A friend who becomes a vampire can't be seen in the other games until they're cured. Werewolf and vampire lord forms are in #144.\n\n**How to get around it**\nNone known, except being cured.\n\nVersion 0.3.0."
+  },
+  {
+   "id": "a-friend-who-isn-t-near-is-left-behind-when-odahviing-flies",
+   "title": "A friend who isn't near is left behind when Odahviing flies to Skuldafn",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 327,
+   "milestone": "0.8.0",
+   "desc": "In The World-Eater's Eyrie only the players near Odahviing are flown to Skuldafn. No road leads there.\n\n**How to get around it**\nStand together before you leave, or use the Bring key afterwards.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nVersion 0.7.0."
   },
   {
    "id": "a-friend-who-joins-late-sees-what-changed-before",
@@ -295,7 +378,7 @@
    "id": "answers-to-pings-and-a-ping-wheel",
    "title": "Answers to pings, and a ping wheel",
    "kind": "feature",
-   "stage": 0,
+   "stage": 7,
    "note": "",
    "issue": 277,
    "desc": "Answer a friend's ping with something like \"On my way\", and pick more kinds of pings from a wheel."
@@ -329,6 +412,16 @@
    "issue": 82,
    "milestone": "0.2.0",
    "desc": "A co-op feature: Projectiles: arrows, bolts, every spell projectile, dual casts, held streams and shouts fly in every game.\n\nThe work is in #29. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "at-the-embassy-party-you-can-lose-your-gear-or-be-locked-in",
+   "title": "At the embassy party you can lose your gear or be locked in",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 308,
+   "milestone": "0.7.1",
+   "desc": "In Diplomatic Immunity, the gear you put away for the party may not come back to you if a friend moves the quest on. You can also be shut in the party hall when a friend goes on without you.\n\n**How to get around it**\nStay together until you're both out of the embassy, and keep a save from before the party.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written and planned for 0.7.1. It still has to be played in the game.\n\nVersion 0.7.0."
   },
   {
    "id": "calm-fear-paralysis-and-other-mind-spells-in-both-games",
@@ -403,7 +496,7 @@
    "id": "diplomatic-immunity-and-the-black-star-can-leave-you-without",
    "title": "Diplomatic Immunity and The Black Star can leave you without controls",
    "kind": "bug",
-   "stage": 0,
+   "stage": 7,
    "note": "",
    "issue": 203,
    "desc": "A few story scenes take your controls away for a while. In Diplomatic Immunity and The Black Star you may not get them back if you're far from your friend. Those in Waking Nightmare and Alduin's Bane should end by themselves now, but that hasn't been tried in the game.\n\n**How to get around it**\nStay close to your friend until the scene is over. If your controls don't come back, load a save from before the scene.\n\nVersion 0.3.0."
@@ -462,10 +555,10 @@
    "id": "each-player-keeps-their-own-horse",
    "title": "Each player keeps their own horse",
    "kind": "feature",
-   "stage": 0,
+   "stage": 5,
    "note": "",
    "issue": 183,
-   "milestone": "After 0.4.2",
+   "milestone": "0.6.0",
    "desc": "Your horse stays yours, and doesn't get lost when a friend rides or travels."
   },
   {
@@ -588,6 +681,26 @@
    "desc": "The Companions, the College, the Thieves Guild and the Dark Brotherhood, played through as a group."
   },
   {
+   "id": "haknir-can-stay-out-of-reach-if-a-friend-leaves-during-his-f",
+   "title": "Haknir can stay out of reach if a friend leaves during his fight",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 329,
+   "milestone": "0.8.0",
+   "desc": "In Deathbrand, Haknir goes to a place you can't reach while his crew attacks. If the player whose game runs him leaves or crashes right then, he can stay there, and the quest can't go on.\n\n**How to get around it**\nSave before you go into Gyldenhul Barrow, and stay in the session until he's dead.\n\nWe found this by reading the quest's scripts and our own code. We haven't seen it happen in a game yet.\n\nA fix is being written.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "harkon-s-fight-can-go-wrong-when-he-changes-his-body",
+   "title": "Harkon's fight can go wrong when he changes his body",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 313,
+   "milestone": "0.7.1",
+   "desc": "In Kindred Judgment, each player's game led Harkon's fight by itself. When he turned into a vampire lord or back, the games could disagree about him.\n\nA fix is written and planned for 0.7.1. We saw it work in the game with a scripted friend. Your hits on him while a friend's game runs him still have to be tried.\n\nVersion 0.7.0."
+  },
+  {
    "id": "healing-a-friend-gives-restoration-experience",
    "title": "Healing a friend gives Restoration experience",
    "kind": "feature",
@@ -647,6 +760,36 @@
    "desc": "In the Dawnguard quest Chasing Echoes, when one player lets Serana trap part of their soul, the other player can get the curse too, with less health, magicka and stamina.\n\n**How to get around it**\nNone known.\n\nVersion 0.3.0."
   },
   {
+   "id": "in-rise-in-the-east-only-one-player-sails-to-the-island",
+   "title": "In Rise in the East only one player sails to the island",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 311,
+   "milestone": "0.7.1",
+   "desc": "Only the player who talks to the captain is taken to Japhet's Folly. A friend stays behind in Windhelm. Someone brought to the island another way may have no way home.\n\n**How to get around it**\nSave before you sail.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written and planned for 0.7.1. It still has to be played in the game.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "in-season-unending-both-council-talks-can-start-at-once",
+   "title": "In Season Unending both council talks can start at once",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 324,
+   "milestone": "0.8.0",
+   "desc": "The peace talks take one of two branches, by the side you're on and by how the bargaining went. Each player's game chooses for itself. If two games choose differently, both talks can start at once, and the holds that change hands can differ between your worlds. This can happen even if you're all on the same side, but it's more likely when somebody isn't.\n\n**How to get around it**\nSave before the peace council, and let one player do the talking.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is being written.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "in-the-fallen-a-friend-s-odahviing-can-stay-missing",
+   "title": "In The Fallen a friend's Odahviing can stay missing",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 321,
+   "milestone": "0.8.0",
+   "desc": "One player calls Odahviing to Dragonsreach. In a friend's own game he stays switched off until later in the quest. If you part after he is caught and before he is freed, he can be missing in the friend's world, and then the friend can't go on with the main quest.\n\n**How to get around it**\nStay together from the call until Odahviing is freed.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is being written.\n\nVersion 0.7.0."
+  },
+  {
    "id": "items-picked-up-and-plants-harvested-are-gone-for-everyone",
    "title": "Items picked up and plants harvested are gone for everyone",
    "kind": "feature",
@@ -675,6 +818,16 @@
    "issue": 187,
    "milestone": "0.2.0",
    "desc": "No server to set up and no ports to open."
+  },
+  {
+   "id": "karstaag-s-wraiths-don-t-come-if-only-your-friend-fights-him",
+   "title": "Karstaag's wraiths don't come if only your friend fights him",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 325,
+   "milestone": "0.8.0",
+   "desc": "Karstaag calls his wraiths when he gets hurt. Only hits from the player whose game runs him count for that. If a friend fights him alone, the wraiths don't come and the fight is easier than it should be.\n\nWe first wrote here that he could call twice as many wraiths. That was wrong.\n\n**How to get around it**\nLet both players hit him.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written and still has to be tested.\n\nVersion 0.7.0."
   },
   {
    "id": "kill-moves-on-a-friend-s-character",
@@ -776,6 +929,26 @@
    "desc": "The host picks how loot is shared, for example free for all, taking turns, or a boss chest for each player."
   },
   {
+   "id": "mercer-frey-and-haknir-can-jump-or-vanish-oddly-in-a-fight-w",
+   "title": "Mercer Frey and Haknir can jump or vanish oddly in a fight with a friend",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 326,
+   "milestone": "0.8.0",
+   "desc": "Each player's game picks the moves of Mercer Frey in Blindsighted and of Haknir in Deathbrand by itself. They can jump or vanish at odd moments.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "miraak-s-end-isn-t-the-same-for-both-players",
+   "title": "Miraak's end isn't the same for both players",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 315,
+   "milestone": "0.7.1",
+   "desc": "In At the Summit of Apocrypha, with a friend:\n\n- only the player whose game runs Miraak gets the dragon souls for beating him\n- his body can disappear before both of you have looted it\n- a dragon that dies while that player is outside Apocrypha may not count, and then he can't be finished\n- a friend you brought to Apocrypha may find no way home\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written. It has to be played before it goes out.\n\nVersion 0.7.0."
+  },
+  {
    "id": "misc-quests-shared",
    "title": "Misc quests shared",
    "kind": "feature",
@@ -784,6 +957,16 @@
    "issue": 159,
    "milestone": "0.4.0",
    "desc": "The small favours in the misc tab are each player's own today. The ones that play the same in every game could be shared."
+  },
+  {
+   "id": "nchardak-s-cubes-and-water-aren-t-shared",
+   "title": "Nchardak's cubes and water aren't shared",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 319,
+   "milestone": "0.8.1",
+   "desc": "In The Path of Knowledge, the cubes, the water level and the boilers are counted in each player's game. One of you can see a dry floor where the other sees water, and one of you can get stuck.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written, but not tested yet. It needs an update that everybody installs together.\n\nVersion 0.7.0."
   },
   {
    "id": "npc-health-and-deaths-agree-in-every-game",
@@ -836,6 +1019,16 @@
    "desc": "A co-op feature: Loose objects: objects of several bodies rest whole.\n\nThe work is in #48. This issue tracks the feature until that work is merged and released."
   },
   {
+   "id": "only-one-player-can-ride-to-miraak-so-a-friend-is-left-behin",
+   "title": "Only one player can ride to Miraak, so a friend is left behind",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 316,
+   "milestone": "0.8.0",
+   "desc": "In At the Summit of Apocrypha, a tamed dragon carries one player to the temple. The others stay where they were.\n\n**How to get around it**\nUse the Bring key after the landing.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nVersion 0.7.0."
+  },
+  {
    "id": "pings-and-shared-map-waypoints",
    "title": "Pings and shared map waypoints",
    "kind": "feature",
@@ -869,10 +1062,10 @@
    "id": "player-homes-shared-or-each-player-s-own-host-setting",
    "title": "Player homes: shared or each player's own (host setting)",
    "kind": "feature",
-   "stage": 0,
+   "stage": 5,
    "note": "",
    "issue": 148,
-   "milestone": "After 0.4.2",
+   "milestone": "0.6.0",
    "desc": "Let the host choose whether house chests belong to the group or to each player."
   },
   {
@@ -1055,6 +1248,16 @@
    "desc": "A few quests remember a choice in a way other than a quest step, for example which side you took in a conversation. A friend's game may not know that choice."
   },
   {
+   "id": "somebody-a-quest-should-bring-in-can-be-missing-in-a-friend",
+   "title": "Somebody a quest should bring in can be missing in a friend's game",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 314,
+   "milestone": "0.7.1",
+   "desc": "When a friend's game skips a step of a quest, somebody that step would have switched on, such as Alduin or Karliah, may never appear for them.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written and planned for 0.7.1. It still has to be played in the game.\n\nVersion 0.7.0."
+  },
+  {
    "id": "speaking-with-silence-half-done-can-leave-you-without-contro",
    "title": "Speaking With Silence half done can leave you without controls when you join",
    "kind": "bug",
@@ -1200,6 +1403,46 @@
    "note": "",
    "issue": 280,
    "desc": "An enemy who brings a player down gets a name, grows stronger and can turn up again."
+  },
+  {
+   "id": "the-fight-in-the-forgotten-vale-s-temple-may-never-end-for-t",
+   "title": "The fight in the Forgotten Vale's temple may never end for the other player",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 312,
+   "milestone": "0.7.1",
+   "desc": "In Touching the Sky, if a friend finishes the fight with Vyrthur without you, it can go on forever in your game. Fast travel then stays off, and the way to Auriel's Bow can stay blocked.\n\n**How to get around it**\nFight Vyrthur together.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written and planned for 0.7.1. It still has to be played in the game.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "the-game-freezes-in-the-first-dragon-fight-at-the-watchtower",
+   "title": "The game freezes in the first dragon fight at the watchtower",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 304,
+   "milestone": "0.6.1",
+   "desc": "**What happens:** in the first dragon fight at the Western Watchtower (quest \"Dragon Rising\") one player's game freezes for good soon after the fight starts. The other player's game goes on.\n\n**Seen:** in two out of two test fights with two real games, on 0.6.0 and on the coming 0.6.1. Both times it was the game that shows the guards and the dragon while the other player's game runs them. It can be the host's or the friend's.\n\n**Why:** a guard with a bow aims ahead of the flying dragon. In the game that shows the copies, the point it aims at comes out as no real number, and the game never finishes turning towards it. Where that number first comes from is still being looked for.\n\nIt may happen in other fights with archers against a flying dragon too. That has not been tried.\n\nA fix is being made for 0.6.1."
+  },
+  {
+   "id": "the-gauldur-brothers-can-jump-twice-and-sigdis-can-have-six",
+   "title": "The Gauldur brothers can jump twice, and Sigdis can have six doubles",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 318,
+   "milestone": "0.8.1",
+   "desc": "In Forbidden Legend, each player's game leads the brothers' fights by itself. Their jumps can show twice, and Sigdis can make three doubles in each game. That makes the fight harder. The quest shouldn't get stuck.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is being written.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "the-gem-in-the-forgotten-vale-isn-t-shared",
+   "title": "The gem in the Forgotten Vale isn't shared",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 320,
+   "milestone": "0.8.0",
+   "desc": "When one player uses the gem in the Forgotten Vale, it isn't used in the other player's game, so one of you can get stuck there.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written, but not tested yet. It needs an update that everybody installs together.\n\nVersion 0.7.0."
   },
   {
    "id": "the-helgen-opening-s-weather-can-stay-if-the-opening-is-cut",
@@ -1376,6 +1619,56 @@
    "issue": 138,
    "milestone": "0.4.0",
    "desc": "A player below the group's level levels up faster until they've caught up, as in our Fallout 4 mod. Skyrim levels through skills, so it is skill XP that grows. The host can turn it off. In design."
+  },
+  {
+   "id": "you-can-be-left-unable-to-move-when-a-friend-mounts-the-drag",
+   "title": "You can be left unable to move when a friend mounts the dragon to Miraak",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 328,
+   "milestone": "0.7.1",
+   "desc": "In At the Summit of Apocrypha, the game takes your controls for a moment while your friend gets on the dragon. If your friend dies, loads a save or leaves right then, you may not get them back.\n\n**How to get around it**\nLoad a save from before your friend got on the dragon.\n\nWe found this by reading the quest's scripts and our own code. We haven't seen it happen in a game yet.\n\nA fix is being written for 0.7.1.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "you-can-be-shut-in-the-hall-of-valor-or-left-behind-in-sovng",
+   "title": "You can be shut in the Hall of Valor or left behind in Sovngarde",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 309,
+   "milestone": "0.7.1",
+   "desc": "At the end of the main quest, a friend can finish the last steps while you're still in the Hall of Valor or in Sovngarde. The way out may then not open for you.\n\n**How to get around it**\nStay together until you're both back in Tamriel.\n\nWe found this by reading the quest's scripts. We haven't seen it happen in a game yet.\n\nA fix is written and planned for 0.7.1. It still has to be played in the game.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "you-can-get-stuck-in-astrid-s-shack",
+   "title": "You can get stuck in Astrid's shack",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 331,
+   "milestone": "0.7.1",
+   "desc": "**You can't move.** When Astrid kidnaps you in your sleep, you can't move until she has talked to you. If your friend has already killed her, or is already past that talk, you can still wake up in the shack with nobody there to free you.\n\n**You can't get out.** The shack is locked, and Astrid gives the key only to the player who talks to her. If your friend does that, you have no key.\n\n**How to get around it**\nSave before you sleep. If you're only locked in, use the menu to go to your friend.\n\nWe found this by reading the game's scripts and data. We haven't seen it happen in a game yet.\n\nFixes for both are written and still have to be tested.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "you-can-get-stuck-in-the-companions-yard-if-you-missed-the-c",
+   "title": "You can get stuck in the Companions' yard if you missed the ceremony",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 330,
+   "milestone": "0.7.1",
+   "desc": "The yard behind Jorrvaskr takes away your movement for the Companions' ceremony. The ceremony gives it back when it ends. If your friend has already been through it and you walk into the yard afterwards, the ceremony never plays for you, and you can't move anymore.\n\n**How to get around it**\nDo the ceremony together. If you're stuck, load an earlier save and stay out of the yard until your friend is further along in the Companions' quests.\n\nWe found this by reading the game's scripts. We haven't seen it happen in a game yet.\n\nA fix is being written.\n\nVersion 0.7.0."
+  },
+  {
+   "id": "you-may-not-be-able-to-fight-or-open-menus-after-the-balcony",
+   "title": "You may not be able to fight or open menus after the balcony fight in Touching the Sky",
+   "kind": "bug",
+   "stage": 5,
+   "note": "",
+   "issue": 332,
+   "milestone": "0.8.0",
+   "desc": "After the fight on the balcony you can walk, but you can't fight, sneak, use things or open menus until the quest goes on. If your friend finished that part before you won the fight, nothing gives this back to you. It should be rare.\n\n**How to get around it**\nDo this fight together. If it happens, load an earlier save.\n\nWe found this by reading the game's scripts. We haven't seen it happen in a game yet.\n\nVersion 0.7.0."
   },
   {
    "id": "your-own-save-is-safe-after-playing-as-a-guest",
