@@ -2,6 +2,7 @@
 
 #include "AltarBook.h"
 #include "Protocol.h"
+#include "SourceTree.h"
 #include "game/HeldRules.h"
 #include "game/HeldScripts.h"
 #include "game/PexRead.h"
@@ -532,6 +533,15 @@ TEST("held: a run of ours answers with the word alone, and moves nothing of our 
 	CHECK((none.Count(true, true, 0) == says(1)));
 	CHECK((none.Take(true, 0) == says(1)));
 	CHECK((none.Give(true, true) == says(1)));  // a door's pedestal hands it straight back: no cube comes of one they never had
+	for (const std::uint32_t has : { 0, 3 }) {  // for a friend's use that kept nothing: the bag is never touched
+		Answers told{ { CUBE, 1 }, true };
+		CHECK((told.Count(true, false, has) == says(1)));
+		CHECK((told.Take(false, has) == says(0)));
+		CHECK((told.Take(true, has) == says(1)));
+		CHECK((told.Give(true, true) == says(1)));
+		CHECK((told.Give(false, true) == says(0)));
+		CHECK(told.Told());
+	}
 	Answers empty{ Run{} };
 	CHECK((empty.Count(true, false, 3) == says(0)));
 	CHECK((empty.Take(true, 0) == says(0)));
@@ -778,7 +788,8 @@ TEST("held: each way a thing stands is read from a save as it was written, and o
 	}
 	CHECK(read(5).Size() == 1);
 	CHECK(read(6).Size() == 1);
-	CHECK(read(7).Size() == 0);
+	CHECK((!read(7).Full(0x100) && read(7).Save()[16] == 7));
+	CHECK(read(8).Size() == 0);
 	CHECK(read(255).Size() == 0);
 }
 
@@ -943,6 +954,40 @@ TEST("held: a use that hands the item straight back kept nothing, and one that l
 	CHECK(!kept.Of(0x102, T0, T0 + 3s));
 	CHECK(kept.Of(0x102, T0, T0 + 2s + HeldRules::SETTLE) == true);
 	CHECK(kept.Of(0x101, T0 + 1min, T0 + 2min) == false);  // an older use's move is not this one's
+}
+
+TEST("held: what a script was only told it took is not given back in truth after a load, once")
+{
+	const auto same = [](std::uint32_t a_id) { return a_id; };
+	Each       each;
+	each.Told(0x100, CUBE, PLACE, true);
+	Each loaded;
+	REQUIRE(loaded.Load(each.Save(), same));
+	CHECK(loaded.GivesTold(0x100));
+	CHECK(!loaded.GivesTold(0x100));  // the next is our player's own
+	each.Told(0x100, CUBE, PLACE, false);
+	CHECK(!each.GivesTold(0x100));
+	CHECK(each.Size() == 0);  // and nothing is known of the thing for it
+	Each used;  // our player lays their own there later: that comes back to them
+	used.Told(0x100, CUBE, PLACE, true);
+	used.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0);
+	CHECK(!used.GivesTold(0x100));
+}
+
+TEST("held: a friend's use handed the item back when the thing itself moved, and a refused one that something moved near did not")
+{
+	using Effect = Protocol::UseEffect;
+	const Effect own{ .ref = 0x10, .event = "Forward" };
+	const Effect other{ .ref = 0x11, .event = "Forward" };
+	const Effect shown{ .ref = 0x10, .what = Effect::kEnable };
+	CHECK(HeldRules::HandedBack({ .playerId = 2, .seq = 7, .mechanism = 0x10, .effects = { other, own } }));
+	CHECK(!HeldRules::HandedBack({ .playerId = 2, .seq = 7, .mechanism = 0x10, .effects = { other, shown } }));
+	CHECK(!HeldRules::HandedBack({ .playerId = 2, .seq = 7, .mechanism = 0x10 }));
+	const auto word = SourceTree::Read("src/game/WorldObjects.cpp");
+	CHECK(word.find("RefRules::Shareable(a_effects.mechanism) && HeldRules::HandedBack(a_effects) ?") != std::string::npos);
+	const auto held = SourceTree::Read("src/game/Held.cpp");
+	CHECK(held.find("\"for a friend's use that kept nothing\", a_now, true);") != std::string::npos);
+	CHECK(held.find("a_call.act == Act::kGive && each.GivesTold(a_place.ref)") != std::string::npos);
 }
 
 TEST("held: a friend's use that handed the item straight back is made here once, by the thing's own script, and two of them one after the other")

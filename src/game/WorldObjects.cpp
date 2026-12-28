@@ -3239,9 +3239,9 @@ namespace WorldObjects
 
 	void HeardEffects(const Protocol::UseEffects& a_effects)
 	{
-		// Of a thing that holds an item only a use that handed it straight back says what it did: its own script does that here too, with
-		// all that is not seen from outside (a sealed door that lets our player through). The rest waits for it, as for a stand-in's use.
-		if (const auto ref = RefRules::Shareable(a_effects.mechanism) ? Find(a_effects.mechanism) : nullptr; ref && HeldAt(ref) && Held::HandedBack(a_effects.mechanism, a_effects.playerId, a_effects.seq)) {
+		// Of a thing that holds an item and moved with a use, the use handed it straight back: its own script does that here too, with all
+		// that is not seen from outside (a sealed door that lets our player through). The rest waits for it, as for a stand-in's use.
+		if (const auto ref = RefRules::Shareable(a_effects.mechanism) && HeldRules::HandedBack(a_effects) ? Find(a_effects.mechanism) : nullptr; ref && HeldAt(ref) && Held::HandedBack(a_effects.mechanism, a_effects.playerId, a_effects.seq)) {
 			mirror.MadeHere(a_effects.playerId, a_effects.seq);
 		}
 		mirror.Heard(a_effects, Clock::now());

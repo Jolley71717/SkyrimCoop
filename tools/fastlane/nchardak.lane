@@ -59,6 +59,7 @@ wait until game 'World: player [0-9]+ used 0401D4C2, which holds an item' 20 -- 
 tell bot:friend piece 0401D4C2 Forward 040142F1
 tell bot:friend door 0401D4C1 open
 wait 15
+wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 5 -- happened: its script runs here
 dev script 0401D4C1
 expect reply 'isSealed_var=0' -- check: the seal is off here too, by its script's own word
 dev refs is 0401753B
@@ -162,6 +163,31 @@ wait 14
 dev drops count 040173BB
 expect reply 'count=3$'
 
+# A friend with no cube tries a pedestal: nothing of theirs moved, but something near it happened to. Then one hands a cube back while ours are in our bag.
+step refused
+need game
+dev console player.moveto 0401C717
+wait 12
+dev held 0401C717
+need reply 'state=empty'
+dev drops count 040173BB
+need reply 'count=3$' -- scene: cubes of our own that could be laid
+tell bot:friend use 0401C717
+wait until game 'World: player [0-9]+ used 0401C717, which holds an item' 20 -- happened
+tell bot:friend piece 0403C7D7 Forward 040142F1 by:0401C717
+wait 12
+dev held 0401C717
+expect reply 'state=empty' -- check: nothing was laid here for it
+dev drops count 040173BB
+expect reply 'count=3$' -- check: and our bag is as it was
+tell bot:friend use 0401D4C2 040173BB:1
+tell bot:friend piece 0401D4C2 Forward 040142F1
+wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 40 -- happened: what the friend's game said before that was heard too
+wait 8
+dev drops count 040173BB
+expect reply 'count=3$' -- check: a cube handed back in the friend's game goes neither out of our bag nor into it
+expect game none 'Held: 0401C717 is run once more' -- check: its script never ran for the refused use
+
 step boilers
 need game
 dev console player.moveto 04017658 -- scene: our player is in the workshop
@@ -198,10 +224,10 @@ dev held 04017604
 expect reply 'state=full .*here=full .*owes=0'
 dev script 04017706
 expect reply 'myWaterStage_var=2' -- check: one of the five lowers the water
-dev 'quest DLC2MQ04'
-expect reply 'current=500 ' -- check: the puzzle is done here too
-dev 'quest DLC2dunNchardakTracking'
-expect reply 'current=100 ' -- check: four boilers counted, each once
+watch 20 ' done=\S*\b500\b' 'quest DLC2MQ04' '^.+$'
+expect reply ' done=\S*\b500\b' -- check: the puzzle is done here too
+watch 20 ' done=\S*\b100\b' 'quest DLC2dunNchardakTracking' '^.+$'
+expect reply ' done=\S*\b100\b' -- check: four boilers counted, each once
 dev script 0402A716
 expect reply 'isSealed_var=0' -- check: the way to the reading room is open
 dev drops count 040173BB

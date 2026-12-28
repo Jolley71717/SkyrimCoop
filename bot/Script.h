@@ -109,9 +109,9 @@
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
 //   trigger HEX                walks into a trigger area (a use of kind trigger): the other games set it off
-//   piece HEX on|off|EVENT CELL [quest|later]   says a use of its own enabled or disabled that wall or bridge, or played that
+//   piece HEX on|off|EVENT CELL [quest|later|by:HEX]   says a use of its own enabled or disabled that wall or bridge, or played that
 //                          animation on that pillar or gate (kUseEffects), which stands in CELL; quest: a quest holds it;
-//                          later: no use did, the piece changed by itself since (kPieceChanges)
+//                          later: no use did, the piece changed by itself since (kPieceChanges); by: it was that mechanism that was used
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
@@ -396,7 +396,7 @@ namespace BotScript
 		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds. mount: ref 0: its last spawn. horse: event what, player and ref whose and which, on: anew
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
 		std::uint32_t      ref = 0;     // hold: its right hand's; mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, respawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
-		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; take, put: whose spawn's body; pingplayer: who is pointed out
+		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; take, put: whose spawn's body; pingplayer: who is pointed out; piece: the mechanism (0: itself)
 		std::uint32_t      item = 0;    // hold: its left hand's; hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; rolled: what it was placed as; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one); keep: the NPC's base; died: whose hand (0: nobody's)
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
@@ -926,9 +926,10 @@ namespace BotScript
 			}
 		} else if (verb == "piece") {
 			a.verb = Verb::kPiece;
+			const bool by = n == 4 && a_words[4].starts_with("by:") && Hex(a_words[4].substr(3), a.player);
 			if (n < 3 || n > 4 || !Hex(a_words[1], a.ref) || !Hex(a_words[3], a.item) || a_words[2].empty() || a_words[2].size() > Protocol::MAX_ANIM_EVENT ||
-				(n == 4 && a_words[4] != "quest" && a_words[4] != "later")) {
-				return bad("piece HEX on|off|EVENT CELL [quest|later]");
+				(n == 4 && !by && a_words[4] != "quest" && a_words[4] != "later")) {
+				return bad("piece HEX on|off|EVENT CELL [quest|later|by:HEX]");
 			}
 			a.said = std::string{ a_words[2] };
 			a.on = n == 4 && a_words[4] == "quest";

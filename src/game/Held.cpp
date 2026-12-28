@@ -222,7 +222,7 @@ namespace Held
 		}
 
 		// The thing's own script, run once more with our player as its user and told of a_told.
-		void Send(RE::TESObjectREFR* a_ref, const Place& a_place, const HeldRules::Run& a_told, std::string_view a_why, Clock::time_point a_now)
+		void Send(RE::TESObjectREFR* a_ref, const Place& a_place, const HeldRules::Run& a_told, std::string_view a_why, Clock::time_point a_now, bool a_friends = false)
 		{
 			const auto id = a_ref->GetFormID();
 			Keeps::BeforeUse();
@@ -230,7 +230,7 @@ namespace Held
 			{
 				std::lock_guard guard{ lock };
 				Know(a_place);
-				runs.push_back({ .ref = id, .from = from, .to = 0xFFFFFFFF, .told = a_told, .answers = HeldRules::Answers{ a_told }, .begun = a_now });
+				runs.push_back({ .ref = id, .from = from, .to = 0xFFFFFFFF, .told = a_told, .answers = HeldRules::Answers{ a_told, a_friends }, .begun = a_now });
 				Listen(a_now);
 				++counts.runs;
 				last = std::format("run {:08X}", id);
@@ -295,7 +295,7 @@ namespace Held
 					return;
 				}
 			}
-			Send(ref, *place, { place->bases.front(), 1 }, "for a friend's use that kept nothing", a_now);
+			Send(ref, *place, { place->bases.front(), 1 }, "for a friend's use that kept nothing", a_now, true);
 		}
 
 		// The things at rest: neither used nor run just now. Under the lock.
@@ -401,7 +401,11 @@ namespace Held
 					if (say.count != 0) {
 						const bool own = say.does == Do::kGame;
 						a_run.real = a_run.real || own;
-						each.Moved(a_place.ref, base, a_place.cell, true, own, Who::kNobody, Clock::now());
+						if (a_run.answers.Told()) {
+							each.Told(a_place.ref, base, a_place.cell, true);
+						} else {
+							each.Moved(a_place.ref, base, a_place.cell, true, own, Who::kNobody, Clock::now());
+						}
 					}
 					return Verdict{ .made = say.does == Do::kGame };
 				}
@@ -411,9 +415,13 @@ namespace Held
 					const auto say = a_run.answers.Give(any, each.GivesUs(a_place.ref, a_place.certain));
 					if (say.count != 0) {
 						a_run.real = a_run.real || say.does == Do::kGame;
+						if (a_run.answers.Told()) {
+							each.Told(a_place.ref, base, a_place.cell, false);
+							return Verdict{ .made = false };
+						}
 						each.Moved(a_place.ref, a_place.certain ? a_place.bases.front() : a_named.bases.front(), a_place.cell, false, false, Who::kNobody, Clock::now());
 					}
-					return Verdict{ .made = say.does == Do::kGame };
+					return Verdict{ .made = say.does == Do::kGame && !each.GivesTold(a_place.ref) };
 				}
 			}
 			return std::nullopt;
@@ -427,6 +435,10 @@ namespace Held
 			const auto now = Clock::now();
 			const auto base = a_place.certain ? a_place.bases.front() : a_named.bases.front();
 			Hush(a_place.ref, now + QUIET);
+			if (a_call.act == Act::kGive && each.GivesTold(a_place.ref)) {
+				logs::info("Held: {:08X} gives back what it was only told of before a load: not given", a_place.ref);
+				return Verdict{ .made = false };
+			}
 			++counts.uses;
 			kept.Moved(a_place.ref, a_call.stack, a_call.act == Act::kTake, now);
 			if (a_call.act == Act::kTake) {
