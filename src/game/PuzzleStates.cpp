@@ -350,9 +350,10 @@ namespace PuzzleStates
 						if (value.kind != PuzzleValue::kFloat || Protocol::PuzzleRealFits(value.real)) {
 							continue;
 						}
+						const std::string& variable = value.name;
 						std::lock_guard guard{ toldLock };
 						if (told.insert(a_used).second) {
-							logs::warn("Puzzles: {:08X} is not shared: {} of {} on {:08X} is {}, more than is sent", a_used, value.name, script.type, part.ref, value.real);
+							logs::warn("Puzzles: {:08X} is not shared: {} of {} on {:08X} is {}, more than is sent", a_used, variable, script.type, part.ref, value.real);
 						}
 						return;
 					}
