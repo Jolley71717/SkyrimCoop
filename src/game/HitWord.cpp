@@ -116,15 +116,16 @@ namespace HitWord
 		book.Landed({ a_npc->GetFormID(), a_attacker->GetFormID(), a_flags }, Clock::now());
 	}
 
-	void Kills(RE::Actor* a_npc, RE::Actor* a_attacker, std::uint8_t a_flags)
+	bool Kills(RE::Actor* a_npc, RE::Actor* a_attacker, std::uint8_t a_flags)
 	{
 		if (!active.load(std::memory_order_relaxed) || !a_npc || !a_attacker || !HitWordRules::ToldAsItKills(a_flags, a_npc->IsGhost())) {
-			return;
+			return false;
 		}
 		if (told.load(std::memory_order_relaxed) < 20) {
 			logs::info("HitWord: a friend's blow kills {:08X}: its scripts are told before it dies, struck by {:08X}", a_npc->GetFormID(), a_attacker->GetFormID());
 		}
 		Give(a_npc, a_attacker, a_flags);
+		return true;
 	}
 
 	void Frame()

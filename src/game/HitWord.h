@@ -14,7 +14,8 @@ namespace HitWord
 	// told). a_flags: Protocol::NpcHitFlags. Main thread.
 	void Landed(RE::Actor* a_npc, RE::Actor* a_attacker, std::uint8_t a_flags);
 	// A friend's hit is about to kill a_npc, which this game runs: its scripts are told of it now, as the engine tells them of a killing blow.
-	void Kills(RE::Actor* a_npc, RE::Actor* a_attacker, std::uint8_t a_flags);
+	// Whether they were: the blow has not Landed as well then, should it leave him alive.
+	bool Kills(RE::Actor* a_npc, RE::Actor* a_attacker, std::uint8_t a_flags);
 	// Once a tick in a session: the blows the engine did not report are told.
 	void Frame();
 	// The session ended.

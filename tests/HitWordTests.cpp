@@ -119,8 +119,11 @@ TEST("hit words: the blow that kills is told before it does, magic too, and no k
 	const auto told = npcs.find("HitWord::Kills(actor.get(), by, hit.flags);", hits);
 	const auto kill = npcs.find("actor->KillImpl(theirs ? by : nullptr, damage, true, false);", hits);
 	CHECK(hits != std::string::npos && told != std::string::npos && kill != std::string::npos && told < kill);
+	const auto once = npcs.find("if (!told) {", kill);  // left alive by it, his scripts do not hear of it twice
+	const auto landed = npcs.find("HitWord::Landed(actor.get(), by, hit.flags);", hits);
+	CHECK(npcs.find("told = HitWord::Kills(", hits) != std::string::npos && once != std::string::npos && landed != std::string::npos && once < landed && landed - once < 120);
 	const auto word = SourceTree::Read("src/game/HitWord.cpp");
-	const auto kills = word.find("void Kills(RE::Actor* a_npc");
+	const auto kills = word.find("bool Kills(RE::Actor* a_npc");
 	CHECK(kills != std::string::npos && word.find("Give(a_npc, a_attacker, a_flags);", kills) != std::string::npos);
 }
 

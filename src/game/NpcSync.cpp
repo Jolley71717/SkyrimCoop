@@ -5624,6 +5624,7 @@ namespace NpcSync
 					continue;
 				}
 			}
+			bool told = false;
 			if (script && scriptKill == CopyHealth::ScriptKill::kKillEssential) {
 				if (const auto why = KillEssential(actor.get(), theirs ? by : nullptr, damage); !why.empty()) {
 					TakeNobodys(run.id, now);
@@ -5636,7 +5637,7 @@ namespace NpcSync
 			} else if (killing && (script || !actor->IsEssential())) {
 				const OnWord word;  // the friend's: with no stand-in of theirs here it names no killer, and is still theirs
 				ActionLog::Did("kill", actor);
-				HitWord::Kills(actor.get(), by, hit.flags);
+				told = HitWord::Kills(actor.get(), by, hit.flags);
 				actor->KillImpl(theirs ? by : nullptr, damage, true, false);  // killed first, so the friend is its killer
 			}
 			if (damage > 0.0f) {
@@ -5652,7 +5653,9 @@ namespace NpcSync
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
 			Changes::Struck(actor.get());
-			HitWord::Landed(actor.get(), by, hit.flags);  // after what it took, as its scripts would find it
+			if (!told) {  // one that kills was told before it did, and not again where it left him alive
+				HitWord::Landed(actor.get(), by, hit.flags);  // after what it took, as its scripts would find it
+			}
 			if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {
 				Bosses::Struck(actor.get());
 			}
