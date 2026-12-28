@@ -106,6 +106,24 @@ TEST("hit words: a moment later the dead are told nothing, nor one another game 
 	CHECK(SourceTree::Read("src/game/HitWord.cpp").find("HitWordRules::StillTold(npc->IsDead(), NpcSync::OthersCopy(npc))") != std::string::npos);
 }
 
+TEST("hit words: the blow that kills is told before it does, magic too, and no kill that is no blow")
+{
+	CHECK(ToldAsItKills(Protocol::kHitKilling, false));
+	CHECK(ToldAsItKills(Protocol::kHitKilling | Protocol::kHitPower, false));
+	CHECK(ToldAsItKills(Protocol::kHitKilling | Protocol::kHitSpell, false));
+	CHECK(!ToldAsItKills(Protocol::kHitKilling | Protocol::kHitScript, false));
+	CHECK(!ToldAsItKills(Protocol::kHitKilling | Protocol::kHitKillMove, false));
+	CHECK(!ToldAsItKills(Protocol::kHitKilling, true));
+	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
+	const auto hits = npcs.find("void Hits(const Protocol::NpcHits& a_msg)");
+	const auto told = npcs.find("HitWord::Kills(actor.get(), by, hit.flags);", hits);
+	const auto kill = npcs.find("actor->KillImpl(theirs ? by : nullptr, damage, true, false);", hits);
+	CHECK(hits != std::string::npos && told != std::string::npos && kill != std::string::npos && told < kill);
+	const auto word = SourceTree::Read("src/game/HitWord.cpp");
+	const auto kills = word.find("void Kills(RE::Actor* a_npc");
+	CHECK(kills != std::string::npos && word.find("Give(a_npc, a_attacker, a_flags);", kills) != std::string::npos);
+}
+
 TEST("hit words: the game's side notes a friend's blow where it took effect, and tells the script machine alone")
 {
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");

@@ -5636,6 +5636,7 @@ namespace NpcSync
 			} else if (killing && (script || !actor->IsEssential())) {
 				const OnWord word;  // the friend's: with no stand-in of theirs here it names no killer, and is still theirs
 				ActionLog::Did("kill", actor);
+				HitWord::Kills(actor.get(), by, hit.flags);
 				actor->KillImpl(theirs ? by : nullptr, damage, true, false);  // killed first, so the friend is its killer
 			}
 			if (damage > 0.0f) {
