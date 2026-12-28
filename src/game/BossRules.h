@@ -4,13 +4,16 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Bosses whose script jumps them about or makes doubles of them (docs/DESIGN.md, "A boss who jumps and has doubles"), free of the
@@ -427,6 +430,45 @@ namespace BossRules
 		}
 		return a_one.last == Last::kAtRefuge || a_one.ghost || a_one.hides ? TOO_LONG : UNCALLED;
 	}
+
+	// Where scripts nobody has read yet moved their own NPC. One whom his script has step forward is out of the world until then, so the
+	// script is read only after it has moved him, and that move is the one that says where he belongs (Last). Kept by the script, as another
+	// on him may move him too; past MOST the oldest goes.
+	template <class Place>
+	class EarlyMoves
+	{
+	public:
+		static constexpr std::size_t MOST = 64;
+		void Note(std::uint32_t a_who, std::string_view a_script, Place a_place)
+		{
+			(void)Take(a_who, a_script);
+			if (moves.size() >= MOST) {
+				moves.pop_front();
+			}
+			moves.push_back({ a_who, std::string(a_script), std::move(a_place) });
+		}
+		// Now that the script is known: where it moved him last, which is asked for once.
+		[[nodiscard]] std::optional<Place> Take(std::uint32_t a_who, std::string_view a_script)
+		{
+			const auto it = std::ranges::find_if(moves, [&](const Move& a_m) { return a_m.who == a_who && a_m.script == a_script; });
+			if (it == moves.end()) {
+				return std::nullopt;
+			}
+			std::optional<Place> place{ std::move(it->place) };
+			moves.erase(it);
+			return place;
+		}
+		void Clear() { moves.clear(); }
+
+	private:
+		struct Move
+		{
+			std::uint32_t who = 0;
+			std::string   script;  // its type, lowered
+			Place         place;
+		};
+		std::deque<Move> moves;
+	};
 
 	// What is done to him as he is brought out. No ghost, wherever he goes: a runner's word can have made him one here (Guards) while our
 	// script, which had him elsewhere last, never did and so never ends it, and nobody could hit him again. In sight only where our own

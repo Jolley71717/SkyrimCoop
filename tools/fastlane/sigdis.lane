@@ -9,9 +9,11 @@
 #          has them back; again after 35 s, sooner by his health or once two doubles are dead. A double without health is deleted about a
 #          second later. His death clears them and sets stage 129, and his brother steps forward.
 # SCENE    The console starts the quest and sets 121; our player can't die. In `theirs` the friend is the bot, which has no scripts: it runs
-#          him and says the jump as his runner's game would. Our own script leads him in the later steps. All our blows are the pad's.
+#          him and says the jump as his runner's game would. Our own script leads him in the later steps. He and his doubles stand on
+#          ledges no way leads to, so our player shoots, by the pad.
 # HAPPENED `bosses`: placed= counts the doubles our script asked for and did not get, jumps= those our game made.
 # ELSE     Doubles also go at the next jump: jumps= is the same before and after each one is struck. A hidden copy is not a disabled one: both are read.
+# ENDS     In `falls` he is given 10 health by the console, so that an arrow is enough between two jumps.
 # BREAK    Without the rule our script makes three doubles while the friend runs him, and disables our copy (unit tests, red without it).
 # BACK     The story of the Gauldur brothers is near its end: load a save after it.
 # TWO GAMES ONLY: that the friend sees three doubles and not six, sees one go as it is killed, and that his real runner's crash in a jump
@@ -27,15 +29,17 @@ wait 8
 expect engine 14 3d == 1 60
 place 14 2373 14 156 90 -- scene: before the brothers
 expect engine 000ECECD 3d == 1 30 -- scene: he is there
-dev console player.setav onehanded 100
-dev console player.additem 000139B9 1 -- set-up: a sword
-dev console player.equipitem 000139B9
+dev console player.setav marksman 100
+dev console player.additem 0003B562 1 -- set-up: a long bow and iron arrows
+dev console player.additem 0001397D 60
+dev console player.equipitem 0003B562
+dev console player.equipitem 0001397D
 dev pad stick l 0 0 100 -- plugs the virtual pad in
 wait 2
 dev pad button x 100 -- set-up: drawn
 wait 3
 dev where
-expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's sword is out
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's bow is out
 dev console startquest dunGauldursonQST
 bot friend --live 1 --x 2373 --y -160 --z 156 --cell 00015226 --worldspace 0 --radius 0 --seconds 300 --do '2:claim:ECECD:fight;6:claim:ECECD:fight;10:claim:ECECD:fight;14:claim:ECECD:fight;18:claim:ECECD:fight;22:claim:ECECD:fight;26:claim:ECECD:fight;30:claim:ECECD:fight;34:claim:ECECD:fight;38:claim:ECECD:fight;42:claim:ECECD:fight;46:claim:ECECD:fight;50:claim:ECECD:fight;54:claim:ECECD:fight;58:claim:ECECD:fight;62:claim:ECECD:fight;66:claim:ECECD:fight;70:claim:ECECD:fight;74:claim:ECECD:fight;78:claim:ECECD:fight;82:claim:ECECD:fight'
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
@@ -47,7 +51,7 @@ need game
 set PLACED 'bosses' ' placed=([0-9]+) '
 set JUMPS 'bosses' ' jumps=([0-9]+) '
 dev console setstage dunGauldursonQST 121 -- scene: his fight begins
-watch 20 ' placed=${PLACED+3} ' bosses 'placed=\S+ '
+watch 20 ' placed=${PLACED+3} ' bosses '^.+$'
 expect reply ' placed=${PLACED+3} ' -- happened: our script asked for its three doubles
 wait 5
 dev bosses
@@ -69,7 +73,7 @@ expect reply ' npc=000ECECD disabled=0 drawn=0 ' -- happened: he is out of sight
 expect engine 000ECECD culled == 1 5 -- happened
 stop bot:friend -- and crashes: no goodbye
 wait until game 'Players: player [0-9]+ left' 40
-watch 30 ' role=run ' 'npcs 000ECECD' 'role=\S+ '
+watch 30 ' role=run ' 'npcs 000ECECD' '^.+$'
 expect reply ' role=run ' -- happened: our game runs him now
 watch 20 ' copy=0 disabled=0 ghost=0 dead=0 script=\S+ jumps=1 ' 'bosses 000ECECD' '^.+$'
 expect reply ' copy=0 disabled=0 ghost=0 dead=0 script=\S+ jumps=1 ' -- check: he stands in the world and can be hit (a jump of our own script's may come first)
@@ -80,7 +84,7 @@ bot second --live 1 --watch 000ECECD --x 2373 --y -160 --z 156 --cell 00015226 -
 wait until bot:second 'welcomed as player ([0-9]+)' 15
 wait 3
 set MADE 'bosses' ' jumps=([0-9]+) '
-watch 60 ' jumps=(?!$MADE )[0-9]+ ' bosses 'jumps=\S+ '
+watch 60 ' jumps=(?!$MADE )[0-9]+ ' bosses '^.+$'
 expect reply ' jumps=(?!$MADE )[0-9]+ ' -- happened: our script leads him, and he jumps
 wait until bot:second 'npc 000ECECD is changed ' 15 -- check: the friend is told that he is away
 wait until bot:second 'npc 000ECECD is itself again ' 20 -- check: and that he is back
@@ -90,22 +94,29 @@ expect reply '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' -- check: th
 set NOW 'bosses' ' jumps=([0-9]+) '
 set ONE 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8})'
 tell bot:second hit $ONE 5000 -- the friend's blow
-watch 6 '^npcs=((?!local=$ONE ).)*$' 'npcs list' 'npcs=[0-9]+'
-dev 'npcs list'
+watch 6 '^npcs=((?!local=$ONE ).)*$' 'npcs list' '^.+$'
 expect reply '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){2}$' -- check: that double is gone, two are left
 set TWO 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8})'
-fight $TWO 25 until 'npcs list' '^npcs=((?!local=$TWO ).)*$' -- check: our own blow takes the next
+shoot $TWO 6 within 22 until 'describe $TWO' ' dead=1 ' -- check: our own arrow takes the next
 dev bosses
 expect reply ' jumps=$NOW ' -- happened: no jump took either of them
 step falls
 need game
-fight 000ECECD 500 until 'quest dunGauldursonQST' ' done=\S*\b129\b' -- happened: he falls by our blows, and his script says so
+set LAST 'bosses' ' jumps=([0-9]+) '
+watch 60 ' jumps=(?!$LAST )[0-9]+ ' bosses '^.+$'
+expect reply ' jumps=(?!$LAST )[0-9]+ ' -- scene: he jumped just now, and stays for half a minute
+watch 15 ' disabled=0 ghost=0 dead=0 ' 'bosses 000ECECD' '^.+$' -- scene: he is back
+dev console 000ECECD.setav health 10 -- scene: weak
+shoot 000ECECD 6 within 26 until 'quest dunGauldursonQST' ' done=\S*\b129\b' -- happened: he falls by our arrow, and his script says so
 wait 4
 dev 'npcs list'
 expect reply '^npcs=((?!spawner=).)*$' -- check: none of his doubles is left
-watch 20 ' done=\S*\b130\b' 'quest dunGauldursonQST' 'done=\S+ '
+watch 20 ' done=\S*\b130\b' 'quest dunGauldursonQST' '^.+$'
 expect reply ' done=\S*\b130\b' -- check: the story goes on to his brother
 tell bot:second quit
 expect exit bot:second 0
 dev pad off
+dev console coc RiverwoodSleepingGiantInn -- away from his brother, or our player dies as it can again
+wait 8
+expect engine 14 3d == 1 60
 dev godmode off

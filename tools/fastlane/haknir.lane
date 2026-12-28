@@ -2,17 +2,20 @@
 # "A refuge"). About nine minutes. `sigdis` may follow in the same game. Not yet seen in a game.
 #   tools\fastlane\fastlane.ps1 haknir
 #
-# CLAIM    One left at his refuge by a friend who went comes out, and can be hit; one whose crew's wave our player fights is left there until
-#          his own script has him back.
-# COVERS   BossRules::Patience and BroughtOut, Bosses::Tend, Judge for a retreat.
+# CLAIM    One left at his refuge by a friend who went comes out at once, to where our script had him; one whose crew's wave our
+#          player fights is left there until his own script has him back.
+# COVERS   BossRules::Patience and EarlyMoves, Bosses::Tend, Judge for a retreat.
 # ENGINE   Read in the game's data. Stage 90 has his script put him before the player. Below 70 of 100 of his health he is a ghost, moves
 #          to a place with no way out on foot and sends a wave; with that wave dead he is no ghost and stands at another place.
 # SCENE    The console starts the quest and sets 90; our player can't die. The bot, which has no scripts, runs him first, stands at his
-#          refuge with him and says that he is a ghost, as his runner's game would. After it left no friend is in the session.
-# HAPPENED He is read at the refuge, as a ghost, each time.
+#          refuge with him. After it left no friend is in the session.
+#          Our own script steps him forward meanwhile, which ends his ghost for everybody (it does as he appears), and only our game may
+#          put that on again: so at the refuge he is a ghost in `wave` alone.
+# HAPPENED He is read at the refuge each time.
 # ELSE     In `wave` our own look could have brought him out: caughtup= is the same after it as before.
-# BREAK    Without the look he stands at x -6335 for good; without BroughtOut he comes out a ghost (unit tests, red without them).
+# BREAK    Without the look he stands at x -6335 for good; without EarlyMoves he does so for 3 minutes, not 5 s (unit tests, red without them).
 # BACK     The quest is near its end: load a save after it.
+# NOT SHOWN: that who comes out as a ghost is none after it (BroughtOut): a unit test alone.
 # TWO GAMES ONLY: both games' scripts at different places in the fight, and a runner's own retreat as the friend sees it.
 title Haknir is brought out of the refuge a friend left him in, and not out of his crew's wave
 step setup
@@ -44,18 +47,17 @@ need game
 dev console setstage DLC2dunHaknirTreasureQST 90 -- scene: he comes
 expect engine 04037FEA 3d == 1 60
 wait 8 -- our script had him where he comes to
-tell bot:friend guard 4037FEA ghost on
 expect engine 04037FEA x <= -6000 15 -- happened: he stands at the refuge, where his runner has him
-expect engine 04037FEA ghost == 1 10 -- happened: a ghost
 dev npcs 04037FEA
 expect reply ' role=copy ' -- happened: the friend's
 set OUT 'bosses' ' caughtup=([0-9]+) '
 tell bot:friend quit
 expect exit bot:friend 0
-watch 60 ' caughtup=${OUT+1} ' bosses 'caughtup=\S+ '
+watch 30 ' caughtup=${OUT+1} ' bosses '^.+$'
 expect reply ' caughtup=${OUT+1} ' -- check: our game brings him out
 expect engine 04037FEA x >= -2500 10 -- check: to where our script had him
-expect engine 04037FEA ghost == 0 10 -- check: and blows reach him again
+dev npcs 04037FEA
+expect reply ' role=run ' -- happened: ours by then
 step wave
 need game
 set STILL 'bosses' ' caughtup=([0-9]+) '
@@ -66,4 +68,7 @@ expect engine 04037FEA x >= -4500 15 -- check: he stands before the player again
 dev bosses
 expect reply ' caughtup=$STILL ' -- check: by his script alone, not by our look
 dev pad off
+dev console coc RiverwoodSleepingGiantInn -- away from him, or our player dies as it can again
+wait 8
+expect engine 14 3d == 1 60
 dev godmode off

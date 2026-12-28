@@ -1,5 +1,5 @@
 # Karstaag (DLC2dunKarstaagQST): his ice wraiths, called by a friend's blows alone (docs/DESIGN.md, "Helpers called at the player's
-# blow"). About four minutes. May follow `haknir` and `sigdis` in the same game. Not yet seen in a game.
+# blow"). About four minutes. May follow `haknir` and `sigdis` in the same game. Seen in a game up to the word to his script; the wraiths not yet.
 #   tools\fastlane\fastlane.ps1 karstaag
 #
 # CLAIM    A friend who fights him alone, while our game runs him, has him call his wraiths.
@@ -9,6 +9,7 @@
 # SCENE    The console starts the quest, sets 20 and gives him 1000 health. Our player stands in the yard, can't die and strikes nobody.
 #          All blows are the friend's, the bot's.
 # HAPPENED struck= counts the blows given to his script as the player's.
+#          He heals about 8 to 13 of his 1000 health a second, so the friend's big blow goes well below the mark.
 # ELSE     Our player strikes nothing. There is no wraith before the friend's first blow, nor after one that leaves him above 80.
 # BREAK    Without the rule struck= stays and no wraith comes (unit tests, red without it).
 # BACK     Karstaag's quest is under way: load a save after it.
@@ -50,7 +51,7 @@ dev 'npcs list'
 expect reply '^npcs=((?!spawner=).)*$' -- check: no wraith yet
 step wave
 need game
-tell bot:friend hit 4019666 200 -- below 80 of 100
+tell bot:friend hit 4019666 350 -- well below 80 of 100, above 40
 wait 3
 tell bot:friend hit 4019666 5 -- a storm of his may have been on at the last
 wait 6
@@ -63,4 +64,7 @@ watch 30 '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' 'npcs list' '^.+
 expect reply '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){3}$' -- check: three wraiths came for the friend's blows
 tell bot:friend quit
 expect exit bot:friend 0
+dev console coc RiverwoodSleepingGiantInn -- away from him, or our player dies as it can again
+wait 8
+expect engine 14 3d == 1 60
 dev godmode off

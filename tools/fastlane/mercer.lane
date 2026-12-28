@@ -37,21 +37,21 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until bot:friend 'owner 00022651 player [0-9]+ \(ours\)' 25 -- scene: the friend's game runs him
 tell bot:friend keep 22651 1B07C
 tell bot:friend mark 22651 0
-watch 15 ' follows=1 ' 'marks 22651' 'mark=\S+ '
+watch 15 ' follows=1 ' 'marks 22651' '^.+$'
 expect reply 'mark=7 value=0 unseen=0 follows=1 ' -- scene: the copy goes by his runner's value
 step theirs
 need game
 tell bot:friend scene E6C27 21554 1 5 22651 -- scene: the friend's game leads the fight's scene, in its last phase: ours is never further on, and takes no lead
 tell bot:friend mark 22651 3
 dev console setstage TG08B 40 -- scene: the fight begins, and our script with it
-watch 60 ' value=3 unseen=1 ' 'marks 22651' 'value=\S+ '
+watch 60 ' value=3 unseen=1 ' 'marks 22651' '^.+$'
 expect reply ' value=3 unseen=1 follows=1 ' -- check: his runner has him unseen
 wait 30 -- the 5 to 15 s our script waits between two retreats are over
 set PUTS 'marks 22651' ' puts=([0-9]+)'
 tell bot:friend mark 22651 0
-watch 10 ' value=0 unseen=0 ' 'marks 22651' 'value=\S+ '
+watch 10 ' value=0 unseen=0 ' 'marks 22651' '^.+$'
 expect reply ' value=0 unseen=0 follows=1 ' -- check: and seen again
-watch 90 ' puts=${PUTS+2}$' 'marks 22651' 'puts=\S+'
+watch 90 ' puts=${PUTS+2}$' 'marks 22651' '^.+$'
 expect reply ' puts=${PUTS+2}$' -- happened: one for his runner's 0, and one because our script would hide him again
 wait 3
 dev 'marks 22651'
@@ -65,13 +65,16 @@ bot second --live 1 --watch 00022651 --x 10945 --y 15476 --z -6706 --cell 000466
 wait until bot:second 'welcomed as player ([0-9]+)' 15
 tell bot:friend quit
 expect exit bot:friend 0
-watch 30 ' role=run ' 'npcs 00022651' 'role=\S+ '
+watch 30 ' role=run ' 'npcs 00022651' '^.+$'
 expect reply ' role=run ' -- happened: our game runs him now
-watch 90 ' value=[1-6] unseen=1 follows=0 ' 'marks 22651' 'value=\S+ '
+watch 90 ' value=[1-6] unseen=1 follows=0 ' 'marks 22651' '^.+$'
 expect reply ' value=[1-6] unseen=1 follows=0 ' -- check: our script hides him
 wait until bot:second 'npc 00022651 mark [1-6] ' 15 -- check: and the friend is told
-watch 60 ' value=0 unseen=0 follows=0 ' 'marks 22651' 'value=\S+ '
+watch 60 ' value=0 unseen=0 follows=0 ' 'marks 22651' '^.+$'
 expect reply ' value=0 unseen=0 follows=0 ' -- check: he comes back
 tell bot:second quit
 expect exit bot:second 0
+dev console coc RiverwoodSleepingGiantInn -- away from him, or our player dies as it can again
+wait 8
+expect engine 14 3d == 1 60
 dev godmode off

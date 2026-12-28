@@ -444,8 +444,8 @@ taller, smaller or hung elsewhere can't be hit so. Not yet seen in a game; the s
 | `talks` | anywhere (it jumps to High Hrothgar), the main story's MQ302 not begun; load a save again after | a friend bargains at the peace talks, and our own world would answer otherwise: the friend's answer is made here and not ours, one scene plays, and the talks go on by it. About four minutes. Not played yet |
 | `harkon` | anywhere (it jumps to his hall), Dawnguard's last quest not begun; load a save again after | Harkon run by a friend's game: his script does not begin here, our blows leave him the friend's, his other body dies here on the friend's word though a script holds its death back, and let go of he is led by our script |
 | `harkonend` | two real games ([below](#two-games)), Dawnguard's last quest begun in neither | Harkon fought to his end with the pad: three times at his shrine, where the friend's arrow from Auriel's Bow brings his shield down in the game that runs him; the quest's end and the opened door in both (not yet seen in a game) |
-| `sigdis` | anywhere (it jumps to `ReachwaterRock01`), the Gauldur brothers' last quest not begun; load a save after it | Sigdis run by a friend: our script makes none of his doubles or jumps; the friend crashes in the middle of a jump: he stands here, to be hit; run by our game: three doubles, the jump told once, a double gone by the friend's blow and by ours, none left at his fall (not yet seen in a game) |
-| `haknir` | anywhere (it jumps to `DLC2GyldenhulBarrow01`), Haknir's quest not begun; load a save after it. `sigdis` may follow in the same game | Haknir left at his refuge by a friend who goes: he comes out and can be hit; then alone, a wave of his crew's: he waits it out and his own script has him back (not yet seen in a game) |
+| `sigdis` | anywhere (it jumps to `ReachwaterRock01`), the Gauldur brothers' last quest not begun; load a save after it | Sigdis run by a friend: our script makes none of his doubles or jumps; the friend crashes in the middle of a jump: he stands here, to be hit; run by our game: three doubles, the jump told once, a double gone by the friend's blow and by our arrow, none left at his fall; our player shoots, as no way leads up to his ledges (not yet seen in a game) |
+| `haknir` | anywhere (it jumps to `DLC2GyldenhulBarrow01`), Haknir's quest not begun; load a save after it. `sigdis` may follow in the same game | Haknir left at his refuge by a friend who goes: he comes out within seconds, to where our own script had him; then alone, a wave of his crew's: he waits it out and his own script has him back (not yet seen in a game) |
 | `karstaag` | anywhere (it goes to Solstheim), his quest not begun; load a save after it. May follow `haknir` and `sigdis` in the same game | a friend strikes Karstaag, whom our game runs, and our player nobody: above 80 of 100 of his health no wraith comes, below it three (not yet seen in a game) |
 | `mercer` | anywhere (it goes to Irkngthand), his quest not begun; load a save after it | Mercer, whom the friend's game runs, is not hidden by our own script, is unseen and seen again as his runner says, and once our game runs him our script hides him and the friend is told (not yet seen in a game) |
 | `harkonswap` | the same as `harkon` | Harkon left by his runner in his other body: this game's script is put on it, goes on, and asks for his first body |
@@ -666,7 +666,9 @@ watch 130 'current=10 ' 'describe 00029985' 'package=\S+| x=\S+' 'quest MS06Star
 The runner asks each dev command once a second and keeps every match of the regex after it; of `server` or `bot:<name>` it keeps
 the newest line of the step that matches. It ends at the seconds given, or when the first regex matches the reading. A reading
 is shown when it differs from the one before it, and all of them stay in the run's folder (`watch-NN-<step>.txt`, with
-`-KeepLogs` or on a FAIL). It judges nothing by itself: the last reading is the reply an `expect reply` after it looks at.
+`-KeepLogs` or on a FAIL). It judges nothing by itself: the last reading is the reply an `expect reply` after it looks at. What is kept is
+trimmed, and the end is looked for in that alone: ' role=run ' never matches a kept 'role=\S+ ' (`-Check` refuses that). Keep the whole
+answer, `'^.+$'`, when more than the one word is looked for.
 
 ## Two games
 

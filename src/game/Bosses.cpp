@@ -57,6 +57,7 @@ namespace Bosses
 		// The bosses with a refuge (BossRules::Shape) met here, and where our script last moved each, made or left out.
 		constexpr std::size_t                       MAX_REFUGED = 64;
 		std::map<RE::FormID, RE::ObjectRefHandle>   refuged;  // under lock
+		BossRules::EarlyMoves<RE::ObjectRefHandle>  early;    // under lock
 		std::map<RE::FormID, BossRules::Patient>    patients;  // main thread
 		constexpr auto                              LOOK_EVERY = std::chrono::seconds(1);
 		constexpr auto                              FIND_EVERY = std::chrono::seconds(5);
@@ -202,7 +203,7 @@ namespace Bosses
 		}
 
 		// Our script moves one who has a refuge, whether it is made or left out.
-		void NotePlace(RE::FormID a_own, const StackFrame& a_call)
+		void NotePlace(RE::FormID a_own, const StackFrame& a_call, const std::string& a_script, bool a_known)
 		{
 			const auto& to = a_call.GetStackFrameVariable(0, a_call.GetPageForFrame());
 			const auto  place = to.IsObject() ? to.Unpack<RE::TESObjectREFR*>() : nullptr;
@@ -210,7 +211,9 @@ namespace Bosses
 				return;
 			}
 			std::scoped_lock l{ lock };
-			if (refuged.size() < MAX_REFUGED || refuged.contains(a_own)) {
+			if (!a_known) {
+				early.Note(a_own, a_script, place->GetHandle());
+			} else if (refuged.size() < MAX_REFUGED || refuged.contains(a_own)) {
 				refuged[a_own] = place->GetHandle();
 			}
 		}
@@ -465,6 +468,7 @@ namespace Bosses
 		std::scoped_lock l{ lock };
 		stuck.clear();
 		refuged.clear();
+		early.Clear();
 	}
 
 	void Frame()
@@ -507,8 +511,9 @@ namespace Bosses
 			return false;
 		}
 		if (a_call == BossRules::Call::kMove && !copy) {  // made: only noted, and no script is read for it on this thread
-			if (const auto known = Known(PexRead::Lowered(caller->owningObjectType->GetName())); known && !known->refuges.empty()) {
-				NotePlace(own->GetFormID(), *call);
+			const auto script = PexRead::Lowered(caller->owningObjectType->GetName());
+			if (const auto known = Known(script); !known || !known->refuges.empty()) {
+				NotePlace(own->GetFormID(), *call, script, known.has_value());
 			}
 			return false;
 		}
@@ -519,7 +524,7 @@ namespace Bosses
 		const char* event = first->owningFunction ? first->owningFunction->GetName().c_str() : nullptr;
 		const auto  shape = ShapeOf(caller->owningObjectType->GetName());
 		if (a_call == BossRules::Call::kMove && !shape.refuges.empty()) {
-			NotePlace(own->GetFormID(), *call);
+			NotePlace(own->GetFormID(), *call, {}, true);
 		}
 		switch (BossRules::Judge(shape, a_call, { .onOwn = onOwn, .copy = copy, .ending = event && BossRules::IsEnding(event) })) {
 		case BossRules::Answer::kLeaveOut:
@@ -626,13 +631,16 @@ namespace Bosses
 				}
 				const auto scripts = ScriptsOf(actor.get());
 				ReadUnread(scripts);
-				if (std::ranges::any_of(scripts, [](const auto& a_script) {
-						const auto known = Known(PexRead::Lowered(a_script->GetTypeInfo()->GetName()));
-						return known && !known->refuges.empty();
-					})) {
+				for (const auto& script : scripts) {
+					const auto type = PexRead::Lowered(script->GetTypeInfo()->GetName());
+					const auto known = Known(type);
+					if (!known || known->refuges.empty()) {
+						continue;
+					}
 					std::scoped_lock l{ lock };
+					const auto       moved = early.Take(actor->GetFormID(), type);
 					if (refuged.size() < MAX_REFUGED) {
-						refuged.try_emplace(actor->GetFormID());
+						refuged.try_emplace(actor->GetFormID(), moved.value_or(RE::ObjectRefHandle{}));
 					}
 				}
 			}

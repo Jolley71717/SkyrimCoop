@@ -185,7 +185,11 @@ function Test-Line([string[]]$t) {
 			if ($n -ne 2 -or $t[1] -notmatch '^[0-9]+(\.[0-9]+)?$') { return 'wait wants <seconds> or until <game|server|bot:name> <regex> <seconds>' }
 		}
 		'watch' {
-			if ($n -ge 5 -and $n % 2 -eq 1 -and $t[1] -match '^[1-9][0-9]*$' -and '' -notmatch $t[2]) { return '' }
+			if ($n -ge 5 -and $n % 2 -eq 1 -and $t[1] -match '^[1-9][0-9]*$' -and '' -notmatch $t[2]) {
+				# What is kept is trimmed, so one kept word has no space around it for the end to match.
+				if ($n -eq 5 -and $t[2] -match '^ | $' -and $t[4] -match '^[^|.]*$') { return "watch never ends by '$($t[2])': of the answer it keeps '$($t[4])' alone, with no space around it; keep '^.+$'" }
+				return ''
+			}
 			return 'watch wants <seconds> <regex that ends it> then pairs of <dev command | server | bot:name> <regex of what to keep>'
 		}
 		'waitfor' { if ($n -ne 4 -or $t[1] -notmatch $SOURCE_RE -or $t[3] -notmatch '^[0-9]+$') { return 'waitfor wants <game|server|bot:name> <regex> <seconds>' } }

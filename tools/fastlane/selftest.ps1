@@ -1482,6 +1482,8 @@ watch 30 'sit=3' 'describe standin' ' sit=\S+' 'where' 'nothing like it'
 expect reply 'sit=3 \| -$' -- ended by its regex
 "@
 	Test-Case 'watch: readings until its regex or its time, the last one judged' @($watch) 0 @('watched for [34] s, and /sit=3/ never came', 'PASS +its last reading', 'watched for [01] s, until /sit=3/', 'PASS +ended by its regex') @('  FAIL  ')
+	$bad = Write-Lane 'watch-trimmed' "title one that never ends`nstep one`nwatch 5 ' role=run ' 'npcs 14' 'role=\S+ '"
+	Test-Case 'watch, a space around the one word kept: exit 2 in -Check' @($bad, '-Check') 2 @('watch never ends by')
 	foreach ($case in @(@('no pair', "watch 5 'x=1' 'where'"), @('an end that matches nothing at all', "watch 5 'x*' 'where' 'cell'"))) {
 		$bad = Write-Lane 'watch-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "watch, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @('watch wants <seconds>', 'does not read')

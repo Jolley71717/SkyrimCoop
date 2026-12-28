@@ -215,6 +215,32 @@ TEST("bosses: a friend's blow is given as the player's to no script that does an
 	CHECK(!Calls(BLOW, CALL, { Fn("OnEndState", { On("SetStage", "::Story_var") }) }));
 }
 
+TEST("bosses: a move made before its script was read is known once it is")
+{
+	BossRules::EarlyMoves<int> early;
+	early.Note(1, "boss", 10);
+	early.Note(1, "boss", 11);  // the last one counts
+	early.Note(1, "other", 12);
+	early.Note(2, "boss", 13);
+	CHECK(early.Take(1, "boss") == 11);
+	CHECK(!early.Take(1, "boss"));  // once: what he does later is noted at the time
+	CHECK(early.Take(2, "boss") == 13);
+	CHECK(early.Take(1, "other") == 12);
+	for (std::uint32_t i = 0; i <= BossRules::EarlyMoves<int>::MOST; ++i) {
+		early.Note(100 + i, "boss", static_cast<int>(i));
+	}
+	CHECK(!early.Take(100, "boss"));  // the oldest went
+	CHECK(early.Take(101, "boss") == 1);
+	early.Clear();
+	CHECK(!early.Take(102, "boss"));
+
+	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
+	CHECK(bosses.find("!known || !known->refuges.empty()") != std::string::npos);
+	CHECK(bosses.find("refuged.try_emplace(actor->GetFormID(), moved.value_or(RE::ObjectRefHandle{}));") != std::string::npos);
+	const auto forget = bosses.find("void ForgetWorld()");
+	CHECK(forget != std::string::npos && bosses.substr(forget, bosses.find("\n\t}\n", forget) - forget).find("early.Clear();") != std::string::npos);
+}
+
 TEST("bosses: a friend's blow is given as the player's where he is run, and to that script alone")
 {
 	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
