@@ -4712,7 +4712,7 @@ namespace NpcSync
 			};
 			std::vector<Flyer> flyers;
 			std::vector<std::pair<RE::NiPointer<RE::Actor>, bool>> landing;  // begun since the last tick; whether its runner stands
-			std::vector<std::pair<RE::NiPointer<RE::Actor>, std::uint8_t>> marks;  // copies and the value their runner's script hides them by
+			std::vector<std::pair<RE::NiPointer<RE::Actor>, std::optional<std::uint8_t>>> marks;  // copies and the value their runner's script hides them by; none: no longer
 			{
 				std::scoped_lock l{ copyLock };
 				for (auto& [key, copy] : copies) {
@@ -4725,8 +4725,8 @@ namespace NpcSync
 					const bool flies = there && Flying(actor.get());
 					const bool runnerFlies = (copy.lastDrawn.flags & Protocol::kFlying) != 0;
 					const auto fly = there ? FlyStateOf(actor.get()) : RE::FLY_STATE::kNone;
-					if (there && copy.graph.mark) {
-						marks.emplace_back(actor, *copy.graph.mark);
+					if (there && (copy.graph.mark || Marks::Follows(copy.actorId))) {
+						marks.emplace_back(actor, copy.graph.mark);
 					}
 					if (there) {
 						if (const auto was = std::exchange(copy.flew, fly); fly == RE::FLY_STATE::kLanding && was != fly) {

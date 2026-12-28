@@ -1,5 +1,5 @@
 # Mercer Frey's last fight (TG08B, Irkngthand): he is unseen when the game that runs him has him so (docs/DESIGN.md, "Unseen by a value a
-# script sets"). About seven minutes. Not yet seen in a game.
+# script sets"). About nine minutes. Not yet seen in a game.
 #   tools\fastlane\fastlane.ps1 mercer
 #
 # CLAIM    Our script does not hide a copy of him; his runner's word does, and shows him again; once our game runs him our script hides him,
@@ -60,10 +60,22 @@ dev 'marks 22651'
 expect reply ' value=0 unseen=0 follows=1 ' -- check: he stays seen, as his runner has it
 dev npcs 00022651
 expect reply ' role=copy ' -- happened: he was the friend's all the while
+tell bot:friend mark 22651 5
+watch 20 ' value=5 unseen=1 ' 'marks 22651' '^.+$'
+expect reply ' value=5 unseen=1 follows=1 ' -- check: unseen a second time
+tell bot:friend mark 22651 0
+watch 10 ' value=0 unseen=0 ' 'marks 22651' '^.+$'
+expect reply ' value=0 unseen=0 follows=1 ' -- check: and seen again
+tell bot:friend mark 22651 off
+watch 10 ' follows=0 ' 'marks 22651' '^.+$'
+expect reply ' follows=0 ' -- check: his runner says no value any longer: the copy is let go of
+tell bot:friend mark 22651 0
+watch 10 ' follows=1 ' 'marks 22651' '^.+$'
+expect reply ' value=0 .*follows=1 ' -- happened: and follows again
 tell bot:friend sceneover E6C27
 step ours
 need game
-bot second --live 1 --watch 00022651 --x 10945 --y 15476 --z -6706 --cell 000466CB --worldspace 0 --radius 0 --seconds 300
+bot second --live 1 --watch 00022651 --x 10945 --y 15476 --z -6706 --cell 000466CB --worldspace 0 --radius 0 --seconds 500
 wait until bot:second 'welcomed as player ([0-9]+)' 15
 tell bot:friend quit
 expect exit bot:friend 0
@@ -74,6 +86,13 @@ expect reply ' value=[1-6] unseen=1 follows=0 ' -- check: our script hides him
 wait until bot:second 'npc 00022651 mark [1-6] ' 15 -- check: and the friend is told
 watch 60 ' value=0 unseen=0 follows=0 ' 'marks 22651' '^.+$'
 expect reply ' value=0 unseen=0 follows=0 ' -- check: he comes back
+wait until bot:second 'npc 00022651 mark 0 ' 15 -- check: and the friend is told that too
+watch 90 ' value=[1-6] unseen=1 follows=0 ' 'marks 22651' '^.+$'
+expect reply ' value=[1-6] unseen=1 follows=0 ' -- check: our script hides him a second time
+wait until bot:second 'npc 00022651 mark [1-6] ' 15 -- check: the friend is told
+watch 60 ' value=0 unseen=0 follows=0 ' 'marks 22651' '^.+$'
+expect reply ' value=0 unseen=0 follows=0 ' -- check: and he comes back
+wait until bot:second 'npc 00022651 mark 0 ' 15 -- check: the friend is told
 tell bot:second quit
 expect exit bot:second 0
 dev console coc RiverwoodSleepingGiantInn -- away from him, or our player dies as it can again

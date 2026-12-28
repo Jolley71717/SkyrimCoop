@@ -91,6 +91,14 @@ TEST("marks: said by the runner, put on the copy, and given back wherever a copy
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
 	CHECK(npcs.find("graph.mark = Marks::Of(a_actor);") != std::string::npos);
 	CHECK(npcs.find("Marks::Follow(actor.get(), mark);") != std::string::npos);
+	// A runner that says none any longer: the copy is not kept at the last one.
+	CHECK(npcs.find("if (there && (copy.graph.mark || Marks::Follows(copy.actorId))) {") != std::string::npos);
+	CHECK(npcs.find("marks.emplace_back(actor, copy.graph.mark);") != std::string::npos);
+	const auto side = SourceTree::Read("src/game/Marks.cpp");
+	const auto follow = side.find("void Follow(");
+	REQUIRE(follow != std::string::npos);
+	const auto none = side.find("if (!a_runners) {\n\t\t\tLetGo(a_actor);\n\t\t\treturn;", follow);
+	CHECK(none != std::string::npos && none < side.find("held.find", follow));
 	const auto go = npcs.find("void LetCopyGo(");
 	REQUIRE(go != std::string::npos);
 	const auto given = npcs.find("Marks::LetGo(a_actor);", go);

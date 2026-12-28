@@ -39,7 +39,8 @@ namespace Marks
 		}
 
 		// Which value an ability of a_actor's hides them by. The engine asks an ability's conditions again each second and takes the effect
-		// off or puts it on by the answer (ActiveEffect::EvaluateConditions, +5BB470; SE +53E3E0), on a copy too.
+		// off or puts it on by the answer (ActiveEffect::EvaluateConditions, +5BB470; SE +53E3E0), on a copy too. Off, it stays in the list,
+		// marked so (+5BB6C0): the list loses only what is dispelled (+5D2080). So a value of 0 is found and said like any other.
 		std::optional<RE::ActorValue> Which(RE::Actor* a_actor)
 		{
 			const auto target = a_actor->AsMagicTarget();
@@ -87,8 +88,14 @@ namespace Marks
 		return values ? MarkRules::Said(values->GetActorValue(*which)) : std::nullopt;
 	}
 
-	void Follow(RE::Actor* a_actor, std::uint8_t a_runners)
+	bool Follows(std::uint32_t a_id) { return held.contains(a_id); }
+
+	void Follow(RE::Actor* a_actor, std::optional<std::uint8_t> a_runners)
 	{
+		if (!a_runners) {
+			LetGo(a_actor);
+			return;
+		}
 		const auto values = a_actor ? a_actor->AsActorValueOwner() : nullptr;
 		if (!values) {
 			return;
@@ -102,7 +109,7 @@ namespace Marks
 			it = held.try_emplace(a_actor->GetFormID(), Held{ .handle = a_actor->GetHandle(), .which = *which, .kept = {} }).first;
 			logs::info("NPCs: {:08X}, a copy, is seen or unseen as its runner says", a_actor->GetFormID());
 		}
-		if (const auto put = it->second.kept.Follow(values->GetActorValue(it->second.which), a_runners)) {
+		if (const auto put = it->second.kept.Follow(values->GetActorValue(it->second.which), *a_runners)) {
 			Put(a_actor, it->second.which, *put);
 		}
 	}

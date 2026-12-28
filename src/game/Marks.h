@@ -15,8 +15,10 @@ namespace Marks
 {
 	// Of an NPC this game runs: the value an ability of theirs hides them by, to be said with their state; none for nearly everyone.
 	[[nodiscard]] std::optional<std::uint8_t> Of(RE::Actor* a_actor);
-	// A copy is given its runner's.
-	void Follow(RE::Actor* a_actor, std::uint8_t a_runners);
+	// A copy is given its runner's; if its runner says none (any longer) it is let go of.
+	void Follow(RE::Actor* a_actor, std::optional<std::uint8_t> a_runners);
+	// Whether a copy has its runner's.
+	[[nodiscard]] bool Follows(std::uint32_t a_id);
 	// No copy any longer: the script here finds what it set itself.
 	void LetGo(RE::Actor* a_actor);
 	void LetAllGo();
