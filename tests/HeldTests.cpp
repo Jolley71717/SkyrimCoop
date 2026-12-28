@@ -1033,6 +1033,7 @@ TEST("held: of a use from before our player came the script is run till it ends 
 	CHECK(run(once));
 	CHECK(!run(once));
 	CHECK(once.Word(0x10, "Forward", {}, false, T0 + 1s) == Late::kWait);  // under way
+	CHECK(once.Word(0x10, "Forward", Played{ { "Forward", T0 - 1s } }, false, T0 + 1s) == Late::kWait);  // what it played before the run is no sign of it
 	CHECK(!run(once));
 	CHECK(once.Word(0x10, "Forward", Played{ { "Forward", T0 + 1s } }, false, T0 + 2s) == Late::kMade);
 	CHECK(!once.Any());
