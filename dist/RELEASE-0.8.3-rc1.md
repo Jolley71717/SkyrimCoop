@@ -90,7 +90,7 @@ Known issues:
 - A plain copy of a special thing that an older version left in a friend's chest can stay there.
 - **Enemies that are always the same person or creature**, not picked by level, can still drop dead at once when they come back. If the host's level setting is on "own", that goes for all enemies.
 
-How it was tested: the automatic tests all pass. The fixes were then played on 1.7.104, in test versions with the same code. We set each quest to the right step for that and didn't play it from its beginning:
+How it was tested: the automatic tests all pass. The fixes were then played on 1.7.104, in test versions made on the way to this release. The two runs with two real games came before the last change to the fixes for the Soul Cairn and Kilkreath, and the runs alone after it. We set each quest to the right step for that and didn't play it from its beginning:
 
 - *Harkon's hall, two real games on one PC and a scripted third player:* the vampire left the session during the lesson. A little over a minute later the friend in the hall could fight, the door was unlocked, and they walked out through it.
 - *Telrav, one game, alone:* with one of the three guards dead he walked to the camp and the ambush began.
