@@ -176,7 +176,7 @@ namespace ShutInRules
 		bool locked = false;  // every way out is, for a key our player hasn't got
 		bool proven = false;  // Row::proof
 		bool keyHere = false; // Row::keyOnBody: it lies there, for our player to take
-		bool changed = false; // Row::own does not stand
+		bool changed = false; // Row::own does not stand, or can't be told yet
 	};
 
 	[[nodiscard]] constexpr bool ShutIn(const Facts& a_facts) { return a_facts.shut && !a_facts.over && a_facts.inside && a_facts.locked && !a_facts.keyHere && !a_facts.changed; }

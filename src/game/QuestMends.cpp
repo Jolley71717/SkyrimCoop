@@ -8,7 +8,8 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
-#include <map>
+#include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -16,11 +17,13 @@ namespace QuestMends
 {
 	namespace
 	{
+		using QuestMendRules::Answer;
 		using QuestMendRules::Camp;
 		using QuestMendRules::Own;
 
-		std::map<const Own*, bool> judged;
-		const char*                camp = "not read";
+		QuestMendRules::Answers answers;
+		std::set<const Own*>    waits;  // said to be asked again
+		const char*             camp = "not read";
 
 		using Clock = std::chrono::steady_clock;
 		constexpr auto    LOOK_EVERY = std::chrono::seconds{ 1 };
@@ -29,29 +32,39 @@ namespace QuestMends
 		bool              open = false;  // it was at the last one
 		QuestMendRules::FortWatch fort;
 
-		// What is not the game's own in it; empty: nothing.
-		std::string Changed(const Own& a_own)
+		// Reads it as it is found now; a_why: what is not so.
+		Answer Look(const Own& a_own, std::string& a_why)
 		{
-			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto                          data = RE::TESDataHandler::GetSingleton();
+			std::vector<QuestMendRules::Record> records;
+			std::string                         missing;
 			for (const auto record : a_own.records) {
 				if (record == 0) {
 					continue;
 				}
 				const auto form = data ? data->LookupForm(record, a_own.plugin) : nullptr;
 				const auto file = form ? form->GetFile() : nullptr;  // the last that has it: its word counts
+				const bool own = file && PexRead::Same(file->GetFilename(), a_own.plugin);
+				records.push_back({ .there = file != nullptr, .own = own });
 				if (!file) {
-					return std::format("{} {:06X} is not there", a_own.plugin, record);
-				}
-				if (!PexRead::Same(file->GetFilename(), a_own.plugin)) {
-					return std::format("{:08X} is changed by {}", form->GetFormID(), file->GetFilename());
+					missing = std::format("{} {:06X} is not loaded", a_own.plugin, record);
+				} else if (!own && a_why.empty()) {
+					a_why = std::format("{:08X} is changed by {}", form->GetFormID(), file->GetFilename());
 				}
 			}
+			bool scripts = true;
 			for (const auto& script : a_own.scripts) {
 				if (!script.script.empty() && !QuestMendRules::Reads(WorldObjects::ScriptFile(script.script), script)) {
-					return std::format("the script {} reads otherwise in {}", script.script, script.function);
+					scripts = false;
+					if (a_why.empty()) {
+						a_why = std::format("the script {} reads otherwise in {}", script.script, script.function);
+					}
 				}
 			}
-			return {};
+			if (a_why.empty()) {
+				a_why = missing;
+			}
+			return QuestMendRules::Judge(records, scripts);
 		}
 
 		// A condition's item as TESConditionItem::IsTrue reads it (+4A7B10, AE 29924; SE +4454C0, 29090): whom it runs on at +31,
@@ -78,7 +91,7 @@ namespace QuestMends
 		// has the same data and none has to be told.
 		void MendCamp()
 		{
-			if (!Stands(QuestMendRules::CAMP)) {
+			if (Stands(QuestMendRules::CAMP) != Answer::kStands) {  // packages: there from the load of the data on
 				camp = "left alone";
 				return;
 			}
@@ -119,7 +132,9 @@ namespace QuestMends
 			const auto data = RE::TESDataHandler::GetSingleton();
 			const auto wall = data ? data->LookupForm<RE::TESObjectREFR>(QuestMendRules::CAIRN_WALL, QuestMendRules::WAY_IN.plugin) : nullptr;
 			const auto hurt = data ? data->LookupForm<RE::TESObjectREFR>(QuestMendRules::CAIRN_HURT, QuestMendRules::WAY_IN.plugin) : nullptr;
-			if (!wall || !hurt) {
+			// The trigger and the colliders are forms only while the laboratory is loaded, and nobody meets the wall elsewhere
+			const auto lab = wall ? wall->GetParentCell() : nullptr;
+			if (!hurt || !lab || !lab->IsAttached()) {
 				return;
 			}
 			const bool wallOn = !wall->IsDisabled();
@@ -129,7 +144,7 @@ namespace QuestMends
 				return;  // most looks end here
 			}
 			const auto settled = std::ranges::find_if(QuestMendRules::CAIRN_SETTLED, [](std::uint16_t a_stage) { return Done(QuestMendRules::CAIRN, a_stage); });
-			if (!QuestMendRules::OpensWay(settled != QuestMendRules::CAIRN_SETTLED.end(), wallOn, hurtOn) || !Stands(QuestMendRules::WAY_IN)) {
+			if (!QuestMendRules::OpensWay(settled != QuestMendRules::CAIRN_SETTLED.end(), wallOn, hurtOn) || Stands(QuestMendRules::WAY_IN) != Answer::kStands) {
 				return;
 			}
 			// as the quest's own IAmVampAgain does it: its word, then both off, by the script engine's own Disable. The end of the
@@ -166,16 +181,18 @@ namespace QuestMends
 		}
 	}
 
-	bool Stands(const Own& a_own)
+	Answer Stands(const Own& a_own)
 	{
-		if (const auto it = judged.find(&a_own); it != judged.end()) {
-			return it->second;
-		}
-		const auto changed = Changed(a_own);
-		if (!changed.empty()) {
-			logs::info("Mends: {} is left alone: {}", a_own.what, changed);
-		}
-		return judged.emplace(&a_own, changed.empty()).first->second;
+		return answers.Of(a_own, [&] {
+			std::string why;
+			const auto  answer = Look(a_own, why);
+			if (answer == Answer::kChanged) {
+				logs::info("Mends: {} is left alone: {}", a_own.what, why);
+			} else if (answer == Answer::kNotYet && waits.insert(&a_own).second) {
+				logs::info("Mends: {} can't be judged yet, and is asked again: {}", a_own.what, why);
+			}
+			return answer;
+		});
 	}
 
 	void Install()
