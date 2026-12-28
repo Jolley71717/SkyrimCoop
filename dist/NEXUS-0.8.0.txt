@@ -1,0 +1,16 @@
+Everybody in your group has to update together. 0.8.0 can't play with 0.7.x or older versions.
+When a friend lands at Miraak's temple or flies to Skuldafn, you are asked whether you want to go there too. If you say no, you find it later in the mod's menu.
+You now see each other on foot in Helgen Keep. Each of you still plays the opening for yourself.
+A cube laid on a pedestal in Nchardak lies there for everyone, and each player gets their own back. The water and the boilers there haven't been tried yet.
+A gem used in the Forgotten Vale opens the portal for everyone, and goes back to the player who laid it.
+Bosses now react to a friend's blows even if they miss on your screen. We saw it with Karstaag and Miraak.
+In Harkon's last fight a friend's shot with Auriel's Bow brings down his shield, and his death ends the quest for both of you. We played this one in two real games.
+Sigdis makes three doubles instead of six. The other Gauldur brothers haven't been tried with a friend yet.
+Karstaag calls his wraiths for a friend's blows too, and Mercer Frey goes unseen and comes back at the same moments for both of you.
+Haknir no longer stays out of reach when the friend whose game leads him leaves.
+If a friend trapped Odahviing while you were far away, he is in the trap in your game too, and the main quest goes on.
+At the peace council only one of the talks starts, and the friend who bargained decides which.
+If a friend finished the balcony fight in the Forgotten Vale before you, you can fight and open menus again about a minute after the last lines there.
+One cause of a crash as Skyrim closes is mended. We could never make that crash happen again, so there may be others.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.0 has only been tried there, mostly in one real game with a scripted friend. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
