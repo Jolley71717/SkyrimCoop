@@ -173,7 +173,7 @@ need reply 'state=empty'
 dev drops count 040173BB
 need reply 'count=3$' -- scene: cubes of our own that could be laid
 tell bot:friend use 0401C717
-wait until game 'World: player [0-9]+ used 0401C717, which holds an item' 20 -- happened
+wait until game 'World: player [0-9]+ used 0401C717[;,]' 20 -- happened: heard, wherever the friend stands
 tell bot:friend piece 0403C7D7 Forward 040142F1 by:0401C717
 wait 12
 dev held 0401C717
