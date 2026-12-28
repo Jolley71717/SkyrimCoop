@@ -24,6 +24,9 @@ step setup
 need game
 dev godmode on
 set US 'session status' 'player=([0-9]+)'
+dev console player.moveto 0401C717 -- scene: the hall, first: the pedestal by the sealed door is there only once its cell is
+wait 8
+expect engine 14 3d == 1 60
 dev console player.moveto 0401D4C2 -- scene: the pedestal by the sealed door to the workshop
 wait 8
 expect engine 14 3d == 1 60
