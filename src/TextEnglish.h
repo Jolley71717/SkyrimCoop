@@ -520,6 +520,7 @@ namespace Text
 		{ "shutin.home", "Your journey there is over. You are back on the mountain now." },
 		{ "shutin.tower", "The doors of the tower are locked. You are outside it now." },
 		{ "shutin.house", "The house is locked up for good. You are outside its door now." },
+		{ "shutin.hall", "The doors of the hall are locked. You are inside it now." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a
