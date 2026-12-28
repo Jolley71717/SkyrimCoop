@@ -17,8 +17,10 @@ namespace RuntimeFeatures
 		std::string_view what;  // what the player goes without, for the log
 	};
 
-	// Empty: every engine reference has its 1.5.97 match (docs/DESIGN.md lists how each was matched).
-	inline constexpr std::array<OffOnSe, 0> OFF_ON_SE{};
+	// Every other engine reference has its 1.5.97 match (docs/DESIGN.md lists how each was matched).
+	inline constexpr std::array<OffOnSe, 1> OFF_ON_SE{ {
+		{ "quit-contacts", "forgetting the ragdolls that still wait for a contact listener as the game quits" },
+	} };
 
 	[[nodiscard]] constexpr const OffOnSe* Find(std::string_view a_key)
 	{

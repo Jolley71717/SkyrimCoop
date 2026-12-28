@@ -1,14 +1,16 @@
 #include "game/QuitContacts.h"
 
+#include "RuntimeFeatures.h"
+
 namespace QuitContacts
 {
 	void Forget()
 	{
-		if (REL::Module::IsSE()) {
-			return;  // not read there
+		if (RuntimeFeatures::Off("quit-contacts", REL::Module::IsSE())) {
+			return;
 		}
-		const auto list = REL::ID(382152).address();   // +20B8BC0
-		const auto count = REL::ID(382154).address();  // +20B93E8
+		const auto list = REL::RelocationID(0, 382152).address();   // +20B8BC0; SE: off, quit-contacts
+		const auto count = REL::RelocationID(0, 382154).address();  // +20B93E8; SE: off, quit-contacts
 		const auto waiting = reinterpret_cast<std::uint32_t*>(count);
 		switch (Judge(list, count, *waiting)) {
 		case What::kEmpty:
