@@ -42,6 +42,12 @@ namespace HitWordRules
 	// game runs it.
 	[[nodiscard]] constexpr bool StillTold(bool a_dead, bool a_copy) { return !a_dead && !a_copy; }
 
+	// Whether a friend's hit that is about to kill the NPC is told at once, before it dies. The engine tells of every blow before it takes the
+	// health, the last one too (+6CA640; SE +626400), and a script may act at just that one: a boss's that kills his helpers at the blow
+	// which finds him with no health. No swing of the stand-in is waited for, as one that came first found him with health left. Magic too: its
+	// effect is put on him here at another moment than the word of what it took.
+	[[nodiscard]] constexpr bool ToldAsItKills(std::uint8_t a_flags, bool a_ghost) { return IsStrike(a_flags, a_ghost); }
+
 	struct Blow
 	{
 		std::uint32_t npc = 0;

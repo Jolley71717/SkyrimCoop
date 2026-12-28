@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.8.0)
+## In the newest version (0.8.1)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -75,8 +75,8 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Nobody left behind in the big quests (mended in 0.7.1) | At the embassy, in the Hall of Valor, the Emperor's Tower and other places you are no longer shut in when a friend goes on without you. The gear you put away for the embassy comes back, you can follow a friend to Japhet's Folly, and everybody in the fight with Miraak gets the dragon souls. Tried on 1.7.104 with a scripted friend |
 | Follow a friend to Miraak and Skuldafn (new in 0.8.0) | When a friend lands there on a dragon, you are asked whether you want to go too, and you find the way home. Tried on 1.7.104 with a scripted friend |
 | Friends on foot in Helgen Keep (new in 0.8.0) | You see each other in the keep, each with your own face, while you both play the opening for yourselves. Tried on 1.7.104 with a scripted friend |
-| Boss fights for the group (mended in 0.8.0) | Bosses hear a friend's blows, and one game leads their jumps and doubles. Harkon was played in two real games, Karstaag, Sigdis, Mercer and Haknir with a scripted friend, on 1.7.104 |
-| Shared cubes and gems (new in 0.8.0) | A cube on a pedestal in Nchardak or the gem in the Forgotten Vale counts for everyone, and each player's own comes back. Tried on 1.7.104 with scripted friends, one cube and one gem |
+| Boss fights for the group (mended in 0.8.0) | Bosses hear a friend's blows, and one game leads their jumps and doubles. Harkon was played in two real games, Karstaag, the three Gauldur brothers, Mercer and Haknir with a scripted friend, on 1.7.104 |
+| Shared cubes and gems (new in 0.8.0) | A cube on a pedestal in Nchardak or the gem in the Forgotten Vale counts for everyone, and each player's own comes back. In 0.8.1 a sealed door a friend opens lets you through too. Tried on 1.7.104 with scripted friends |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -109,7 +109,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.8.0) |
+| Version | Newest version (0.8.1) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |

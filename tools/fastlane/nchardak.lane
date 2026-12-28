@@ -1,0 +1,258 @@
+# Nchardak's sealed doors, water and boilers (docs/DESIGN.md, "Things that hold an item"): what the lane `held` leaves out.
+#
+# CLAIM    A sealed door a friend opens with their cube is open to our player too, who has none. The hall's water stands as the
+#          group's cubes say, whoever moved them and while our player is down in it. Boilers a friend lit while our player was in another
+#          part are lit when they walk in, the quest goes on, and the way to the reading room opens. When the friend has left, our player
+#          still has all five cubes to take.
+# COVERS   src/game/Held.cpp, HeldRules.h, the part of WorldObjects.cpp they use; HeldUses and ReportEach on the server.
+# ENGINE   `refs is <door>`: blocked= is the engine's own flag, which a sealed door's script sets and only its opening takes away: a
+#          blocked door answers no hand. `script 04017706` is the water: its myWaterStage is 3 at the top and 0 at the bottom, a cube in
+#          each of three pedestals takes one off. `drops count` is our player's bag.
+# SCENE    The server takes the word on a pedestal only from one who used it just before: so each word of the bot's follows a use.
+#          A save that never was there: water at the top, every pedestal of the hall empty, our player with no cube. The quest does not run
+#          before step boilers. A bot has no game: it says its use, what that did near it as a real game says it, and how a pedestal stands.
+# HAPPENED `run once more for the session's word`, then the script's own numbers turn over.
+# ELSE     Our player's own use could open the door: they have no cube in step door, and use nothing.
+# BREAK    Unit tests with planted faults for the rules (tests/HeldTests.cpp).
+# BACK     It saves nothing. Load a save of your own after it.
+#
+# Not here: a player's breath (god mode is on for the machines in the hall); the bridges, the workshop and its stairs.
+#   tools\fastlane\fastlane.ps1 nchardak -KeepLogs
+# About ten minutes.
+title Nchardak's doors, water and boilers are the group's, and nobody is left without a cube
+
+step setup
+need game
+dev godmode on
+set US 'session status' 'player=([0-9]+)'
+dev console player.moveto 0401C717 -- scene: the hall, first: the pedestal by the sealed door is there only once its cell is
+wait 8
+expect engine 14 3d == 1 60
+dev console startquest DLC2MQ04
+wait 5
+dev console setstage DLC2MQ04 300 -- scene: the quest runs, before its puzzle; first of all, as it starts only while its five cubes lie untouched
+watch 60 'current=300 ' 'quest DLC2MQ04' '^.+$'
+need reply 'current=300 '
+dev console player.moveto 0401D4C2 -- scene: the pedestal by the sealed door to the workshop
+wait 8
+expect engine 14 3d == 1 60
+dev held 0401D4C2
+need reply 'holds=040173BB .*state=empty' -- its script was read
+dev refs is 0401753B
+expect reply 'here=1 .*blocked=1' -- the door is sealed, and answers no hand
+dev script 0401D4C1
+expect reply 'isSealed_var=1'
+dev drops count 040173BB
+need reply 'count=0$' -- our player has no cube
+dev script 04017706
+need reply 'myWaterStage_var=3' -- the water is at the top
+bot friend --live 1 --cell 040142F1 --worldspace 0 --x -1640 --y -3470 --z 632 --radius 0 --seconds 1200 -- scene: a friend before the same pedestal
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
+wait 3
+
+# The friend's cube opens it and is handed back. What a real game says of it: the use, the pedestal's animation, the seal open.
+step door
+need game
+tell bot:friend use 0401D4C2 040173BB:1
+wait until game 'World: player [0-9]+ used 0401D4C2, which holds an item' 20 -- happened
+tell bot:friend piece 0401D4C2 Forward 040142F1
+tell bot:friend door 0401D4C1 open
+wait 15
+wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 5 -- happened: its script runs here
+dev script 0401D4C1
+expect reply 'isSealed_var=0' -- check: the seal is off here too, by its script's own word
+dev refs is 0401753B
+expect reply 'blocked=0' -- check: and our player can go through the door
+dev drops count 040173BB
+expect reply 'count=0$' -- check: with no cube given to us for it
+
+step water
+need game
+dev console player.moveto 0401C717 -- scene: the pedestal by the hall
+wait 5
+tell bot:friend use 0401C717 040173BB:1
+tell bot:friend altar 0401C717 each 040173BB:1
+wait until game 'Held: 0401C717 is run once more for the session.s word: 040173BB lies in it' 40
+wait 14
+dev script 04017706
+expect reply 'myWaterStage_var=2' -- check: the water falls here for the friend's cube
+dev use 0401C717 -- our player takes it out
+wait until bot:friend 'altar 0401C717 player $US has nothing' 40
+dev drops count 040173BB
+expect reply 'count=1$' -- happened: a cube of our own
+wait 12
+dev script 04017706
+expect reply 'myWaterStage_var=3' -- check: and the water rises again
+tell bot:friend use 0401C717 040173BB:1
+tell bot:friend altar 0401C717 each 040173BB:1
+wait 1
+tell bot:friend use 0401C716 040173BB:1
+tell bot:friend altar 0401C716 each 040173BB:1
+wait 1
+tell bot:friend use 04017605 040173BB:1
+tell bot:friend altar 04017605 each 040173BB:1
+wait until game 'Held: 0401C716 is run once more for the session.s word: 040173BB lies in it' 40
+wait until game 'Held: 04017605 is run once more for the session.s word: 040173BB lies in it' 40
+wait 50 -- the water takes 36 s to the bottom
+dev script 04017706
+expect reply 'myWaterStage_var=0' -- check: three cubes, three stages
+dev drops count 040173BB
+expect reply 'count=0$' -- check: ours lies in one of them, as the friends' do
+tell bot:friend use 04017605
+tell bot:friend altar 04017605 each
+wait until game 'Held: 04017605 is run once more for the session.s word: it is empty' 40
+wait 14
+dev script 04017706
+expect reply 'myWaterStage_var=1' -- scene: the door to the aqueduct is out of the water
+dev drops count 040173BB
+expect reply 'count=1$' -- check: a cube out of the one the friend emptied
+
+# Our own use of a sealed door nobody used before: what our game says of it. Then the water comes over the door, which seals it.
+step ours
+need game
+dev console player.moveto 0401793A -- scene: the pedestal by the door to the aqueduct, below the water's top
+wait 5
+expect engine 14 3d == 1 30
+expect engine 14 swimming == 0 10 -- scene: dry
+dev refs is 040175BA
+expect reply 'blocked=1' -- scene: sealed
+dev use 0401793A -- our player's cube
+wait until game 'World: use [0-9]+ of 0401793A left it as it was: [1-9][0-9]* effect' 30 -- happened: used, and said to the friends
+wait 6
+dev refs is 040175BA
+expect reply 'blocked=0' -- check: open to us
+dev drops count 040173BB
+expect reply 'count=1$' -- check: and the cube is ours still
+wait 8
+tell bot:friend use 0401C717
+tell bot:friend altar 0401C717 each
+wait 1
+tell bot:friend use 0401C716
+tell bot:friend altar 0401C716 each
+wait until game 'Held: 0401C717 is run once more for the session.s word: it is empty' 40
+wait until game 'Held: 0401C716 is run once more for the session.s word: it is empty' 40
+expect engine 14 swimming == 1 60 -- check: the water comes up round our player, and they swim in it
+wait 45
+dev script 04017706
+expect reply 'myWaterStage_var=3' -- check: at the top again
+dev drops count 040173BB
+expect reply 'count=3$' -- check: a cube out of each of the three
+dev refs is 040175BA
+expect reply 'blocked=1' -- check: the door is sealed under water, as in the game alone
+tell bot:friend use 0401C716 040173BB:1
+tell bot:friend altar 0401C716 each 040173BB:1
+wait 1
+tell bot:friend use 04017605 040173BB:1
+tell bot:friend altar 04017605 each 040173BB:1
+wait until game 'Held: 0401C716 is run once more for the session.s word: 040173BB lies in it' 40
+wait until game 'Held: 04017605 is run once more for the session.s word: 040173BB lies in it' 40
+wait 50
+dev use 0401793A
+wait 8
+dev refs is 040175BA
+expect reply 'blocked=0' -- check: and a cube opens it again once the water is gone
+tell bot:friend use 0401C716
+tell bot:friend altar 0401C716 each
+wait 1
+tell bot:friend use 04017605
+tell bot:friend altar 04017605 each
+wait until game 'Held: 0401C716 is run once more for the session.s word: it is empty' 40
+wait until game 'Held: 04017605 is run once more for the session.s word: it is empty' 40
+wait 14
+dev drops count 040173BB
+expect reply 'count=3$'
+
+# A friend with no cube tries a pedestal: nothing of theirs moved, but something near it happened to. Then one hands a cube back while ours are in our bag.
+step refused
+need game
+dev console player.moveto 0401C717
+wait 12
+dev held 0401C717
+need reply 'state=empty'
+dev drops count 040173BB
+need reply 'count=3$' -- scene: cubes of our own that could be laid
+tell bot:friend at 100 -2750 608 0 -- the friend goes to it: from further off than 1000 their use is not heeded at all
+wait 5
+tell bot:friend use 0401C717
+wait until game 'World: player [0-9]+ used 0401C717, which holds an item' 20 -- happened
+tell bot:friend piece 0403C7D7 Forward 040142F1 by:0401C717
+wait 12
+dev held 0401C717
+expect reply 'state=empty' -- check: nothing was laid here for it
+dev drops count 040173BB
+expect reply 'count=3$' -- check: and our bag is as it was
+tell bot:friend at -1640 -3470 632 0
+wait 5
+tell bot:friend use 0401D4C2 040173BB:1
+tell bot:friend piece 0401D4C2 Forward 040142F1
+wait until game 'World: player [0-9]+ used 0401D4C2, which holds an item' 20
+wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 40 -- happened: what the friend's game said before that was heard too
+wait 8
+dev drops count 040173BB
+expect reply 'count=3$' -- check: a cube handed back in the friend's game goes neither out of our bag nor into it
+expect game none 'Held: 0401C71[7] is run once more' -- check: its script never ran for the refused use
+
+step boilers
+need game
+dev console player.moveto 04017658 -- scene: our player is in the workshop
+wait 10
+expect engine 14 3d == 1 60
+tell bot:friend use 0401C717 040173BB:1
+tell bot:friend altar 0401C717 each 040173BB:1
+wait 1
+tell bot:friend use 04017601 040173BB:1
+tell bot:friend altar 04017601 each 040173BB:1
+wait 1
+tell bot:friend use 04017602 040173BB:1
+tell bot:friend altar 04017602 each 040173BB:1
+wait 1
+tell bot:friend use 04017603 040173BB:1
+tell bot:friend altar 04017603 each 040173BB:1
+wait 1
+tell bot:friend use 04017604 040173BB:1
+tell bot:friend altar 04017604 each 040173BB:1
+wait until game 'Held: the session has 04017604 full' 20 -- happened: heard, with nobody of ours there
+wait 5
+dev console player.moveto 0401C717 -- our player comes into the hall
+wait until game 'Held: 0401C717 is run once more for the session.s word: 040173BB lies in it' 60
+wait 30
+dev held 0401C717
+expect reply 'state=full .*here=full .*owes=0'
+dev held 04017601
+expect reply 'state=full .*here=full .*owes=0'
+dev held 04017602
+expect reply 'state=full .*here=full .*owes=0'
+dev held 04017603
+expect reply 'state=full .*here=full .*owes=0'
+dev held 04017604
+expect reply 'state=full .*here=full .*owes=0'
+dev script 04017706
+expect reply 'myWaterStage_var=2' -- check: one of the five lowers the water
+watch 20 ' done=\S*\b500\b' 'quest DLC2MQ04' '^.+$'
+expect reply ' done=\S*\b500\b' -- check: the puzzle is done here too
+watch 20 ' done=\S*\b100\b' 'quest DLC2dunNchardakTracking' '^.+$'
+expect reply ' done=\S*\b100\b' -- check: four boilers counted, each once
+dev script 0402A716
+expect reply 'isSealed_var=0' -- check: the way to the reading room is open
+dev drops count 040173BB
+expect reply 'count=0$' -- check: our three are in it
+
+step left
+need game
+tell bot:friend quit
+wait 8
+dev use 04017601
+wait 12
+dev use 04017602
+wait 12
+dev use 04017603
+wait 12
+dev use 04017604
+wait 12
+dev use 0401C717
+wait 12
+dev drops count 040173BB
+expect reply 'count=5$' -- check: the friend is gone, and our player has the five the quest needs
+dev script 04017706
+expect reply 'myWaterStage_var=3' -- check: and the water is at the top

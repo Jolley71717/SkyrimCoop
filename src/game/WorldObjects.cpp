@@ -1951,6 +1951,19 @@ namespace WorldObjects
 			if (!refusedPlays.May(part.ref, a_now)) {
 				return a_mark;
 			}
+			if (HeldAt(ref)) {  // a use from before our player came, that handed the item back: by its own script (Held)
+				const auto played = animRing.Of(part.ref);
+				const auto how = Held::LateWord(part.ref, part.event,
+					played.empty() ? std::nullopt : std::optional{ std::pair{ std::string_view{ played.back().event }, played.back().at } });
+				if (how == HeldRules::Passes::Late::kWait) {
+					return a_mark;
+				}
+				if (how == HeldRules::Passes::Late::kMade) {
+					++useCounts.marksMade;
+					made(part);
+					return a_mark;
+				}
+			}
 			NoteThread("a kept animation played");
 			const bool taken = PlayHere(ref, { .ref = a_mark.ref, .event = a_mark.event });
 			if (taken) {
@@ -2746,7 +2759,7 @@ namespace WorldObjects
 		}
 		ReadLentMoves();
 		TakeBack(loans.Due(now));
-		listening.store(capture.Active(now) || mirror.Listening(now), std::memory_order_relaxed);
+		listening.store(capture.Active(now) || mirror.Listening(now) || Held::Passing(), std::memory_order_relaxed);
 		// Held a while (paced), or answered busy by the server: what the parts they were about read now goes, if the
 		// session still doesn't know it.
 		for (const auto& held : outbox.Due(now)) {
@@ -3226,6 +3239,11 @@ namespace WorldObjects
 
 	void HeardEffects(const Protocol::UseEffects& a_effects)
 	{
+		// Of a thing that holds an item and moved with a use, the use handed it straight back: its own script does that here too, with all
+		// that is not seen from outside (a sealed door that lets our player through). The rest waits for it, as for a stand-in's use.
+		if (const auto ref = RefRules::Shareable(a_effects.mechanism) && HeldRules::HandedBack(a_effects) ? Find(a_effects.mechanism) : nullptr; ref && HeldAt(ref) && Held::HandedBack(a_effects.mechanism, a_effects.playerId, a_effects.seq)) {
+			mirror.MadeHere(a_effects.playerId, a_effects.seq);
+		}
 		mirror.Heard(a_effects, Clock::now());
 		listening.store(true, std::memory_order_relaxed);
 	}

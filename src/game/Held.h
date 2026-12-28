@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HeldRules.h"
 #include "Protocol.h"
 
 #include <chrono>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Things that hold an item for whoever uses them, the game side (docs/DESIGN.md, "Things that hold an item"; the rules, free of the
@@ -36,6 +38,14 @@ namespace Held
 	void OurUse(Place a_place);
 	// Whether that use, begun at a_at, left the thing other than it was (HeldRules::Kept). None: not known yet.
 	[[nodiscard]] std::optional<bool> Kept(std::uint32_t a_ref, std::chrono::steady_clock::time_point a_at);
+
+	// The first word of a friend's use that handed the item straight back (HeldRules::Passes): the thing's own script is run here as well.
+	// Main thread. False: not here, or known already.
+	bool HandedBack(std::uint32_t a_ref, std::uint32_t a_player, std::uint32_t a_seq);
+	// ... and one from before our player came here, of which the last animation is kept.
+	[[nodiscard]] HeldRules::Passes::Late LateWord(std::uint32_t a_ref, std::string_view a_event, std::optional<std::pair<std::string_view, std::chrono::steady_clock::time_point>> a_played);
+	// Whether such a run is due or watched for: the animations sent are read meanwhile.
+	[[nodiscard]] bool Passing();
 
 	// Whether a run of ours may have to be answered now: GetItemCount is asked by many scripts, and of the others nothing is looked up.
 	[[nodiscard]] bool Answers();

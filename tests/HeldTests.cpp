@@ -2,6 +2,7 @@
 
 #include "AltarBook.h"
 #include "Protocol.h"
+#include "SourceTree.h"
 #include "game/HeldRules.h"
 #include "game/HeldScripts.h"
 #include "game/PexRead.h"
@@ -527,9 +528,20 @@ TEST("held: a run of ours answers with the word alone, and moves nothing of our 
 	CHECK(lay.Take(true, 3).does == Do::kGame);
 	CHECK(lay.Count(true, false, 2).does == Do::kGame);  // what is left, for the quest's line
 	CHECK((lay.Take(true, 2) == says(0)));               // one, not two
+	CHECK(lay.Give(true, true).does == Do::kGame);       // and handed straight back, it is theirs again
 	Answers none{ { CUBE, 1 } };
 	CHECK((none.Count(true, true, 0) == says(1)));
 	CHECK((none.Take(true, 0) == says(1)));
+	CHECK((none.Give(true, true) == says(1)));  // a door's pedestal hands it straight back: no cube comes of one they never had
+	for (const std::uint32_t has : { 0, 3 }) {  // for a friend's use that kept nothing: the bag is never touched
+		Answers told{ { CUBE, 1 }, true };
+		CHECK((told.Count(true, false, has) == says(1)));
+		CHECK((told.Take(false, has) == says(0)));
+		CHECK((told.Take(true, has) == says(1)));
+		CHECK((told.Give(true, true) == says(1)));
+		CHECK((told.Give(false, true) == says(0)));
+		CHECK(told.Told());
+	}
 	Answers empty{ Run{} };
 	CHECK((empty.Count(true, false, 3) == says(0)));
 	CHECK((empty.Take(true, 0) == says(0)));
@@ -776,7 +788,8 @@ TEST("held: each way a thing stands is read from a save as it was written, and o
 	}
 	CHECK(read(5).Size() == 1);
 	CHECK(read(6).Size() == 1);
-	CHECK(read(7).Size() == 0);
+	CHECK((!read(7).Full(0x100) && read(7).Save()[16] == 7));
+	CHECK(read(8).Size() == 0);
 	CHECK(read(255).Size() == 0);
 }
 
@@ -941,6 +954,104 @@ TEST("held: a use that hands the item straight back kept nothing, and one that l
 	CHECK(!kept.Of(0x102, T0, T0 + 3s));
 	CHECK(kept.Of(0x102, T0, T0 + 2s + HeldRules::SETTLE) == true);
 	CHECK(kept.Of(0x101, T0 + 1min, T0 + 2min) == false);  // an older use's move is not this one's
+}
+
+TEST("held: what a script was only told it took is not given back in truth after a load, once")
+{
+	const auto same = [](std::uint32_t a_id) { return a_id; };
+	Each       each;
+	each.Told(0x100, CUBE, PLACE, true);
+	Each loaded;
+	REQUIRE(loaded.Load(each.Save(), same));
+	CHECK(loaded.GivesTold(0x100));
+	CHECK(!loaded.GivesTold(0x100));  // the next is our player's own
+	each.Told(0x100, CUBE, PLACE, false);
+	CHECK(!each.GivesTold(0x100));
+	CHECK(each.Size() == 0);  // and nothing is known of the thing for it
+	Each used;  // our player lays their own there later: that comes back to them
+	used.Told(0x100, CUBE, PLACE, true);
+	used.Moved(0x100, CUBE, PLACE, true, true, Who::kOurs, T0);
+	CHECK(!used.GivesTold(0x100));
+}
+
+TEST("held: a friend's use handed the item back when the thing itself moved, and a refused one that something moved near did not")
+{
+	using Effect = Protocol::UseEffect;
+	const Effect own{ .ref = 0x10, .event = "Forward" };
+	const Effect other{ .ref = 0x11, .event = "Forward" };
+	const Effect shown{ .ref = 0x10, .what = Effect::kEnable };
+	CHECK(HeldRules::HandedBack({ .playerId = 2, .seq = 7, .mechanism = 0x10, .effects = { other, own } }));
+	CHECK(!HeldRules::HandedBack({ .playerId = 2, .seq = 7, .mechanism = 0x10, .effects = { other, shown } }));
+	CHECK(!HeldRules::HandedBack({ .playerId = 2, .seq = 7, .mechanism = 0x10 }));
+	const auto word = SourceTree::Read("src/game/WorldObjects.cpp");
+	CHECK(word.find("RefRules::Shareable(a_effects.mechanism) && HeldRules::HandedBack(a_effects) ?") != std::string::npos);
+	const auto held = SourceTree::Read("src/game/Held.cpp");
+	CHECK(held.find("\"for a friend's use that kept nothing\", a_now, true);") != std::string::npos);
+	CHECK(held.find("a_call.act == Act::kGive && each.GivesTold(a_place.ref)") != std::string::npos);
+}
+
+TEST("held: a friend's use that handed the item straight back is made here once, by the thing's own script, and two of them one after the other")
+{
+	HeldRules::Passes passes;
+	const auto        rests = [](std::uint32_t) { return true; };
+	using Due = std::vector<std::uint32_t>;
+	CHECK(!passes.Any());
+	CHECK(passes.Heard(0x10, 2, 7));
+	CHECK(!passes.Heard(0x10, 2, 7));  // the same use's next effects
+	CHECK(passes.Heard(0x10, 3, 7));   // another player's
+	CHECK(!passes.Heard(0, 2, 8));
+	CHECK(passes.Any());
+	CHECK(passes.Take([](std::uint32_t) { return false; }).empty());  // our player is at it
+	CHECK((passes.Take(rests) == Due{ 0x10 }));                        // back and forth: one run, and then the other
+	CHECK((passes.Take(rests) == Due{ 0x10 }));
+	CHECK(passes.Take(rests).empty());
+	passes.Again(0x10);
+	CHECK((passes.Take(rests) == Due{ 0x10 }));
+	for (std::uint32_t seq = 20; seq < 40; ++seq) {
+		(void)passes.Heard(0x10, 2, seq);
+	}
+	std::size_t runs = 0;
+	while (!passes.Take(rests).empty()) {
+		++runs;
+	}
+	CHECK(runs == HeldRules::Passes::MOST_WAITING);
+	(void)passes.Heard(0x10, 2, 50);
+	passes.Clear();
+	CHECK(!passes.Any());
+}
+
+TEST("held: of a use from before our player came the script is run till it ends as the last word says, twice at most")
+{
+	using Late = HeldRules::Passes::Late;
+	using Played = std::optional<std::pair<std::string_view, Clock::time_point>>;
+	const auto rests = [](std::uint32_t) { return true; };
+	const auto run = [&](HeldRules::Passes& a_passes) { return a_passes.Take(rests).size() == 1; };
+
+	HeldRules::Passes once;
+	CHECK(once.Word(0x10, "Forward", Played{ { "Forward", T0 - 1s } }, true, T0) == Late::kWait);  // played before: not this run's
+	CHECK(once.Word(0x10, "Forward", {}, true, T0) == Late::kWait);                               // due still
+	CHECK(run(once));
+	CHECK(!run(once));
+	CHECK(once.Word(0x10, "Forward", {}, false, T0 + 1s) == Late::kWait);  // under way
+	CHECK(once.Word(0x10, "Forward", Played{ { "Forward", T0 - 1s } }, false, T0 + 1s) == Late::kWait);  // what it played before the run is no sign of it
+	CHECK(!run(once));
+	CHECK(once.Word(0x10, "Forward", Played{ { "Forward", T0 + 1s } }, false, T0 + 2s) == Late::kMade);
+	CHECK(!once.Any());
+
+	HeldRules::Passes back;  // opened and shut again before we came: ours was never opened
+	CHECK(back.Word(0x10, "Backward", {}, true, T0) == Late::kWait);
+	CHECK(run(back));
+	CHECK(back.Word(0x10, "Backward", Played{ { "Forward", T0 + 1s } }, true, T0 + 5s) == Late::kWait);
+	CHECK(run(back));
+	CHECK(back.Word(0x10, "Backward", Played{ { "Backward", T0 + 6s } }, true, T0 + 9s) == Late::kMade);
+
+	HeldRules::Passes never;  // its script does nothing: the word is played as any other piece's is
+	CHECK(never.Word(0x10, "Forward", {}, true, T0) == Late::kWait);
+	CHECK(run(never));
+	CHECK(never.Word(0x10, "Forward", {}, true, T0 + 5s) == Late::kWait);
+	CHECK(run(never));
+	CHECK(never.Word(0x10, "Forward", {}, true, T0 + 9s) == Late::kPlay);
+	CHECK(!never.Any());
 }
 
 TEST("held: while a thing's script is in the middle of a use nothing is decided or said, for a minute at most")
