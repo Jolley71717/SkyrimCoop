@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -65,6 +66,51 @@ namespace QuestMendRules
 		const char*                  plugin;
 		std::array<std::uint32_t, 6> records{};  // without the plugin's place in the load order
 		std::array<Shape, 2>         scripts{};
+	};
+
+	// Whether an Own is the game's own here. A placed reference that is not persistent is a form only while its cell is loaded, so
+	// one that is not there says nothing: neither that another plugin changed it nor that none did.
+	enum class Answer
+	{
+		kStands,
+		kChanged,  // for this run of the game: its data and its scripts' files stay as they are
+		kNotYet,   // a record is not loaded: to be asked again
+	};
+
+	// One of its records, as it is found now.
+	struct Record
+	{
+		bool there = false;
+		bool own = false;  // its plugin has the last word on it
+	};
+
+	[[nodiscard]] constexpr Answer Judge(std::span<const Record> a_records, bool a_scripts)
+	{
+		if (!a_scripts || std::ranges::any_of(a_records, [](const Record& a_one) { return a_one.there && !a_one.own; })) {
+			return Answer::kChanged;
+		}
+		return std::ranges::all_of(a_records, &Record::there) ? Answer::kStands : Answer::kNotYet;
+	}
+
+	// The answers given. Only one that can't change any more is kept.
+	class Answers
+	{
+	public:
+		template <class Look>
+		Answer Of(const Own& a_own, Look&& a_look)
+		{
+			if (const auto it = kept.find(&a_own); it != kept.end()) {
+				return it->second;
+			}
+			const Answer answer = a_look();
+			if (answer != Answer::kNotYet) {
+				kept.emplace(&a_own, answer);
+			}
+			return answer;
+		}
+
+	private:
+		std::map<const Own*, Answer> kept;
 	};
 
 	// ---- Telrav's camp at Nilheim (dunNilheimQST) ----

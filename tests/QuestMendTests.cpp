@@ -101,6 +101,38 @@ TEST("mends: a script is told by the calls of its function, in whatever case it 
 	CHECK(!Reads(&renamed, shape));
 }
 
+TEST("mends: a record that is not loaded says nothing yet; a changed one says no, whatever is missing beside it")
+{
+	constexpr Record OWN{ .there = true, .own = true }, OTHERS{ .there = true, .own = false }, AWAY{};
+	const auto       judge = [](std::vector<Record> a_records, bool a_scripts = true) { return Judge(a_records, a_scripts); };
+	CHECK(judge({ OWN, OWN, OWN }) == Answer::kStands);
+	CHECK(judge({ OWN, AWAY, OWN }) == Answer::kNotYet);
+	CHECK(judge({ AWAY, AWAY }) == Answer::kNotYet);
+	CHECK(judge({ OWN, OTHERS }) == Answer::kChanged);
+	CHECK(judge({ AWAY, OTHERS, AWAY }) == Answer::kChanged);
+	CHECK(judge({ OWN, OWN }, false) == Answer::kChanged);
+	CHECK(judge({ AWAY }, false) == Answer::kChanged);
+}
+
+TEST("mends: only an answer that can't change is kept: a look from elsewhere does not switch a mend off")
+{
+	Answers    answers;
+	int        looks = 0;
+	const auto ask = [&](const Own& a_own, Answer a_now) {
+		return answers.Of(a_own, [&] { ++looks; return a_now; });
+	};
+	for (int i = 0; i < 60; ++i) {
+		CHECK(ask(WAY_IN, Answer::kNotYet) == Answer::kNotYet);  // a minute away from the laboratory
+	}
+	CHECK(looks == 60);
+	CHECK(ask(WAY_IN, Answer::kStands) == Answer::kStands);  // our player walks in
+	CHECK(ask(WAY_IN, Answer::kNotYet) == Answer::kStands);  // and out again
+	CHECK(looks == 61);
+	CHECK(ask(CAMP, Answer::kChanged) == Answer::kChanged);  // each for itself
+	CHECK(ask(CAMP, Answer::kStands) == Answer::kChanged);
+	CHECK(looks == 62);
+}
+
 TEST("mends: the way into the Soul Cairn is opened once the quest settled it, and only when something shuts it")
 {
 	CHECK(OpensWay(true, true, true));
@@ -112,10 +144,16 @@ TEST("mends: the way into the Soul Cairn is opened once the quest settled it, an
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
-	const auto asks = code.find("|| !Stands(QuestMendRules::WAY_IN)");
+	const auto asks = code.find("|| Stands(QuestMendRules::WAY_IN) != Answer::kStands");
 	const auto acts = code.find("Keeps::Disable(wall)");
 	REQUIRE(asks != std::string::npos && acts != std::string::npos);
 	CHECK(asks < acts);
+	const auto near = code.find("!lab->IsAttached()");
+	REQUIRE(near != std::string::npos);
+	CHECK(near < asks);  // nothing is asked of the laboratory from elsewhere
+	CHECK(code.contains("if (Stands(QuestMendRules::CAMP) != Answer::kStands) {"));
+	CHECK(code.contains("return answers.Of(a_own, "));
+	CHECK(code.contains("return QuestMendRules::Judge(records, scripts);"));
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
 	CHECK(main.contains("QuestMends::Install();") && main.contains("QuestMends::Frame();"));
 	CHECK(!SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp")).contains("QuestMends::"));  // also with no session

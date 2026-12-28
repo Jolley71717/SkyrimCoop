@@ -1,5 +1,5 @@
 # Three faults of the game's own quests are mended, in a game played alone (docs/DESIGN.md, "The game's own quest faults" and "Shut in
-# behind a friend"). About five minutes. Played on 1.7.104, each step once.
+# behind a friend"). About five minutes. Played on 1.7.104.
 #   tools\fastlane\fastlane.ps1 questfaults
 #
 # CLAIM    Telrav goes on to his camp and turns on our player with one of its three guards dead; the way into the Soul Cairn is open again after the
@@ -13,8 +13,8 @@
 #          After that Telrav walks by himself, and our player walks into both triggers with the pad.
 # HAPPENED The guard is dead and another alive before stage 20; the log says that the way was opened, which it does only when it was
 #          shut; Kilkreath's door is open before the walk and locked after it.
-# ELSE     30 could come from Telrav's death or his talk: he is alive, and nobody talks to him. The wall is off at the start as well, so
-#          only the log's line tells that it was up. Out of Kilkreath also by its first door: it lies the other way.
+# ELSE     30 could come from Telrav's death or his talk: he is alive, and nobody talks to him. The wall is read as up
+#          before our player comes to the laboratory, and what opened it is counted (downed, cairnOpened) before and after the walk. Out of Kilkreath also by its first door: it lies the other way.
 # BREAK    The unit tests' planted faults ("mends:", "shut in:"); 0.8.2 has none of the three, by reading: no line, no 30, no way out.
 # BACK     Load the save again afterwards, and do not save.
 title faults of the game's own quests are mended: Telrav's camp, the way into the Soul Cairn, Kilkreath's last door
@@ -61,21 +61,39 @@ expect engine 1BA06 combat == 1 20 -- check: and fights
 
 step cairn
 need game
-dev console coc DLC1VampireCastleDungeon02
+dev console coc NilheimExterior02 -- scene: far from the laboratory, whose trigger and colliders are not loaded here
 wait 8
 expect engine 14 3d == 1 60
 dev console setstage DLC1VQ04 200 -- scene: the quest is over here, and nobody chose a way for our player
 wait 3
 dev quest DLC1VQ04
 expect reply 'quest=DLC1VQ04 .*done=\S*\b200\b' -- happened: so the game has it
+dev console 0200D410.enable -- scene: shut, as the trigger left it in a save
+dev console 0200D412.enable
+wait 70 -- the mend looks once a second: from here it must neither act nor make up its mind
+dev refs is 0200D410
+expect reply 'ref=0200D410 found=1 here=0 enabled=1 ' -- happened: still shut after a minute away
+dev refs is 0200D412
+expect reply 'ref=0200D412 found=1 here=0 enabled=1 '
+dev console coc DLC1VampireCastleDungeon02
+wait 8
+expect engine 14 3d == 1 60
+wait until game 'Mends: the way into the Soul Cairn is opened again .DLC1VQ04 200 is done here.' 20 -- check: open as our player comes in
+wait 2
+dev refs is 0200D410
+expect reply 'ref=0200D410 found=1 here=1 enabled=0 ' -- check: the wall is off
+dev refs is 0200D412
+expect reply 'ref=0200D412 found=1 here=1 enabled=0 ' -- check: and what hurts
+set OPENED 'downed' 'cairnOpened=([0-9]+)'
 dev refs is 02018A1C
 expect reply ' found=1 here=1 ' -- scene: the laboratory's door
 dev console 02018A1C.setopenstate 1
 wait 2
 place 14 1960 1475 7445 90 -- scene: in its doorway, outside the trigger
 dev walkto 2400 1500 0.6 60 15 -- into it
-wait until game 'Mends: the way into the Soul Cairn is opened again .DLC1VQ04 200 is done here.' 20 -- check: the trigger shut it, and it is open again
-wait 3
+wait 8
+dev downed
+expect reply 'cairnOpened=(?!$OPENED\b)[1-9]' -- check: the trigger shut it, and it was opened once more
 dev refs is 0200D410
 expect reply 'ref=0200D410 found=1 here=1 enabled=0 ' -- check: the wall is off
 dev refs is 0200D412
@@ -84,10 +102,14 @@ dev walkto stop
 
 step kilkreath
 need game
-dev console coc KilkreathRuins03
+dev console coc NilheimExterior02 -- scene: from outside, where the door's trigger is not loaded
 wait 8
 expect engine 14 3d == 1 60
 dev console 7F829.disable -- scene: the sword was taken by another
+wait 5
+dev console coc KilkreathRuins03
+wait 8
+expect engine 14 3d == 1 60
 dev console 9BE57.unlock -- scene: the way in is open
 dev console 9BE57.setopenstate 1
 wait 3

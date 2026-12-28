@@ -243,7 +243,7 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	CHECK(code.contains(".cell = IdOf(a_row, a_row.spot.cell)"));
 	CHECK(code.contains("out.shut = Done(a_row.quest, a_row.shuts) || Gone(a_row);"));
 	CHECK(code.contains("return thing && thing->IsDisabled();"));
-	CHECK(code.contains("&& !QuestMends::Stands(*a_row.own);"));
+	CHECK(code.contains("&& QuestMends::Stands(*a_row.own) != QuestMendRules::Answer::kStands;"));
 	CHECK(code.contains("(body && body->IsDead())"));  // Astrid alive, a friend's talk with her done, gives nobody her key
 	CHECK(code.contains("&& Bring::Reachable(one.id, SpotOf(one))"));  // one in Sovngarde or a place this game lacks is passed over
 	CHECK(!code.contains("MoveOurs("));

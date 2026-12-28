@@ -129,7 +129,7 @@ namespace ShutIn
 				out.locked = std::ranges::all_of(a_row.locks, [&](std::uint32_t a_door) { return a_door == 0 || Locked(IdOf(a_row, a_door)); });
 				out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(IdOf(a_row, a_row.locks[0]));
 				out.proven = a_row.proof[0] == 0 || std::ranges::any_of(a_row.proof, [&](std::uint16_t a_stage) { return Done(a_row.quest, a_stage); });
-				out.changed = a_row.own && out.shut && out.locked && !QuestMends::Stands(*a_row.own);
+				out.changed = a_row.own && out.shut && out.locked && QuestMends::Stands(*a_row.own) != QuestMendRules::Answer::kStands;  // its trigger and the crystal's stand are forms only while the cell is loaded: asked again until they are
 			}
 			return out;
 		}
