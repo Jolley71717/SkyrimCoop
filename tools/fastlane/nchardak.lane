@@ -8,7 +8,8 @@
 # ENGINE   `refs is <door>`: blocked= is the engine's own flag, which a sealed door's script sets and only its opening takes away: a
 #          blocked door answers no hand. `script 04017706` is the water: its myWaterStage is 3 at the top and 0 at the bottom, a cube in
 #          each of three pedestals takes one off. `drops count` is our player's bag.
-# SCENE    A save that never was there: water at the top, every pedestal of the hall empty, our player with no cube. The quest does not run
+# SCENE    The server takes the word on a pedestal only from one who used it just before: so each word of the bot's follows a use.
+#          A save that never was there: water at the top, every pedestal of the hall empty, our player with no cube. The quest does not run
 #          before step boilers. A bot has no game: it says its use, what that did near it as a real game says it, and how a pedestal stands.
 # HAPPENED `run once more for the session's word`, then the script's own numbers turn over.
 # ELSE     Our player's own use could open the door: they have no cube in step door, and use nothing.
@@ -65,6 +66,7 @@ step ours
 need game
 dev console player.moveto 0401C717 -- scene: the pedestal by the hall
 wait 5
+tell bot:friend use 0401C717 040173BB:1
 tell bot:friend altar 0401C717 each 040173BB:1
 wait until game 'Held: 0401C717 is run once more for the session.s word: 040173BB lies in it' 40
 wait 14
@@ -92,10 +94,13 @@ step water
 need game
 dev console player.moveto 0401C717
 wait 5
+tell bot:friend use 0401C717 040173BB:1
 tell bot:friend altar 0401C717 each 040173BB:1
 wait 1
+tell bot:friend use 0401C716 040173BB:1
 tell bot:friend altar 0401C716 each 040173BB:1
 wait 1
+tell bot:friend use 04017605 040173BB:1
 tell bot:friend altar 04017605 each 040173BB:1
 wait until game 'Held: 0401C717 is run once more for the session.s word: 040173BB lies in it' 40
 wait until game 'Held: 0401C716 is run once more for the session.s word: 040173BB lies in it' 40
@@ -109,10 +114,13 @@ dev console player.moveto 04038633 -- scene: our player on the bottom of the hal
 wait 5
 expect engine 14 3d == 1 30
 expect engine 14 swimming == 0 10 -- scene: dry
+tell bot:friend use 0401C717
 tell bot:friend altar 0401C717 each
 wait 1
+tell bot:friend use 0401C716
 tell bot:friend altar 0401C716 each
 wait 1
+tell bot:friend use 04017605
 tell bot:friend altar 04017605 each
 wait until game 'Held: 0401C717 is run once more for the session.s word: it is empty' 40
 wait until game 'Held: 0401C716 is run once more for the session.s word: it is empty' 40
@@ -133,14 +141,19 @@ need reply 'current=300 '
 dev console player.moveto 04017658 -- scene: our player is in the workshop
 wait 10
 expect engine 14 3d == 1 60
+tell bot:friend use 0401C717 040173BB:1
 tell bot:friend altar 0401C717 each 040173BB:1
 wait 1
+tell bot:friend use 04017601 040173BB:1
 tell bot:friend altar 04017601 each 040173BB:1
 wait 1
+tell bot:friend use 04017602 040173BB:1
 tell bot:friend altar 04017602 each 040173BB:1
 wait 1
+tell bot:friend use 04017603 040173BB:1
 tell bot:friend altar 04017603 each 040173BB:1
 wait 1
+tell bot:friend use 04017604 040173BB:1
 tell bot:friend altar 04017604 each 040173BB:1
 wait until game 'Held: the session has 04017604 full' 20 -- happened: heard, with nobody of ours there
 wait 5
