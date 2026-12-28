@@ -116,4 +116,46 @@ namespace AwaitedRule
 		int                              unended = 0;  // looks in a row
 		int                              stands = 0;
 	};
+
+	// Harkon's lesson. Who takes his blood (DLC1VQ02 40) has it, and nobody else (KeepRules::MayBegin). Its end sets 180, and that 200: until
+	// then his hall is shut for a key nobody has, and whoever was in it has neither fighting nor sneaking (8). If the one he bit leaves the
+	// session before that, nobody sets it for a friend, whom he has nothing more to say to either. So 180 is set here once nobody has
+	// been with our player for a while, and after a long time though somebody is: they may not be the one he bit.
+	inline constexpr std::string_view LESSON_STORY = "DLC1VQ02";
+	inline constexpr std::string_view LESSON = "DLC1VampireTutorial";
+	inline constexpr std::uint16_t    LESSON_TAKEN = 40, LESSON_OVER = 180, LESSON_BEGUN = 10;
+	inline constexpr int              LESSON_ALONE = 60;        // looks in a row, one a second of play
+	inline constexpr int              LESSON_LONG = 20 * 60;    // the lesson takes a few minutes
+
+	struct Lesson
+	{
+		bool taken = false;    // his blood is taken: the story runs, that stage done
+		bool over = false;     // the lesson's end is done here
+		bool ours = false;     // our own player has the lesson, or had it
+		bool friends = false;  // somebody else is in the session
+	};
+
+	class LessonWatch
+	{
+	public:
+		// Whether to set the lesson's end here now.
+		[[nodiscard]] bool Look(const Lesson& a_seen)
+		{
+			if (!a_seen.taken || a_seen.over || a_seen.ours) {
+				alone = stood = 0;
+				return false;
+			}
+			++stood;
+			alone = a_seen.friends ? 0 : alone + 1;
+			if (alone < LESSON_ALONE && stood < LESSON_LONG) {
+				return false;
+			}
+			alone = stood = 0;
+			return true;
+		}
+
+	private:
+		int alone = 0;  // looks in a row with nobody else there
+		int stood = 0;  // looks in a row
+	};
 }

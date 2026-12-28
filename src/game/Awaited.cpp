@@ -7,6 +7,7 @@
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/QuestSync.h"
+#include "game/RemotePlayers.h"
 #include "game/Scenes.h"
 
 #include <array>
@@ -23,6 +24,7 @@ namespace Awaited
 		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
 
 		std::array<AwaitedRule::Watch, ROWS.size()> watches;
+		AwaitedRule::LessonWatch                    lesson;
 		Clock::time_point                           nextLook{};
 		std::uint32_t                               placed = 0;
 
@@ -47,6 +49,16 @@ namespace Awaited
 			}
 			return out;
 		}
+
+		AwaitedRule::Lesson LookLesson()
+		{
+			const auto story = QuestSync::StagesHere(AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_TAKEN, AwaitedRule::LESSON_OVER);
+			const auto taught = QuestSync::StagesHere(AwaitedRule::LESSON, AwaitedRule::LESSON_BEGUN, 0);
+			if (!story || !taught) {
+				return {};
+			}
+			return { .taken = story->running && story->first, .over = story->second, .ours = taught->running || taught->first, .friends = !RemotePlayers::Friends().empty() };
+		}
 	}
 
 	void Frame()
@@ -60,6 +72,11 @@ namespace Awaited
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
+		if (lesson.Look(LookLesson())) {
+			const auto why = Console::Run(std::format("setstage {} {}", AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_OVER));
+			logs::info("Quests: {} {} is done here and {} never began, for the one Harkon bit is not here to end it: {} is set here{}{}", AwaitedRule::LESSON_STORY,
+				AwaitedRule::LESSON_TAKEN, AwaitedRule::LESSON, AwaitedRule::LESSON_OVER, why.empty() ? "" : ", which did not run: ", why);
+		}
 		for (std::size_t k = 0; k < ROWS.size(); ++k) {
 			const auto& row = ROWS[k];
 			const auto  who = RE::TESForm::LookupByID<RE::Actor>(row.ref);
@@ -99,6 +116,7 @@ namespace Awaited
 	void ForgetWorld()
 	{
 		watches = {};
+		lesson = {};
 		nextLook = {};
 	}
 

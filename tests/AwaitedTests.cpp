@@ -134,3 +134,44 @@ TEST("awaited: the stage each row waits for is made for a friend wherever they a
 		CHECK(row.range > 0.0f);
 	}
 }
+
+TEST("awaited: the one Harkon bit is gone in the middle of his lesson: the friend he did not bite is let out of the hall, whoever has the lesson is left alone")
+{
+	const AwaitedRule::Lesson left{ .taken = true };
+	const auto                after = [](AwaitedRule::Lesson a_seen) {
+		AwaitedRule::LessonWatch watch;
+		for (int i = 1; i <= 3000; ++i) {
+			if (watch.Look(a_seen)) {
+				return i;
+			}
+		}
+		return 0;
+	};
+	CHECK(after(left) == AwaitedRule::LESSON_ALONE);
+	auto with = left;
+	with.friends = true;  // it goes on in a friend's game, or they are not the one he bit
+	CHECK(after(with) == AwaitedRule::LESSON_LONG);
+	auto ours = left;
+	ours.ours = true;  // in a session or alone: its end is our player's own to come to
+	CHECK(after(ours) == 0);
+	auto over = left;
+	over.over = true;
+	CHECK(after(over) == 0);
+	CHECK(after({}) == 0);
+
+	AwaitedRule::LessonWatch watch;  // they come back in time: the wait begins anew
+	for (int i = 1; i < AwaitedRule::LESSON_ALONE; ++i) {
+		CHECK(!watch.Look(left));
+	}
+	CHECK(!watch.Look(with));
+	for (int i = 1; i < AwaitedRule::LESSON_ALONE; ++i) {
+		CHECK(!watch.Look(left));
+	}
+	CHECK(watch.Look(left));
+}
+
+TEST("awaited: Harkon's lesson is each player's own, and its end no stage that waits for a friend to be near")
+{
+	CHECK(QuestRules::OnlyItsPlayerBegins({ .type = 6, .editorId = std::string{ AwaitedRule::LESSON } }));
+	CHECK(!QuestRules::StageRuleOf(QuestRules::STAGE_RULES, AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_OVER));
+}
