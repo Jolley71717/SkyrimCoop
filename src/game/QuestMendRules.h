@@ -125,4 +125,22 @@ namespace QuestMendRules
 	}
 	// ... and which of them are joined to the next by OR.
 	inline constexpr std::array<std::size_t, 2> CAMP_EITHER{ 1, 2 };
+
+	// ---- The way into the Soul Cairn (DLC1VQ04) ----
+	//
+	// The stairs are shut by a wall and a thing that hurts, for whoever is neither a vampire nor lent a part of their soul. The quest's
+	// stages that settle it (the bite 110, turned by another 111, the soul 115) take both away, but the laboratory's own trigger
+	// puts them back each time our player walks in as neither, from stage 90 on and for ever. The only talks that offer a way
+	// belong to the quest: they are gone with its end (200), and a bite taken once sets no stage again. So a friend of the one who
+	// was bitten, and whoever was cured since, stay out of the next quest for good. Once it is settled, the way stays open.
+	inline constexpr std::string_view             CAIRN = "DLC1VQ04";
+	inline constexpr std::array<std::uint16_t, 4> CAIRN_SETTLED{ 110, 111, 115, 200 };  // any of them done here
+	inline constexpr std::uint32_t                CAIRN_WALL = 0x0000D410;  // what the two walls follow
+	inline constexpr std::uint32_t                CAIRN_HURT = 0x0000D412;
+	inline constexpr std::uint32_t                CAIRN_SAFE = 0x0000D40D;  // the quest's own word on it, for Serana's packages
+	inline constexpr Own                          WAY_IN{ "the way into the Soul Cairn", "Dawnguard.esm", { 0x00003C41, CAIRN_WALL, CAIRN_HURT, CAIRN_SAFE, 0x0000D40F, 0x000161B9 },
+        { Shape{ "DLC1VQ04LabTriggerScript", "OnTriggerEnter", 8, { "GetStage", "GetPlayer", "HasKeyword", "GetValue", "NoLongerAVamp", "IAmVampAgain" } },
+            Shape{ "DLC1VQ04QuestScript", "NoLongerAVamp", 5, { "SetValue", "Enable", "GetActorRef", "EvaluatePackage" } } } };
+
+	[[nodiscard]] constexpr bool OpensWay(bool a_settled, bool a_wall, bool a_hurt) { return a_settled && (a_wall || a_hurt); }
 }

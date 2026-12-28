@@ -10,6 +10,10 @@ namespace QuestMends
 {
 	// At kDataLoaded: what is mended in the game's data, for this run of the game (no save holds any of it).
 	void Install();
+	// Each tick, in a session or not.
+	void Frame();
+	// A load, a new game.
+	void ForgetWorld();
 	// Whether the game's own files have the last word on all of a_own, and its scripts read as the mend was made for. Read once and
 	// kept; what is not so is said once in the log.
 	[[nodiscard]] bool Stands(const QuestMendRules::Own& a_own);

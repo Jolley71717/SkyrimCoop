@@ -1,7 +1,12 @@
 #include "game/QuestMends.h"
 
+#include "game/Keeps.h"
+#include "game/LocalPlayer.h"
+#include "game/QuestSync.h"
 #include "game/WorldObjects.h"
 
+#include <algorithm>
+#include <chrono>
 #include <format>
 #include <map>
 #include <string_view>
@@ -16,6 +21,12 @@ namespace QuestMends
 
 		std::map<const Own*, bool> judged;
 		const char*                camp = "not read";
+
+		using Clock = std::chrono::steady_clock;
+		constexpr auto    LOOK_EVERY = std::chrono::seconds{ 1 };
+		Clock::time_point looked{};
+		std::uint32_t     opened = 0;    // looks at which the way into the Soul Cairn was opened
+		bool              open = false;  // it was at the last one
 
 		// What is not the game's own in it; empty: nothing.
 		std::string Changed(const Own& a_own)
@@ -94,6 +105,49 @@ namespace QuestMends
 			}
 			logs::info("Mends: Telrav's camp is left alone: {}", camp);
 		}
+
+		bool Done(std::string_view a_quest, std::uint16_t a_stage)
+		{
+			const auto stages = QuestSync::StagesHere(a_quest, a_stage, 0);
+			return stages && stages->first;
+		}
+
+		// Whether our player may go in is asked of our player alone, so the wall is each game's own and nobody is told of it.
+		void LookAtWay()
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto wall = data ? data->LookupForm<RE::TESObjectREFR>(QuestMendRules::CAIRN_WALL, QuestMendRules::WAY_IN.plugin) : nullptr;
+			const auto hurt = data ? data->LookupForm<RE::TESObjectREFR>(QuestMendRules::CAIRN_HURT, QuestMendRules::WAY_IN.plugin) : nullptr;
+			if (!wall || !hurt) {
+				return;
+			}
+			const bool wallOn = !wall->IsDisabled();
+			const bool hurtOn = !hurt->IsDisabled();
+			if (!wallOn && !hurtOn) {
+				open = false;
+				return;  // most looks end here
+			}
+			const auto settled = std::ranges::find_if(QuestMendRules::CAIRN_SETTLED, [](std::uint16_t a_stage) { return Done(QuestMendRules::CAIRN, a_stage); });
+			if (!QuestMendRules::OpensWay(settled != QuestMendRules::CAIRN_SETTLED.end(), wallOn, hurtOn) || !Stands(QuestMendRules::WAY_IN)) {
+				return;
+			}
+			// as the quest's own IAmVampAgain does it: its word, then both off, by the script engine's own Disable. The end of the
+			// one that hurts sends its script the walk out (+2F2D70), which ends what it does to our player
+			if (const auto safe = data->LookupForm<RE::TESGlobal>(QuestMendRules::CAIRN_SAFE, QuestMendRules::WAY_IN.plugin)) {
+				safe->value = 1.0f;
+			}
+			if (hurtOn) {
+				Keeps::Disable(hurt);
+			}
+			if (wallOn) {
+				Keeps::Disable(wall);
+			}
+			++opened;
+			if (!open) {
+				open = true;
+				logs::info("Mends: the way into the Soul Cairn is opened again ({} {} is done here)", QuestMendRules::CAIRN, *settled);
+			}
+		}
 	}
 
 	bool Stands(const Own& a_own)
@@ -113,8 +167,24 @@ namespace QuestMends
 		MendCamp();
 	}
 
+	void Frame()
+	{
+		const auto now = Clock::now();
+		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld()) {
+			return;
+		}
+		looked = now;
+		LookAtWay();
+	}
+
+	void ForgetWorld()
+	{
+		looked = {};
+		open = false;
+	}
+
 	std::string Describe()
 	{
-		return std::format("camp={}", camp);
+		return std::format("camp={} cairnOpened={}", camp, opened);
 	}
 }

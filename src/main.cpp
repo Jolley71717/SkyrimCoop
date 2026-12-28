@@ -235,6 +235,7 @@ namespace
 		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
+		QuestMends::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -317,6 +318,7 @@ namespace
 		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
+		QuestMends::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -463,6 +465,8 @@ namespace
 		PutBy::Frame();  // so too
 		GameThread::Stage("ShutIn::Frame");
 		ShutIn::Frame();  // so too
+		GameThread::Stage("QuestMends::Frame");
+		QuestMends::Frame();  // so too
 		GameThread::Stage("Keeps::BalconyFrame");
 		Keeps::BalconyFrame();
 		GameThread::Stage("Bosses::Tend");
@@ -830,6 +834,7 @@ namespace
 		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
+		QuestMends::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();

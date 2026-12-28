@@ -1,7 +1,10 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+
 #include "game/QuestMendRules.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <utility>
@@ -96,4 +99,24 @@ TEST("mends: a script is told by the calls of its function, in whatever case it 
 	auto renamed = own;
 	renamed.functions[0].name = "OnTriggerLeave";
 	CHECK(!Reads(&renamed, shape));
+}
+
+TEST("mends: the way into the Soul Cairn is opened once the quest settled it, and only when something shuts it")
+{
+	CHECK(OpensWay(true, true, true));
+	CHECK(OpensWay(true, true, false));  // the laboratory's trigger puts them back one after the other
+	CHECK(OpensWay(true, false, true));
+	CHECK(!OpensWay(true, false, false));
+	CHECK(!OpensWay(false, true, true));  // the story's own wall, before anybody chose
+	CHECK(std::ranges::equal(CAIRN_SETTLED, std::array<std::uint16_t, 4>{ 110, 111, 115, 200 }));  // not 100: she still waits for a word
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
+	const auto asks = code.find("|| !Stands(QuestMendRules::WAY_IN)");
+	const auto acts = code.find("Keeps::Disable(wall)");
+	REQUIRE(asks != std::string::npos && acts != std::string::npos);
+	CHECK(asks < acts);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("QuestMends::Install();") && main.contains("QuestMends::Frame();"));
+	CHECK(!SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp")).contains("QuestMends::"));  // also with no session
 }
