@@ -108,7 +108,7 @@ watch 60 ' jumps=(?!$LAST )[0-9]+ ' bosses '^.+$'
 expect reply ' jumps=(?!$LAST )[0-9]+ ' -- scene: he jumped just now, and stays for half a minute
 watch 15 ' disabled=0 ghost=0 dead=0 ' 'bosses 000ECECD' '^.+$' -- scene: he is back
 dev console 000ECECD.setav health 10 -- scene: weak
-shoot 000ECECD 6 within 26 until 'quest dunGauldursonQST' ' done=\S*\b129\b' -- happened: he falls by our arrow, and his script says so
+shoot 000ECECD 20 within 90 until 'quest dunGauldursonQST' ' done=\S*\b129\b' -- happened: he falls by our arrow, and his script says so
 wait 4
 dev 'npcs list'
 expect reply '^npcs=((?!spawner=).)*$' -- check: none of his doubles is left

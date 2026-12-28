@@ -24,9 +24,7 @@ need reply 'quest=TG08B .*current=0 ' -- his quest is not begun
 bot friend --live 1 --x 10945 --y 15476 --z -6706 --cell 000466CB --worldspace 0 --radius 0 --seconds 700
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 tell bot:friend scene E6C27 21554 1 5 22651 -- scene: the friend's game leads the fight's scene before our player is there, in its last phase: ours is never further on, and takes no lead
-wait until bot:friend 'scene 000E6C27 is ours to lead ' 15
-tell bot:friend claim 22651 fight -- he greets whoever comes in, and a talk keeps him with the game it is in
-wait until bot:friend 'owner 00022651 player [0-9]+ \(ours\)' 15 -- scene: the friend's game runs him
+wait until bot:friend 'scene 000E6C27 is ours to lead .*cast 1' 15 -- scene: and is given him to run: he greets whoever comes in, and a talk would keep him with our game
 tell bot:friend keep 22651 1B07C
 dev console coc Irkngthand04
 wait 8
