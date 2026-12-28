@@ -1,0 +1,99 @@
+#include "Test.h"
+
+#include "game/QuestMendRules.h"
+
+#include <array>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The game's own quest faults that are mended (docs/DESIGN.md, "The game's own quest faults"; src/game/QuestMendRules.h).
+
+using namespace QuestMendRules;
+
+namespace
+{
+	PexRead::Instruction Method(std::string a_name) { return { .op = PexRead::kCallMethod, .args = { std::move(a_name), "self", "::NoneVar" } }; }
+	PexRead::Instruction Static(std::string a_name) { return { .op = PexRead::kCallStatic, .args = { "game", std::move(a_name), "::temp0" } }; }
+
+	std::vector<Term> Package()
+	{
+		const Term guard{ .function = GET_DEAD, .op = NOT_EQUAL, .value = 1.0f, .onRef = true };
+		return { Term{ .function = GET_STAGE, .op = EQUAL, .value = 20.0f, .form = NILHEIM }, guard, guard, guard };
+	}
+
+	// As the engine reads a list (+4A6FA0): items joined by OR, up to and with the first that is not, are one.
+	bool Holds(const std::vector<Term>& a_terms, const std::vector<bool>& a_true)
+	{
+		for (std::size_t i = 0; i < a_terms.size(); ++i) {
+			bool any = a_true[i];
+			while (a_terms[i].either && i + 1 < a_terms.size()) {
+				any = a_true[++i] || any;
+			}
+			if (!any) {
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
+TEST("mends: at stage 20 Telrav has a way to his camp whoever of its guards is dead, and one alone")
+{
+	auto terms = Package();
+	CHECK(!Holds(terms, { true, false, true, true }));  // the fault: neither package holds with one dead
+	REQUIRE(JudgeCamp(terms) == Camp::kMend);
+	for (const auto at : CAMP_EITHER) {
+		terms[at].either = true;
+	}
+	CHECK(JudgeCamp(terms) == Camp::kMended);
+	for (int dead = 0; dead < 8; ++dead) {
+		const std::vector<bool> alive{ true, (dead & 1) == 0, (dead & 2) == 0, (dead & 4) == 0 };
+		CHECK(Holds(terms, alive) == (dead != 7));  // 7, all dead, is the other package's
+		CHECK(!Holds(terms, { false, alive[1], alive[2], alive[3] }));  // at another stage never
+	}
+}
+
+TEST("mends: a package with other conditions than the game's is left alone")
+{
+	const auto other = [](auto&& a_change) {
+		auto terms = Package();
+		a_change(terms);
+		return JudgeCamp(terms) == Camp::kOther;
+	};
+	CHECK(other([](auto& a_t) { a_t.clear(); }));
+	CHECK(other([](auto& a_t) { a_t.pop_back(); }));
+	CHECK(other([](auto& a_t) { a_t.push_back(a_t.back()); }));
+	CHECK(other([](auto& a_t) { a_t[0].value = 30.0f; }));
+	CHECK(other([](auto& a_t) { a_t[0].op = 3; }));
+	CHECK(other([](auto& a_t) { a_t[0].form = 0x0001BAED; }));
+	CHECK(other([](auto& a_t) { a_t[0].either = true; }));
+	CHECK(other([](auto& a_t) { a_t[2].op = EQUAL; }));
+	CHECK(other([](auto& a_t) { a_t[2].onRef = false; }));
+	CHECK(other([](auto& a_t) { a_t[3].function = GET_STAGE; }));
+	CHECK(other([](auto& a_t) { a_t[1].plain = false; }));
+	CHECK(other([](auto& a_t) { a_t[1].either = true; }));  // half of it
+	CHECK(other([](auto& a_t) { a_t[3].either = true; }));
+}
+
+TEST("mends: a script is told by the calls of its function, in whatever case it was written")
+{
+	constexpr Shape shape{ "Door", "OnTriggerEnter", 4, { "GetPlayer", "Lock", "Activate" } };
+	const auto      script = [](std::vector<PexRead::Instruction> a_code) { return PexRead::Script{ .name = "door", .functions = { { .name = "onTriggerEnter", .code = std::move(a_code) } } }; };
+	const auto      own = script({ Static("getPlayer"), { .op = PexRead::kAssign, .args = { "a", "b" } }, Method("lock"), Method("Activate"), Method("Lock") });
+	CHECK(Reads(&own, shape));
+	CHECK(!Reads(nullptr, shape));
+	const auto fewer = script({ Static("getPlayer"), Method("lock"), Method("Activate") });
+	CHECK(!Reads(&fewer, shape));
+	const auto another = script({ Static("getPlayer"), Method("lock"), Method("Activate"), Method("GetStage") });
+	CHECK(!Reads(&another, shape));
+	const auto order = script({ Method("lock"), Static("getPlayer"), Method("Activate"), Method("Lock") });
+	CHECK(!Reads(&order, shape));
+	auto twice = own;
+	twice.functions.push_back(twice.functions[0]);
+	twice.functions[1].state = "done";
+	CHECK(!Reads(&twice, shape));
+	auto renamed = own;
+	renamed.functions[0].name = "OnTriggerLeave";
+	CHECK(!Reads(&renamed, shape));
+}

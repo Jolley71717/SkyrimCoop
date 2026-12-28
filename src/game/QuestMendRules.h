@@ -1,0 +1,128 @@
+#pragma once
+
+#include "game/PexRead.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <vector>
+
+// Faults of the game's own quests that stop a quest or a player, mended (docs/DESIGN.md, "The game's own quest faults"). Free of the
+// game (tests/QuestMendTests.cpp); src/game/QuestMends.cpp reads the game and does what these decide. Each mend holds for the
+// game's own record and script alone: where a plugin has the last word on one of them, or a script reads otherwise than the one
+// the mend was made for, it steps back.
+namespace QuestMendRules
+{
+	// A function of a compiled script, told by what it calls: how many calls, and which functions, each once, as they first come.
+	struct Shape
+	{
+		std::string_view                script;
+		std::string_view                function;
+		std::size_t                     calls = 0;
+		std::array<std::string_view, 8> names{};
+	};
+
+	[[nodiscard]] inline bool Reads(const PexRead::Script* a_script, const Shape& a_shape)
+	{
+		if (!a_script) {
+			return false;
+		}
+		const PexRead::Function* found = nullptr;
+		for (const auto& function : a_script->functions) {
+			if (PexRead::Same(function.name, a_shape.function)) {
+				if (found) {
+					return false;  // in two states: not the one that was read
+				}
+				found = &function;
+			}
+		}
+		if (!found) {
+			return false;
+		}
+		std::size_t                   calls = 0;
+		std::vector<std::string_view> names;
+		for (const auto& line : found->code) {
+			const std::size_t at = line.op == PexRead::kCallStatic ? 1 : 0;
+			if ((line.op != PexRead::kCallMethod && line.op != PexRead::kCallParent && line.op != PexRead::kCallStatic) || line.args.size() <= at) {
+				continue;
+			}
+			++calls;
+			if (std::ranges::none_of(names, [&](std::string_view a_name) { return PexRead::Same(a_name, line.args[at]); })) {
+				names.emplace_back(line.args[at]);
+			}
+		}
+		const auto wanted = static_cast<std::size_t>(std::ranges::count_if(a_shape.names, [](std::string_view a_name) { return !a_name.empty(); }));
+		return calls == a_shape.calls && std::ranges::equal(names, std::span{ a_shape.names }.first(wanted), [](std::string_view a_a, std::string_view a_b) { return PexRead::Same(a_a, a_b); });
+	}
+
+	// What a mend was made for: records of one plugin, no other having the last word on any, and the scripts that act on them.
+	struct Own
+	{
+		const char*                  what;  // for the log
+		const char*                  plugin;
+		std::array<std::uint32_t, 6> records{};  // without the plugin's place in the load order
+		std::array<Shape, 2>         scripts{};
+	};
+
+	// ---- Telrav's camp at Nilheim (dunNilheimQST) ----
+	//
+	// At stage 20 he goes to his men by one of two packages, and its end turns him on the player (stage 30). The one wants all three
+	// guards alive, the other all three dead. With one or two dead neither holds: he stays where he is and the quest stands still.
+	// The first is made to want any of the three alive, which is what the second leaves over; all else is the game's own.
+	inline constexpr std::uint32_t GUARDS_ALIVE = 0x0001BB1D;
+	inline constexpr std::uint32_t GUARDS_DEAD = 0x00072A92;
+	inline constexpr std::uint32_t NILHEIM = 0x0001BAEC;  // the quest
+	inline constexpr std::uint16_t GET_STAGE = 58;        // the condition's functions
+	inline constexpr std::uint16_t GET_DEAD = 46;
+	inline constexpr std::uint8_t  EQUAL = 0;
+	inline constexpr std::uint8_t  NOT_EQUAL = 1;
+	inline constexpr Own           CAMP{ "Telrav's camp", "Skyrim.esm", { GUARDS_ALIVE, GUARDS_DEAD },
+        { Shape{ "PF_TelravTravelStage20_0001BB1D", "Fragment_0", 30, { "SetStage", "SetObjectiveDisplayed", "GetActorReference", "SetFactionRank", "ForceRefTo", "RemoveFromFaction", "GetPlayer", "StartCombat" } } } };
+
+	// One condition of a package.
+	struct Term
+	{
+		std::uint16_t function = 0;
+		std::uint8_t  op = 0;
+		float         value = 0.0f;
+		std::uint32_t form = 0;       // what it asks about
+		bool          onRef = false;  // of a reference it names
+		bool          either = false;  // OR with the next
+		bool          plain = true;   // no global, alias, package data or swap in it
+
+		bool operator==(const Term&) const = default;
+	};
+
+	enum class Camp
+	{
+		kMend,
+		kMended,  // so already
+		kOther,   // not what the mend was made for
+	};
+
+	// The package for the guards alive, as the game has it: the stage, then each of three references not dead, all of them.
+	[[nodiscard]] inline Camp JudgeCamp(std::span<const Term> a_terms)
+	{
+		constexpr Term STAGE{ .function = GET_STAGE, .op = EQUAL, .value = 20.0f, .form = NILHEIM };
+		if (a_terms.size() != 4 || a_terms[0] != STAGE) {
+			return Camp::kOther;
+		}
+		const auto guards = a_terms.subspan(1);
+		for (const auto& term : guards) {
+			auto one = term;
+			one.either = false;
+			if (one != Term{ .function = GET_DEAD, .op = NOT_EQUAL, .value = 1.0f, .onRef = true }) {
+				return Camp::kOther;
+			}
+		}
+		if (guards[2].either || guards[0].either != guards[1].either) {
+			return Camp::kOther;
+		}
+		return guards[0].either ? Camp::kMended : Camp::kMend;
+	}
+	// ... and which of them are joined to the next by OR.
+	inline constexpr std::array<std::size_t, 2> CAMP_EITHER{ 1, 2 };
+}

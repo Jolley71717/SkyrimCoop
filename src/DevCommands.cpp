@@ -57,6 +57,7 @@
 #include "game/Pickups.h"
 #include "game/PuzzleStates.h"
 #include "game/QuestGifts.h"
+#include "game/QuestMends.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
@@ -710,7 +711,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe() + " | awaited: " + Awaited::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe() + " | awaited: " + Awaited::Describe() + " | mends: " + QuestMends::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run
