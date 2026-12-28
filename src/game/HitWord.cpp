@@ -59,28 +59,37 @@ namespace HitWord
 		// arrow, and the four marks, of which a friend's word has all but whether it was blocked. Given to the script machine's own
 		// sink of it alone (+9DCE00; SE +9271E0), which hands it to the scripts of the reference and of its aliases: whatever else
 		// listens for hits would take it for one that lands here.
-		void Tell(const HitWordRules::Blow& a_blow)
+		void Give(RE::Actor* a_npc, RE::Actor* a_attacker, std::uint8_t a_flags)
 		{
 			const auto vm = RE::SkyrimVM::GetSingleton();
-			const auto npc = RE::TESForm::LookupByID<RE::Actor>(a_blow.npc);
-			const auto attacker = RemotePlayers::IsStandInId(a_blow.attacker) ? RE::TESForm::LookupByID<RE::Actor>(a_blow.attacker) : nullptr;
-			if (!vm || !npc || !attacker || npc->IsDeleted() || !HitWordRules::StillTold(npc->IsDead(), NpcSync::OthersCopy(npc))) {
+			if (!vm) {
 				return;
 			}
 			using Flag = RE::TESHitEvent::Flag;
-			RE::TESHitEvent event{ npc, attacker, WeaponOf(attacker), 0, Flag::kNone };
+			RE::TESHitEvent event{ a_npc, a_attacker, (a_flags & Protocol::kHitSpell) != 0 ? 0 : WeaponOf(a_attacker), 0, Flag::kNone };
 			const auto mark = [&](std::uint8_t a_ours, Flag a_theirs) {
-				if ((a_blow.flags & a_ours) != 0) {
+				if ((a_flags & a_ours) != 0) {
 					event.flags.set(a_theirs);
 				}
 			};
 			mark(Protocol::kHitPower, Flag::kPowerAttack);
 			mark(Protocol::kHitSneak, Flag::kSneakAttack);
 			mark(Protocol::kHitBash, Flag::kBashAttack);
-			if (told.fetch_add(1, std::memory_order_relaxed) < 20) {
+			told.fetch_add(1, std::memory_order_relaxed);
+			static_cast<RE::BSTEventSink<RE::TESHitEvent>*>(vm)->ProcessEvent(&event, nullptr);
+		}
+
+		void Tell(const HitWordRules::Blow& a_blow)
+		{
+			const auto npc = RE::TESForm::LookupByID<RE::Actor>(a_blow.npc);
+			const auto attacker = RemotePlayers::IsStandInId(a_blow.attacker) ? RE::TESForm::LookupByID<RE::Actor>(a_blow.attacker) : nullptr;
+			if (!npc || !attacker || npc->IsDeleted() || !HitWordRules::StillTold(npc->IsDead(), NpcSync::OthersCopy(npc))) {
+				return;
+			}
+			if (told.load(std::memory_order_relaxed) < 20) {
 				logs::info("HitWord: a friend's blow on {:08X} that no swing here made: its scripts are told, struck by {:08X}", a_blow.npc, a_blow.attacker);
 			}
-			static_cast<RE::BSTEventSink<RE::TESHitEvent>*>(vm)->ProcessEvent(&event, nullptr);
+			Give(npc, attacker, a_blow.flags);
 		}
 	}
 
@@ -105,6 +114,18 @@ namespace HitWord
 		landed.fetch_add(1, std::memory_order_relaxed);
 		std::scoped_lock l{ lock };
 		book.Landed({ a_npc->GetFormID(), a_attacker->GetFormID(), a_flags }, Clock::now());
+	}
+
+	bool Kills(RE::Actor* a_npc, RE::Actor* a_attacker, std::uint8_t a_flags)
+	{
+		if (!active.load(std::memory_order_relaxed) || !a_npc || !a_attacker || !HitWordRules::ToldAsItKills(a_flags, a_npc->IsGhost())) {
+			return false;
+		}
+		if (told.load(std::memory_order_relaxed) < 20) {
+			logs::info("HitWord: a friend's blow kills {:08X}: its scripts are told before it dies, struck by {:08X}", a_npc->GetFormID(), a_attacker->GetFormID());
+		}
+		Give(a_npc, a_attacker, a_flags);
+		return true;
 	}
 
 	void Frame()

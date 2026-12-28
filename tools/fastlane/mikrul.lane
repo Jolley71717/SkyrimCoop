@@ -1,0 +1,93 @@
+# Mikrul Gauldurson in Folgunthur (dunFolgunthurQST, "Forbidden Legend") with a friend: his thralls and who strikes the last blow. About six minutes.
+#   tools\fastlane\fastlane.ps1 mikrul
+#
+# CLAIM    A friend's game runs him and our player's blow counts; the friend leaves in mid-fight and he fights on; the friend's blow is his last,
+#          and his thralls fall with him as they do at our player's.
+# ENGINE   Read in the game's data. The box before his coffin wakes him, his script then wakes thralls, three at a time. That script answers blows: at one
+#          that finds him with no health left it kills them all. The engine tells the scripts of a blow before it takes the health (+6CA640; SE +626400),
+#          so the blow that kills is told too.
+# SCENE    Our player can't die. The friend is the bot, which has no scripts.
+# ELSE     Our player may kill a thrall on the way: those looked at are the last of the chain, asleep and alive just before.
+# BREAK    Seen in a game: 0.8.0 tells his scripts nothing of a friend's blow that killed him, and `last` fails at the first thrall.
+# BACK     Load a save after it.
+title Mikrul's thralls fall with him whoever strikes the last blow
+step setup
+need game
+dev godmode on
+dev 'quest dunGauldursonQST'
+need reply 'quest=dunGauldursonQST .*current=0 '
+dev console coc RiverwoodSleepingGiantInn
+wait 8
+expect engine 14 3d == 1 60
+dev console startquest dunGauldursonQST -- scene: the amulet's part lies on him
+bot friend --live 1 --x -152 --y -2600 --z -317 --cell 000AB531 --worldspace 0 --radius 0 --seconds 600 --do '2:claim:AB700:fight;5:claim:AB700:fight;8:claim:AB700:fight;11:claim:AB700:fight;14:claim:AB700:fight;17:claim:AB700:fight;20:claim:AB700:fight;23:claim:AB700:fight;26:claim:AB700:fight;29:claim:AB700:fight;32:claim:AB700:fight;35:claim:AB700:fight;38:claim:AB700:fight;41:claim:AB700:fight;44:claim:AB700:fight;47:claim:AB700:fight;50:claim:AB700:fight;53:claim:AB700:fight;56:claim:AB700:fight;59:claim:AB700:fight;62:claim:AB700:fight;65:claim:AB700:fight;68:claim:AB700:fight;71:claim:AB700:fight;74:claim:AB700:fight;77:claim:AB700:fight;80:claim:AB700:fight;83:claim:AB700:fight;86:claim:AB700:fight;89:claim:AB700:fight;92:claim:AB700:fight;95:claim:AB700:fight;98:claim:AB700:fight;101:claim:AB700:fight;104:claim:AB700:fight;107:claim:AB700:fight;110:claim:AB700:fight;113:claim:AB700:fight;116:claim:AB700:fight;119:claim:AB700:fight;122:claim:AB700:fight;125:claim:AB700:fight;128:claim:AB700:fight;131:claim:AB700:fight;134:claim:AB700:fight;137:claim:AB700:fight;140:claim:AB700:fight;143:claim:AB700:fight;146:claim:AB700:fight;149:claim:AB700:fight;152:claim:AB700:fight;155:claim:AB700:fight;158:claim:AB700:fight;161:claim:AB700:fight;164:claim:AB700:fight;167:claim:AB700:fight;170:claim:AB700:fight;173:claim:AB700:fight;176:claim:AB700:fight;179:claim:AB700:fight;182:claim:AB700:fight;185:claim:AB700:fight;188:claim:AB700:fight;191:claim:AB700:fight;194:claim:AB700:fight;197:claim:AB700:fight;200:claim:AB700:fight;203:claim:AB700:fight;206:claim:AB700:fight;209:claim:AB700:fight;212:claim:AB700:fight;215:claim:AB700:fight;218:claim:AB700:fight;221:claim:AB700:fight;224:claim:AB700:fight;227:claim:AB700:fight;230:claim:AB700:fight;233:claim:AB700:fight;236:claim:AB700:fight;239:claim:AB700:fight;242:claim:AB700:fight;245:claim:AB700:fight;248:claim:AB700:fight;251:claim:AB700:fight;254:claim:AB700:fight;257:claim:AB700:fight;260:claim:AB700:fight;263:claim:AB700:fight;266:claim:AB700:fight;269:claim:AB700:fight;272:claim:AB700:fight;275:claim:AB700:fight;278:claim:AB700:fight;281:claim:AB700:fight;284:claim:AB700:fight;287:claim:AB700:fight;290:claim:AB700:fight;293:claim:AB700:fight;296:claim:AB700:fight;299:claim:AB700:fight'
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until bot:friend 'owner 000AB700 player [0-9]+ \(ours\)' 25 -- scene: the friend's game runs him before our player is there
+tell bot:friend keep AB700 AB6FF
+dev console player.moveto 000ED882 -- Folgunthur, before his hall
+wait 8
+expect engine 14 3d == 1 60
+place 14 12 -4216 -512 0 -- scene: before the stairs
+expect engine 000AB700 3d == 1 20 -- scene: he is there
+dev 'quest dunFolgunthurQST'
+expect reply 'quest=dunFolgunthurQST .*enabled=1 ' -- scene: his quest runs
+dev console player.setav onehanded 100
+dev console player.additem 00012EB7 1
+dev console player.equipitem 00012EB7
+dev pad stick l 0 0 100
+wait 2
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b'
+step theirs
+need game
+dev walkto 16 -3600 1 60 15 -- through the box
+dev npcs 000AB700
+expect reply ' role=copy ' -- happened: he is the friend's
+expect engine 000AB842 combat == 1 40 -- happened: his script has woken the first thrall
+set SENT 'npcs' ' hitsSent=([0-9]+) '
+fight 000AB700 60 until 'npcs' ' hitsSent=(?!$SENT )[0-9]+ ' -- check: our blow is taken and sent to his runner
+wait until bot:friend 'player [0-9]+ hits 000AB700 flags' 10 -- check: and heard there
+dev npcs 000AB700
+expect reply ' role=copy ' -- happened: the friend's all the while
+step leaves
+need game
+tell bot:friend quit -- in the middle of the fight
+expect exit bot:friend 0
+watch 30 ' role=run ' 'npcs 000AB700' '^.+$'
+expect reply ' role=run ' -- happened: ours now
+expect engine 000AB700 combat == 1 20 -- check: he fights on
+set HP 'describe 000AB700' ' health=(-?[0-9]+)'
+fight 000AB700 60 until 'describe 000AB700' ' health=(?!$HP\b)-?[0-9]+' -- check: and our blow takes health from him here
+step last
+need game
+bot second --live 1 --watch 000AB700 --x -152 --y -2900 --z -317 --cell 000AB531 --worldspace 0 --radius 0 --seconds 900
+wait until bot:second 'welcomed as player ([0-9]+)' 15
+expect engine 000AB700 dead == 0
+expect engine 000AB846 dead == 0 -- scene: a thrall still in its coffin
+expect engine 000AB84A dead == 0 -- scene: and another
+expect engine 000AB84E dead == 0
+tell bot:second hit AB700 5000 killing -- the friend strikes the last blow
+expect engine 000AB700 dead == 1 10 -- happened: he falls by it
+dev hitwords
+expect engine 000AB846 dead == 1 30 -- check: his thralls fall with him
+expect engine 000AB84A dead == 1 10 -- check
+expect engine 000AB84E dead == 1 10 -- check
+step onward
+need game
+watch 15 ' done=\S*\b10\b' 'quest dunFolgunthurQST' '^.+$'
+expect reply ' done=\S*\b10\b' -- check: his quest knows of his fall
+dev 'loot inv 000AB700'
+dev console 000AB700.removeallitems player -- our player takes what he has; the part of the amulet, a quest's object, is not for `loot take`
+wait 1
+watch 10 ' done=\S*\b31\b' 'quest dunGauldursonQST' '^.+$'
+expect reply ' done=\S*\b31\b' -- check: Forbidden Legend goes on
+wait until bot:second 'heard quest 000E4D31 stage 31' 15 -- check: for the friend too
+tell bot:second quit
+expect exit bot:second 0
+dev pad off
+dev console coc RiverwoodSleepingGiantInn
+wait 8
+expect engine 14 3d == 1 60
+dev godmode off
