@@ -41,7 +41,7 @@ dev puzzle ref 000AA8CB
 expect reply '^group=read rest=1 word=same '
 set IS 'puzzle ref 000AA8CB' '000AA8CB [^ :]+:([^ ]+)'
 dev record ref 000AA8CB
-expect reply '^(?!.*kept=puzzle)' -- while nothing is written, the world's record keeps none
+expect reply '^(?!.*kept=puzzle)\S' -- while nothing is written, the world's record keeps none
 bot joiner --server 127.0.0.1:7780 --seconds 10
 wait until bot:joiner 'puzzle [0-9]+ thing\(s\).* 000AA8CB' 15 -- one who joins after hears of it
 expect exit bot:joiner 0
@@ -113,7 +113,8 @@ dev puzzle ref 00048390
 expect reply '^(?!.*00048390 $USED)group=read rest=1 word=none '
 set SINCE 'puzzle ref 00048390' '00048390 ([^|]*[^| ])'
 bot late --server 127.0.0.1:7780 --seconds 10
-wait 8
+wait until bot:late 'welcomed as player ([0-9]+)' 15
+wait 5
 expect bot:late none 'puzzle .*00048390' -- who joins now hears nothing of it
 expect exit bot:late 0
 dev console save SkyrimCoopLanePuzzleAfter

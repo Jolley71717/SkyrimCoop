@@ -3075,7 +3075,7 @@ TEST("quests: a lost connection, the way back and a load reach the rules on whos
 	std::erase_if(sync, [](char a_c) { return std::isspace(static_cast<unsigned char>(a_c)) != 0; });
 	CHECK(sync.contains("voidClear(){if(host){keeper.Lost();"));
 	CHECK(sync.contains("elseif(event.kind==StageEvent::kStop){seen.erase(event.quest);keeper.StoppedMeanwhile(event.quest);}"));
-	CHECK(sync.contains("voidAlone(){if(!LocalPlayer::InWorld()){return;}if(!restartOpen.empty()){Reopen(false,Clock::now());}TakeAsPast();}"));
+	CHECK(sync.contains("voidAlone(){if(!LocalPlayer::InWorld()){return;}if(!restartOpen.empty()){Reopen(false,Clock::now());}TakeAsPast();StepBranches(Clock::now());}"));
 	CHECK(sync.contains("worldChanged=true;sessionWorld.Loaded();keeper.Forsake();"));
 	CHECK(sync.contains("voidHeardRun(constProtocol::QuestRun&a_run){if(host&&a_run.playerId==0){keeper.SessionHas(a_run.questId,a_run.run);}"));
 	CHECK(sync.contains("if(entry.questId==0||(host&&a_batch.playerId==0&&keeper.OfARunOver(entry.questId))){continue;}"));

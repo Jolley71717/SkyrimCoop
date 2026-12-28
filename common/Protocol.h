@@ -1337,6 +1337,7 @@ namespace Protocol
 	inline constexpr std::size_t MAX_PUZZLE_VALUES = 16;     // of a script
 	inline constexpr std::size_t MAX_PUZZLE_NAME = 64;       // bytes of a script's, a state's or a variable's name
 	inline constexpr std::size_t MAX_PUZZLE_BYTES = 8192;    // of a group in a message
+	inline constexpr float       MAX_PUZZLE_REAL = 1.0e6f;   // a script's number, either way of nought: a turn, a time, a place
 
 	// A name in small letters. The script machine takes no notice of case and gives whichever spelling it met first (doOnce, DoOnce,
 	// DOONCE), so another game, or this one started anew, may spell it otherwise: said, kept and compared in small letters alone.
@@ -1396,7 +1397,7 @@ namespace Protocol
 				}
 				for (const auto& value : script.values) {
 					if (value.name.empty() || !PuzzleNameFits(value.name) || value.kind > PuzzleValue::kFloat || (value.kind == PuzzleValue::kBool && value.whole != 0 && value.whole != 1) ||
-						(value.kind == PuzzleValue::kFloat && !std::isfinite(value.real))) {
+						(value.kind == PuzzleValue::kFloat && !(std::abs(value.real) <= MAX_PUZZLE_REAL))) {
 						return false;
 					}
 				}

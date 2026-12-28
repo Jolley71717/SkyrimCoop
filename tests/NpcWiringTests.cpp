@@ -344,7 +344,8 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
 	const auto code = read("RemotePlayers.cpp");
 	CHECK(Body(code, "void Looked(").contains("TakeAway(a_playerId,remote,\"theirbodychanged\",true);"));
-	CHECK(Body(code, "bool FaceStep(").contains("TakeAway(a_id,a_remote,\"theirfacechanged\",true);"));
+	CHECK(Body(code, "bool FaceStep(").contains("a_goes(\"theirfacechanged\");returntrue;"));
+	CHECK(code.contains("[&](std::string_view a_why) { TakeAway(id, remote, a_why, true); }"));
 	CHECK(Body(code, "void TakeAway(").contains("grave.standsFor=a_id;"));
 	CHECK(Body(code, "void TakeAway(").contains("a_replaced?Clock::duration::zero():"));
 	CHECK(Body(code, "void Tend(").contains("constboolstands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now);if(!stands||!attached){LooksGo(a_grave,actor.get());}"));
@@ -412,7 +413,7 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	// a run left open does nothing more: asked before the altars, the gifts, the stages and what follows
 	const auto open = judge.find("if(a_asked.act!=Act::kCountItem&&LeftOpen(origin,a_stack.stackID,a_asked)){returnfalse;}");
 	REQUIRE(open != std::string::npos);
-	for (const auto later : { "Altars::Judge(call)", "QuestGifts::Set(", "Act::kStartScene", "JudgeHold(", "marks.Stage(", "Act::kCharacter" }) {
+	for (const auto later : { "Altars::Judge(call)", "QuestGifts::Set(", "if(a_asked.act==Act::kStartScene){", "JudgeHold(", "marks.Stage(", "Act::kCharacter" }) {
 		CHECK((judge.find(later) != std::string::npos && open < judge.find(later)));
 	}
 	CHECK(judge.contains("if((a_asked.act==Act::kEnable||a_asked.act==Act::kDisable)&&anyOpen&&LeftOpen(OriginOf(a_stack),a_stack.stackID,a_asked)){returnfalse;}"));
@@ -606,7 +607,7 @@ TEST("figure wiring: a figure's swing is no blow, no stagger, no noise, and nobo
 	CHECK(Body(friends, "bool HitFrameHook(").contains("if(!RefusesBlow(a_actor)){returnoriginalHitFrame("));
 	CHECK(Body(friends, "bool AnticipateHook(").contains("returnRefusesBlow(a_actor)||originalAnticipate("));
 	CHECK(Body(friends, "bool ArrowHook(").contains("returnRefusesBlow(a_actor)||originalArrow("));
-	CHECK(Body(friends, "bool RefusesBlow(").contains("!ghostIds.Contains(a_actor->GetFormID())"));
+	CHECK(Body(friends, "RefusesBlow(RE::Actor* a_actor)").contains("!ghostIds.Contains(a_actor->GetFormID())"));
 	CHECK(Body(friends, "bool FiguresReady(").contains("GhostsReady()&&blowsHooked"));
 	CHECK(Body(friends, "RE::Actor* PlaceFigure(").contains("if(!FiguresReady()"));
 	// The stagger: only what GhostRules::Plays lets through is kept, and never one's size.

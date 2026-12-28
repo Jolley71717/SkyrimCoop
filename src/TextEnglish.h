@@ -395,8 +395,11 @@ namespace Text
 		// --- A quest that takes its player where no road leads (src/game/Crossings.cpp): the question, the menu's rows, the
 		// lines. {place} is the game's own name of it ---
 		{ "crossing.ask.body", "A quest has taken {player} to {place}. No road leads there. Go there too?" },
+		{ "crossing.ask.later", "A quest has taken {player} to {place}. That belongs to a later part of the story than yours. No road leads there. Go there too?" },
 		{ "crossing.go", "Go to {place}" },
 		{ "crossing.go.what", "Takes you and your followers to the friend who is there for a quest. You can go home from this menu." },
+		{ "crossing.go.alone", "Takes you there. Your followers stay behind. You can go home from this menu." },
+		{ "crossing.go.book", "Takes you there. Your followers stay behind. A book there takes you home once the fight is over." },
 		{ "crossing.leave", "Leave {place}" },
 		{ "crossing.leave.what", "Takes you and your followers home. This works alone too, and after the quest." },
 		{ "crossing.not_now", "Not now" },

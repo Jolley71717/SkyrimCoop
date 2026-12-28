@@ -245,6 +245,7 @@ public class FakeSkyrimGame
 			if (w.Length < 2) { return "error: usage"; }
 			var what = c.Substring(9).Trim().ToLowerInvariant();
 			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine life=" + life; }
+			if (what == "1348a") { what = "0001348a"; }
 			if (what == "0001348a" && lying) { return "what=" + what + " found=0"; }
 			if (what == "0001348a") { if (deletes && Fell()) { lying = true; } if (strolls) { hx -= 84; } return "what=ref found=1 id=0001348A x=" + F(hx) + " y=" + F(hy) + " z=" + F(hz) + " rz=" + F(ha) + " 3d=1 dead=" + (Fell() ? 1 : 0) + " health=" + (100 - Struck()); }
 			if (what == "ff000801" && reused) { return "what=base found=1 id=FF000801 face=58E81D07 charState=0"; }
@@ -454,7 +455,8 @@ shoot 1348A 5 within 3 until 'fake blows' 'fell=1' -- too late
 step twice
 need game
 dev fake set swimming 0_swimming=told
-expect engine standin swimming == 0 -- it is said twice
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine `$COPY swimming == 0 -- it is said twice
 step deleted
 need game
 dev fake set swimming 0
@@ -1486,7 +1488,7 @@ expect reply 'sit=3 \| -$' -- ended by its regex
 	}
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
-			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
+			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, game2, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
 			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {
 		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')

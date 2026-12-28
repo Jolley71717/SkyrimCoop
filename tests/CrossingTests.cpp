@@ -364,7 +364,7 @@ TEST("crossing shape: a function that moves the player to a marker of its own an
 {
 	const auto shape = ShapeOf(Sail());
 	REQUIRE(shape);
-	CHECK((*shape == Shape{ "SetSail", OUT, "::There_var", { "::Captain_var", "::Ship_var" }, { "::Mate_var" } }));
+	CHECK((*shape == Shape{ "SetSail", OUT, "::There_var", { "::OldShip_var" }, { "::Mate_var" } }));
 
 	auto cast = Sail();  // the player by way of a variable of another type
 	cast.code[5] = Method("MoveTo", "::temp3", "::NoneVar", { "::There_var" });

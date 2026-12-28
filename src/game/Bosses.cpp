@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "game/Changes.h"
+#include "game/EngineDelete.h"
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
@@ -186,17 +187,16 @@ namespace Bosses
 			return nullptr;
 		}
 
-		// Those whose time is up by a_at.
-		void DeleteSpares(Clock::time_point a_at)
+		// Those whose time is up by a_at. a_last: nobody asks again (a save, our leaving), so what can't be freed now is marked, and
+		// goes with its cell; at any other time it is asked for again.
+		void DeleteSpares(Clock::time_point a_at, bool a_last)
 		{
 			std::erase_if(spares, [&](const Spare& a_one) {
 				if (a_at < a_one.until) {
 					return false;
 				}
-				if (const auto actor = a_one.actor.get()) {
-					actor->SetDelete(true);
-				}
-				return true;
+				const auto actor = a_one.actor.get();
+				return !actor || EngineDelete::Delete(actor.get(), EngineDelete::Kind::kActor, a_last, !a_last) != EngineDelete::Done::kWait;
 			});
 		}
 
@@ -451,7 +451,7 @@ namespace Bosses
 	void Clear()
 	{
 		active = false;
-		DeleteSpares(Clock::time_point::max());  // the world goes on without us: none stays in it
+		DeleteSpares(Clock::time_point::max(), true);  // the world goes on without us: none stays in it
 		spares.clear();
 		std::scoped_lock l{ lock };
 		stuck.clear();  // (where our scripts had whom stays known: our world goes on)
@@ -476,10 +476,10 @@ namespace Bosses
 		for (const auto& one : waiting) {
 			Free(one);
 		}
-		DeleteSpares(Clock::now());
+		DeleteSpares(Clock::now(), false);
 	}
 
-	void BeforeSave() { DeleteSpares(Clock::now() + SPARE_KEPT - SPARE_NEEDED); }
+	void BeforeSave() { DeleteSpares(Clock::now() + SPARE_KEPT - SPARE_NEEDED, true); }
 
 	bool LeavesOut(const Stack& a_stack, BossRules::Call a_call)
 	{

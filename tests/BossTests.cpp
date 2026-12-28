@@ -342,7 +342,7 @@ TEST("bosses: the game's side asks only of what takes him away, before anything 
 	CHECK(body.find("kDisable") != std::string::npos && body.find("kEnable") == std::string::npos);
 	CHECK(body.find("on.IsBool() && on.GetBool()") != std::string::npos);
 	const auto pex = SourceTree::Read("src/game/PexRead.h");
-	CHECK(pex.find("*a_number = on;") != std::string::npos);
+	CHECK(pex.find("*a_truth = truth != 0 ? 1 : 0;") != std::string::npos);
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
 	CHECK(npcs.find(".doubled = there && Bosses::IsDouble(") != std::string::npos);
 	CHECK(npcs.find("Fights::Led(actor.get()) || Bosses::Shaped(actor.get())") != std::string::npos);

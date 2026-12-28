@@ -538,7 +538,7 @@ TEST("controls: a save made while a quest that stopped holds our player says so:
 			Play  play;
 			auto& here = play.heres[k];
 			here.running = here.scene = true;
-			here.atTrigger = row.trigger != 0;
+			here.atTrigger = row.ByPlace();
 			play.Run(5);
 			CHECK(play.watch.Save().empty());  // nothing holds them
 			here.taken = row.take != 0;
@@ -557,7 +557,7 @@ TEST("controls: a save made while a quest that stopped holds our player says so:
 			int        at = 0;
 			const auto back = load.Run(400, seconds{ 1 }, &at);
 			REQUIRE(back.has_value());
-			CHECK(back->row == k);
+			CHECK(ROWS[back->row].quest == row.quest);  // a save names the quest, and one may have two rows
 			CHECK(at >= static_cast<int>(row.wait.count()));
 			CHECK(at <= static_cast<int>(row.wait.count()) + 2);
 
@@ -816,6 +816,8 @@ namespace
 		Net::Now          now{ .shared = true };
 		int               left = 0;  // times it said that it leaves them alone
 		Clock::time_point at = Clock::time_point{} + std::chrono::hours{ 1 };
+
+		Caught() { net.Look(now, at); }  // the first look only begins the count
 
 		// The seconds until they are given back, -1: not in that time.
 		int Run(int a_seconds)
