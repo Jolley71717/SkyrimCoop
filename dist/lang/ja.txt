@@ -359,6 +359,17 @@ go.why.opening = まだオープニング中
 go.why.air = 空中、または不明な乗り物の上
 go.why.closed = そこからは出られない
 
+crossing.ask.body = {player}はクエストで{place}へ行きました。そこへ通じる道はありません。あなたも行きますか?
+crossing.go = {place}へ行く
+crossing.go.what = クエストでそこにいるフレンドのところへ、従者と一緒に移動します。このメニューから帰れます。
+crossing.leave = {place}を離れる
+crossing.leave.what = 従者と一緒に帰ります。一人でも、クエストの後でも使えます。
+crossing.not_now = 今はやめる
+crossing.open = {player}は{place}にいます。SkyrimCoopメニューから行けます。
+crossing.home = SkyrimCoopメニューから{place}を離れられます。
+crossing.cant = 今は移動できません ({why})。
+crossing.somewhere = 遠く離れた場所
+
 rest.menu = 一緒に眠る・待つ
 rest.menu.what = 時間は全員で共通なので、先にフレンドに確認します。最大でどれだけ進めるかを選んでください。
 rest.hours = 時間：{hours}
@@ -447,3 +458,13 @@ drops.bare = {item}は手元に戻りましたが、このセーブデータに�
 drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。
 
 loot.own_back = 自分だけの品は持ち物に戻りました。この死体はやがて消えます。
+putby.chest = マルボルンに預けた品は、大使館の厨房のチェストにあります。
+putby.home = マルボルンに預けた品は、デルフィンの所にあるあなたのチェストにあります。
+putby.bag = 大使館のために預けた品は、持ち物に戻りました。
+shutin.brought = {player}の後ろで扉が閉ざされました。あなたも同じ場所へ移りました。
+shutin.outside = 大使館は閉ざされました。あなたは正面玄関の外へ移りました。
+shutin.kitchen = 宴会場の扉は閉ざされました。あなたは扉の向こうの厨房へ移りました。
+shutin.valor = 広間の扉は閉ざされました。あなたは扉の外へ移りました。
+shutin.home = かの地での旅は終わりました。あなたは山へ戻りました。
+shutin.tower = 塔の扉は閉ざされました。あなたは塔の外へ移りました。
+shutin.house = 家は閉ざされました。あなたは扉の外へ移りました。

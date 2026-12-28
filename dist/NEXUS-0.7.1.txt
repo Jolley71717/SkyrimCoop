@@ -1,0 +1,16 @@
+0.7.1 plays together with 0.7.0, but everybody should update, since most fixes work only in the game that has them. It can't play with 0.6.x or older versions.
+Diplomatic Immunity no longer loses the gear you give Malborn when a friend is further on. It goes to the kitchen's chest, to your chest at Delphine's or into your bag, and a line says where.
+Nobody stays shut in at the embassy, in the Hall of Valor or in Sovngarde when a friend goes on without them. You are brought to your friend, put past the locked doors or taken home.
+The same goes for the Emperor's Tower and for the abandoned house in Markarth.
+When a friend sails to Japhet's Folly in Rise in the East, you can go there too, and home again, from the mod's menu.
+If a friend has beaten Vyrthur without you, his fight no longer goes on in your game, and the way to Auriel's Bow is open.
+Only one game leads Harkon in his last fight, so he no longer acts on his own in each game.
+Everybody in the fight with Miraak gets the dragon souls and can loot him, and a friend you brought to Apocrypha finds the way home.
+When a friend mounts the dragon to Miraak, you can go on moving.
+If a quest that takes your controls doesn't give them back, they should come back by themselves, usually within a few minutes. If its scene hangs, it takes about ten.
+You are no longer left unable to move or shut in when you wake up in Astrid's shack after a friend has killed Astrid or had her talk. The Companions' ceremony behind Jorrvaskr should let you go as well.
+People a friend's quest step brings in, such as Karliah or Alduin, should no longer be missing in your game.
+Some enemies in quests, such as Odahviing, now notice a fight that begins with a friend instead of you.
+When the host loads a save, whom a quest lets be hurt is now the same for everybody.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.7.1 has only been tried there. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

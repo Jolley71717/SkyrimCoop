@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "Text.h"
 #include "game/Bring.h"
+#include "game/Crossings.h"
 #include "game/GoTo.h"
 #include "game/Horses.h"
 #include "game/Canvas.h"
@@ -320,6 +321,9 @@ namespace Menu
 			world.duels = HostRules::Duels();
 			world.duelWith = Duels::Ours().With();
 			world.horseLent = Horses::AnyLent();
+			if (const auto& crossing = Crossings::Now(); crossing.go || crossing.leave) {
+				world.crossing = { crossing.go, crossing.leave, crossing.place, crossing.who };
+			}
 			world.duelAsks = Duels::Ours().Asks();
 			world.duelAsked = Duels::Ours().Asked();
 			for (const auto& request : session.requests) {
@@ -605,6 +609,11 @@ namespace Menu
 				break;
 			case Kind::kBring:
 				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
+				break;
+			case Kind::kCross:
+				Crossings::Cross();  // goes once this menu is closed, or says why not
 				closing = true;
 				closeBy = a_now + CLOSE_WITHIN;
 				break;
@@ -948,6 +957,15 @@ namespace Menu
 			return false;
 		}
 		model.OpenRest();
+		return true;
+	}
+
+	bool OpenCrossing()
+	{
+		if (!Open()) {
+			return false;
+		}
+		model.OpenCrossing();
 		return true;
 	}
 

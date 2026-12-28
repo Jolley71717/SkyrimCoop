@@ -1,0 +1,121 @@
+# Whom a script lets be hurt, and makes safe again (docs/DESIGN.md), with one real game and a bot.
+#
+# CLAIM    (guards) The College's last quest makes Ancano a ghost as he loads (its own script): said to the session. A friend's
+#          word that he is none, and is essential no more, is made here.
+#          (older) Our game hosts. A friend's word takes his protections off, and our player loads a save from before it: he is
+#          invulnerable and essential there, stays so, and is so in a save made then and loaded after the session. (He is a ghost
+#          again whatever we do: his own script makes him one as he loads. So that one says nothing here.)
+#          Before that they load a save made with the protections off: that is told to the session, as the friend may not have made it.
+# SCENE    A fresh world, saved before the College's last quest ran in it; the console begins that one.
+#          (older) hosts by itself, on the port 7780 unless the ini says another; its friend goes there.
+# HAPPENED `older` fails without the mend at its first two states after the load: the game made the friend's word of the world that is
+#          gone again within a second of the load (the log's "is no longer invulnerable here"), and the new save has him so.
+# BACK     Load a save afterwards.
+#
+# About 8 minutes:  tools\fastlane\fastlane.ps1 safe -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+title an NPC a friend's script lets be hurt can be hurt here, and is safe again in an older world the host loads
+
+step setup
+need game
+dev session leave
+wait 2
+expect engine 14 3d == 1 60
+dev console save SkyrimCoopLaneSafe
+wait until game 'Save: saving .SkyrimCoopLaneSafe' 10
+wait 8
+
+step guards
+need game
+dev session leave
+wait 2
+restart server
+dev console startquest MG08 -- set-up: the College's last quest runs; its beginning may move our player
+wait 10
+dev 'quest MG08'
+need reply 'quest=MG08 .*enabled=1 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --radius 60 --seconds 200
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+dev console 0001E7D8.moveto player -- set-up: he loads beside us, and his own script makes him a ghost
+expect engine 0001E7D8 3d == 1 20
+wait 3
+dev 'guards 1E7D8'
+dev guards
+wait until game 'Guards: a script here has 0001E7D8 made ghost' 15 -- the script's own call is seen
+dev 'guards 1E7D8'
+expect reply '^ghost=1 invulnerable=. essential=. ofQuest=1'
+tell bot:friend guard 1E7D8 ghost off
+tell bot:friend guard 1E7D8 invulnerable off
+tell bot:friend guard 1E7D8 essential off
+wait until game 'Guards: 0001E7D8 is no longer ghost here' 10
+dev 'guards 1E7D8'
+expect reply '^ghost=0 invulnerable=0 essential=0 ofQuest=1' -- our game runs him, and he can be hurt (engine state)
+stop bot:friend
+
+step older
+need game
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneSafe -- set-up: a world in which nothing was taken off him yet
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev console startquest MG08 -- set-up: its first stage makes him invulnerable
+wait 10
+dev 'quest MG08'
+need reply 'quest=MG08 .*enabled=1 '
+dev session host
+wait 5
+bot friend --live 1 --server 127.0.0.1:7780 --radius 60 --seconds 520
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+dev console 0001E7D8.moveto player
+expect engine 0001E7D8 3d == 1 20
+wait 5
+dev 'guards 1E7D8'
+need reply '^ghost=. invulnerable=1 essential=1 ofQuest=1' -- scene: he is safe
+dev console save SkyrimCoopLaneSafeSafe
+wait until game 'Save: saving .SkyrimCoopLaneSafeSafe' 10
+wait 8
+tell bot:friend guard 1E7D8 invulnerable off
+tell bot:friend guard 1E7D8 essential off
+wait until game 'Guards: 0001E7D8 is no longer essential here' 10
+wait 2
+dev 'guards 1E7D8'
+expect reply '^ghost=. invulnerable=0 essential=0 ofQuest=1' -- off in our game, by the session's word (engine state)
+dev console save SkyrimCoopLaneSafeOff
+wait until game 'Save: saving .SkyrimCoopLaneSafeOff' 10
+wait 8
+dev console load SkyrimCoopLaneSafeOff -- the host loads a world in which it is off, and no script of it runs again
+wait until game 'Load: done' 60
+wait until game 'Guards: 0001E7D8 is no longer invulnerable in the world we loaded: told to the others' 40
+wait until bot:friend 'guard 0001E7D8 .*invulnerable off' 10 -- so a friend whose game had not made it yet still can
+dev console load SkyrimCoopLaneSafeSafe -- the host goes back to before it
+wait until game 'Load: done' 60
+wait until game 'Guards: 0001E7D8 is still invulnerable in the world we loaded: told to the others' 40
+expect engine 14 3d == 1 60
+expect engine 0001E7D8 3d == 1 20 -- he is there, so a word that waited would be made
+wait 10
+dev quests
+expect reply ' host=1 .* resetsOut=0 ' -- the session has the older world now
+dev guards
+dev 'guards 1E7D8'
+expect reply '^ghost=. invulnerable=1 essential=1 ofQuest=1' -- still safe in the older world (engine state)
+dev console save SkyrimCoopLaneSafeAfter
+wait until game 'Save: saving .SkyrimCoopLaneSafeAfter' 10
+wait 8
+stop bot:friend
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneSafeAfter
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+expect engine 0001E7D8 3d == 1 20
+wait 5
+dev 'guards 1E7D8'
+expect reply '^ghost=. invulnerable=1 essential=1 ofQuest=1' -- and in the save made then (engine state)
+
+step cleanup
+need game
+dev session leave

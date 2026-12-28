@@ -359,6 +359,17 @@ go.why.opening = wciąż na początku gry
 go.why.air = w powietrzu lub na nieznanym wierzchowcu
 go.why.closed = stamtąd nie ma wyjścia
 
+crossing.ask.body = Zadanie zabrało gracza {player} w to miejsce: {place}. Nie prowadzi tam żadna droga. Chcesz też tam wyruszyć?
+crossing.go = Wyrusz do: {place}
+crossing.go.what = Przenosi ciebie i twoich towarzyszy do znajomego, który jest tam w ramach zadania. Wrócisz przez to menu.
+crossing.leave = Opuść: {place}
+crossing.leave.what = Przenosi ciebie i twoich towarzyszy z powrotem. Działa też w pojedynkę i po zadaniu.
+crossing.not_now = Nie teraz
+crossing.open = {player} jest tutaj: {place}. Możesz tam wyruszyć z menu SkyrimCoop.
+crossing.home = Możesz opuścić to miejsce z menu SkyrimCoop: {place}.
+crossing.cant = Nie możesz teraz podróżować ({why}).
+crossing.somewhere = odległe miejsce
+
 rest.menu = Wspólny sen lub czekanie
 rest.menu.what = Czas jest wspólny dla wszystkich, więc najpierw pytani są znajomi. Wybierz, ile najwyżej ma go upłynąć.
 rest.hours = Godziny: {hours}
@@ -447,3 +458,13 @@ drops.bare = {item} znów należy do ciebie, ale w tym zapisie nie ma już zakl�
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.
 
 loot.own_back = Twoje własne rzeczy wracają do twojego ekwipunku. To ciało nie przetrwa.
+putby.chest = To, co dałeś Malbornowi, jest w skrzyni w kuchni ambasady.
+putby.home = To, co dałeś Malbornowi, jest w twojej skrzyni u Delphine.
+putby.bag = To, co odłożyłeś na wyprawę do ambasady, wróciło do twojego ekwipunku.
+shutin.brought = Drzwi za graczem {player} zamknięto na dobre. Teraz jesteście razem.
+shutin.outside = Ambasadę zamknięto na dobre. Stoisz teraz na zewnątrz, przed głównym wejściem.
+shutin.kitchen = Drzwi na przyjęcie zamknięto na dobre. Jesteś teraz za nimi, w kuchni.
+shutin.valor = Drzwi sali zamknięto na dobre. Jesteś teraz na zewnątrz.
+shutin.home = Twoja podróż dobiegła tam końca. Jesteś z powrotem na górze.
+shutin.tower = Drzwi wieży są zamknięte. Jesteś teraz na zewnątrz.
+shutin.house = Dom zamknięto na dobre. Jesteś teraz przed drzwiami.

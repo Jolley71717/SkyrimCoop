@@ -359,6 +359,17 @@ go.why.opening = todavía en el comienzo
 go.why.air = en el aire o en una montura desconocida
 go.why.closed = allí no hay salida
 
+crossing.ask.body = Una misión llevó a {player} a {place}. Ningún camino llega hasta allá. ¿Quieres ir también?
+crossing.go = Ir a {place}
+crossing.go.what = Te lleva con tus seguidores hasta donde está el amigo que fue por una misión. Puedes regresar desde este menú.
+crossing.leave = Dejar {place}
+crossing.leave.what = Te lleva de regreso con tus seguidores. También funciona a solas y después de la misión.
+crossing.not_now = Por ahora no
+crossing.open = {player} está en {place}. Puedes ir allá desde el menú de SkyrimCoop.
+crossing.home = Puedes regresar de {place} desde el menú de SkyrimCoop.
+crossing.cant = En este momento no puedes viajar ({why}).
+crossing.somewhere = un lugar apartado
+
 rest.menu = Dormir o esperar juntos
 rest.menu.what = El tiempo es el mismo para todos, así que primero se les pregunta a tus amigos. Elige cuánto debe pasar como máximo.
 rest.hours = Horas: {hours}
@@ -447,3 +458,13 @@ drops.bare = {item} vuelve a ser tuyo, pero esta partida ya no guarda su encanta
 drops.pack = Ya no hay lugar donde estaba: {item} vuelve a tu inventario.
 
 loot.own_back = Tus propios objetos vuelven a tu inventario. Este cuerpo no durará.
+putby.chest = Lo que le diste a Malborn está en el cofre de la cocina de la embajada.
+putby.home = Lo que le diste a Malborn está en tu cofre, con Delphine.
+putby.bag = Lo que guardaste para la embajada volvió a tu inventario.
+shutin.brought = Las puertas quedaron cerradas detrás de {player}. Ahora estás a su lado.
+shutin.outside = La embajada quedó cerrada. Ahora estás afuera, frente a la puerta principal.
+shutin.kitchen = Las puertas de la fiesta quedaron cerradas. Ahora estás del otro lado, en la cocina.
+shutin.valor = Las puertas del salón quedaron cerradas. Ahora estás afuera.
+shutin.home = Tu viaje allá terminó. Volviste a la montaña.
+shutin.tower = Las puertas de la torre están cerradas. Ahora estás afuera.
+shutin.house = La casa quedó cerrada. Ahora estás afuera, frente a la puerta.

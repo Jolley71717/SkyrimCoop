@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/ControlsRule.h"
 
 #include <chrono>
@@ -195,8 +196,11 @@ TEST("controls: away from the trigger, the trigger's quest is not what took them
 
 TEST("controls: a scene's quest that does not run, or never set its taking stage, is not what took them: nothing")
 {
-	auto over = Council();
-	over.heres[RowOf("MQ302")].running = false;
+	Play  over;
+	auto& council = over.heres[RowOf("MQ302")];  // finished long before
+	council.taken = council.given = true;
+	over.Run(5);
+	over.player.canMove = false;
 	CHECK(!over.Run(300).has_value());
 	auto never = Council();
 	never.heres[RowOf("MQ302")].taken = false;
@@ -209,6 +213,7 @@ TEST("controls: another listed quest between taking and giving holds them rightl
 	auto& odahviing = play.heres[RowOf("MQ303")];
 	odahviing.running = true;
 	odahviing.taken = true;
+	odahviing.scene = true;
 	CHECK(!play.Run(300).has_value());
 	odahviing.running = false;  // it ended: it holds nothing more
 	CHECK(play.Run(60).has_value());
@@ -319,6 +324,7 @@ TEST("controls: a stage that gives them back and was left out here: given back 6
 			here.running = true;
 			play.Run(5);
 			here.taken = true;
+			here.scene = true;
 			play.player.canMove = false;
 			CHECK(!play.Run(300).has_value());  // our own scene still sets the giving stage
 			here.past = true;                   // the friend's later stages were made here
@@ -353,7 +359,7 @@ TEST("controls: a stage that gives them back and was left out here: given back 6
 		}
 	}
 	for (const auto& row : ROWS) {
-		CHECK((row.past != 0) == (row.quest == "MQ201" || row.quest == "DA01"));
+		CHECK((row.past != 0) == (row.quest == "MQ201" || row.quest == "DA01" || row.quest == "DB02"));
 		CHECK((row.past == 0 || row.past > row.take));
 	}
 }
@@ -418,6 +424,291 @@ TEST("controls: an oath whose scene ended without its last word gives them back,
 		CHECK(back->why == Why::kSceneOver);
 		CHECK(looks >= 115);
 		CHECK(looks <= 125);
+	}
+}
+
+TEST("controls: no row keeps our player for good: whoever began it died, loaded or left, and its giving stage never comes")
+{
+	for (std::size_t k = 0; k < ROWS.size(); ++k) {
+		const auto& row = ROWS[k];
+		const int   end = static_cast<int>((ControlsRule::SCENE_OVER + row.wait).count());
+		const auto  begun = [&] {
+			Play  play;
+			auto& here = play.heres[k];
+			here.running = true;
+			here.atTrigger = row.ByPlace();
+			play.Run(5);
+			here.taken = row.take != 0;
+			here.current = row.take;
+			play.player.canMove = false;
+			return play;
+		};
+		if (!row.loadOnly) {
+			auto play = begun();
+			play.heres[k].scene = true;  // it really plays: nobody is freed in the middle of it, the rider on the dragon neither
+			CHECK(!play.Run(500).has_value());
+			play.heres[k].scene = false;  // BREAK: without an end for the row, nothing came here any more
+			int        at = 0;
+			const auto back = play.Run(1000, seconds{ 1 }, &at);
+			REQUIRE(back.has_value());
+			CHECK(back->row == k);
+			CHECK(back->why == Why::kSceneOver);
+			CHECK(at >= end - 2);
+			CHECK(at <= end + 2);
+
+			auto stuck = begun();  // the scene waits for good for a thing that does not come (a rider who never sits)
+			stuck.heres[k].scene = true;
+			CHECK(stuck.Run(700 + static_cast<int>(row.wait.count())).has_value());
+		} else {
+			CHECK(!begun().Run(1000).has_value());  // in play it says nothing of who took them
+		}
+
+		// A save made in that state, and loaded: the same, for every row.
+		Play  load;
+		auto& saved = load.heres[k];
+		saved.running = true;
+		saved.taken = row.take != 0;
+		saved.current = row.take;
+		saved.atTrigger = row.ByPlace();
+		load.player.canMove = false;
+		int        at = 0;
+		const auto back = load.Run(1000, seconds{ 1 }, &at);
+		REQUIRE(back.has_value());
+		CHECK(back->row == k);
+		CHECK(at <= end + 2);
+	}
+}
+
+TEST("controls: a quest that stops, or is finished by a friend, while it holds our player: they are given back after the row's wait")
+{
+	for (std::size_t k = 0; k < ROWS.size(); ++k) {
+		const auto& row = ROWS[k];
+		if (row.loadOnly) {
+			continue;
+		}
+		const int wait = static_cast<int>(row.wait.count());
+		for (const bool given : { false, true }) {
+			Play  play;
+			auto& here = play.heres[k];
+			here.running = here.scene = true;
+			here.atTrigger = row.ByPlace();
+			play.Run(5);
+			here.taken = row.take != 0;
+			play.player.canMove = false;
+			CHECK(!play.Run(60).has_value());  // it plays
+			here.running = here.scene = here.atTrigger = false;  // BREAK: every way out asked for a quest that runs
+			here.given = given;
+			int        at = 0;
+			const auto back = play.Run(300, seconds{ 1 }, &at);
+			REQUIRE(back.has_value());
+			CHECK(back->row == k);
+			CHECK(back->why == (given ? Why::kGivenAlready : Why::kSceneOver));
+			CHECK(at >= wait);
+			CHECK(at <= wait + 1);
+		}
+		if (row.take == 0) {
+			continue;  // a load tells nothing of a trigger that sets no stage, once its quest is over
+		}
+		// a save made in between: given back too, later; one of a quest that came to its end says nothing
+		for (const bool given : { false, true }) {
+			Play  load;
+			auto& saved = load.heres[k];
+			saved.taken = true;
+			saved.given = given;
+			load.player.canMove = false;
+			int        at = 0;
+			const auto back = load.Run(400, seconds{ 1 }, &at);
+			CHECK(back.has_value() == !given);
+			CHECK((given || at >= wait + 88));
+		}
+	}
+}
+
+TEST("controls: under way, no scene playing, is not over: carried by a dragon or a carriage, moved by the game, in a fade; but not for good")
+{
+	const auto held = [](std::size_t a_row) {
+		Play  play;
+		auto& here = play.heres[a_row];
+		here.running = true;
+		here.atTrigger = ROWS[a_row].ByPlace();
+		play.Run(5);
+		here.taken = ROWS[a_row].take != 0;
+		play.player.canMove = false;
+		return play;
+	};
+	for (std::size_t k = 0; k < ROWS.size(); ++k) {
+		if (ROWS[k].loadOnly) {
+			continue;
+		}
+		const auto end = static_cast<int>((ControlsRule::SCENE_OVER + ROWS[k].wait).count());
+		{
+			auto play = held(k);
+			play.player.moved = true;
+			CHECK(!play.Run(590).has_value());
+			CHECK(play.Run(50 + static_cast<int>(ROWS[k].wait.count())).has_value());  // it never ends: an end all the same
+		}
+		{
+			auto play = held(k);
+			play.player.moved = true;
+			CHECK(!play.Run(400).has_value());
+			play.player.moved = false;  // arrived, and nothing goes on: the whole wait from here
+			int at = 0;
+			CHECK(play.Run(1000, seconds{ 1 }, &at).has_value());
+			CHECK(at >= end - 2);
+		}
+		{
+			auto play = held(k);
+			play.player.seated = true;
+			const auto back = play.Run(590);
+			CHECK(back.has_value() == !ROWS[k].rides);  // a seat at the council's table carries nobody
+			CHECK((back.has_value() || play.Run(50 + static_cast<int>(ROWS[k].wait.count())).has_value()));
+		}
+		{
+			auto play = held(k);
+			CHECK(!play.Run(end / 2 - 5, seconds{ 60 }).has_value());  // pauses and slow loads between the looks: two seconds each at most
+		}
+	}
+	for (const auto quest : { "MQ303", "DLC2MQ06", "MQ201" }) {
+		CHECK(ROWS[RowOf(quest)].rides);
+	}
+}
+
+TEST("controls: a row whose scene is over keeps no other quest's from being given back")
+{
+	auto  play = Mercer();
+	auto& ride = play.heres[RowOf("DLC2MQ06")];  // 330 made here for a friend, whose 335 never came
+	ride.running = true;
+	ride.taken = true;
+	const auto back = play.Run(200);
+	REQUIRE(back.has_value());
+	CHECK(ROWS[back->row].quest == "TG08B");
+}
+
+TEST("controls: Maro's trigger near by is not what took them when they went off elsewhere")
+{
+	Play  play;
+	auto& here = play.heres[RowOf("DB09")];
+	here.running = true;
+	play.Run(5);
+	play.player.canMove = false;
+	play.Run(5);
+	here.atTrigger = true;
+	CHECK(!play.Run(1000).has_value());
+}
+
+TEST("controls: the Companions' yard walked into after a friend's ceremony: given back, and a ceremony that still plays has its time")
+{
+	const auto yard = [](bool a_scene) {
+		Play  play;
+		auto& here = play.heres[RowOf("C02")];
+		here.running = true;
+		here.given = true;  // the friend's 20
+		here.scene = a_scene;
+		play.Run(5);
+		here.atTrigger = true;
+		play.player.canMove = false;
+		return play;
+	};
+	{
+		auto       play = yard(false);
+		int        at = 0;
+		const auto back = play.Run(200, seconds{ 1 }, &at);
+		REQUIRE(back.has_value());
+		CHECK(ROWS[back->row].quest == "C02");
+		CHECK(back->why == Why::kGivenAlready);
+		CHECK(at == 30);
+	}
+	{
+		auto play = yard(true);
+		int  at = 0;
+		CHECK(play.Run(200, seconds{ 1 }, &at).has_value());  // one that hangs keeps nobody for good
+		CHECK(at == 90);
+	}
+	{
+		// held in the ceremony, and the friend brings the quest to its end: its scene is stopped
+		Play  play;
+		auto& here = play.heres[RowOf("C02")];
+		here.running = here.scene = true;
+		play.Run(5);
+		here.atTrigger = true;
+		play.player.canMove = false;
+		CHECK(!play.Run(60).has_value());
+		here.given = true;
+		here.running = here.scene = false;
+		int at = 0;
+		CHECK(play.Run(200, seconds{ 1 }, &at).has_value());
+		CHECK(at <= 31);
+	}
+	auto away = yard(false);
+	away.heres[RowOf("C02")].atTrigger = false;
+	CHECK(!away.Run(1000).has_value());  // something else took them, elsewhere
+}
+
+TEST("controls: Astrid's shack: a sleeper she has no word for is given them back, one she can still speak to waits for her")
+{
+	const auto shack = [](bool a_given, bool a_past, bool a_running) {
+		Play  play;
+		auto& here = play.heres[RowOf("DB02")];
+		here.running = a_running;
+		here.given = a_given;
+		here.past = a_past;
+		play.Run(5);
+		play.player.canMove = false;  // taken by the bed, and brought there after it
+		play.Run(1);
+		here.atTrigger = true;
+		return play;
+	};
+	{
+		auto       play = shack(true, false, true);  // a friend had her talk
+		const auto back = play.Run(40);
+		REQUIRE(back.has_value());
+		CHECK(ROWS[back->row].quest == "DB02");
+		CHECK(back->why == Why::kGivenAlready);
+	}
+	for (const bool running : { true, false }) {
+		auto       play = shack(false, true, running);  // a friend killed her
+		const auto back = play.Run(40);
+		REQUIRE(back.has_value());
+		CHECK(back->row == RowOf("DB02"));
+	}
+	{
+		auto play = shack(false, false, true);
+		CHECK(!play.Run(60).has_value());
+		play.player.busy = true;  // she speaks, for as long as our player likes
+		CHECK(!play.Run(1000).has_value());
+		play.player.busy = false;
+		CHECK(play.Run(200).has_value());  // she never came to it
+	}
+	{
+		// a save made there, and loaded
+		Play  load;
+		auto& here = load.heres[RowOf("DB02")];
+		here.past = true;
+		here.atTrigger = true;
+		load.player.canMove = false;
+		CHECK(load.Run(40).has_value());
+	}
+	{
+		// off for long elsewhere, then in the shack: not the shack's
+		Play  play;
+		auto& here = play.heres[RowOf("DB02")];
+		here.running = true;
+		play.Run(5);
+		play.player.canMove = false;
+		play.Run(10);
+		here.atTrigger = true;
+		CHECK(!play.Run(1000).has_value());
+	}
+}
+
+TEST("controls wiring: a row's place is looked at in the game, for the two scripts that leave no trigger box to ask")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::Read(*root / "src" / "game" / "ControlsBack.cpp").contains("here.atTrigger = AtTrigger(a_player, row.trigger) || AtSpot(a_player, row.spot);"));
+	for (const auto& row : ROWS) {
+		CHECK((row.spot.space != 0) == (row.quest == "C02" || row.quest == "DB02"));
+		CHECK((row.spot.space == 0 || (row.take == 0 && row.trigger == 0 && row.spot.reach > 0.0f)));
 	}
 }
 

@@ -359,6 +359,17 @@ go.why.opening = noch im Spielanfang
 go.why.air = in der Luft oder auf einem unbekannten Reittier
 go.why.closed = dort führt kein Weg hinaus
 
+crossing.ask.body = Eine Quest hat {player} an diesen Ort gebracht: {place}. Kein Weg führt dorthin. Möchtest du auch hin?
+crossing.go = Reisen nach: {place}
+crossing.go.what = Bringt dich und deine Begleiter zu dem Freund, der für eine Quest dort ist. Zurück kommst du über dieses Menü.
+crossing.leave = Verlassen: {place}
+crossing.leave.what = Bringt dich und deine Begleiter zurück. Das geht auch allein und nach der Quest.
+crossing.not_now = Jetzt nicht
+crossing.open = {player} ist hier: {place}. Du kannst über das SkyrimCoop-Menü hinreisen.
+crossing.home = Du kannst diesen Ort über das SkyrimCoop-Menü verlassen: {place}.
+crossing.cant = Du kannst gerade nicht reisen ({why}).
+crossing.somewhere = ein abgelegener Ort
+
 rest.menu = Gemeinsam schlafen oder warten
 rest.menu.what = Die Zeit ist für alle dieselbe, darum werden deine Freunde zuerst gefragt. Wähle, wie viel davon höchstens vergehen soll.
 rest.hours = Stunden: {hours}
@@ -447,3 +458,13 @@ drops.bare = {item} gehört wieder dir, aber die Verzauberung fehlt in diesem Sp
 drops.pack = Kein Platz mehr, wo es lag: {item} ist wieder in deinem Gepäck.
 
 loot.own_back = Deine eigenen Sachen sind wieder in deinem Gepäck. Dieser Leichnam bleibt nicht.
+putby.chest = Was du Malborn gegeben hast, liegt in der Truhe in der Küche der Botschaft.
+putby.home = Was du Malborn gegeben hast, liegt in deiner Truhe bei Delphine.
+putby.bag = Was du für die Botschaft weggelegt hattest, ist wieder in deinem Gepäck.
+shutin.brought = Die Türen hinter {player} sind endgültig verschlossen. Du bist jetzt dort.
+shutin.outside = Die Botschaft ist endgültig verschlossen. Du stehst jetzt draußen vor dem Eingang.
+shutin.kitchen = Die Türen zur Feier sind endgültig verschlossen. Du bist jetzt dahinter in der Küche.
+shutin.valor = Die Türen der Halle sind endgültig verschlossen. Du stehst jetzt davor.
+shutin.home = Deine Reise dorthin ist zu Ende. Du bist wieder auf dem Berg.
+shutin.tower = Die Türen des Turms sind verschlossen. Du stehst jetzt davor.
+shutin.house = Das Haus ist endgültig verschlossen. Du stehst jetzt vor der Tür.

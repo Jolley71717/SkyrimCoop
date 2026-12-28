@@ -134,3 +134,25 @@ TEST("go to: a friend in a cell is not reachable, from elsewhere or from the sam
 	CHECK(Reach({ .jailed = true, .together = true }) == Why::kClosed);
 	CHECK(Reach({ .jailed = true, .closed = true, .together = true }) == Why::kClosed);
 }
+
+TEST("go: a cave that opens only onto an island with no way off leads back to it; one with another door out does not")
+{
+	constexpr Place ISLAND{ .world = 0x94B35 };
+	const Doors     doors{ { ISLAND, { CAVE } }, { CAVE, { ISLAND, DEEP } }, { DEEP, { CAVE } } };
+	const auto      leads = [](const Place& a_from, const Place& a_to, const Doors& a_doors) {
+        return GoRules::LeadsBackTo(a_from, a_to, [](const Place& a_place) { return a_place == TAMRIEL; }, [&](const Place& a_place) {
+            const auto it = a_doors.find(a_place);
+            return it != a_doors.end() ? it->second : std::vector<Place>{};
+        });
+	};
+	CHECK(leads(ISLAND, ISLAND, doors));
+	CHECK(leads(CAVE, ISLAND, doors));
+	CHECK(leads(DEEP, ISLAND, doors));
+	CHECK(!leads(TAMRIEL, ISLAND, doors));
+	CHECK(!leads(HALL, ISLAND, doors));
+	CHECK(!leads(Place{}, Place{}, doors));
+	auto open = doors;
+	open[DEEP].push_back(TAMRIEL);
+	CHECK(!leads(DEEP, ISLAND, open));
+	CHECK(!leads(CAVE, ISLAND, open));  // the island is next door, and there is a way out as well
+}

@@ -1,0 +1,122 @@
+# Harkon's last fight (DLC1VQ08), which his own script leads, in two games (docs/DESIGN.md, "Fights the scripts follow").
+#
+# CLAIM    His script runs in the game that runs him alone; there he stays through the fight; he dies here when he died there; and when
+#          his runner lets him go this game's script takes him up.
+# COVERS   FightRules::Leads, Book, StaysInFight, NpcSync's EndDeferredKill.
+# ENGINE   Read in the game's data: the script begins with OnCombatStateChanged and nothing else, and stage 60 puts both his bodies in a fight
+#          with the player in every game. As his hall loads, a script holds both bodies' death back (StartDeferredKill): the engine's
+#          kill then only counts and leaves them alive (+6A9E50, SE +603B30).
+# SCENE    The console starts the quest and sets it to 10 and 60. The bot is in his hall before us, leads the scene that greets who comes in
+#          (02019FC1, whose cast its game runs), and has his other body too; the scene is over there as the fight begins.
+# HAPPENED His copy is in a fight here (combat=1), and the bot hears our blow.
+# ELSE     The script could have waited for something else than us: told=1 comes with the hand-over, and he is the same one still fighting.
+# BREAK    The unit tests, red without each rule. heard=0 here says the opposite of heard=1 after the hand-over.
+# BACK     Load a save after it: a quest of Dawnguard was begun near its end.
+title Harkon is led by the script of the game that runs him, and dies in both
+step setup
+need game
+bot friend --live 1 --cell 02019DFE --worldspace 0 --x 2520 --y 1860 --z 8978 --radius 0 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+tell bot:friend scene 2019FC1 2007C25 1 0 200EC8B 2002B74
+wait until bot:friend 'scene 02019FC1 is ours to lead .*cast 2' 15 -- scene: the friend's game leads it, and is given him to run
+tell bot:friend claim 200EC1B fight
+wait until bot:friend 'owner 0200EC1B player [0-9]+ \(ours\)' 15 -- scene: and his other body
+tell bot:friend keep 200EC8B 200EC8A
+tell bot:friend keep 200EC1B 200EC1C
+dev console startquest DLC1VQ08
+dev console coc DLC1VampireCastleBossRoom -- scene
+wait 8
+expect engine 14 3d == 1 60
+dev console setstage DLC1VQ08 10 -- scene: he waits in his hall
+wait 5
+expect engine 0200EC8B 3d == 1 30 -- scene: the one body
+expect engine 0200EC1B 3d == 1 30 -- scene: the other
+dev console player.setav health 2000
+dev console player.additem 0001397E 1 -- set-up: a dagger
+dev console player.equipitem 0001397E
+wait 1
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+step held
+need game
+dev 'fights 0200EC8B'
+expect reply 'led=02007C25 copy=1 waits=0 heard=0'
+dev console setstage DLC1VQ08 60 -- scene: the fight begins
+wait 3
+tell bot:friend sceneover 2019FC1 -- from here on no scene holds him, only the fight
+wait 3
+dev 'fights 0200EC8B'
+expect reply 'led=02007C25 copy=1 waits=1 heard=0 combat=1' -- check: he fights here, and his script does not know
+dev 'fights 0200EC1B'
+expect reply 'led=02007C25 copy=1 waits=1 heard=0 combat=1' -- check: his other body too
+dev fights
+expect reply ' told=0 ' -- check
+step blow
+need game
+place 14 2775 1860 8978 270 -- the bot has him stand at 2700 1860, the other body 90 behind him; the hall has floor from x 2170 to 2980, y 1800 to 2040
+dev 'lookat 0200EC8B aim'
+wait 2
+dev pad trigger r 1 300
+wait 3
+expect bot:friend has 'hits 0200EC8B flags' -- happened: our blow went to his runner
+wait 8 -- a fight asks every 2 s, and 5 s after the last hand-over it is granted
+dev npcs 0200EC8B
+expect reply ' role=copy ' -- check: he is the friend's still
+dev npcs 0200EC1B
+expect reply ' role=copy ' -- check: his other body too, though our player fights it
+dev 'lookat stop'
+step dies
+need game
+expect engine 0200EC1B dead == 0
+dev npcs deaths 0200EC1B -- counted from here
+tell bot:friend died 200EC1B
+expect engine 0200EC1B dead == 1 8 -- check: dead here though a script held his death back
+wait 4
+dev npcs deaths 0200EC1B
+expect reply '^deaths=1$' -- check: and the engine told of it, once
+step handover
+need game
+dev 'fights 0200EC8B'
+expect reply 'copy=1 waits=1 heard=0 combat=1' -- scene: in mid-fight
+dev npcs
+expect reply ' copies=[1-9]' -- scene: he is a copy here
+tell bot:friend quit -- the friend who runs him leaves
+expect exit bot:friend 0
+wait 6
+dev 'fights 0200EC8B'
+expect reply 'copy=0 waits=0 heard=1 combat=1' -- check: his script here goes on with him
+dev fights
+expect reply ' told=1 ' -- check
+dev npcs 0200EC8B
+expect reply ' role=run ' -- check: our game runs him
+dev npcs
+expect reply ' copies=0 ' -- check: and no copy of him is left beside him
+dev guards 0200EC8B -- whether a script guards him from blows: read beside the blows below
+place 14 2775 1860 8978 270 -- he flies about the hall: he is put before our player for each blow
+dev console player.setav attackdamagemult 20 -- he heals about a point a second, and a dagger takes four
+set HP 'describe 0200EC8B' ' health=([0-9]+)'
+dev console 0200EC8B.moveto player -75 0 0
+dev 'lookat 0200EC8B aim'
+wait 1
+dev pad trigger r 1 300
+wait 1
+dev 'describe 0200EC8B' -- where he was at our blow
+dev console 0200EC8B.moveto player -75 0 0
+dev 'lookat 0200EC8B aim'
+wait 1
+dev pad trigger r 1 300
+wait 1
+dev 'describe 0200EC8B' -- where he was at our blow
+dev console 0200EC8B.moveto player -75 0 0
+dev 'lookat 0200EC8B aim'
+wait 1
+dev pad trigger r 1 300
+wait 1
+dev 'describe 0200EC8B' -- where he was at our blow
+expect engine 0200EC8B health < ${HP} 4 -- check: and our player can hit him
+dev console player.setav attackdamagemult 1
+dev 'lookat stop'

@@ -131,6 +131,25 @@ namespace GoRules
 		return false;
 	}
 
+	// Whether whoever stands at a_from can come to a_to, and nowhere else the game lets them travel from: a cave on an island with no
+	// way off it. The two flags as for WayOut.
+	template <class Travel, class Next>
+	[[nodiscard]] bool LeadsBackTo(const Place& a_from, const Place& a_to, const Travel& a_travel, const Next& a_next)
+	{
+		if (a_from == a_to) {
+			return a_from != Place{};
+		}
+		bool       comes = false;
+		const bool out = WayOut(a_from, a_travel, [&](const Place& a_at) {
+			auto next = a_next(a_at);
+			for (const Place& one : next) {
+				comes = comes || one == a_to;
+			}
+			return next;
+		});
+		return comes && !out;
+	}
+
 	// The spot where a hold puts its prisoners, in its prison's interior (the engine's PrisonMarker). A friend this near one is in
 	// the cell, or at its bars.
 	struct Spot

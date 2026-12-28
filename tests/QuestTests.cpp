@@ -2927,7 +2927,7 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 	CHECK((waits < drops && drops < notes && notes < makes));
 
 	// Its reset goes out and is counted, none for a new game started together, and the wait ends as it comes back.
-	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;sessionWorld.ResetSent();resetSentAt=now;}"));
+	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;Guards::ResetSent();sessionWorld.ResetSent();resetSentAt=now;}"));
 	CHECK(sync.contains("voidResetEchoed(){sessionWorld.ResetBack();if(resetsOut!=0&&--resetsOut==0&&!sayWorld){worldChanged=false;}}"));
 	const auto reset = part(session, "caseProtocol::MessageType::kQuestReset:", "break;");
 	CHECK(reset.contains("if(msg->playerId!=playerId){QuestSync::HostReset(msg->playerId);"));
@@ -3215,7 +3215,7 @@ TEST("quest rules: of the stages that switch one thing the last has its word, fo
 	CHECK(Switched("DA09", 200, { 500 }).size() == 1);
 	CHECK(Switched("DA09", 200, { 200, 300 }).size() == 1);
 	CHECK(Switched("MQ206", 20, { 90 }).size() == 4);  // the two that 100 switches, and the two that nothing does
-	CHECK((Switched("MQ201", 100, { 160 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000A0D63, true } }));
+	CHECK((Switched("MQ201", 100, { 160 }) == std::vector<std::pair<std::uint32_t, bool>>{ { 0x000A0D63, true }, { 0x0003A1D6, true } }));  // the second till 150
 	CHECK(Switched("DA01", 70, { 75 }).empty());
 
 	// Babette comes back with the next quest: a join after it does not take her away
@@ -3238,15 +3238,38 @@ TEST("quest rules: of the stages that switch one thing the last has its word, fo
 	}
 }
 
+TEST("quest rules: a stage left out brings the NPC its alias always holds, and takes them away again")
+{
+	const std::pair alduin{ 0x0004424Bu, true }, karliah{ 0x00058F1Au, true }, sam{ 0x000A96A0u, false }, etienne{ 0x0003A1D6u, true };
+	const auto      has = [](const auto& a_list, const auto& a_one) { return std::ranges::find(a_list, a_one) != a_list.end(); };
+	CHECK(has(Switched("MQ206", 100, {}), alduin));
+	CHECK(!has(Switched("MQ206", 100, { 240 }), alduin));  // beaten and gone: a late joiner gets none
+	CHECK(has(Switched("MQ206", 100, { 240 }), std::pair{ 0x0003C57Du, true }));
+	CHECK(has(Switched("TG05", 60, {}), karliah));
+	CHECK(!has(Switched("TG05", 60, {}, "TG06"), karliah));
+	CHECK(has(Switched("TG09", 50, {}), karliah));
+	CHECK(has(Switched("MQ201", 100, {}), etienne));
+	CHECK(!has(Switched("MQ201", 100, { 150 }), etienne));  // made here, it switches him itself
+	CHECK(has(Switched("DA14", 5, {}), sam));
+	CHECK(!has(Switched("DA14", 5, { 135 }), sam));
+	for (const std::uint32_t ref : { 0x0007A0E9u, 0x0007A0EAu, 0x0001CB38u }) {
+		CHECK(has(Switched("DA14", 5, { 135, 175 }), std::pair{ ref, true }));
+	}
+}
+
 TEST("quest rules: the switches are of stages that are left out, of the base game's references, and name every later one")
 {
 	const auto& rows = QuestRules::STAGE_SWITCHES;
+	const auto  prisoner = std::ranges::find(rows, 0x0003A1D6u, &QuestRules::StageSwitch::ref);
+	REQUIRE(prisoner != rows.end());
+	CHECK(prisoner->to == 0x000362D6);  // the embassy's cells: where he is placed is another cell
 	CHECK(rows.size() > 40);
 	for (std::size_t i = 0; i < rows.size(); ++i) {
 		const auto& row = rows[i];
 		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, row.editorId, row.stage) == QuestRules::StageVerdict::kMoves);
 		CHECK((row.ref >> 24) == 0);
 		CHECK(row.ref != 0);
+		CHECK(std::ranges::count_if(rows, [&](const auto& a_o) { return a_o.ref == row.ref && a_o.stage == row.stage && QuestRules::CompareName(a_o.editorId, row.editorId) == 0; }) == 1);
 		if (i != 0) {
 			const auto order = QuestRules::CompareName(rows[i - 1].editorId, row.editorId);
 			CHECK((order < 0 || (order == 0 && rows[i - 1].stage <= row.stage)));
@@ -3254,7 +3277,10 @@ TEST("quest rules: the switches are of stages that are left out, of the base gam
 		const auto names = [&](std::uint16_t a_stage) { return std::ranges::find(row.until, a_stage) != row.until.end(); };
 		for (const auto& other : rows) {
 			if (&other != &row && other.ref == row.ref) {
-				CHECK(QuestRules::CompareName(other.editorId, row.editorId) == 0);
+				if (QuestRules::CompareName(other.editorId, row.editorId) != 0) {
+					CHECK((other.on == row.on || !row.over.empty() || !other.over.empty()));  // two quests: both the same way, or it is said whose it is
+					continue;
+				}
 				CHECK(other.stage != row.stage);
 				CHECK((other.stage < row.stage || names(other.stage)));
 			}
@@ -3267,4 +3293,86 @@ TEST("quest rules: the switches are of stages that are left out, of the base gam
 			}
 		}
 	}
+}
+
+TEST("quests: the stage that takes everyone home from Sovngarde is made for whoever is still there, a friend near or not")
+{
+	constexpr std::uint32_t SOVNGARDE = 0x0002EE41, VALOR = 0x00095C44, TAMRIEL = 0x0000003C;
+	CHECK(QuestRules::TakesHome("MQ305", 260, SOVNGARDE));
+	CHECK(QuestRules::TakesHome("mq305", 260, VALOR));
+	CHECK(!QuestRules::TakesHome("MQ305", 260, TAMRIEL));
+	CHECK(!QuestRules::TakesHome("MQ305", 260, 0));
+	CHECK(!QuestRules::TakesHome("MQ305", 250, SOVNGARDE));  // its scene is not played late
+	CHECK(!QuestRules::TakesHome("MQ304", 260, SOVNGARDE));
+	// judged so: as the friend's word and as the session's past; without it, it was left out and the quest stopped (300)
+	for (const std::uint32_t reporter : { 0u, 2u }) {
+		QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 200 };
+		here.rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "MQ305", 260);
+		REQUIRE(here.rule);
+		const QuestRules::Entry home{ 0x00046EF2, QuestRules::Entry::kStage, 260, 0 };
+		CHECK(QuestRules::Judge(home, reporter, here) != QuestRules::Verdict::kMake);
+		here.reporterNear = QuestRules::TakesHome("MQ305", 260, VALOR);
+		CHECK(QuestRules::Judge(home, reporter, here) == QuestRules::Verdict::kMake);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(code.contains("here.reporterNear = here.rule && (Near(a_reporter) || TakesHome(quest, a_entry.index));"));
+	CHECK(code.contains("a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) ||"));  // and its move is not kept off them
+}
+
+TEST("quests: the ride to Miraak is made for every friend, and only its rider is held by it")
+{
+	const auto rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "DLC2MQ06", 330);
+	REQUIRE(rule);
+	const QuestRules::Entry ride{ 0x040179D7, QuestRules::Entry::kStage, 330, 0 };
+	for (const std::uint32_t reporter : { 0u, 2u }) {
+		for (const bool near : { false, true }) {
+			QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 300 };
+			here.rule = rule;
+			here.reporterNear = near;
+			here.begins = true;
+			here.holdsDoerOnly = QuestRules::HoldsItsDoerOnly("dlc2mq06", 330);
+			CHECK(QuestRules::Judge(ride, reporter, here) == QuestRules::Verdict::kMake);
+			here.has = true;
+			CHECK(QuestRules::Judge(ride, reporter, here) == QuestRules::Verdict::kHas);
+		}
+	}
+	CHECK(!QuestRules::HoldsItsDoerOnly("DLC2MQ06", 335));
+	CHECK(!QuestRules::HoldsItsDoerOnly("MQ303", 55));
+	for (const auto& row : QuestRules::FREES) {  // a row of the scan's that takes the controls, and nothing that moves
+		const auto at = QuestRules::StageRowOf(QuestRules::STAGE_RULES, row.editorId, row.stage);
+		REQUIRE(at);
+		CHECK(at->effect == QuestRules::StageEffect::kControls);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(code.contains("here.holdsDoerOnly = here.rule && row && QuestRules::HoldsItsDoerOnly(EditorId(quest), a_entry.index);"));
+	CHECK(code.contains("!QuestRules::HoldsItsDoerOnly(name, a_entry.index) &&"));  // the calls that hold are left out, the friend near or not
+}
+
+TEST("quests: only a player who comes from the embassy says that they have left it")
+{
+	constexpr std::uint32_t EMBASSY = 0x00018C92, WHITERUN = 0x00018A56;
+	const auto              refused = [](std::uint32_t a_from, bool a_others = true, std::uint16_t a_stage = 230, std::string_view a_function = "OnLocationChange") {
+		return QuestRules::LeftNothing("MQ201", a_stage, a_function, a_from, a_others);
+	};
+	CHECK(refused(WHITERUN));
+	CHECK(refused(0));  // from the open country
+	CHECK(!refused(EMBASSY));
+	CHECK(!refused(WHITERUN, false));  // alone, nobody else would say it
+	CHECK(!refused(WHITERUN, true, 35));  // the same script's word that they came to the inn
+	CHECK(!refused(WHITERUN, true, 230, "Fragment_0"));  // the next quest's own fragment sets it too
+	CHECK(!QuestRules::LeftNothing("MQ202", 230, "OnLocationChange", WHITERUN, true));
+	CHECK(QuestRules::LeftNothing("mq201", 230, "onlocationchange", WHITERUN, true));  // the engine keeps a name as it was first written
+
+	QuestRules::NearFriends friends;
+	CHECK(!friends.Any());
+	friends.Join(2);
+	friends.Join(3);
+	friends.Leave(2);
+	CHECK(friends.Any());
+	friends.Leave(3);
+	CHECK(!friends.Any());
 }

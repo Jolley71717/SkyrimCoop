@@ -19,6 +19,8 @@ namespace BeastBlood
 		inline constexpr auto             LOOK_EVERY = 1s;
 		inline constexpr std::string_view NIGHT = "C03Rampage";
 		inline constexpr const char*      HOUSEKEEPING = "CompanionsHousekeepingScript";
+		inline constexpr const char*      C03_SCRIPT = "C03QuestScript";
+		inline constexpr const char*      DRUNK = "AelaGreetPostTransform";  // set by the font as it starts the night, cleared by Aela's talk (C03 30)
 		inline constexpr const char*      HAS_BLOOD = "PlayerHasBeastBlood";
 		inline constexpr const char*      FIRST_CHANGE = "PlayerIsWerewolfVirgin";
 
@@ -32,14 +34,14 @@ namespace BeastBlood
 		std::uint64_t             mended = 0;
 		bool                      saidGaveUp = false;
 
-		RE::BSTSmartPointer<Object> Companions()
+		RE::BSTSmartPointer<Object> ScriptOf(std::uint32_t a_quest, const char* a_script)
 		{
 			RE::BSTSmartPointer<Object> object;
 			const auto                  vm = Internal::VirtualMachine::GetSingleton();
 			const auto                  policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto                  quest = RE::TESForm::LookupByID<RE::TESQuest>(BeastBloodRules::COMPANIONS);
+			const auto                  quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
 			const auto                  handle = quest && policy ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
-			if (!quest || !policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, HOUSEKEEPING, object)) {
+			if (!quest || !policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_script, object)) {
 				object.reset();
 			}
 			return object;
@@ -89,7 +91,7 @@ namespace BeastBlood
 		const auto gear = RE::TESForm::LookupByID<RE::TESObjectREFR>(BeastBloodRules::AELAS_GEAR);
 		const auto race = player->GetRace();
 		const auto aelas = aela ? aela->GetRace() : nullptr;
-		auto       companions = Companions();
+		auto       companions = ScriptOf(BeastBloodRules::COMPANIONS, HOUSEKEEPING);
 		if (!power) {
 			return;  // nothing to tell by who has it
 		}
@@ -97,6 +99,7 @@ namespace BeastBlood
 			.night = night->running,
 			.drank = QuestSync::RanHere(NIGHT).value_or(true),
 			.left = left,
+			.drunk = Says(ScriptOf(BeastBloodRules::BLOODS_HONOR, C03_SCRIPT), DRUNK),
 			.past = story->first || story->second,
 			.blood = BeastBloodRules::HasBlood(player->HasSpell(power), race ? race->GetFormID() : 0),
 			.saysBlood = Says(companions, HAS_BLOOD),
@@ -152,7 +155,7 @@ namespace BeastBlood
 
 	std::string Describe()
 	{
-		return std::format("blood={} drank={} saysBlood={} saysWerewolf={} firstChange={} night={} left={} past={} aela={:08X} gearPut={} mended={}", seen.blood ? 1 : 0, seen.drank ? 1 : 0, seen.saysBlood ? 1 : 0,
-			seen.saysWerewolf ? 1 : 0, seen.firstChange ? 1 : 0, seen.night ? 1 : 0, seen.left ? 1 : 0, seen.past ? 1 : 0, seen.aela, seen.gearPut ? 1 : 0, mended);
+		return std::format("blood={} drank={} saysBlood={} saysWerewolf={} firstChange={} night={} left={} drunk={} past={} aela={:08X} gearPut={} mended={}", seen.blood ? 1 : 0, seen.drank ? 1 : 0, seen.saysBlood ? 1 : 0,
+			seen.saysWerewolf ? 1 : 0, seen.firstChange ? 1 : 0, seen.night ? 1 : 0, seen.left ? 1 : 0, seen.drunk ? 1 : 0, seen.past ? 1 : 0, seen.aela, seen.gearPut ? 1 : 0, mended);
 	}
 }

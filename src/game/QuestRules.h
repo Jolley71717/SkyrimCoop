@@ -857,6 +857,7 @@ namespace QuestRules
 		void Join(std::uint32_t a_playerId) { friends.try_emplace(a_playerId); }
 		void Leave(std::uint32_t a_playerId) { friends.erase(a_playerId); }
 		void Clear() { *this = {}; }
+		[[nodiscard]] bool Any() const { return !friends.empty(); }
 
 		// Each frame in the world: who is near ours now.
 		template <class Near>
@@ -971,6 +972,68 @@ namespace QuestRules
 		return a_quest.shared && a_quest.ended && !a_quest.runs && !a_quest.stageDone && a_stage < a_quest.current && StageRowOf(a_rules, a_editorId, a_stage);
 	}
 
+	// A stage by which a quest says that the player has left a place, set by its script at any change of their location that ends
+	// elsewhere. Played alone, they can only come from there. A friend far away has the quest's stages too: their next step from
+	// one town to another would say it, and end the place for those who are still in it.
+	struct LeavingStage
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+		std::uint32_t    location = 0;  // of Skyrim.esm
+	};
+	inline constexpr std::array LEAVINGS{
+		LeavingStage{ "MQ201", 230, 0x00018C92 },  // the Thalmor Embassy: every room of it, the cave below and the grounds are that one location
+	};
+
+	// Whether the script's word that our player has left is not theirs to say: a_from, the location they come from, is another.
+	// Only with others in the session (a_others): alone, nobody else would ever say it.
+	[[nodiscard]] constexpr bool LeftNothing(std::string_view a_editorId, std::uint16_t a_stage, std::string_view a_function, std::uint32_t a_from, bool a_others)
+	{
+		return a_others && CompareName(a_function, "OnLocationChange") == 0 && std::ranges::any_of(LEAVINGS, [&](const LeavingStage& a_row) {
+			return a_row.stage == a_stage && a_row.location != a_from && CompareName(a_row.editorId, a_editorId) == 0;
+		});
+	}
+
+	// A stage that takes the player home from a place nothing else leads out of, and after which the quest ends for all: made for
+	// whoever is still there, the friend who did it near or not, and as the session's past too. Left out as any other move, our
+	// player stayed in a place whose way home belongs to a quest that is over.
+	struct HomeStage
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+		std::uint32_t    world = 0;  // of Skyrim.esm
+		std::uint32_t    cell = 0;
+	};
+	inline constexpr std::array HOMES{
+		HomeStage{ "MQ305", 260, 0x0002EE41, 0x00095C44 },  // Sovngarde, and the Hall of Valor in it
+	};
+
+	[[nodiscard]] constexpr bool TakesHome(std::string_view a_editorId, std::uint16_t a_stage, std::uint32_t a_space)
+	{
+		return a_space != 0 && std::ranges::any_of(HOMES, [&](const HomeStage& a_row) {
+			return a_row.stage == a_stage && (a_row.world == a_space || a_row.cell == a_space) && CompareName(a_row.editorId, a_editorId) == 0;
+		});
+	}
+
+	// A row's stage that only the player who did it is to be held by, and whose other effects every game needs: made at once for
+	// every friend, near or far, and as the session's past, with the calls that hold our player left out (StageMoves.h). It is a
+	// row still: our player's own is as ever.
+	struct FreeStage
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+	};
+	inline constexpr std::array FREES{
+		// The ride to Miraak: 330 takes movement and activating from who sits on the dragon, and 335, seconds later in the rider's
+		// game alone, gives them back. A friend who stood near was held too, for good when the rider died, loaded or left before it.
+		FreeStage{ "DLC2MQ06", 330 },
+	};
+
+	[[nodiscard]] constexpr bool HoldsItsDoerOnly(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(FREES, [&](const FreeStage& a_row) { return a_row.stage == a_stage && CompareName(a_row.editorId, a_editorId) == 0; });
+	}
+
 	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the
 	// player carries, or ENDINGS has it as a beginning. Such a stage is made as the friend does it, with them near, or not
 	// at all: made late, for a friend who comes up within FAR_WAIT, our player's scene would run behind the session's,
@@ -995,6 +1058,7 @@ namespace QuestRules
 		std::uint16_t               current = 0;      // its current stage here (the highest set: +3D0DC0 only raises it)
 		std::optional<StageVerdict> rule;             // a stage's row in STAGE_RULES
 		bool                        reporterNear = false;  // the player who did it is near ours
+		bool                        holdsDoerOnly = false;  // made for every friend without what holds them (FREES)
 		bool                        begins = false;        // the stage begins a scene that plays on by itself (BeginsScene)
 		const StageEnding*          ending = nullptr;      // the stage ends what this game's own quest began and has not ended
 		const StageEnding*          scene = nullptr;       // our player may be in this scene of the quest's, and this is past its end (SceneOn)
@@ -1151,6 +1215,9 @@ namespace QuestRules
 		if (a_here.rule) {
 			if (*a_here.rule == StageVerdict::kOwn) {
 				return Verdict::kOwn;
+			}
+			if (a_here.holdsDoerOnly) {
+				return Verdict::kMake;
 			}
 			if (a_here.notBegun) {
 				return Verdict::kFarPast;

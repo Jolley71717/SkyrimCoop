@@ -95,6 +95,15 @@ namespace MenuModel
 	};
 
 	// What the menu shows of the game and the session.
+	// A quest took a friend, or our player, where no road leads (src/game/Crossings.h).
+	struct Crossing
+	{
+		bool        go = false;
+		bool        leave = false;
+		std::string place;
+		std::string who;  // go: the friend who is there
+	};
+
 	struct World
 	{
 		Role                     role = Role::kNone;
@@ -126,6 +135,7 @@ namespace MenuModel
 		bool                     reportFailed = false;  // the last bug report could not be written
 		Room                     room;             // the waiting room of a new game together
 		Rest                     rest;
+		Crossing                 crossing;
 		bool                     horseLent = false;  // a friend rides a horse of our player's
 		std::chrono::steady_clock::time_point now{};  // when this was looked at
 	};
@@ -161,6 +171,7 @@ namespace MenuModel
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
 			kGoTo,   // id: the player to go to (src/game/GoTo.h), then close
+			kCross,  // to where a quest took a friend, or home from there (src/game/Crossings.h), then close
 			kHorseBack,  // call back what friends ride of our player's horses (src/game/Horses.h), then close
 			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
 			kBegin,  // our own new game, in a room that started without us (src/game/NewGame.h)
@@ -203,6 +214,7 @@ namespace MenuModel
 		kSettings,
 		kOptions,  // one setting's, as a list
 		kRest,     // how many hours to ask for
+		kCrossing, // whether our player goes after a friend whom a quest took away
 		kAbout,    // the version, and the bug report
 		kMods,     // the other players, and how many mods differ from each one's
 		kModsOf,   // the mods that differ from one player's
@@ -256,6 +268,8 @@ namespace MenuModel
 			return "chat";
 		case Page::kRest:
 			return "rest";
+		case Page::kCrossing:
+			return "crossing";
 		}
 		return "unknown";
 	}
@@ -401,6 +415,13 @@ namespace MenuModel
 			Go(Page::kRest, {}, REST_HOURS_FIRST - 1);
 		}
 
+		// On the question whether our player goes after a friend; the mark on "not now".
+		void OpenCrossing()
+		{
+			Open();
+			Go(Page::kCrossing, {}, 1);
+		}
+
 		// The rows the mark may be moved onto on a page the player hasn't touched. A row not named here never is, so a new one is
 		// safe until somebody has thought about it.
 		[[nodiscard]] static bool TakesMark(std::string_view a_id)
@@ -422,7 +443,7 @@ namespace MenuModel
 
 		// The rows on which neither a click nor Enter does anything for half a second after one brought their page: those that
 		// Ends, the one that lets somebody in, and the one that takes our player to a friend.
-		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin" || a_id == "goto"; }
+		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin" || a_id == "goto" || a_id == "cross"; }
 
 		// The next key comes from no hand that could have pressed twice by mistake (the developer channel's).
 		void Unhurried() { came.reset(); }
@@ -604,6 +625,7 @@ namespace MenuModel
 			case Page::kRequests:
 			case Page::kRequest:
 			case Page::kRest:
+			case Page::kCrossing:
 				break;
 			default:
 				return std::nullopt;
@@ -926,6 +948,12 @@ namespace MenuModel
 			if (a_id == "bring") {
 				return Command{ Command::Kind::kBring };
 			}
+			if (a_id == "stay") {
+				return Command{ Command::Kind::kClose };
+			}
+			if (a_id == "cross") {
+				return Command{ Command::Kind::kCross };
+			}
 			if (a_id == "horse") {
 				return Command{ Command::Kind::kHorseBack };
 			}
@@ -1158,6 +1186,15 @@ namespace MenuModel
 					made.what += "\n" + Text::Get(row.applies == MenuRows::Applies::kNextSession ? "menu.next_session" : "menu.next_start");
 				}
 			};
+			const auto cross = [&] {
+				const auto& one = a_world.crossing;
+				if (!one.go && !one.leave) {
+					return;
+				}
+				auto& row = add("cross", one.go ? "crossing.go" : "crossing.leave", one.go ? "crossing.go.what" : "crossing.leave.what", a_world.inWorld);
+				row.label = Text::Format(one.go ? "crossing.go" : "crossing.leave", { { "place", one.place } });
+				row.which = one.go ? 1 : 2;
+			};
 			const auto& at = pages.back();
 			switch (at.page) {
 			case Page::kMain:
@@ -1234,6 +1271,11 @@ namespace MenuModel
 						chosen(add("rest_too", "rest.too", "rest.too.what"), Protocol::RestWord::kYesRest);
 					}
 				}
+				cross();
+				break;
+			case Page::kCrossing:
+				cross();
+				add("stay", "crossing.not_now");
 				break;
 			case Page::kRest:
 				for (int hours = 1; hours <= Protocol::MAX_REST_HOURS; ++hours) {
@@ -1278,6 +1320,9 @@ namespace MenuModel
 					auto& go = add("goto", "menu.goto", "menu.goto.what", a_world.inWorld && !a_world.apart);
 					go.label = Text::Format("menu.goto", { { "name", ChatText::ShownName(who->name, who->id) } });
 					go.personal = true;
+					if (a_world.crossing.go && a_world.crossing.who == who->name) {
+						cross();
+					}
 					if (a_world.duelWith == at.player) {
 						add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
 					} else if (a_world.duelAsks == at.player) {
@@ -1439,6 +1484,8 @@ namespace MenuModel
 				return Text::Get("chat.title");
 			case Page::kRest:
 				return Text::Get("rest.menu");
+			case Page::kCrossing:
+				return "SkyrimCoop";
 			case Page::kMain:
 				break;
 			}
@@ -1506,6 +1553,8 @@ namespace MenuModel
 				return a_world.chat.empty() ? Text::Get("chat.none") : std::string{};
 			case Page::kPlayers:
 				return Text::Get("players.what");
+			case Page::kCrossing:
+				return a_world.crossing.go ? Text::Format("crossing.ask.body", { { "player", a_world.crossing.who }, { "place", a_world.crossing.place } }) : Text::Get("crossing.leave.what");
 			case Page::kRest:
 				return Text::Get("rest.menu.what");
 			case Page::kMain:

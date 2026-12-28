@@ -1199,6 +1199,7 @@ namespace RemotePlayers
 		using SpecialIdleFn = bool (*)(RE::AIProcess*, RE::Actor*, RE::DEFAULT_OBJECT, RE::TESIdleForm*, bool, bool, RE::TESObjectREFR*);
 		SpecialIdleFn              originalSpecialIdle = nullptr;
 		std::vector<std::pair<std::uint32_t, RE::FormID>> otherIdles;  // under lock
+		std::atomic<std::uint64_t> heldOffCopies{ 0 };  // sheathes of the game's own turned away from copies of NPCs (KeptOut)
 		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins and copies (dev `standins`: posesKept=)
 		std::atomic<std::uint64_t> drivenKept{ 0 };  // StartIdleAnimationDriven turned away from stand-ins (dev `standins`: drivenKept=)
 		std::atomic<std::uint64_t> drivenKeptCopies{ 0 };  // and from copies of NPCs (drivenKeptCopies=)
@@ -1323,8 +1324,28 @@ namespace RemotePlayers
 			return objects && objects->GetObject<RE::BGSAction>(RE::DEFAULT_OBJECT::kActionSheath) == a_action;
 		}
 
+		// The same for a copy of an NPC: without a fight here the game put its weapon away as soon as it was out (seen in a game:
+		// told to draw every few seconds, and away when looked at).
+		bool KeptOut(RE::TESActionData* a_data)
+		{
+			if (ownCalls != 0 || copies.load(std::memory_order_relaxed) == 0 || !IsSheathe(a_data->action)) {
+				return false;
+			}
+			const auto actor = a_data->source->As<RE::Actor>();
+			if (!actor || !drive.Drawn(actor, actor->GetFormID(), Clock::now())) {
+				return false;
+			}
+			if (heldOffCopies.fetch_add(1, std::memory_order_relaxed) < 3) {
+				logs::info("NPCs: copy {:08X}: the game's putting away turned away, its runner has it out", actor->GetFormID());
+			}
+			return true;
+		}
+
 		bool ActionHook(void* a_this, RE::TESActionData* a_data)
 		{
+			if (a_data && a_data->action && a_data->source && KeptOut(a_data)) {
+				return false;
+			}
 			if (a_data && a_data->action && a_data->source && watched.load(std::memory_order_relaxed) != 0) {
 				const auto actor = a_data->source->As<RE::Actor>();
 				bool       ours = false;

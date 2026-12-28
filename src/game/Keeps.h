@@ -36,6 +36,10 @@ namespace Keeps
 	// After a load or a new game: the functions asked about, in a script engine that may have made them anew.
 	void AfterLoad();
 
+	// Main thread, each frame, in a session or not: the balcony's fight (KeepRules::BALCONY) ended here, and its hall opened, once its
+	// story is past it. It looks every two seconds.
+	void BalconyFrame();
+
 	// Before a friend's stand-in uses an object here: the same, as what its script takes is asked about too.
 	void BeforeUse();
 
@@ -66,6 +70,8 @@ namespace Keeps
 	bool GiveRace(RE::Actor* a_actor, RE::TESRace* a_race);
 	bool GiveBack(RE::TESObjectREFR* a_from, RE::Actor* a_to, RE::BGSOutfit* a_outfit);
 	bool SetGlobal(RE::TESGlobal* a_global, float a_value);
+	// For PutBy, so too: all a container holds but quest items, whoever owns it, to another one or our player.
+	bool MoveAll(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to);
 
 	// Teaches our player a spell by the script engine's Actor.AddSpell. False: it took no call. Main thread.
 	bool AddSpell(RE::SpellItem* a_spell);

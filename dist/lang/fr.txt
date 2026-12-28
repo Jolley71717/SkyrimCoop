@@ -359,6 +359,17 @@ go.why.opening = encore dans l'introduction
 go.why.air = en l'air ou sur une monture inconnue
 go.why.closed = aucune sortie là-bas
 
+crossing.ask.body = Une quête a emmené {player} ici : {place}. Aucune route n'y mène. Voulez-vous y aller aussi ?
+crossing.go = Aller ici : {place}
+crossing.go.what = Vous emmène avec vos compagnons auprès de l'ami qui s'y trouve pour une quête. Vous pourrez revenir par ce menu.
+crossing.leave = Quitter : {place}
+crossing.leave.what = Vous ramène avec vos compagnons. Fonctionne aussi seul, et après la quête.
+crossing.not_now = Pas maintenant
+crossing.open = {player} est ici : {place}. Vous pouvez y aller par le menu SkyrimCoop.
+crossing.home = Vous pouvez quitter ce lieu par le menu SkyrimCoop : {place}.
+crossing.cant = Vous ne pouvez pas voyager pour l'instant ({why}).
+crossing.somewhere = un lieu reculé
+
 rest.menu = Dormir ou attendre ensemble
 rest.menu.what = Le temps est le même pour tous, vos amis sont donc consultés d'abord. Choisissez combien il doit en passer au plus.
 rest.hours = Heures : {hours}
@@ -447,3 +458,13 @@ drops.bare = {item} est de nouveau à vous, mais son enchantement manque dans ce
 drops.pack = Plus de place là où il était : {item} est de retour dans votre inventaire.
 
 loot.own_back = Vos propres objets sont de retour dans votre inventaire. Ce corps ne restera pas.
+putby.chest = Ce que vous avez confié à Malborn est dans le coffre de la cuisine de l'ambassade.
+putby.home = Ce que vous avez confié à Malborn est dans votre coffre, chez Delphine.
+putby.bag = Ce que vous aviez mis de côté pour l'ambassade est de retour dans votre inventaire.
+shutin.brought = Les portes se sont verrouillées derrière {player}. Vous êtes maintenant à ses côtés.
+shutin.outside = L'ambassade est définitivement verrouillée. Vous êtes maintenant dehors, devant l'entrée.
+shutin.kitchen = Les portes de la réception sont définitivement verrouillées. Vous êtes maintenant dans la cuisine.
+shutin.valor = Les portes de la grande salle sont définitivement verrouillées. Vous êtes maintenant dehors.
+shutin.home = Votre voyage là-bas est terminé. Vous êtes de retour sur la montagne.
+shutin.tower = Les portes de la tour sont verrouillées. Vous êtes maintenant dehors.
+shutin.house = La maison est définitivement verrouillée. Vous êtes maintenant devant la porte.

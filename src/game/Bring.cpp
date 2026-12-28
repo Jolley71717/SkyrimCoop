@@ -1,3 +1,4 @@
+#include "game/Apocrypha.h"
 #include "game/Bring.h"
 
 #include "ActionLog.h"
@@ -235,6 +236,12 @@ namespace Bring
 		}
 	}
 
+	BringRules::State Ours(const Spot& a_spot)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		return player ? Read(player, a_spot, nullptr) : BringRules::State{ .inWorld = false };
+	}
+
 	Answer Move(std::uint32_t a_friend, const Spot& a_spot, std::string& a_how)
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
@@ -246,18 +253,40 @@ namespace Bring
 		if (answer != Answer::kCame) {
 			return answer;
 		}
+		Apocrypha::BeforeMove();
 		if (standIn) {
 			ActionLog::Did("move to a reference", player);
 			player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>
 			a_how = std::format("went to player {} (by their stand-in {:08X})", a_friend, standIn->GetFormID());
 			return Answer::kCame;
 		}
+		const auto moved = MoveToSpot(a_spot);
+		if (moved == Answer::kCame) {
+			a_how = std::format("went to player {} (to {:08X}/{:08X})", a_friend, a_spot.cell, a_spot.world);
+		}
+		return moved;
+	}
+
+	bool Reachable(std::uint32_t a_friend, const Spot& a_spot)
+	{
+		const auto standIn = StandInHere(a_friend);
+		return (standIn || PlaceOf(a_spot)) && !TooEarly(a_spot, standIn.get());
+	}
+
+	Answer MoveToSpot(const Spot& a_spot)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return Answer::kLoading;
+		}
+		if (const auto answer = BringRules::Refuse(Read(player, a_spot, nullptr)); answer != Answer::kCame) {
+			return answer;
+		}
 		const auto place = PlaceOf(a_spot);
 		if (!place) {
 			return Answer::kPlace;
 		}
 		MoveInto(player, place->cell, place->world, RE::NiPoint3{ a_spot.x, a_spot.y, a_spot.z }, RE::NiPoint3{ 0.0f, 0.0f, a_spot.heading });
-		a_how = std::format("went to player {} (to {:08X}/{:08X})", a_friend, a_spot.cell, a_spot.world);
 		return Answer::kCame;
 	}
 

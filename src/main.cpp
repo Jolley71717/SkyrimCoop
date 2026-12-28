@@ -14,6 +14,7 @@
 #include "RuntimeSupport.h"
 #include "Text.h"
 #include "TrampolineRoom.h"
+#include "game/Apocrypha.h"
 #include "game/ArrowLandings.h"
 #include "game/DropSync.h"
 #include "game/Beasts.h"
@@ -60,6 +61,7 @@
 #include "game/QuitPairs.h"
 #include "game/QuitSearches.h"
 #include "game/QuestSync.h"
+#include "game/PutBy.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Rest.h"
@@ -74,6 +76,7 @@
 #include "game/Knocks.h"
 #include "game/Dragons.h"
 #include "game/Effects.h"
+#include "game/Fights.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/PingWheelHud.h"
@@ -82,6 +85,7 @@
 #include "game/SaveGuard.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
+#include "game/ShutIn.h"
 #include "game/SkillXp.h"
 #include "game/Sneaking.h"
 #include "game/StandInPeace.h"
@@ -89,6 +93,7 @@
 #include "game/VirtualPad.h"
 #include "game/WorldClock.h"
 #include "game/Conversations.h"
+#include "game/Crossings.h"
 #include "game/Crime.h"
 #include "game/Pickups.h"
 #include "game/QuestGifts.h"
@@ -222,9 +227,12 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld(false);
 		ControlsBack::ForgetWorld();
+		PutBy::ForgetWorld();
+		ShutIn::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
+		Fights::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -236,6 +244,7 @@ namespace
 		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
 		Scenes::ForgetWorld();
 		Guards::ForgetWorld();
+		Apocrypha::ForgetWorld();
 		Followers::BeforeLoad();  // undone in this world first
 		Followers::ForgetWorld();
 		Houses::ForgetWorld();
@@ -265,7 +274,6 @@ namespace
 		WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 		Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
 		QuestSync::AfterLoad(a_worked);  // ... and its quests: the host says them again, a friend asks for the session's
-		Guards::AfterLoad(a_worked);     // ... and whom scripts let be hurt: the host's world is the session's
 		QuestRewards::AfterLoad(a_worked);  // ... and its quest rewards: what our player got before is of another world
 		WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 		Rest::AfterLoad();
@@ -276,6 +284,7 @@ namespace
 		Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 		Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
 		Altars::AfterLoad(a_worked);  // ... and its altars
+		Crossings::AfterLoad();
 	}
 
 	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
@@ -295,9 +304,12 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		PutBy::ForgetWorld();
+		ShutIn::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
+		Fights::ForgetWorld();
 		Dragons::ForgetWorld(true);
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -309,6 +321,7 @@ namespace
 		Beasts::ForgetWorld();
 		Scenes::ForgetWorld();
 		Guards::ForgetWorld();
+		Apocrypha::ForgetWorld();
 		Followers::ForgetWorld();
 		Houses::ForgetWorld();
 		Horses::ForgetWorld();
@@ -322,7 +335,6 @@ namespace
 		const bool other = WorldRecord::NewGame();
 		WorldObjects::AfterLoad(other);
 		QuestSync::AfterLoad(true);
-		Guards::AfterLoad(true);
 		QuestRewards::AfterLoad(true);
 		WorldClock::AfterLoad();
 		Rest::AfterLoad();
@@ -332,6 +344,7 @@ namespace
 		MapShare::AfterLoad();
 		Pickups::NewGame();
 		Traps::AfterLoad(other);
+		Crossings::RevertCoSave();
 		Altars::RevertCoSave();  // nothing lies on a new world's altars
 		Altars::AfterLoad(true);
 		CheckSteam();
@@ -427,6 +440,12 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("PutBy::Frame");
+		PutBy::Frame();  // so too
+		GameThread::Stage("ShutIn::Frame");
+		ShutIn::Frame();  // so too
+		GameThread::Stage("Keeps::BalconyFrame");
+		Keeps::BalconyFrame();
 		GameThread::Stage("NpcSync::TendHomes");
 		NpcSync::TendHomes();  // while no session goes on
 		GameThread::Stage("WayBack::Frame");
@@ -539,9 +558,11 @@ namespace
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		Effects::Install();  // the scripts' word of an effect told already (says why if not)
+		Fights::Install();  // what scripts hear of a fight, and whose script leads a boss (says why if not)
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
+		Scenes::Install();  // whether a scene ran to its end or was cut off (says why if not)
 		Guards::Install();  // a script that makes an NPC a ghost, or takes it off, told to the others (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		ArrowLandings::Install();  // the game's own fault with many arrows landing at once (says why if not)
@@ -683,7 +704,8 @@ namespace
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
 	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
-	// take armor or weapons, and whose it is (Altars); and where our own NPCs stood that a session moved (NpcSync). Nothing else of a
+	// take armor or weapons, and whose it is (Altars); where our own NPCs stood that a session moved (NpcSync); and that
+	// the chest at Delphine's is our player's own again (PutBy). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -697,9 +719,11 @@ namespace
 		LootSync::WriteKept(a_intf);
 		HouseChests::WriteCoSave(a_intf);
 		Altars::WriteCoSave(a_intf);
+		Crossings::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
 		NpcSync::WriteCoSave(a_intf);
+		PutBy::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -740,6 +764,8 @@ namespace
 				HouseChests::ReadCoSave(a_intf, version, length);
 			} else if (type == Altars::COSAVE_ALTARS) {
 				Altars::ReadCoSave(a_intf, version, length);
+			} else if (type == Crossings::COSAVE_CROSSINGS) {
+				Crossings::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
@@ -748,6 +774,8 @@ namespace
 				NpcSync::ReadCoSave(a_intf, version, length);
 			} else if (type == NpcSync::COSAVE_STOPS) {
 				NpcSync::ReadStops(a_intf, version, length);
+			} else if (type == PutBy::COSAVE_PUT_BY) {
+				PutBy::ReadCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -762,9 +790,12 @@ namespace
 		Downed::ForgetWorld();
 		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		PutBy::ForgetWorld();
+		ShutIn::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
+		Fights::ForgetWorld();
 		Dragons::ForgetWorld();
 		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
@@ -776,6 +807,7 @@ namespace
 		Beasts::ForgetWorld();
 		Scenes::ForgetWorld();
 		Guards::ForgetWorld();
+		Apocrypha::ForgetWorld();
 		Followers::ForgetWorld();
 		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
@@ -784,8 +816,10 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		HouseChests::RevertCoSave();
+		Crossings::RevertCoSave();
 		Altars::RevertCoSave();
 		Houses::ForgetWorld();
+		PutBy::RevertCoSave();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
 		SharedRolls::RevertCoSave();

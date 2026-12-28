@@ -15,10 +15,12 @@
 #include "Server.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "game/Apocrypha.h"
 #include "game/Changes.h"
 #include "game/Chat.h"
 #include "TokenBucket.h"
 #include "game/Conversations.h"
+#include "game/Crossings.h"
 #include "game/Crime.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
@@ -31,6 +33,7 @@
 #include "game/Furniture.h"
 #include "ApartRules.h"
 #include "game/NewGame.h"
+#include "game/Fights.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
@@ -536,6 +539,7 @@ namespace Session
 			Pairs::Started(playerId);
 			Effects::Started(playerId);
 			Minds::Started(playerId);
+			Fights::Started(playerId);
 			Changes::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
@@ -543,7 +547,7 @@ namespace Session
 			Horses::Started(playerId);
 			Beasts::Started(playerId);
 			Scenes::Started(playerId);
-			Guards::Started();
+			Guards::Started(playerId);
 			PlayerHits::Started(playerId);
 			Downed::Started(playerId);
 			Rest::Started(playerId);
@@ -588,6 +592,7 @@ namespace Session
 			Pairs::Clear();   // actors held by a pair let go first
 			Effects::Clear();
 			Minds::Clear();
+			Fights::Clear();
 			Changes::Clear();
 			Dragons::Clear();
 			Allies::Clear();
@@ -596,6 +601,7 @@ namespace Session
 			Beasts::Clear();
 			Scenes::Clear();
 			Guards::Clear();
+			Apocrypha::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
 			Duels::Clear();
@@ -1897,7 +1903,11 @@ namespace Session
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();
+		GameThread::Stage("Apocrypha::Frame");
+		Apocrypha::Frame(welcomed && !door.Shut());
 		OutOfSight::Frame();  // 3D made anew since the last frame
+		GameThread::Stage("Crossings::Frame");
+		Crossings::Frame();  // the way home is there alone too
 		Horses::Tick();
 		TryAgain();
 		if (dropsKept && !client && !keeper.Trying()) {
@@ -2007,6 +2017,8 @@ namespace Session
 			Horses::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Fights::Frame");  // after the NPCs that changed hands
+			Fights::Frame();
 			GameThread::Stage("Crime::Frame");
 			Crime::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");

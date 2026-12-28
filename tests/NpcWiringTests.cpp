@@ -84,7 +84,6 @@ namespace
 		{ "void TendPlaces(", "!(facts.host&&hostMoves++>=PlaceRules::HOST_FOLLOWS)&&PutAndNote(own,at,*facts.ours,facts.host)){" },
 		{ "void TendHomes(", "WakeLoaded();if(active||homes.homes.empty()){return;}" },
 		{ "void WakeLoaded(", "stops.GiveBack([](RE::FormIDa_id){constautoactor=RE::TESForm::LookupByID<RE::Actor>(a_id);if(!actor){returnfalse;}" },
-		{ "void ReadCoSave(", "if(home.awake){stops.Owe(id);}" },
 		{ "void ReadStops(", "for(constautoid:*read){stops.Owe(id);}" },
 		{ "void WriteCoSave(", "stopped=stops.ForSave(restAgain);" },
 		{ "bool Awake(", "returnstops.ByUs(a_actor->GetFormID())||" },
@@ -158,7 +157,13 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 			Test::Fail(__FILE__, __LINE__, std::string{ call.in } + " has no " + std::string{ call.what });
 		}
 	}
-	const auto scenes = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Scenes.cpp"));
+	CHECK(!Body(code, "void ReadCoSave(").contains("stops.Owe("));  // a home says nothing of a day we stopped: SKNS does
+	const auto file = [&](const char* a_name) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_name)); };
+	// Whom scripts let be hurt: the host's words go with each reset it sends, load or not, and a friend's calls with what they were of.
+	CHECK(Body(file("QuestSync.cpp"), "void Frame(").contains("Protocol::QuestReset{},false));++resetsOut;Guards::ResetSent();"));
+	CHECK(Body(file("Guards.cpp"), "void ResetSent(").contains("words.NewWorld(true);"));
+	CHECK(Body(file("Guards.cpp"), "void HostReset(").contains("calls.clear();"));
+	const auto scenes = file("Scenes.cpp");
 	CHECK(Body(scenes, "void Heard(").contains("if(active){elsewhere.Heard(a_msg.scene,a_msg.what);}"));
 	CHECK(Body(scenes, "void Clear(").contains("elsewhere.Clear();"));
 }
@@ -340,6 +345,15 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(placed != std::string::npos);
 	CHECK(unfaded != std::string::npos);
 	CHECK(placed < unfaded);
+	// A copy's weapon stays out too, as its runner has it: the word goes with its legs' values, before it is told to put it away.
+	CHECK(Body(code, "bool ActionHook(").contains("a_data->source&&KeptOut(a_data)){returnfalse;}"));
+	CHECK(Body(code, "bool KeptOut(").contains("if(ownCalls!=0||copies.load(std::memory_order_relaxed)==0||!IsSheathe(a_data->action)){returnfalse;}"));
+	CHECK(Body(code, "bool KeptOut(").contains("!drive.Drawn(actor,actor->GetFormID(),Clock::now())){returnfalse;}"));
+	const auto npcs = Body(read("NpcSync.cpp"), "bool UpdateCopy(");
+	CHECK(npcs.contains("DriveLegs(a_actor,{.speed=step.speed,.direction=step.direction,.drawn=runnerDrawn});"));
+	const auto told = npcs.find("legs.drawn=runnerDrawn;RemotePlayers::DriveLegs(a_actor,legs);");
+	CHECK(told != std::string::npos);
+	CHECK(told < npcs.find("DrawAsRunner(a_actor,key,runnerDrawn,now);"));
 	CHECK(Body(code, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
 	CHECK(Body(read("Face.cpp"), "Ours OurHead(").contains("ownHead.Judged(raceId,faceRace,out.head)"));
 }
@@ -392,6 +406,8 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	CHECK(judge.contains("BeastBloodRules::BarsOurLord(FriendsRun(from,a_stack.stackID),global->GetFormID(),barred)"));
 	CHECK(judge.contains("BeastBlood::Left(QuestName(quest->GetFormID()));returnfalse;"));
 	CHECK(Body(code, "void RevertCoSave()").contains("BeastBlood::Clear();"));
+	// who has not been at the embassy does not say they have left it
+	CHECK(judge.contains("if(QuestSync::LeftNothing(quest,stage,origin.function,FirstForm(a_stack))){"));
 	CHECK(Body(code, "Origin OriginOf(").contains("out.line=true;out.quest=topic"));
 	CHECK(Body(code, "KeepRules::By WhoseIs(").contains("marks.Of(a_origin.line,a_origin.scene,a_origin.quest,a_origin.function)"));
 	// what lay there and was picked up is gone: never asked for again

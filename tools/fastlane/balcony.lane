@@ -1,0 +1,104 @@
+# The Chantry's balcony for a player whose friend was there first (docs/DESIGN.md, "The balcony of the Chantry seen later").
+#
+# CLAIM    The story is past the balcony (DLC1VQ07 140) and the fight there was never fought here: the fight does not begin, the hall
+#          is opened as our player comes to it, and they walk through it to the bow's pedestal. After a load of a save made there too.
+# SCENE    One game, no session, a world in which the quest never began. The console sets the stage and puts our player before the
+#          hall. They walk by the virtual pad from point to point of the
+#          game's own navmesh, so what is solid stops them. The way in drops over a ledge of some 330 units that nobody climbs again:
+#          after the load they walk back down the hall to below it, not out of it.
+# HAPPENED The mod says that it opened the hall only once the animation that moves the way's collision was taken by its graph.
+# ELSE     Without the mend the roof is still there (the scene's own check before it), and the walk ends at the shield of ice before the throne.
+# BREAK    Leave the call of Keeps::BalconyFrame in src/main.cpp out: step `hall` fails at its first wait.
+# BACK     Load a save afterwards: the story is far on, and the lane writes one of its own, SkyrimCoopLaneBalcony.
+#
+# About 4 minutes. Dawnguard is third in the load order (its forms begin with 02), as it always is.
+#   tools\fastlane\fastlane.ps1 balcony -GoTo 'coc RiverwoodSleepingGiantInn' -KeepLogs
+title the hall to the Chantry's balcony is open for who comes after the fight
+
+step setup
+need game
+dev session leave
+wait 2
+expect engine 14 3d == 1 60
+dev console tgm -- set-up: what lives in the valley does our player no harm
+dev pickups ref 0200D093
+need reply '^ref=0200D093 found=1 .* disabled=0 ' -- scene: the roof is there
+dev console startquest DLC1VQ07 -- set-up
+wait 3
+dev console setstage DLC1VQ07 140 -- set-up: the story is past the balcony
+wait 15 -- the stage's own script turns travel off and on again
+dev 'quest DLC1VQ07'
+need reply 'quest=DLC1VQ07 .*enabled=1 '
+
+step hall
+need game
+dev console player.moveto 020144EF -- set-up: before the hall
+expect engine 14 world ~ ':000BB5$' 60
+expect engine 14 3d == 1 60
+wait until game 'Keeps: the hall before the balcony is opened: DLC1VQ07 140 is done' 60
+expect game none 'the hall before the balcony is opened without that animation' -- its graph took it
+dev pickups ref 0200D093
+expect reply '^ref=0200D093 found=1 .* disabled=1 ' -- the roof is gone (engine state)
+dev pickups ref 020144F0
+expect reply '^ref=020144F0 found=1 .* disabled=1 ' -- and what the fight's own end switches off
+wait 5
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 2
+dev walkto -14860 -11240 1 60 20
+wait until game 'Pad: walkto arrived to .-14860,-11240. ' 25 -- to the ledge
+dev walkto -14770 -11211 0.6 30 20
+wait until game 'Pad: walkto arrived to .-14770,-11211. ' 25 -- west of the column of ice that always stands on the ledge's east half (0201A405)
+dev walkto -14640 -11385 0.6 60 20
+wait until game 'Pad: walkto arrived to .-14640,-11385. ' 25 -- over the ledge, south of the column
+dev walkto -14345 -11355 1 60 20
+wait until game 'Pad: walkto arrived to .-14345,-11355. ' 25 -- into the hall
+dev walkto -13770 -11170 1 60 20
+wait until game 'Pad: walkto arrived to .-13770,-11170. ' 25
+dev walkto -13330 -10940 1 60 20
+wait until game 'Pad: walkto arrived to .-13330,-10940. ' 25
+dev walkto -13100 -10910 1 25 20
+wait until game 'Pad: walkto arrived to .-13100,-10910. ' 25
+dev walkto -12820 -10800 1 25 20
+wait until game 'Pad: walkto arrived to .-12820,-10800. ' 25 -- through the narrow place
+dev walkto -12160 -10460 1 60 20
+wait until game 'Pad: walkto arrived to .-12160,-10460. ' 25 -- under the roof that is gone
+dev walkto -11140 -9980 1 60 20
+wait until game 'Pad: walkto arrived to .-11140,-9980. ' 25 -- up to the throne
+dev walkto -10900 -9800 1 60 20
+wait until game 'Pad: walkto arrived to .-10900,-9800. ' 25 -- past it, where the shield of ice stood
+dev walkto -10300 -9620 1 60 20
+wait until game 'Pad: walkto arrived to .-10300,-9620. ' 25 -- out where the wall was
+dev walkto -9160 -9200 1 60 20
+wait until game 'Pad: walkto arrived to .-9160,-9200. ' 25 -- the bow's pedestal
+dev 'quest DLC1VQ07'
+expect reply 'quest=DLC1VQ07 .*enabled=1 ' -- the story goes on
+dev 'quest DLC1_BF_DunTempleQST'
+expect reply 'quest=DLC1_BF_DunTempleQST .*enabled=0 ' -- the fight did not begin (engine state)
+
+step again
+need game
+dev console save SkyrimCoopLaneBalcony
+wait until game 'Save: saving .SkyrimCoopLaneBalcony' 10
+wait 4
+dev console load SkyrimCoopLaneBalcony
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev pickups ref 0200D093
+expect reply '^ref=0200D093 found=1 .* disabled=1 '
+wait 5
+dev pad stick l 0 0 100
+wait 2
+dev walkto -10300 -9620 1 60 20
+wait until game 'Pad: walkto arrived to .-10300,-9620. ' 25
+dev walkto -10900 -9800 1 60 20
+wait until game 'Pad: walkto arrived to .-10900,-9800. ' 25 -- back in, after a load
+dev walkto -11140 -9980 1 60 20
+wait until game 'Pad: walkto arrived to .-11140,-9980. ' 25
+dev walkto -12160 -10460 1 60 20
+wait until game 'Pad: walkto arrived to .-12160,-10460. ' 25
+dev walkto -12820 -10800 1 25 20
+wait until game 'Pad: walkto arrived to .-12820,-10800. ' 25
+dev walkto -13100 -10910 1 25 20
+wait until game 'Pad: walkto arrived to .-13100,-10910. ' 25
+dev walkto -13330 -10940 1 60 20
+wait until game 'Pad: walkto arrived to .-13330,-10940. ' 25 -- and down the hall

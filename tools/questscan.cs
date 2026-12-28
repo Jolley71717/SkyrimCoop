@@ -1519,10 +1519,17 @@ public static class MoveScan
     // (OpenInventory: what they put by for the embassy). A container is named by a property's form or by the reference its
     // quest's record forces into an alias. What keeps loot out of the session there: LootRules::Scope::kStash.
     public class Stash { public uint Form; public string Why; }
+    // A holder a stage opens for the player (Holder), the stage that moves what lies in it on into a chest of its quest's (Emptied, Chest),
+    // the container the same quest puts all the player carries into (Home), and the stage that sends them there: the first that
+    // starts a quest about that container (Done).
+    public class Lent { public string Quest; public int Opens, Emptied, Done; public uint Holder, Chest, Home; }
+    static readonly List<Lent> lent = new List<Lent>();
     public static List<Stash> Stashes(string a_data)
     {
         Game.Load(a_data);
-        var opened = new HashSet<uint>();
+        var opened = new Dictionary<uint, int>();
+        lent.Clear();
+        var homes = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         var found = new SortedDictionary<uint, string>();
         for (int pass = 0; pass < 2; pass++)
             foreach (var s in Game.scripts.Values)
@@ -1559,17 +1566,50 @@ public static class MoveScan
                             if (quest != null && quest.AliasRefs.TryGetValue(alias, out r)) refs[dst] = r; else refs.Remove(dst);
                             continue;
                         }
-                        if (pass == 0 && Is(name, "OpenInventory") && reference(self) != 0) opened.Add(reference(self));
-                        if (pass == 1 && Is(name, "RemoveAllItems") && i.Args.Count > 3 && (player(self) || opened.Contains(reference(self))) && !Is(i.Args[3], "None") && !player(i.Args[3]))
+                        if (pass == 0 && Is(name, "OpenInventory") && reference(self) != 0) opened[reference(self)] = StageOf(quest, f.Name);
+                        if (pass == 1 && Is(name, "RemoveAllItems") && i.Args.Count > 3 && (player(self) || opened.ContainsKey(reference(self))) && !Is(i.Args[3], "None") && !player(i.Args[3]))
                         {
                             var to = reference(i.Args[3]);
                             if (to == 0) throw new Exception(f.Obj + "." + f.Name + " moves all the player carries into a container the scan cannot name: " + i.Args[3]);
                             if (!found.ContainsKey(to)) found[to] = f.Obj + "." + f.Name + ": " + (player(self) ? "all the player carries" : "what they put by in " + reference(self).ToString("X8"));
+                            if (quest != null && player(self)) homes[quest.Edid] = to;
+                            if (quest != null && !player(self)) lent.Add(new Lent { Quest = quest.Edid, Opens = opened[reference(self)], Emptied = StageOf(quest, f.Name), Holder = reference(self), Chest = to });
                         }
                         players.Remove(dst); refs.Remove(dst);
                     }
                 }
+        foreach (var l in lent)
+        {
+            if (l.Opens < 0 || l.Emptied < 0 || !homes.TryGetValue(l.Quest, out l.Home)) throw new Exception(l.Quest + ": " + l.Holder.ToString("X8") + " is lent to the player by no stage, or its quest puts nothing by for them");
+            l.Done = SendsTo(Game.byEdid[l.Quest], l.Home);
+            if (l.Done < 0) throw new Exception(l.Quest + ": no stage starts a quest about " + l.Home.ToString("X8"));
+        }
         return found.Select(k => new Stash { Form = k.Key, Why = k.Value }).ToList();
+    }
+
+    static int StageOf(SkyrimFiles.Quest a_quest, string a_function)
+    {
+        if (a_quest != null) foreach (var kv in a_quest.Fragments.OrderBy(k => k.Key)) if (kv.Value.Any(n => Is(n, a_function))) return kv.Key;
+        return -1;
+    }
+
+    // The first stage whose fragment sets a stage of another quest that has the container in an alias.
+    static int SendsTo(SkyrimFiles.Quest a_quest, uint a_container)
+    {
+        Game.Script script; SkyrimFiles.Func f;
+        if (!Game.scripts.TryGetValue(a_quest.FragmentScript, out script)) return -1;
+        foreach (var kv in a_quest.Fragments.OrderBy(k => k.Key))
+            foreach (var name in kv.Value)
+            {
+                if (!script.Funcs.TryGetValue(name, out f)) continue;
+                foreach (var i in f.Code)
+                {
+                    if (i.Op != SkyrimFiles.CALLMETHOD || !(Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID"))) continue;
+                    var q = QuestOf(i.Args[1], a_quest);
+                    if (q != null && q != a_quest && q.AliasRefs.Values.Contains(a_container)) return kv.Key;
+                }
+            }
+        return -1;
     }
 
     // src/game/StashRows.h: those containers (ASCII, LF).
@@ -1587,6 +1627,17 @@ public static class MoveScan
         {
             if (s.Form >> 24 != 0) throw new Exception(s.Form.ToString("X8") + ": a container of an add-on, which the rows cannot name");
             sb.Append(string.Format("\t\t0x{0:X8},  // {1}\n", s.Form, s.Why));
+        }
+        sb.Append("\t} };\n\n");
+        sb.Append("\t// A holder a stage opens for the player to put things by in, the stage that moves them on into a chest they come to, and, for\n");
+        sb.Append("\t// what is put in after that: the container the same quest puts all the player carries into, and the stage that sends them there\n");
+        sb.Append("\t// (src/game/PutByRules.h).\n");
+        sb.Append("\tstruct Lent\n\t{\n\t\tconst char*   quest;\n\t\tstd::uint16_t opens, emptied, done;\n\t\tstd::uint32_t holder, chest, home;\n\t};\n");
+        sb.Append("\tinline constexpr std::array<Lent, " + lent.Count + "> LENT{ {\n");
+        foreach (var l in lent.OrderBy(x => x.Holder))
+        {
+            if (l.Holder >> 24 != 0 || l.Chest >> 24 != 0 || l.Home >> 24 != 0) throw new Exception(l.Holder.ToString("X8") + ": a holder of an add-on, which the rows cannot name");
+            sb.Append(string.Format("\t\t{{ \"{0}\", {1}, {2}, {3}, 0x{4:X8}, 0x{5:X8}, 0x{6:X8} }},\n", l.Quest, l.Opens, l.Emptied, l.Done, l.Holder, l.Chest, l.Home));
         }
         sb.Append("\t} };\n}\n");
         return sb.ToString();
@@ -2544,6 +2595,147 @@ public static class MoveScan
         sb.Append("\tinline constexpr std::array<StageOwed, " + owed.Count + "> STAGE_OWED{ {\n");
         foreach (var o in owed) sb.Append(o);
         sb.Append("\t} };\n}\n");
+        return sb.ToString();
+    }
+
+    // ---- stages that lock ways out ----------------------------------------------------------------------------------
+
+    class Way
+    {
+        public uint Id, Cell, Base, To;  // To: the load door it leads to, 0 for a door or a thing within its cell
+        public int Lock = -1;            // the record's lock level, 255 and more: only a key
+        public string Name = "";
+    }
+
+    static void Sub(byte[] b, int at, int size, string a_type, Action<int, int> a_each)
+    {
+        int big = -1;
+        for (int s = at; s + 6 <= at + size;)
+        {
+            var st = Encoding.ASCII.GetString(b, s, 4);
+            int ss = BitConverter.ToUInt16(b, s + 4);
+            if (big >= 0) { ss = big; big = -1; }
+            if (st == "XXXX") { big = (int)BitConverter.ToUInt32(b, s + 6); s += 10; continue; }
+            if (st == a_type) a_each(s + 6, ss);
+            s += 6 + ss;
+        }
+        }
+
+    // The reference a call is made on: a property of the quest or of the script's holder, or an alias's own reference.
+    static uint OnWhat(SkyrimFiles.Func f, int a_at, string a_var, Func<string, uint> a_prop, Func<string, uint> a_alias, int a_depth)
+    {
+        if (a_depth > 6) return 0;
+        uint form = a_alias(Bare(a_var));
+        if (form != 0) return form;
+        form = a_prop(Bare(a_var));
+        if (form != 0) return form;
+        for (int k = a_at - 1; k >= 0; k--)
+        {
+            var i = f.Code[k];
+            var op = SkyrimFiles.Text(i).Split(' ')[0];
+            if ((op == "cast" || op == "assign") && i.Args.Count >= 2 && Is(i.Args[0], a_var)) return OnWhat(f, k, i.Args[1], a_prop, a_alias, a_depth + 1);
+            if (op == "propget" && i.Args.Count >= 3 && Is(i.Args[2], a_var)) return a_prop(Bare(i.Args[0]));
+            if (op == "callmethod" && i.Args.Count >= 3 && Is(i.Args[2], a_var) && i.Args[0].StartsWith("Get", StringComparison.OrdinalIgnoreCase)) return OnWhat(f, k, i.Args[1], a_prop, a_alias, a_depth + 1);
+        }
+        return 0;
+    }
+
+    // Every script function that locks a door for a key or blocks its use, with the doors out of that door's cell and what is
+    // left open of them: a stage's fragment runs in every game of a session, also in that of a player still behind the door.
+    public static string Locks(string a_data)
+    {
+        Game.Load(a_data);
+        var ways = new Dictionary<uint, Way>();
+        var inside = new Dictionary<uint, string>();
+        var doors = new HashSet<uint>();
+        var held = new List<KeyValuePair<string, SkyrimFiles.Held>>();
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
+            if (!File.Exists(path)) continue;
+            SkyrimFiles.Records(path, file, "DOOR", (id, b, at, size, g) => doors.Add(id));
+            foreach (var type in new[] { "SCEN", "ACTI", "DOOR", "NPC_", "CONT" })
+                SkyrimFiles.Records(path, file, type, (id, b, at, size, g) => { foreach (var h in SkyrimFiles.HeldBy(type, b, at, size, g)) held.Add(new KeyValuePair<string, SkyrimFiles.Held>(type + " " + id.ToString("X8"), h)); });
+            uint cell = 0;
+            foreach (var group in new[] { "CELL", "WRLD" })
+                SkyrimFiles.Group(path, file, group, (type, id, b, at, size, g) =>
+                {
+                    if (type == "CELL")
+                    {
+                        cell = id;
+                        bool interior = false; var name = "";
+                        Sub(b, at, size, "DATA", (d, n) => interior = (b[d] & 1) != 0);
+                        Sub(b, at, size, "EDID", (d, n) => name = Encoding.ASCII.GetString(b, d, n - 1));
+                        if (interior) inside[id] = name;
+                        return;
+                    }
+                    if (type != "REFR") return;
+                    var w = new Way { Id = id, Cell = cell };
+                    Sub(b, at, size, "NAME", (d, n) => w.Base = g(BitConverter.ToUInt32(b, d)));
+                    Sub(b, at, size, "XTEL", (d, n) => w.To = g(BitConverter.ToUInt32(b, d)));
+                    Sub(b, at, size, "XLOC", (d, n) => w.Lock = b[d]);
+                    Sub(b, at, size, "EDID", (d, n) => w.Name = Encoding.ASCII.GetString(b, d, n - 1));
+                    ways[id] = w;
+                    foreach (var h in SkyrimFiles.HeldBy(type, b, at, size, g)) held.Add(new KeyValuePair<string, SkyrimFiles.Held>("REFR " + id.ToString("X8"), h));
+                });
+        }
+        var sb = new StringBuilder();
+        var exits = ways.Values.Where(w => w.To != 0).ToLookup(w => w.Cell);
+        Func<uint, string> where = c => { string n; return inside.TryGetValue(c, out n) ? n + " " + c.ToString("X8") : "outside"; };
+        Action<string, SkyrimFiles.Func, Func<string, uint>, Func<string, uint>> look = (who, f, prop, alias) =>
+        {
+            var shut = new Dictionary<uint, string>();
+            for (int k = 0; k < f.Code.Count; k++)
+            {
+                var i = f.Code[k];
+                if (i.Args.Count < 3 || SkyrimFiles.Text(i).Split(' ')[0] != "callmethod") continue;
+                int level = 0;
+                bool locks = Is(i.Args[0], "Lock") && (i.Args.Count < 4 || Is(i.Args[3], "True"));
+                bool key = Is(i.Args[0], "SetLockLevel") && i.Args.Count >= 4 && int.TryParse(i.Args[3], out level) && level >= 255;
+                bool blocks = Is(i.Args[0], "BlockActivation") && (i.Args.Count < 4 || Is(i.Args[3], "True"));
+                if (!locks && !key && !blocks) continue;
+                var on = Is(i.Args[1], "self") ? alias("self") : OnWhat(f, k, i.Args[1], prop, alias, 0);
+                Way w;
+                if (on == 0 || !ways.TryGetValue(on, out w)) { sb.AppendLine("?\t" + who + "\t" + i.Args[0] + " on " + i.Args[1] + (on != 0 ? " " + on.ToString("X8") : "")); continue; }
+                if (!doors.Contains(w.Base)) continue;
+                string had; shut.TryGetValue(on, out had);
+                shut[on] = had + (locks ? "lock " : key ? "key " : "block ");
+            }
+            foreach (var kv in shut.ToList()) { var w = ways[kv.Key]; if (w.To != 0 && !kv.Value.StartsWith("block") && !shut.ContainsKey(w.To)) shut[w.To] = kv.Value + "(its other side) "; }
+            foreach (var g in shut.Keys.Where(d => ways.ContainsKey(d)).GroupBy(d => ways[d].Cell))
+            {
+                var all = exits[g.Key].ToList();
+                bool interior = inside.ContainsKey(g.Key);
+                Func<Way, bool> closed = w => { Way o; return shut.ContainsKey(w.Id) || w.Lock >= 255 || ways.TryGetValue(w.To, out o) && o.Lock >= 255; };
+                var left = all.Where(w => !closed(w)).ToList();
+                var verdict = !interior ? "outside" : g.Any(d => ways[d].To != 0) ? (left.Count == 0 ? "ALL" : "some") : "within";
+                sb.AppendLine(string.Format("{0}\t{1}\t{2}\t{3}\tdoors out {4}, left {5}: {6}", verdict, who, where(g.Key),
+                    string.Join("; ", g.Select(d => d.ToString("X8") + " " + ways[d].Name + " " + shut[d].Trim() + (ways[d].Lock >= 0 ? " record " + ways[d].Lock : ""))),
+                    all.Count, left.Count, string.Join(" ", left.Take(4).Select(w => w.Id.ToString("X8")))));
+            }
+        };
+        foreach (var q in Game.quests.Values.OrderBy(x => x.Edid, StringComparer.OrdinalIgnoreCase))
+        {
+            Game.Script script;
+            if (!Game.scripts.TryGetValue(q.FragmentScript, out script)) continue;
+            Func<string, uint> prop = n => { uint v; return q.Forms.TryGetValue(n, out v) && v != q.Id ? v : 0; };
+            Func<string, uint> alias = n => { uint v; return n.StartsWith("Alias_", StringComparison.OrdinalIgnoreCase) && q.AliasRefs.TryGetValue(n.Substring(6), out v) ? v : 0; };
+            foreach (var kv in q.Fragments.OrderBy(k => k.Key))
+                foreach (var name in kv.Value) { SkyrimFiles.Func f; if (script.Funcs.TryGetValue(name, out f)) look("stage " + q.Edid + " " + kv.Key + (q.Type < 0 ? "" : " type=" + q.Type), f, prop, alias); }
+            foreach (var other in q.Scripts.Where(s => !Is(s, q.FragmentScript)))
+                if (Game.scripts.TryGetValue(other, out script))
+                    foreach (var f in script.Funcs.Values) look("quest script " + q.Edid + " " + other + "." + f.Name, f, prop, alias);
+        }
+        foreach (var kv in held)
+        {
+            Game.Script script;
+            if (!Game.scripts.TryGetValue(kv.Value.Script, out script)) continue;
+            var h = kv.Value;
+            uint self = kv.Key.StartsWith("REFR ") ? Convert.ToUInt32(kv.Key.Substring(5), 16) : 0;
+            Func<string, uint> prop = n => { KeyValuePair<uint, int> v; return h.Props.TryGetValue(n, out v) && v.Value < 0 ? v.Key : 0; };
+            Func<string, uint> alias = n => Is(n, "self") ? self : 0;
+            foreach (var f in script.Funcs.Values) look(kv.Key + " " + h.Script + "." + f.Name, f, prop, alias);
+        }
         return sb.ToString();
     }
 }

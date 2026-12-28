@@ -359,6 +359,17 @@ go.why.opening = 仍在開場中
 go.why.air = 在空中或騎著未知的坐騎
 go.why.closed = 那裡沒有出路
 
+crossing.ask.body = 任務把 {player} 帶到了 {place}。沒有道路通往那裡。你也要去嗎？
+crossing.go = 前往 {place}
+crossing.go.what = 把你和你的隨從送到因任務在那裡的好友身邊。你可以從這個選單返回。
+crossing.leave = 離開 {place}
+crossing.leave.what = 把你和你的隨從送回去。獨自一人或任務結束後也可以使用。
+crossing.not_now = 暫時不去
+crossing.open = {player} 在 {place}。你可以從 SkyrimCoop 選單前往。
+crossing.home = 你可以從 SkyrimCoop 選單離開 {place}。
+crossing.cant = 你現在無法移動（{why}）。
+crossing.somewhere = 一個偏遠的地方
+
 rest.menu = 一起睡覺或等待
 rest.menu.what = 所有人的時間都相同，所以會先詢問好友。請選擇最多讓多少時間過去。
 rest.hours = 小時：{hours}
@@ -447,3 +458,13 @@ drops.bare = {item} 已歸還給你，但此存檔中已沒有它的附魔。
 drops.pack = 原來的位置已無法放置：{item}已回到你的物品欄。
 
 loot.own_back = 你自己的物品已回到你的物品欄。這具屍體不會一直留在這裡。
+putby.chest = 你交給 Malborn 的物品在大使館廚房的箱子裡。
+putby.home = 你交給 Malborn 的物品在 Delphine 那裡你的箱子裡。
+putby.bag = 你為大使館之行存放的物品已回到你的物品欄。
+shutin.brought = {player} 身後的門已被鎖死。你現在來到了對方身邊。
+shutin.outside = 大使館已被鎖死。你現在來到了正門外。
+shutin.kitchen = 宴會廳的門已被鎖死。你現在來到了門後的廚房。
+shutin.valor = 大殿的門已被鎖死。你現在來到了門外。
+shutin.home = 你在那裡的旅程已經結束。你現在回到了山上。
+shutin.tower = 塔樓的門已鎖上。你現在來到了塔外。
+shutin.house = 這座房子已被鎖死。你現在來到了門外。

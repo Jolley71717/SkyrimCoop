@@ -1,0 +1,158 @@
+# The end of Miraak's fight (DLC2MQ06) led by a friend's game, our game the other one (docs/DESIGN.md, "Miraak's end"). About seven minutes.
+#   tools\fastlane\fastlane.ps1 miraakfriend
+#
+# CLAIM    Who came to a friend's fight with Miraak gets the souls once, may still loot him when the friend has gone, and leaves by the book.
+# COVERS   Apocrypha.cpp: the souls, the stage that waits, the way home, the reader; Bring::Move with the marker's call before it.
+# ENGINE   Read in the game's data: his script pays its own game's player alone; stage 600 switches his body off; the books' quest sends
+#          home only the reader it holds, to a marker that lies in a cell with no way out until somebody reads.
+# SCENE    The console starts the quest (300) and switches his dragons off, so that nothing else hits our player; once they are there it
+#          sets the fight (400). The bot says the ride (330) and never the stage that lets its rider go (335). The
+#          bot stands on the summit and runs Miraak. The bot has no scripts: it says his death and the stages his script would set.
+#          Stage 330 takes movement and activating by Game.DisablePlayerControls, 335 gives them back.
+# HAPPENED The ride's stage is made here, its call not. Our player comes by the friend's ask; Miraak is dead here; the stage 600 is said while our player is there.
+# ELSE     The souls could be the script's own: it never led here, and the log says who gave them. The book could take a reader who
+#          read it: ours came by no book (held=1). Home could be the markers' cell: the place is read by its cell.
+# BREAK    The unit tests, red without each rule. Without them: souls as before, his body gone at 600, our player held by the book.
+# BACK     Dragonborn's story is at its end and a save of its own is written: load a save after it, one with the quest not begun.
+title in a friend's fight with Miraak our player gets the souls once, his loot, and the way home
+step setup
+need game
+dev godmode on
+dev console coc WarehouseBookshelves -- scene: where our player is to come back to
+wait 6
+expect engine 14 3d == 1 60
+dev 'quest DLC2MQ06'
+need reply 'quest=DLC2MQ06 id=040179D7 .*current=0 ' -- his quest is not begun
+dev console set DLC2SoulStealCount to 0 -- scene: he stole none
+dev console startquest DLC2MQ06
+wait 3
+dev console setstage DLC2MQ06 10 -- it brings two of his dragons in; the third comes at 250, which is never set here
+wait 3
+dev console setstage DLC2MQ06 300 -- scene: before the ride
+wait 3
+dev 'quest DLC2MQ06'
+expect reply 'quest=DLC2MQ06 .*current=300 '
+dev console 0401D573.disable -- scene: no dragon is there (the console's kill does nothing to these two)
+dev console 0401D572.disable
+expect engine 04019ACC disabled == 1 10
+expect engine 0401D573 disabled == 1 10
+expect engine 0401D572 disabled == 1 10
+bot friend --live 1 --cell 0 --worldspace 0401C0B2 --x 2739 --y 16894 --z 10553 --radius 0 --seconds 900
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+log F bot:friend 'welcomed as player ([0-9]+)'
+tell bot:friend claim 401FB99 fight
+wait until bot:friend 'owner 0401FB99 player [0-9]+ \(ours\)' 25 -- scene: the friend's game runs him
+tell bot:friend keep 401FB99 401FB98
+dev apocrypha
+expect reply '^there=0 .* reader=0 ' -- scene: our player read no book
+step brought
+need game
+dev 'quest DLC2BookDungeonController'
+expect reply 'quest=DLC2BookDungeonController id=04016E21 .*enabled=0 ' -- scene: the books' quest does not run: our player was never on Solstheim
+tell bot:friend bring
+wait until game 'Bring: player $F asked us to come: went to player' 10
+wait until bot:friend 'player [0-9]+ answers bring ' 5
+wait 6
+expect engine 14 3d == 1 60
+expect engine 14 world ~ '1C0B2' 5 -- check: our player is there
+expect engine 14 x >= 2439 -- check: by the friend
+expect engine 14 x <= 3039
+expect engine 14 y >= 16594
+expect engine 14 y <= 17194
+expect engine 14 z >= 10400 -- check: on the ground of his summit, not under it
+wait 7
+dev apocrypha
+expect reply '^there=1 home=000A0359/00000000 reader=1 ' -- check: the way home lies where they stood, and the book knows them
+expect reply ' paid=0 .* souls=0 held=1$'
+step fight
+need game
+dev downed
+expect reply 'movement=1 .*controls=' -- scene: our player is free to move
+tell bot:friend queststage 40179D7 330 -- happened: the friend rides, beside us, and never says the 335 that lets go
+wait until game 'Quests: made DLC2MQ06 stage 330 here' 30
+wait until game 'Keeps: DLC2MQ06 .* would take their controls .*: not done here' 10
+wait 3
+dev downed
+expect reply 'movement=1 .*controls=' -- check: our player is not held by it
+dev console setstage DLC2MQ06 400 -- scene: the fight
+wait 12 -- longer than the reader would take to be held again
+dev apocrypha
+expect reply '^there=1 .* reader=0 .* fought=1 paid=0 .* held=1$' -- check: not held again: who goes down here is not taken home
+dev downed
+expect reply 'movement=1 .*controls=' -- scene: our player is free to move
+step dies
+need game
+expect engine 0401FB99 3d == 1 30
+dev npcs 0401FB99
+expect reply ' role=copy ' -- scene: he is the friend's
+expect engine 0401FB99 dead == 0
+set SOULS 'keeps' ' souls=([0-9]+) '
+tell bot:friend queststage 40179D7 500
+wait until game 'Quests: made DLC2MQ06 stage 500 here' 30
+wait 5
+tell bot:friend queststage 40179D7 550
+tell bot:friend died 401FB99
+expect engine 0401FB99 dead == 1 15 -- happened: he is dead here too
+wait until game 'they get their 6 dragon souls' 120 -- happened
+dev keeps
+expect reply ' souls=${SOULS+6} ' -- check: three, and one for each dragon
+dev apocrypha
+expect reply ' state=done fought=1 paid=1 '
+tell bot:friend queststage 40179D7 580
+watch 120 '[=,]580[, ]' 'quest DLC2MQ06' 'current=\S+ |done=\S+ '
+expect reply '[=,]580[, ]' -- happened: his book opens, by the friend's word or our own scene
+wait 10
+dev keeps
+expect reply ' souls=${SOULS+6} ' -- check: once
+step loaded
+need game
+dev console save SkyrimCoopLaneMiraakFriend
+wait 4
+dev console load SkyrimCoopLaneMiraakFriend
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 15
+dev keeps
+expect reply ' souls=${SOULS+6} ' -- check: not again by the load
+step left
+need game
+tell bot:friend place 0 3C 0 0 0
+tell bot:friend queststage 40179D7 600 -- the friend goes home first
+wait 12
+dev 'quest DLC2MQ06'
+expect reply 'quest=DLC2MQ06 .* done=(?!\S*\b600\b)\S*580' -- check: it waits here
+expect engine 0401FB99 disabled == 0 -- check: his body still lies here
+set THING 'loot inv 0401FB99' ' ([0-9A-F]{8}):[0-9]+:' -- something he has
+set HAD 'drops count $THING' 'count=([0-9]+)'
+dev loot take 0401FB99 $THING 1 -- as the container menu does
+expect reply '^took 1'
+wait 3
+dev drops count $THING
+expect reply 'count=${HAD+1}$' -- check: our player has it
+step home
+need game
+expect engine 14 world ~ '1C0B2'
+dev apocrypha
+expect reply '^there=1 .* reader=1 ' -- check: his book has risen, and knows our player
+expect reply ' frees=1 ' -- check: and will give the controls back
+dev script 0401FE92
+expect reply 'rewardsShown=0' -- scene: nobody opened it yet
+dev use 040275DA -- the book on its stand
+expect reply '^used' -- happened: it was there to be used
+wait 12
+dev script 0401FE92
+expect reply 'rewardsShown=1' -- happened: it is open, at the way back
+dev use 040275DB
+expect reply '^used'
+watch 60 'cell=000A0359( |$)' where 'cell=\S+ ?'
+expect reply 'cell=000A0359( |$)' -- check: back where our player stood
+expect engine 14 3d == 1 30
+wait 8
+dev downed
+expect reply 'movement=1 .*controls=' -- check: and free to walk
+expect engine 0401FB99 disabled == 1 30 -- check: their own leaving ends it now
+dev apocrypha
+expect reply '^there=0 .* reader=0 '
+tell bot:friend quit
+expect exit bot:friend 0
+dev godmode off

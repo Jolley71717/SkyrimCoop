@@ -2410,7 +2410,7 @@ TEST("npc rules: an NPC taken over in mid-landing gets free of it, by its graph'
 				freeAt = t;
 				break;
 			}
-			const auto what = NpcRules::AfterTakeOver(fly == Fly::kLanding, false, t);
+			const auto what = NpcRules::AfterTakeOver(fly == Fly::kLanding, false, t, t);
 			CHECK(what != Landing::kOver);
 			if (what == Landing::kEnd) {
 				ended = true;
@@ -2427,11 +2427,16 @@ TEST("npc rules: an NPC taken over as it landed has its time to get down, then i
 {
 	using NpcRules::AfterTakeOver;
 	using NpcRules::Landing;
-	CHECK(AfterTakeOver(true, false, 0s) == Landing::kWait);
-	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS - 1ms) == Landing::kWait);
-	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS) == Landing::kEnd);
-	CHECK(AfterTakeOver(false, false, 1h) == Landing::kOver);
-	CHECK(AfterTakeOver(true, true, 1h) == Landing::kOver);
+	CHECK(AfterTakeOver(true, false, 0s, 0s) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS - 1ms, 4s) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS, 4s) == Landing::kEnd);
+	CHECK(AfterTakeOver(false, false, 1h, 1h) == Landing::kOver);
+	CHECK(AfterTakeOver(true, true, 1h, 1h) == Landing::kOver);
+	// Taken over high up: it still comes down, and would fall the rest.
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_LASTS, 16ms) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, 12s, NpcRules::LANDING_STILL - 1ms) == Landing::kWait);
+	CHECK(AfterTakeOver(true, false, 12s, NpcRules::LANDING_STILL) == Landing::kEnd);
+	CHECK(AfterTakeOver(true, false, NpcRules::LANDING_MOST, 0s) == Landing::kEnd);  // one that never comes to rest
 }
 
 TEST("npc rules: in the game, a missed take-off is made up, a perched runner asks for nothing, and one let go of in the air keeps its flight")
