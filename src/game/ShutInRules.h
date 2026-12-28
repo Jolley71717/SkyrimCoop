@@ -9,7 +9,8 @@
 // Our player shut in by a stage that locks the doors behind whoever went on (docs/DESIGN.md, "Shut in behind a friend"). A stage's
 // fragment runs in every game of a session, also in that of a player who is not through the doors yet: a lock for a key nobody
 // has then holds them for good. Every such place is a row; which stages lock what is listed by tools/questscan.ps1 -Locks. Our
-// player is brought to a friend who is through, or, with none, put where the row says. Two load doors that lead to each other
+// player is brought to a friend who is through, or, with none, put where the row says. The same for a room shut on a player who stands
+// before its door and belongs inside. Two load doors that lead to each other
 // have one lock (+301360, ID 20223; SE 19818). Free of the game.
 namespace ShutInRules
 {
@@ -65,6 +66,15 @@ namespace ShutInRules
 	[[nodiscard]] constexpr bool InSolitude(const At& a_at, std::uint32_t) { return a_at.cell == 0 && a_at.world == SOLITUDE; }
 	[[nodiscard]] constexpr bool InMarkarth(const At& a_at, std::uint32_t) { return a_at.cell == 0 && a_at.world == MARKARTH; }
 
+	// Harkon's hall in Castle Volkihar (Dawnguard.esm's, Row::plugin), and before its door outside.
+	inline constexpr std::uint32_t HALL = 0x00000803;
+	[[nodiscard]] constexpr bool AtHallDoor(const At& a_at)
+	{
+		const float x = a_at.x + 175853.0f, y = a_at.y - 148455.0f;
+		return a_at.cell == 0 && a_at.world == TAMRIEL && x * x + y * y < 1000.0f * 1000.0f;
+	}
+	[[nodiscard]] constexpr bool InHall(const At& a_at, std::uint32_t) { return a_at.cell == HALL; }
+
 	// What our player is told.
 	enum class Told : std::uint8_t
 	{
@@ -74,6 +84,7 @@ namespace ShutInRules
 		kHome,     // back from Sovngarde
 		kTower,    // before the tower's door
 		kHouse,    // before the house's
+		kHall,     // inside Harkon's hall
 	};
 
 	struct Row
@@ -96,6 +107,7 @@ namespace ShutInRules
 		// from in there, or where a friend was seen past the doors.
 		std::array<std::uint16_t, 6> proof{};
 		bool                         controls = false;  // the stage left out would have given the controls back
+		const char*                  plugin = nullptr;   // whose ids locks, door, marker, spot.cell and the cells asked about are, without its place in the load order; none: Skyrim.esm
 		bool                         keyOnBody = false;  // the game played alone leaves the key on a body in there: not while it is to be had
 	};
 
@@ -125,6 +137,11 @@ namespace ShutInRules
 		Row{ .spotName = "Astrid's shack", .quest = "DB02", .shuts = 40, .over = 220, .inside = InShack, .locks = { 0x00050F28 }, .door = 0x00050F28, .world = TAMRIEL, .told = Told::kHouse, .keyOnBody = true },
 		// ... or she was killed (220): the key is on her, unless a friend took it
 		Row{ .spotName = "Astrid's shack", .quest = "DB02", .shuts = 220, .over = 0, .inside = InShack, .locks = { 0x00050F28 }, .door = 0x00050F28, .world = TAMRIEL, .told = Told::kHouse, .keyOnBody = true },
+		// "Bloodline": Harkon's hall is shut until his offer is answered (200), and its door outside with it. Whoever has 8 and stands before that
+		// door can't fight, and alone nobody else answers him: a save from before QuestRules::ROOMS, or our player left the hall by going
+		// to a friend. In again
+		Row{ .spotName = "the door of Harkon's hall", .quest = "DLC1VQ02", .shuts = 8, .over = 200, .inside = AtHallDoor, .locks = { 0x00002888 }, .friendOut = InHall,
+			.spot = { .cell = HALL, .x = 2816.0f, .y = -6049.0f, .z = 6915.0f }, .told = Told::kHall, .plugin = "Dawnguard.esm" },
 	};
 
 	struct Facts

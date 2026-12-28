@@ -72,6 +72,26 @@ namespace ShutIn
 			});
 		}
 
+		// The id of a row's thing in this load order; 0 when its plugin is not here.
+		std::uint32_t IdOf(const Row& a_row, std::uint32_t a_id)
+		{
+			if (!a_row.plugin || a_id == 0) {
+				return a_id;
+			}
+			const auto data = RE::TESDataHandler::GetSingleton();
+			return data ? data->LookupFormID(a_id, a_row.plugin) : 0;
+		}
+
+		// A place as a row asks about it: a cell of the row's plugin without its place in the load order, any other cell as none of the row's.
+		At For(const Row& a_row, At a_at)
+		{
+			if (a_row.plugin && a_at.cell != 0) {
+				const auto local = a_at.cell & 0x00FFFFFF;
+				a_at.cell = IdOf(a_row, local) == a_at.cell ? local : 0xFFFFFFFF;
+			}
+			return a_at;
+		}
+
 		bool Done(const char* a_quest, std::uint16_t a_stage)
 		{
 			const auto stages = a_stage != 0 ? QuestSync::StagesHere(a_quest, a_stage, a_stage) : std::nullopt;
@@ -94,12 +114,12 @@ namespace ShutIn
 
 		ShutInRules::Facts Read(const Row& a_row, const At& a_at)
 		{
-			ShutInRules::Facts out{ .inside = a_row.inside(a_at) };
+			ShutInRules::Facts out{ .inside = a_row.inside(For(a_row, a_at)) };
 			if (out.inside) {
 				out.shut = Done(a_row.quest, a_row.shuts);
 				out.over = Done(a_row.quest, a_row.over);
-				out.locked = std::ranges::all_of(a_row.locks, [](std::uint32_t a_door) { return a_door == 0 || Locked(a_door); });
-				out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(a_row.locks[0]);
+				out.locked = std::ranges::all_of(a_row.locks, [&](std::uint32_t a_door) { return a_door == 0 || Locked(IdOf(a_row, a_door)); });
+				out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(IdOf(a_row, a_row.locks[0]));
 				out.proven = a_row.proof[0] == 0 || std::ranges::any_of(a_row.proof, [&](std::uint16_t a_stage) { return Done(a_row.quest, a_stage); });
 			}
 			return out;
@@ -109,20 +129,20 @@ namespace ShutIn
 		std::optional<Bring::Spot> AloneTo(const Row& a_row)
 		{
 			if (a_row.door != 0) {
-				const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_row.door);
+				const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(IdOf(a_row, a_row.door));
 				const auto teleport = door ? door->extraList.GetByType<RE::ExtraTeleport>() : nullptr;
 				const auto data = teleport ? teleport->teleportData : nullptr;
 				return data ? std::optional{ Bring::Spot{ .world = a_row.world, .x = data->position.x, .y = data->position.y, .z = data->position.z, .heading = data->rotation.z } } : std::nullopt;
 			}
 			if (a_row.marker != 0) {
-				const auto marker = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_row.marker);
+				const auto marker = RE::TESForm::LookupByID<RE::TESObjectREFR>(IdOf(a_row, a_row.marker));
 				if (!marker) {
 					return std::nullopt;
 				}
 				const auto at = PlaceOf(marker);
 				return Bring::Spot{ .cell = at.cell, .world = at.world, .x = at.x, .y = at.y, .z = at.z, .heading = marker->GetAngleZ() };
 			}
-			return Bring::Spot{ .cell = a_row.spot.cell, .world = a_row.spot.world, .x = a_row.spot.x, .y = a_row.spot.y, .z = a_row.spot.z };
+			return Bring::Spot{ .cell = IdOf(a_row, a_row.spot.cell), .world = a_row.spot.world, .x = a_row.spot.x, .y = a_row.spot.y, .z = a_row.spot.z };
 		}
 
 		Bring::Spot SpotOf(const RemotePlayers::Friend& a_friend)
@@ -135,7 +155,7 @@ namespace ShutIn
 		bool Waits(const Row& a_row)
 		{
 			return a_row.waits && std::ranges::any_of(RemotePlayers::Friends(), [&](const RemotePlayers::Friend& a_friend) {
-				return a_friend.state && a_row.waits({ .cell = a_friend.state->cell, .world = a_friend.state->worldspace });
+				return a_friend.state && a_row.waits(For(a_row, { .cell = a_friend.state->cell, .world = a_friend.state->worldspace }));
 			});
 		}
 
@@ -153,7 +173,7 @@ namespace ShutIn
 				const auto  cell = state.cell ? RE::TESForm::LookupByID<RE::TESObjectCELL>(state.cell) : nullptr;
 				const auto  location = cell ? cell->GetLocation() : nullptr;
 				const At    at{ .cell = state.cell, .world = state.worldspace, .x = state.x, .y = state.y, .z = state.z };
-				if (a_row.friendOut(at, location ? location->GetFormID() : 0) && Bring::Reachable(one.id, SpotOf(one))) {
+				if (a_row.friendOut(For(a_row, at), location ? location->GetFormID() : 0) && Bring::Reachable(one.id, SpotOf(one))) {
 					return std::move(one);
 				}
 			}
@@ -174,6 +194,8 @@ namespace ShutIn
 				return std::string{ Text::Get("shutin.tower") };
 			case Told::kHouse:
 				return std::string{ Text::Get("shutin.house") };
+			case Told::kHall:
+				return std::string{ Text::Get("shutin.hall") };
 			case Told::kOutside:
 				break;
 			}

@@ -473,3 +473,4 @@ shutin.valor = Die Türen der Halle sind endgültig verschlossen. Du stehst jetz
 shutin.home = Deine Reise dorthin ist zu Ende. Du bist wieder auf dem Berg.
 shutin.tower = Die Türen des Turms sind verschlossen. Du stehst jetzt davor.
 shutin.house = Das Haus ist endgültig verschlossen. Du stehst jetzt vor der Tür.
+shutin.hall = Die Türen der Halle sind verschlossen. Du bist jetzt drinnen.

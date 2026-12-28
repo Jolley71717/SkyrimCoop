@@ -1879,6 +1879,15 @@ namespace QuestSync
 			return player && QuestRules::TakesHome(EditorId(a_quest), a_stage, PlaceOf(player).space);
 		}
 
+		// Whether our player is in the room that stage shuts (QuestRules::ROOMS). On a loading screen they are not: their own walk sets it.
+		bool InRoom(const QuestRules::RoomStage& a_room)
+		{
+			const auto player = Player();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			const auto data = RE::TESDataHandler::GetSingleton();
+			return cell && data && cell->GetFormID() == data->LookupFormID(a_room.cell, a_room.plugin);
+		}
+
 		// Whether a_playerId was near ours as their word came: now, or read so within NEAR_LATELY before (a stage that
 		// moves its doer has moved their stand-in by the time its word is read here).
 		bool NearLately(std::uint32_t a_playerId) { return Near(a_playerId) || friends.Lately(a_playerId); }
@@ -1944,6 +1953,9 @@ namespace QuestSync
 					here.rule = ModRules::VerdictHere(file.treat, row ? std::optional{ row->verdict } : std::nullopt);
 					here.begins = row && here.rule && QuestRules::BeginsScene(EditorId(quest), a_entry.index, row->effect, !here.started && StartUpRowNow(quest));
 					here.holdsDoerOnly = here.rule && row && QuestRules::HoldsItsDoerOnly(EditorId(quest), a_entry.index);
+					if (const auto room = here.rule ? QuestRules::RoomOf(EditorId(quest), a_entry.index) : nullptr) {
+						here.outOfRoom = !InRoom(*room);
+					}
 					here.reporterNear = here.rule && (Near(a_reporter) || TakesHome(quest, a_entry.index));
 					if (const auto ending = here.rule && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr; ending && !StageDone(quest, ending->begin)) {
 						here.notBegun = ending->onlyBegun;
@@ -3730,13 +3742,15 @@ namespace QuestSync
 					const bool left = step->release == QuestRules::Maker::Release::kLeft;
 					const bool begins = step->release == QuestRules::Maker::Release::kBegins;
 					const bool notBegun = step->release == QuestRules::Maker::Release::kNotBegun;
-					++(left ? counts.farLeft : begins || notBegun ? counts.farBegins : counts.farWaited);
+					const bool outside = step->release == QuestRules::Maker::Release::kOutOfRoom;
+					++(left ? counts.farLeft : begins || notBegun || outside ? counts.farBegins : counts.farWaited);
 					logs::info("Quests: {} stage {} (it {}) given up here: {} {}; it is not made, the quest's later stages go on",
 						QuestName(step->want.entry.questId), step->want.entry.index, EffectOf(step->want.entry),
 						step->want.reporter == 0 ? "the session, which has it,"s : std::format("player {} who set it", step->want.reporter),
 						left ? "left the session"s :
 						begins ? "was not near ours then, and it begins a scene that is not played late"s :
 						notBegun ? "is past a scene that never began here, which it ends"s :
+						outside ? "is in the room it shuts, and our player is not: their own walk in sets it"s :
 						step->want.quiet != Clock::time_point{} ? "was not near ours, and our player can move without it"s :
 							   std::format("was not near ours for {} s", QuestRules::FAR_WAIT.count()));
 				}

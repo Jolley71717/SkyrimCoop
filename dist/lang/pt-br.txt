@@ -473,3 +473,4 @@ shutin.valor = As portas do salão foram trancadas de vez. Agora você está do 
 shutin.home = Sua jornada lá terminou. Você está de volta à montanha.
 shutin.tower = As portas da torre estão trancadas. Agora você está do lado de fora.
 shutin.house = A casa foi trancada de vez. Agora você está do lado de fora da porta.
+shutin.hall = As portas do salão estão trancadas. Agora você está lá dentro.

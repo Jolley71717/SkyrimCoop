@@ -55,8 +55,8 @@ TEST("shut in: only with every way out locked, from the stage that locks them to
 
 TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over, and the embassy before and after the group has left")
 {
-	REQUIRE(ROWS.size() == 8);
-	const auto& [valor, home, before, after, tower, house, shack, killed] = ROWS;
+	REQUIRE(ROWS.size() == 9);
+	const auto& [valor, home, before, after, tower, house, shack, killed, hall] = ROWS;
 	CHECK(std::string_view{ valor.quest } == "MQ305" && valor.shuts == 100 && valor.over == 300);
 	CHECK(valor.inside({ .cell = VALOR }) && !valor.inside({ .world = SOVNGARDE }) && !valor.inside(In(-287, 500)));
 	CHECK(std::ranges::none_of(valor.locks, [](std::uint32_t a_door) { return a_door == 0; }));
@@ -94,7 +94,15 @@ TEST("shut in: the rows are the Hall of Valor, Sovngarde once its quest is over,
 	}
 	// not at 10 or 30: she waits for a captive's death, and has the key for whoever talks with her then. The two never move at once
 	CHECK(shack.shuts == 40 && shack.over == killed.shuts && killed.shuts == 220 && killed.over == 0);
+	// Harkon's hall: whoever stands before its door with 8 done is let in, not out; not one inside, nor anywhere else outdoors
+	CHECK(std::string_view{ hall.quest } == "DLC1VQ02" && hall.shuts == 8 && hall.over == 200 && hall.proof[0] == 0);
+	CHECK(std::string_view{ hall.plugin } == "Dawnguard.esm" && hall.locks[0] == 0x00002888 && hall.locks[1] == 0);
+	CHECK(hall.inside(Out(-175977, 148400, -12278)) && hall.inside(Out(-176013, 148335, -12280)));
+	CHECK(!hall.inside(Out(-174000, 148400, -12278)) && !hall.inside({ .cell = HALL }) && !hall.inside({ .world = SOVNGARDE, .x = -175977, .y = 148400 }));
+	CHECK(hall.friendOut({ .cell = HALL }, 0) && !hall.friendOut(Out(-175977, 148400, -12278), 0) && !hall.friendOut({ .cell = 0xFFFFFFFF }, 0));
+	CHECK(hall.spot.cell == HALL && hall.told == Told::kHall);
 	for (const auto& row : ROWS) {
+		CHECK((row.plugin != nullptr) == (&row == &hall));
 		CHECK((row.waits != nullptr) == (&row == &home));
 		CHECK((row.door != 0) + (row.marker != 0) + (row.spot.cell != 0) == 1);  // one way out for whoever is alone
 	}
@@ -214,7 +222,12 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	CHECK(code.contains("shutIn && Waits(a_row), RE::PlayerCharacter::GetSingleton()->IsInCombat())"));
 	CHECK(code.contains("sky->ReleaseWeatherOverride();"));
 	CHECK(code.contains("return !key || RE::PlayerCharacter::GetSingleton()->GetInventoryCounts("));  // whoever has the key walks out
-	CHECK(code.contains("out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(a_row.locks[0]);"));
+	CHECK(code.contains("out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(IdOf(a_row, a_row.locks[0]));"));
+	// a row of another plugin: each of its ids by that plugin's place, each cell it asks about without it
+	CHECK(code.contains("a_door == 0 || Locked(IdOf(a_row, a_door))"));
+	CHECK(code.contains("a_row.inside(For(a_row, a_at))"));
+	CHECK(code.contains("a_row.friendOut(For(a_row, at), "));
+	CHECK(code.contains(".cell = IdOf(a_row, a_row.spot.cell)"));
 	CHECK(code.contains("(body && body->IsDead())"));  // Astrid alive, a friend's talk with her done, gives nobody her key
 	CHECK(code.contains("&& Bring::Reachable(one.id, SpotOf(one))"));  // one in Sovngarde or a place this game lacks is passed over
 	CHECK(!code.contains("MoveOurs("));

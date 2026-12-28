@@ -3352,6 +3352,63 @@ TEST("quests: the ride to Miraak is made for every friend, and only its rider is
 	CHECK(code.contains("!QuestRules::HoldsItsDoerOnly(name, a_entry.index) &&"));  // the calls that hold are left out, the friend near or not
 }
 
+TEST("quests: the stage that shuts Harkon's hall is left to the own walk of whoever is not in it yet")
+{
+	using QuestRules::Verdict;
+	const auto rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "DLC1VQ02", 8);
+	REQUIRE(rule);
+	const QuestRules::Entry shuts{ 0x02002F65, QuestRules::Entry::kStage, 8, 0 };
+	QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 5 };
+	here.rule = rule;
+	here.begins = true;
+	here.reporterNear = true;
+	CHECK(QuestRules::Judge(shuts, 2, here) == Verdict::kMake);  // both in the hall
+	here.outOfRoom = true;                                       // a few steps behind, at its door
+	for (const std::uint32_t reporter : { 0u, 2u }) {
+		CHECK(QuestRules::Judge(shuts, reporter, here) == Verdict::kFarPast);
+	}
+	here.has = true;  // by their own walk
+	CHECK(QuestRules::Judge(shuts, 2, here) == Verdict::kHas);
+
+	// near at its step too, and what comes after it is made at once
+	QuestRules::Maker maker;
+	const auto start = T0;
+	maker.Add(shuts, 2, start, true);
+	maker.Add({ 0x02002F65, QuestRules::Entry::kStage, 9, 0 }, 2, start, true);
+	const auto look = [&](const QuestRules::Entry& a_entry, std::uint32_t) {
+		QuestRules::Here one{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 5 };
+		if (a_entry.index == 8) {
+			one.rule = rule;
+			one.begins = true;
+			one.reporterNear = true;
+			one.outOfRoom = true;
+		}
+		return one;
+	};
+	auto step = maker.Next(start, look);
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kOutOfRoom);
+	step = maker.Next(start + std::chrono::seconds{ 1 }, look);
+	REQUIRE(step);
+	CHECK(step->want.entry.index == 9 && step->verdict == Verdict::kMake);
+
+	REQUIRE(QuestRules::RoomOf("dlc1vq02", 8));
+	CHECK(QuestRules::RoomOf("DLC1VQ02", 8)->cell == 0x000803 && QuestRules::RoomOf("DLC1VQ02", 8)->plugin == "Dawnguard.esm");
+	CHECK(!QuestRules::RoomOf("DLC1VQ02", 9) && !QuestRules::RoomOf("MQ302", 60));
+	for (const auto& row : QuestRules::ROOMS) {  // a row of the scan's, and none that moves the player: that one brings them along
+		const auto at = QuestRules::StageRowOf(QuestRules::STAGE_RULES, row.editorId, row.stage);
+		REQUIRE(at);
+		CHECK(at->effect == QuestRules::StageEffect::kControls);
+		CHECK((row.cell >> 24) == 0);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(code.contains("here.outOfRoom = !InRoom(*room);"));
+	CHECK(code.contains("cell->GetFormID() == data->LookupFormID(a_room.cell, a_room.plugin)"));
+}
+
 TEST("quests: only a player who comes from the embassy says that they have left it")
 {
 	constexpr std::uint32_t EMBASSY = 0x00018C92, WHITERUN = 0x00018A56;
