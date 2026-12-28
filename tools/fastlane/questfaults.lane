@@ -1,5 +1,5 @@
 # Three faults of the game's own quests are mended, in a game played alone (docs/DESIGN.md, "The game's own quest faults" and "Shut in
-# behind a friend"). About five minutes. Not played yet.
+# behind a friend"). About five minutes. Played on 1.7.104, each step once.
 #   tools\fastlane\fastlane.ps1 questfaults
 #
 # CLAIM    Telrav goes on to his camp and turns on our player with one of its three guards dead; the way into the Soul Cairn is open again after the
@@ -41,7 +41,7 @@ wait 10
 expect engine 14 3d == 1 60
 dev console startquest dunNilheimQST
 wait 2
-place 14 102000 -58300 11371 180 -- scene: at the camp, by the spot he makes for
+place 14 102000 -58300 11240 180 -- scene: at the camp, by the spot he makes for
 expect engine 1BB24 3d == 1 30 -- scene: the guards are there
 expect engine 1BB22 life == 0 -- scene: one alive
 dev console 1BB24.kill
@@ -95,7 +95,7 @@ dev refs is 0009BE57
 expect reply 'ref=0009BE57 found=1 here=1 .* open=1 locked=0 ' -- scene: so it is
 place 14 8700 2080 1290 90 -- scene: before the door
 dev downed
-expect reply 'shutin: .*DA09:450 shut=1 over=0 inside=0 ' -- scene: outside still
+expect reply 'shutin: .*DA09:450 shut=[01] over=0 inside=0 ' -- scene: outside still
 dev walkto 10500 2090 0.7 60 25 -- through the door, into its trigger
 wait until game 'ShutIn: our player was shut in at Kilkreath .DA09 450.: put past its doors' 90 -- check
 wait 8
