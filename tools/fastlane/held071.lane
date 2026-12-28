@@ -146,7 +146,9 @@ dev console setstage DLC1_BF_DunTempleQST 700 -- scene: Vyrthur is beaten; what 
 wait 15
 dev downed
 expect reply ' activating=0' -- happened: the stage took it (engine state)
-wait until game 'Quests: our player.s controls were off for long .movement on, activating off.' 420 -- check: its scenes, then a minute
+watch 420 'activating=1 ' downed ' activating=.*? holds=\S+' -- check: its scenes, then a minute; what holds them is said meanwhile
+expect reply 'activating=1 ' -- (engine state)
+wait until game 'Quests: our player.s controls were off for long .movement on, activating off.' 5
 wait 2
 dev downed
 expect reply 'movement=1 .*controls=' -- (engine state)

@@ -97,7 +97,8 @@ tell bot:second hit $ONE 5000 -- the friend's blow
 watch 6 '^npcs=((?!local=$ONE ).)*$' 'npcs list' '^.+$'
 expect reply '^npcs=((?!spawner=).)*(spawner=((?!spawner=).)*){2}$' -- check: that double is gone, two are left
 set TWO 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8})'
-shoot $TWO 6 within 22 until 'describe $TWO' ' dead=1 ' -- check: our own arrow takes the next
+set THREE 'npcs list' 'spawner=[0-9]+ local=[0-9A-F]{8}.*spawner=[0-9]+ local=([0-9A-F]{8})'
+shoot $TWO,$THREE 8 within 22 until 'npcs list' '^npcs=((?!spawner=).)*spawner=((?!spawner=).)*$' -- check: our own arrow takes one of the two, whichever stands nearer
 dev bosses
 expect reply ' jumps=$NOW ' -- happened: no jump took either of them
 step falls

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <initializer_list>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -39,6 +40,7 @@ namespace ControlsBack
 		Clock::time_point   nextLook{};
 		std::uint32_t       given = 0;
 		std::string         last = "-";
+		std::string         holds = "-";  // what holds them now, for the dev command
 		bool                named = false;  // the quests not found were said
 
 		bool AtTrigger(const RE::PlayerCharacter* a_player, std::uint32_t a_trigger)
@@ -112,6 +114,22 @@ namespace ControlsBack
 					for (const auto* scene : quest->scenes) {
 						if (scene && scene->isPlaying) {
 							out.emplace(scene->GetFormID(), scene->currentPhaseIndex);
+						}
+					}
+				}
+			}
+			return out;
+		}
+
+		// Every scene of these quests, for ControlsRule::SceneClock.
+		std::vector<std::uint32_t> ScenesOf(std::initializer_list<const char*> a_quests)
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto* name : a_quests) {
+				if (const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(name)) {
+					for (const auto* scene : quest->scenes) {
+						if (scene) {
+							out.push_back(scene->GetFormID());
 						}
 					}
 				}
@@ -254,10 +272,29 @@ namespace ControlsBack
 				const auto chantry = QuestSync::StagesHere("DLC1VQ07", 135, 135);
 				all.gives = chantry && chantry->first;
 				all.busy = Busy(player, ui) || NewGame::InOpening();
-				all.held = Moved(player, ui) || Seated(player) || scenes;
-				for (std::size_t k = 0; k < ROWS.size(); ++k) {
-					all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);
+				const bool moved = Moved(player, ui);
+				const bool seated = Seated(player);
+				const auto hall = ScenesOf({ "DLC1_BF_DunTempleQST", "DLC1VQ07" });
+				all.held = moved || seated || scenes;
+				std::string by = std::format("{}{}{}", all.busy ? "busy," : "", moved ? "moved," : "", seated ? "seated," : "");
+				{
+					std::lock_guard guard{ lock };
+					all.there = moved || seated || sceneClock.GoesOn(hall);
+					for (const auto scene : sceneClock.Going()) {
+						by += std::format("{:08X},", scene);
+					}
 				}
+				for (std::size_t k = 0; k < ROWS.size(); ++k) {
+					if (ControlsRule::Holds(ROWS[k], heres[k])) {
+						all.held = true;
+						by += std::format("{},", ROWS[k].quest);
+					}
+				}
+				std::lock_guard guard{ lock };
+				holds = by.empty() ? "-" : by;
+			} else {
+				std::lock_guard guard{ lock };
+				holds = "-";
 			}
 			std::string taker;
 			const auto  what = [&] {
@@ -389,7 +426,7 @@ namespace ControlsBack
 		const auto held = [&](Flag a_flag) { return player && player->GetGameStatsData().byCharGenFlag.any(a_flag) ? 0 : 1; };
 		const int  acts = map && player ? (CanAct(player, *map) ? 1 : 0) : -1;
 		std::lock_guard guard{ lock };
-		return std::format("movement={} saving={} waiting={} off={} given={} last={} activating={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1, held(Flag::kDisableSaving), held(Flag::kDisableWaiting),
-			std::chrono::duration_cast<std::chrono::seconds>(watch.Off()).count(), given, last, acts);
+		return std::format("movement={} saving={} waiting={} off={} given={} last={} activating={} holds={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1, held(Flag::kDisableSaving), held(Flag::kDisableWaiting),
+			std::chrono::duration_cast<std::chrono::seconds>(watch.Off()).count(), given, last, acts, holds);
 	}
 }

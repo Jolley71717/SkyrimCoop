@@ -379,6 +379,25 @@ namespace ControlsRule
 			}
 			return any;
 		}
+		// ... and whether one of these does, as of that look.
+		[[nodiscard]] bool GoesOn(std::span<const std::uint32_t> a_of) const
+		{
+			return std::ranges::any_of(a_of, [&](std::uint32_t a_scene) {
+				const auto it = scenes.find(a_scene);
+				return it != scenes.end() && it->second.stood < SCENE_OVER;
+			});
+		}
+		// Those that go on, for the log and the dev command.
+		[[nodiscard]] std::vector<std::uint32_t> Going() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [scene, one] : scenes) {
+				if (one.stood < SCENE_OVER) {
+					out.push_back(scene);
+				}
+			}
+			return out;
+		}
 		void Forget() { *this = {}; }
 
 	private:
@@ -425,9 +444,11 @@ namespace ControlsRule
 			bool busy = false;    // Player::busy, or in the opening
 			bool held = false;    // moved, seated, a scene goes on anywhere here (SceneClock), or a row's quest holds them
 			// In the Chantry's last hall DLC1_BF_DunTempleQST 700 takes all but movement, and only DLC1VQ07 135 gives it back. Where a
-			// friend's 135 was made here before our own scene came to 700, nothing does.
+			// friend's 135 was made here before our own scene came to 700, nothing does. There what holds our player is known, so only
+			// that is waited for: a scene that goes on elsewhere in the world is no word of it.
 			bool takes = false;   // that 700 is done
 			bool gives = false;   // that 135 is done
+			bool there = false;   // moved, seated, or a scene of those two quests goes on
 			bool shared = false;  // this world is in a session, or was in one
 			bool foreign = false; // another plugin's script took them, just now or since
 			bool games = false;   // a script was seen to take them, and none of another plugin's
@@ -457,7 +478,7 @@ namespace ControlsRule
 			}
 			came = came || (gave && on);
 			if (on || a_now.busy) {
-				since = alone = {};
+				since = alone = aloneThere = {};
 				return Do::kNothing;
 			}
 			if (a_now.foreign && !theirs) {  // in any world: it may join a session as it stands
@@ -474,11 +495,12 @@ namespace ControlsRule
 			}
 			since += step;
 			alone = a_now.held ? Clock::duration{ 0 } : alone + step;  // a script may wait between two scenes: that is no end of what holds them
-			const bool soon = (late && a_now.gives && alone >= LATE) || (!a_now.canMove && alone >= FREE);
+			aloneThere = a_now.there ? Clock::duration{ 0 } : aloneThere + step;
+			const bool soon = (late && a_now.gives && aloneThere >= LATE) || (!a_now.canMove && alone >= FREE);
 			if ((gave || !soon) && since < LONG) {
 				return Do::kNothing;
 			}
-			since = alone = sinceGave = {};
+			since = alone = aloneThere = sinceGave = {};
 			gave = true;
 			came = false;
 			return Do::kGive;
@@ -488,7 +510,7 @@ namespace ControlsRule
 		[[nodiscard]] bool Left() const { return theirs && off; }
 		void               Loaded(bool a_left) { left = theirs = a_left; }
 		// A row gave them back: this one begins anew.
-		void Given() { since = alone = {}; }
+		void Given() { since = alone = aloneThere = {}; }
 		void Forget() { *this = {}; }
 
 	private:
@@ -496,6 +518,7 @@ namespace ControlsRule
 		std::optional<Clock::time_point> tookAt;
 		Clock::duration                  since{};
 		Clock::duration                  alone{};  // ... with nothing to be seen that holds them
+		Clock::duration                  aloneThere{};  // ... with nothing of the Chantry's last hall that does
 		Clock::duration                  lasts{};
 		Clock::duration                  sinceGave{};
 		bool                             gave = false;  // and not on for LASTING since

@@ -5,6 +5,7 @@
 
 $FIGHT_REFS_RE = '^([0-9A-Fa-f]{1,8}|\$\{?[A-Z][A-Z0-9_]*\}?)(,([0-9A-Fa-f]{1,8}|\$\{?[A-Z][A-Z0-9_]*\}?))*$'
 $FIGHT_FAR = 40   # seconds without getting nearer to somebody out of reach
+$FIGHT_LEAP = 300 # units further off than we had come: he flew or was moved away, and the way to him begins anew
 $FIGHT_GONE = 20  # ... and with nobody of them there
 
 # fight <ref>[,<ref>...] <seconds> [reach <units>] until <dev command> <regex>
@@ -136,7 +137,7 @@ function Invoke-Fight($f) {
 				Start-Sleep -Milliseconds 300; continue
 			}
 			$seen = $now
-			if ($pick -ne $target) { & $log "on $pick, $([Math]::Round($is.Flat)) away"; $target = $pick; $best = [double]::MaxValue; $near = $now; if ($moving) { Stop-Fighting; $moving = '' } }
+			if ($pick -ne $target) { & $log "on $pick, $([Math]::Round($is.Flat)) away, health $(Field $picked 'health'), after $blows blows, $hits seen to hurt"; $target = $pick; $best = [double]::MaxValue; $near = $now; if ($moving) { Stop-Fighting; $moving = '' } }
 			if ($is.Flat -le $f.Reach -and $is.Up -le 150) {
 				if ($moving) { Stop-Fighting; $moving = '' }
 				$near = $now; $best = $is.Flat; $moves = 0
@@ -149,6 +150,7 @@ function Invoke-Fight($f) {
 			}
 			# out of reach: straight at them, and by the game's own path when that gets stuck
 			if ($is.Flat + $is.Up -lt $best - 30) { $best = $is.Flat + $is.Up; $near = $now }
+			elseif ($is.Flat + $is.Up -gt $best + $FIGHT_LEAP) { $best = $is.Flat + $is.Up; $near = $now }
 			elseif ($now - $near -ge $FIGHT_FAR) { $why = "$pick could not be reached for $FIGHT_FAR s: $([Math]::Round($is.Flat)) units off, $([Math]::Round($is.Up)) up or down, after $blows blows"; break }
 			$walk = if ($moving) { Dev $moving } else { '' }
 			if (-not $moving -or $walk -match '^not ' ) {

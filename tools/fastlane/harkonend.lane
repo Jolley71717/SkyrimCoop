@@ -1,5 +1,5 @@
 # Harkon's last fight (DLC1VQ08) played to its end in two real games, both with the pad (docs/DESIGN.md, "Fights the scripts follow").
-# About ten minutes. Not yet seen in a game.
+# Up to forty minutes: he flies about the hall, and is struck where he lands. Not yet seen in a game.
 #   tools\fastlane\games.ps1 start 1 ; tools\fastlane\games.ps1 start 2      (docs/FASTLANE.md, "Two games")
 #   tools\fastlane\fastlane.ps1 harkonend
 #
@@ -9,12 +9,12 @@
 # ENGINE   Read in the game's data. His script has three marks of his health, and at each he goes to the shrine in his magic body and a
 #          shield is switched on there. A hit on that shield counts only with Auriel's Bow, whoever shoots; without it the shield goes
 #          12 s and more later, when enough of his minions lie dead. Stage 10 shuts his hall's doors to the hand (BlockActivation), 200 opens them and ends the quest.
-# SCENE    The console starts the quest, sets 10 and 60 (no scene plays), arms both players and keeps them from dying. All arrows
-#          are the pad's.
+# SCENE    The console starts the quest, sets 10 and 60 (no scene plays), arms both players and keeps them from dying. All blows and
+#          arrows are the pad's.
 # HAPPENED fights says who runs him and that his script heard of the fight; the shield is seen up before each arrow.
 # ELSE     The shield could go by itself, 12 s and more after it came: the friend has 9, and the step wants an arrow the game counted
 #          before the end. And his script takes health from him (25, or 50 for a blessed arrow) only for a hit of that bow: nobody
-#          strikes him then, and what he heals there in 9 s is less than the 50. He could die with no visit to the shrine under too strong an arrow: each of the three is waited for.
+#          strikes him then, and what he heals there in 9 s is less than the 50. He could die with no visit to the shrine under too strong a blow: each of the three is waited for.
 # BREAK    A friend's arrow that does not reach the shield in his runner's game leaves him invulnerable. One that reaches it and is not
 #          taken for Auriel's leaves his health as it was. Whether it was seen as a blessed one is not shown here.
 # BACK     Both games' worlds are their own (games.ps1): the user's saves are neither read nor written.
@@ -41,11 +41,9 @@ game2 dev console coc DLC1VampireCastleBossRoom -- scene: the friend comes in
 wait 8
 game2 expect engine 14 3d == 1 60
 game2 expect engine 0200EC8B 3d == 1 30
-dev console player.setav marksman 100
-dev console player.additem 000139B5 1 -- set-up: a bow, strong enough for ten minutes and no stronger: he flies to where no way leads
-dev console player.additem 0001397D 300
-dev console player.equipitem 000139B5
-dev console player.equipitem 0001397D
+dev console player.setav onehanded 100
+dev console player.additem 000139B9 1 -- set-up: a sword, strong enough for ten minutes and no stronger
+dev console player.equipitem 000139B9
 game2 dev console player.additem 02000800 1 -- set-up: Auriel's Bow
 game2 dev console player.additem 020098A1 24 -- and its blessed arrows
 game2 dev console player.equipitem 02000800
@@ -57,7 +55,7 @@ dev pad button x 100 -- set-up: drawn
 game2 dev pad button x 100
 wait 3
 dev where
-expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's bow is out
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's sword is out
 game2 dev where
 game2 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- the friend's bow too
 dev refs is 02019ED3
@@ -81,7 +79,7 @@ need game2
 game2 dev lookat 0200D1BD aim -- the friend aims at the shrine beforehand
 dev ref 0200F6A0
 expect reply ' enabled=0 ' -- no shield yet
-shoot 0200EC8B,0200EC1B 60 within 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: he is at the shrine behind his shield
+fight 0200EC8B,0200EC1B 600 until 'ref 0200F6A0' ' enabled=1 ' -- happened: he is at the shrine behind his shield
 expect engine 0200EC8B invulnerable == 1 5 -- happened: nothing can hurt him
 set HP 'describe 0200EC8B' ' health=(-?[0-9]+) .* invulnerable=1 '
 game2 shoot 0200D1BD 2 within 9 until 'game describe 0200EC8B' ' invulnerable=0 ' -- check: the friend's arrow ends it in his runner's game
@@ -92,7 +90,7 @@ step second
 need game
 need game2
 game2 dev lookat 0200D1BD aim
-shoot 0200EC8B,0200EC1B 60 within 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: at the shrine again
+fight 0200EC8B,0200EC1B 600 until 'ref 0200F6A0' ' enabled=1 ' -- happened: at the shrine again
 expect engine 0200EC8B invulnerable == 1 5 -- happened: nothing can hurt him
 set HP 'describe 0200EC8B' ' health=(-?[0-9]+) .* invulnerable=1 '
 game2 dev ref 0200F6A0
@@ -105,7 +103,7 @@ step third
 need game
 need game2
 game2 dev lookat 0200D1BD aim
-shoot 0200EC8B,0200EC1B 60 within 300 until 'ref 0200F6A0' ' enabled=1 ' -- happened: for the last time
+fight 0200EC8B,0200EC1B 600 until 'ref 0200F6A0' ' enabled=1 ' -- happened: for the last time
 expect engine 0200EC8B invulnerable == 1 5 -- happened: nothing can hurt him
 set HP 'describe 0200EC8B' ' health=(-?[0-9]+) .* invulnerable=1 '
 game2 shoot 0200D1BD 2 within 9 until 'game describe 0200EC8B' ' invulnerable=0 ' -- check: the friend's arrow ends it in his runner's game
@@ -115,7 +113,7 @@ expect reply 'enabled=0' -- check: the shield is gone
 step end
 need game
 need game2
-shoot 0200EC8B,0200EC1B 60 within 300 until 'quest DLC1VQ08' ' done=\S*\b200\b' -- check: he falls by our arrows, and his script ends the quest
+fight 0200EC8B,0200EC1B 600 until 'quest DLC1VQ08' ' done=\S*\b200\b' -- check: he falls by our blows, and his script ends the quest
 wait until game2 'Quests: made DLC1VQ08 stage 200 here' 30 -- check: it ends for the friend
 game2 dev 'fights 0200EC8B'
 game2 expect reply ' combat=0' -- check: neither of his bodies fights on there

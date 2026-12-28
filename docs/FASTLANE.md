@@ -266,7 +266,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 
 `fight` and `shoot` play a fight by real input, so a lane need not kill its boss by the console. Each ends, and its line says how:
 the answer matches after a blow or an arrow of ours (PASS, with the blows and seconds); or it FAILS and stops the step: the time or the arrows are over, our player
-died or is down, nobody of them was there and alive for 20 s, one could not be reached for 40 s, the view did not come onto it, the
+died or is down, nobody of them was there and alive for 20 s, one could not be reached for 40 s (counted anew when he flies or is moved 300 units off), the view did not come onto it, the
 question was refused, or the answer matched with nothing of ours before it. The stick, the view and the trigger are let go at every end.
 
 What is ours: a blow counts when the one struck has less `health` than before the press, or is dead, in a look within the blow's time; an
@@ -277,7 +277,7 @@ can also end by its own clock (Harkon's shield) wants `within`, and a check of s
 The question goes to the game that fights; `game ` or `game2 ` before it asks the other one: `game2 shoot <ref> 3 until 'game ref
 <shield>' ' enabled=0 '`. The lane arms our player, draws the weapon and plugs the pad in first (see `harkon`). It takes a moderate
 weapon where a script waits for a boss's health to pass a mark. `aim` looks 80 units above a reference's place: something much
-taller, smaller or hung elsewhere can't be hit so. One who flies or stands where no way leads is shot, not struck. Of several, each arrow is for
+taller, smaller or hung elsewhere can't be hit so. One who stands where no way leads is shot, not struck; one who flies about is struck where he lands, as few arrows hit him. Of several, each arrow is for
 the nearest that is there and alive, and one the view did not come onto costs a draw only. Not yet seen in a game; the self-test plays each end against the faked one.
 
 ## The lanes
@@ -444,7 +444,7 @@ the nearest that is there and alive, and one the view did not come onto costs a 
 | `trap` | anywhere (it jumps to Dragonsreach and Riverwood's inn), the main story's MQ301 not begun; it writes a save of its own (`SkyrimCoopLaneTrap`) and loads it at its end | Odahviing trapped in a friend's game while our player is far away, and the friend gone before the scene is over: our game ends it, he is in the trap here too, held, and the talk with him takes the main quest on. About five minutes. Not played yet |
 | `talks` | anywhere (it jumps to High Hrothgar), the main story's MQ302 not begun; load a save again after | a friend bargains at the peace talks, and our own world would answer otherwise: the friend's answer is made here and not ours, one scene plays, and the talks go on by it. About four minutes. Not played yet |
 | `harkon` | anywhere (it jumps to his hall), Dawnguard's last quest not begun; load a save again after | Harkon run by a friend's game: his script does not begin here, our blows leave him the friend's, his other body dies here on the friend's word though a script holds its death back, and let go of he is led by our script |
-| `harkonend` | two real games ([below](#two-games)), Dawnguard's last quest begun in neither | Harkon fought to his end with the pad, both players with a bow as he flies: three times at his shrine, where the friend's arrow from Auriel's Bow brings his shield down in the game that runs him; the quest's end and the opened door in both (not yet seen in a game) |
+| `harkonend` | two real games ([below](#two-games)), Dawnguard's last quest begun in neither | Harkon fought to his end with the pad, three times at his shrine, where the friend's arrow from Auriel's Bow brings his shield down in the game that runs him; the quest's end and the opened door in both (not yet seen in a game) |
 | `sigdis` | anywhere (it jumps to `ReachwaterRock01`), the Gauldur brothers' last quest not begun; load a save after it | Sigdis run by a friend: our script makes none of his doubles or jumps; the friend crashes in the middle of a jump: he stands here, to be hit; run by our game: three doubles, the jump told once, a double gone by the friend's blow and by our arrow, none left at his fall; our player shoots, as no way leads up to his ledges (not yet seen in a game) |
 | `haknir` | anywhere (it jumps to `DLC2GyldenhulBarrow01`), Haknir's quest not begun; load a save after it. `sigdis` may follow in the same game | Haknir left at his refuge by a friend who goes: he comes out within seconds, to where our own script had him; then alone, a wave of his crew's: he waits it out and his own script has him back (not yet seen in a game) |
 | `karstaag` | anywhere (it goes to Solstheim), his quest not begun; load a save after it. May follow `haknir` and `sigdis` in the same game | a friend strikes Karstaag, whom our game runs, and our player nobody: above 80 of 100 of his health no wraith comes, below it three (not yet seen in a game) |

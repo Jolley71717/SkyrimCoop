@@ -3,6 +3,7 @@
 #include "SourceTree.h"
 #include "game/ControlsRule.h"
 
+#include <array>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -1052,8 +1053,12 @@ TEST("controls net: the Chantry's last hall takes all but movement: given back a
 	CHECK(slow.Run(1000) == 60);
 	CHECK(hall(false).Run(LONG - 1) == -1);  // its own scenes bring that stage
 	auto plays = hall(true);
-	plays.now.held = true;
+	plays.now.there = true;
 	CHECK(plays.Run(LONG - 1) == -1);
+	// BREAK: a scene that goes on elsewhere in the world is no word of that hall
+	auto elsewhere = hall(true);
+	elsewhere.now.held = true;
+	CHECK(elsewhere.Run(1000) == 60);
 	// long after it, in a dream that takes them too
 	Caught dream;
 	dream.now.takes = dream.now.gives = true;
@@ -1069,9 +1074,11 @@ TEST("controls wiring: the net is asked what holds our player, and the rows come
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "ControlsBack.cpp"));
 	CHECK(code.contains("all.busy = Busy(player, ui) || NewGame::InOpening();"));
 	CHECK(code.contains("scenes = sceneClock.GoesOn(playing, now);"));
-	CHECK(code.contains("all.held = Moved(player, ui) || Seated(player) || scenes;"));
+	CHECK(code.contains("all.held = moved || seated || scenes;"));
+	CHECK(code.contains("all.there = moved || seated || sceneClock.GoesOn(hall);"));
+	CHECK(code.contains("ScenesOf({ \"DLC1_BF_DunTempleQST\", \"DLC1VQ07\" })"));
 	CHECK(code.contains("sceneClock.Forget();"));
-	CHECK(code.contains("all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);"));
+	CHECK(code.contains("if (ControlsRule::Holds(ROWS[k], heres[k])) {"));
 	CHECK(code.contains(".canAct = CanAct(player, *map) };"));
 	CHECK(code.contains(".map = a_map.IsActivateControlsEnabled(), .handler = !handler || !handler->disabled };"));
 	CHECK(code.contains("HasArchetype(Archetype::kWerewolf)"));
@@ -1173,8 +1180,15 @@ TEST("controls net: a scene that stands in one phase for long holds nobody, and 
         return goes;
 	};
 	CHECK(!Seconds(1, {}));
+	const std::array<std::uint32_t, 2> ofOne{ 1, 3 };
+	const std::array<std::uint32_t, 1> ofNone{ 2 };
 	CHECK(Seconds(90, { { 1, 0 } }));   // the first look counts nothing
+	CHECK(clock.GoesOn(ofOne));
+	CHECK(!clock.GoesOn(ofNone));
+	CHECK(clock.Going() == std::vector<std::uint32_t>{ 1 });
 	CHECK(!Seconds(1, { { 1, 0 } }));   // stood for SCENE_OVER
+	CHECK(!clock.GoesOn(ofOne));
+	CHECK(clock.Going().empty());
 	CHECK(Seconds(1, { { 1, 0 }, { 2, 0 } }));   // another begins beside it
 	CHECK(Seconds(1, { { 1, 1 } }));    // it moved on
 	CHECK(!Seconds(90, { { 1, 1 } }));
