@@ -1068,7 +1068,9 @@ TEST("controls wiring: the net is asked what holds our player, and the rows come
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "ControlsBack.cpp"));
 	CHECK(code.contains("all.busy = Busy(player, ui) || NewGame::InOpening();"));
-	CHECK(code.contains("all.held = Moved(player, ui) || Seated(player) || AnyScenePlays();"));
+	CHECK(code.contains("scenes = sceneClock.GoesOn(playing, now);"));
+	CHECK(code.contains("all.held = Moved(player, ui) || Seated(player) || scenes;"));
+	CHECK(code.contains("sceneClock.Forget();"));
 	CHECK(code.contains("all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);"));
 	CHECK(code.contains(".canAct = CanAct(player, *map) };"));
 	CHECK(code.contains(".map = a_map.IsActivateControlsEnabled(), .handler = !handler || !handler->disabled };"));
@@ -1157,4 +1159,30 @@ TEST("controls: still off after they were given back, they are given again, 30 s
 	int at = 0;
 	CHECK(play.Run(60, seconds{ 1 }, &at).has_value());
 	CHECK(at == 30);
+}
+
+TEST("controls net: a scene that stands in one phase for long holds nobody, and one that moves on does")
+{
+	ControlsRule::SceneClock clock;
+	auto                     at = Clock::time_point{} + std::chrono::hours{ 1 };
+	const auto               Seconds = [&](int a_n, const ControlsRule::SceneClock::Playing& a_playing) {
+        bool goes = false;
+        for (int i = 0; i < a_n; ++i) {
+            goes = clock.GoesOn(a_playing, at += seconds{ 1 });
+        }
+        return goes;
+	};
+	CHECK(!Seconds(1, {}));
+	CHECK(Seconds(90, { { 1, 0 } }));   // the first look counts nothing
+	CHECK(!Seconds(1, { { 1, 0 } }));   // stood for SCENE_OVER
+	CHECK(Seconds(1, { { 1, 0 }, { 2, 0 } }));   // another begins beside it
+	CHECK(Seconds(1, { { 1, 1 } }));    // it moved on
+	CHECK(!Seconds(90, { { 1, 1 } }));
+	CHECK(!Seconds(1, {}));
+	CHECK(Seconds(1, { { 1, 1 } }));    // played anew
+	at += std::chrono::hours{ 1 };  // a load: no play
+	CHECK(Seconds(1, { { 1, 1 } }));
+	CHECK(!Seconds(90, { { 1, 1 } }));
+	clock.Forget();
+	CHECK(Seconds(1, { { 1, 1 } }));
 }

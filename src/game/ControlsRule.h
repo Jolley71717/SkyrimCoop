@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -354,9 +355,45 @@ namespace ControlsRule
 		return a_now.map && (a_now.handler || a_now.werewolf || a_now.lord);
 	}
 
+	// Whether anything goes on in the scenes that play here. One that waits for somebody who never comes plays on for ever: a scene of the
+	// Temple of Dibella does so in every world from its first minute (T01ExaltedProtocolScene), and it holds nobody. So one that has stood
+	// in one phase for SCENE_OVER does not count until it moves on.
+	class SceneClock
+	{
+	public:
+		using Playing = std::map<std::uint32_t, std::uint32_t>;  // each scene that plays, and its phase
+
+		// About once a second, never while the game is paused, whether the controls are off or not: how long one stood is known then.
+		[[nodiscard]] bool GoesOn(const Playing& a_playing, Clock::time_point a_at)
+		{
+			const auto step = last ? std::min<Clock::duration>(a_at - *last, LONGEST_LOOK) : Clock::duration{ 0 };
+			last = a_at;
+			std::erase_if(scenes, [&](const auto& a_one) { return !a_playing.contains(a_one.first); });
+			bool any = false;
+			for (const auto& [scene, phase] : a_playing) {
+				const auto [it, fresh] = scenes.try_emplace(scene, One{ phase });
+				auto&      one = it->second;
+				one.stood = fresh || one.phase != phase ? Clock::duration{ 0 } : one.stood + step;
+				one.phase = phase;
+				any = any || one.stood < SCENE_OVER;
+			}
+			return any;
+		}
+		void Forget() { *this = {}; }
+
+	private:
+		struct One
+		{
+			std::uint32_t   phase = 0;
+			Clock::duration stood{};
+		};
+		std::map<std::uint32_t, One>     scenes;
+		std::optional<Clock::time_point> last;
+	};
+
 	// The net under the rows: controls off for long, held by nothing that can be seen, are given back. It names no quest, so it covers
 	// one of the game's nobody thought of. Everything of the game's own that holds a player rightly shows: a talk or a down (busy), a
-	// scene that plays, a seat, a fade, the game walking them, a row that waits for its quest. Those that go on without our player (a
+	// scene that goes on (SceneClock), a seat, a fade, the game walking them, a row that waits for its quest. Those that go on without our player (a
 	// town's scenes) only make it slower.
 	// Movement, and activating too: with that off nobody opens a door. Not fighting or sneaking alone: whole stretches of the game take
 	// those from a player who walks about (the embassy's party, the Hall of Valor, the college's first lesson).
@@ -386,7 +423,7 @@ namespace ControlsRule
 			bool canMove = true;
 			bool canAct = true;   // activating
 			bool busy = false;    // Player::busy, or in the opening
-			bool held = false;    // moved, seated, a scene plays anywhere here, or a row's quest holds them
+			bool held = false;    // moved, seated, a scene goes on anywhere here (SceneClock), or a row's quest holds them
 			// In the Chantry's last hall DLC1_BF_DunTempleQST 700 takes all but movement, and only DLC1VQ07 135 gives it back. Where a
 			// friend's 135 was made here before our own scene came to 700, nothing does.
 			bool takes = false;   // that 700 is done

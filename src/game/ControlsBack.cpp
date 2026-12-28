@@ -28,9 +28,10 @@ namespace ControlsBack
 		constexpr auto  LOOK_EVERY = std::chrono::seconds{ 1 };
 		constexpr float AT_TRIGGER = 2000.0f;  // units from the trigger box's middle: a big box, and a step or two past it
 
-		std::mutex          lock;  // watch, net, shared, foreign
+		std::mutex          lock;  // watch, net, sceneClock, shared, foreign
 		ControlsRule::Watch watch;
 		ControlsRule::Net   net;
+		ControlsRule::SceneClock sceneClock;
 		bool                shared = false;    // this world is in a session, or was
 		std::string         foreign;           // the plugin that is not the game's own whose script took the controls
 		bool                games = false;     // a script took them, and none of another plugin's
@@ -99,11 +100,23 @@ namespace ControlsBack
 			return heres;
 		}
 
-		// Whether any scene plays in this game. Asked only while our player's controls are off.
-		bool AnyScenePlays()
+		// Every scene that plays in this game, and its phase.
+		ControlsRule::SceneClock::Playing ScenesThatPlay()
 		{
-			const auto data = RE::TESDataHandler::GetSingleton();
-			return data && std::ranges::any_of(data->GetFormArray<RE::TESQuest>(), [](const RE::TESQuest* a_quest) { return a_quest && QuestFlags::Runs(*a_quest) && SceneOf(a_quest); });
+			ControlsRule::SceneClock::Playing out;
+			if (const auto data = RE::TESDataHandler::GetSingleton()) {
+				for (const auto* quest : data->GetFormArray<RE::TESQuest>()) {
+					if (!quest || !QuestFlags::Runs(*quest)) {
+						continue;
+					}
+					for (const auto* scene : quest->scenes) {
+						if (scene && scene->isPlaying) {
+							out.emplace(scene->GetFormID(), scene->currentPhaseIndex);
+						}
+					}
+				}
+			}
+			return out;
 		}
 
 		// The quests that run and have come to a stage, for the log: one of them took the controls.
@@ -226,8 +239,11 @@ namespace ControlsBack
 		ours.moved = !ours.canMove && Moved(player, ui);
 		ours.seated = !ours.canMove && Seated(player);
 		const auto heres = Look(player);
+		const auto playing = ScenesThatPlay();
+		bool       scenes = false;
 		const auto back = [&] {
 			std::lock_guard guard{ lock };
+			scenes = sceneClock.GoesOn(playing, now);  // each time, for how long each has stood
 			return watch.Look(ours, heres, now);
 		}();
 		if (!back) {
@@ -238,7 +254,7 @@ namespace ControlsBack
 				const auto chantry = QuestSync::StagesHere("DLC1VQ07", 135, 135);
 				all.gives = chantry && chantry->first;
 				all.busy = Busy(player, ui) || NewGame::InOpening();
-				all.held = Moved(player, ui) || Seated(player) || AnyScenePlays();
+				all.held = Moved(player, ui) || Seated(player) || scenes;
 				for (std::size_t k = 0; k < ROWS.size(); ++k) {
 					all.held = all.held || ControlsRule::Holds(ROWS[k], heres[k]);
 				}
@@ -299,6 +315,7 @@ namespace ControlsBack
 		std::lock_guard guard{ lock };
 		watch.Forget();
 		net.Forget();
+		sceneClock.Forget();
 		shared = false;
 		foreign.clear();
 		games = false;
