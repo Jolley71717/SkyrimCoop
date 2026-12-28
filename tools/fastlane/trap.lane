@@ -67,7 +67,25 @@ wait 3
 dev talk
 expect reply 'menu=1 partner=00045921' -- happened: the talk is open
 wait 12
-dev 'pad button a' -- the one thing to say: a press passes over one line of his, and the answer that counts comes after six or more
+dev 'pad button a' -- the one thing to say: a press passes over one line of his or gives an answer: fourteen lines and four answers to the one that counts
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
+wait 8
+dev 'pad button a'
 wait 8
 dev 'pad button a'
 wait 8

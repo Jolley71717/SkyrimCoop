@@ -383,7 +383,7 @@ frobnicate the game
 	Test-Case '$LINE in a lane with no line directive is refused' @($noline, '-Check') 2 @('\$LINE is set by no line before it')
 
 	# fight and shoot: what does not read, and every end there is.
-	foreach ($no in "fight 1348A until 'fake blows' 'fell=1'", "fight 1348A 601 until 'fake blows' 'fell=1'", "fight 1348A 30 until 'fake blows' 'x*'", "shoot 1348A,14 3 until 'fake blows' 'fell=1'", "shoot 1348A 0 until 'fake blows' 'fell=1'", "shoot 1348A 2 within 1 until 'fake blows' 'fell=1'") {
+	foreach ($no in "fight 1348A until 'fake blows' 'fell=1'", "fight 1348A 601 until 'fake blows' 'fell=1'", "fight 1348A 30 until 'fake blows' 'x*'", "shoot 1348A,x 3 until 'fake blows' 'fell=1'", "shoot 1348A 61 until 'fake blows' 'fell=1'", "shoot 1348A 0 until 'fake blows' 'fell=1'", "shoot 1348A 2 within 1 until 'fake blows' 'fell=1'") {
 		Test-Case "a line that does not read: $no" @((Write-Lane 'nofight' "title t`nstep one`nneed game`n$no"), '-Check') 2 @(' wants <ref>')
 	}
 	$fight = Write-Lane 'fight' @"
@@ -411,6 +411,10 @@ need game
 dev fake life 0
 dev fake foe 2
 shoot 1348A 3 until 'fake blows' 'fell=1' -- the second arrow
+step many
+need game
+dev fake foe 2
+shoot BAD01,1348A 3 until 'fake blows' 'fell=1' -- the one who is there
 step missed
 need game
 dev fake foe 9
@@ -419,6 +423,12 @@ step blind
 need game
 dev fake aim off
 shoot 1348A 1 until 'fake blows' 'fell=1' -- it is never aimed at
+step flown
+need game
+shoot BAD01,1348A 2 until 'fake blows' 'fell=1' -- none is aimed at
+step nobody
+need game
+shoot BAD01,BAD02 2 within 3 until 'fake blows' 'fell=1' -- nobody is there
 step last
 need game
 dev fake aim on
@@ -468,7 +478,7 @@ need game
 dev fake foe 0
 "@
 	Test-Case 'fight and shoot: nothing of ours in it is a FAIL' @($alone) 1 @('FAIL +it fell as we came: it was so with no blow of ours that hurt anybody \(of 0\)', 'FAIL +no blow hurt it: it was so with no blow of ours that hurt anybody \(of [1-9]', 'FAIL +the bow was still drawn: it was so before an arrow of ours had left', 'FAIL +nobody counts the arrow: the game counts arrows in a session only', 'FAIL +too late: 3 s are over', 'FAIL +it is said twice: describe names swimming twice', 'PASS +one blow, and it is gone: after 1 blows, 1 of them')
-	Test-Case 'fight and shoot: each ends, and says how' @($fight) 1 @('PASS +it falls: after 6 blows, 6 of them', 'PASS +by six blows', 'FAIL +it lies there: it was so before the first blow', 'FAIL +it never falls: 3 s are over after [1-9]', 'FAIL +we fall: our player is down', 'PASS +the second arrow: with arrow 2', 'FAIL +one is too few: 1 draws, 1 arrows that left, changed nothing', 'FAIL +it is never aimed at: the view never came onto it in 5 s') @('> fake foe 1:')
+	Test-Case 'fight and shoot: each ends, and says how' @($fight) 1 @('PASS +it falls: after 6 blows, 6 of them', 'PASS +by six blows', 'FAIL +it lies there: it was so before the first blow', 'FAIL +it never falls: 3 s are over after [1-9]', 'FAIL +we fall: our player is down', 'PASS +the second arrow: with arrow 2', 'PASS +the one who is there: with arrow 2', 'FAIL +none is aimed at: 2 draws, 0 arrows that left, changed nothing \(the view did not come onto it 2 times\)', 'FAIL +nobody is there: 3 s are over, 0 arrows', 'FAIL +one is too few: 1 draws, 1 arrows that left, changed nothing', 'FAIL +it is never aimed at: the view never came onto it in 5 s') @('> fake foe 1:')
 
 	# No game (nothing on the dev channel's port): the bot and server checks run, the game's are SKIP, exit 0.
 	$free = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $free.Start(); $nothing = $free.LocalEndpoint.Port; $free.Stop()

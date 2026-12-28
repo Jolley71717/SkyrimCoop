@@ -43,15 +43,12 @@ dev 'quest MQ302'
 expect reply '^quest=MQ302 (?!.*done=[0-9,]*\b15[12]\b)' -- check: no answer of our own
 tell bot:friend queststage 45923 151
 wait until game 'Quests: MQ302: the scene 0004BA00 begins here, as the session has it$' 15
-dev scenes
-expect reply 'scene=0004BA00 ' -- check: it plays (engine state)
-expect reply '^playing=(?!.*scene=0004BA03 )'
 dev 'quest MQ302'
 expect reply 'done=[0-9,]*\b151\b' -- check: the friend's
 expect reply '^quest=MQ302 (?!.*done=[0-9,]*\b152\b)' -- check: and not ours
 wait 75
 dev 'quest MQ302'
-expect reply 'done=[0-9,]*\b160\b' -- check: the scene's own end takes the talks on
+expect reply 'done=[0-9,]*\b160\b' -- check: it played: the scene's own end takes the talks on (`scenes` lists only those somebody walks in)
 step more
 need game
 tell bot:friend queststage 45923 180

@@ -2,8 +2,9 @@
 #
 # CLAIM    A cube a friend lays fills the pedestal in our world too, by the pedestal's own script, though our player has none and
 #          loses none; our player takes it out and has one, and the friend hears it. Loaded back to before, the pedestal is brought
-#          to the session's word again. A gem a friend lays opens the portal here; ours in the bag stays ours, and when our player
-#          takes the friend's out they are given none. Their own, laid and taken, is theirs.
+#          to the session's word again. A gem a friend lays opens the portal here; when our player, who has none, takes it out they are
+#          given none. Their own, laid and taken, is theirs. Laid by a friend while ours is in our bag, it is ours that goes into
+#          our socket, and it comes back out of it.
 # COVERS   src/game/Held.cpp, HeldRules.h, HeldScripts.h, the part of WorldObjects.cpp they use; HeldUses and ReportEach on the server.
 # ENGINE   `drops count` is the engine's inventory of our player, `refs is` whether the engine has the portal's door enabled. `held <ref>`:
 #          state= is the script's own state, as the script engine has it; here=, session= and owes= are the mod's own book.
@@ -100,11 +101,9 @@ dev held 02019ABA
 need reply 'holds=[0-9A-F,]*02019ABB.* state=empty' -- the socket takes the blue gem, and is empty in this save
 dev refs is 02019AC3
 need reply 'here=1 enabled=0' -- the blue gem's door is not there yet
-dev console player.additem 02019ABB 1 -- scene: a blue gem of our player's own
-wait 1
 dev drops count 02019ABB
-need reply 'count=1$'
-bot second --live 1 --cell 0 --worldspace 02000BB5 --x -2400 --y 16700 --z 2061 --radius 0 --seconds 420 -- scene: a friend before the socket
+need reply 'count=0$' -- scene: our player has none
+bot second --live 1 --cell 0 --worldspace 02000BB5 --x -2400 --y 16700 --z 2061 --radius 0 --seconds 600 -- scene: a friend before the socket
 wait until bot:second 'welcomed as player ([0-9]+)' 15
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
 wait 3
@@ -117,8 +116,6 @@ dev held 02019ABA
 expect reply 'state=full .*here=full own=0 session=full .*owes=0' -- check: full, and of a gem not ours
 dev refs is 02019AC3
 expect reply 'enabled=1' -- check: the way through is open here
-dev drops count 02019ABB
-expect reply 'count=1$' -- check: our own gem stayed with us
 dev console player.moveto 02019ACC -- scene: beside the socket and not in its portal
 wait 3
 dev use 02019ABA -- our player takes the friend's gem out
@@ -129,7 +126,9 @@ expect reply 'state=empty .*here=empty .*session=empty .*owes=0' -- check: empty
 dev refs is 02019AC3
 expect reply 'enabled=0' -- check: and the way is shut
 dev drops count 02019ABB
-expect reply 'count=1$' -- check: the friend's gem was not given to us
+expect reply 'count=0$' -- check: the friend's gem was not given to us
+dev console player.additem 02019ABB 1 -- scene: a blue gem of our player's own
+wait 12
 dev use 02019ABA -- our own, laid
 wait until bot:second 'altar 02019ABA player $US has 02019ABB:1' 40
 dev drops count 02019ABB
@@ -139,3 +138,17 @@ dev use 02019ABA -- and taken out again
 wait until bot:second 'altar 02019ABA player $US has nothing' 40
 dev drops count 02019ABB
 expect reply 'count=1$' -- check: ours is ours again
+wait 12
+tell bot:second use 02019ABA 02019ABB:1 -- the friend lays theirs while ours is in our bag
+wait 5
+tell bot:second altar 02019ABA each 02019ABB:1
+wait until game 'Held: 02019ABA is run once more for the session.s word: 02019ABB lies in it' 40
+wait 12
+dev held 02019ABA
+expect reply 'state=full .*here=full own=1 session=full .*owes=0' -- check: here it is our own that lies in it
+dev drops count 02019ABB
+expect reply 'count=0$' -- happened: it is gone from our bag
+dev use 02019ABA
+wait until bot:second 'altar 02019ABA player $US has nothing' 40
+dev drops count 02019ABB
+expect reply 'count=1$' -- check: and comes back out of it
