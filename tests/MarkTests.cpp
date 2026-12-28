@@ -33,6 +33,26 @@ TEST("marks: an effect of invisibility that asks a value free for scripts, of wh
 	CHECK(!IsMark(other));
 }
 
+TEST("marks: Mercer's own ability, a script's effect that is off while the value is 0, and not Harkon's mist, which is on then")
+{
+	// As the game's data has them: Mercer's asks Variable07 != 0, the mist Variable06 == 0.
+	CHECK(IsMark({ .effect = SCRIPT, .function = GET_ACTOR_VALUE, .value = 74, .offAtNought = OffAtNought(1, 0.0f) }));
+	CHECK(!IsMark({ .effect = SCRIPT, .function = GET_ACTOR_VALUE, .value = 73, .offAtNought = OffAtNought(0, 0.0f) }));
+	CHECK(!IsMark({ .effect = 34, .function = GET_ACTOR_VALUE, .value = 72, .offAtNought = OffAtNought(2, 0.0f) }));
+	CHECK(OffAtNought(0, 3.0f));
+	CHECK(!OffAtNought(1, 3.0f));
+	CHECK(OffAtNought(2, 0.0f));
+	CHECK(!OffAtNought(2, -1.0f));
+	CHECK(OffAtNought(3, 1.0f));
+	CHECK(!OffAtNought(3, 0.0f));
+	CHECK(OffAtNought(4, 0.0f));
+	CHECK(!OffAtNought(4, 1.0f));
+	CHECK(OffAtNought(5, -1.0f));
+	CHECK(!OffAtNought(5, 0.0f));
+	CHECK(!OffAtNought(6, 0.0f));
+	CHECK(SourceTree::Read("src/game/Marks.cpp").find("MarkRules::OffAtNought(static_cast<std::int32_t>(data.flags.opCode), data.comparisonValue.f)") != std::string::npos);
+}
+
 TEST("marks: a whole small number is said, and nothing else")
 {
 	CHECK(Said(0.0f) == std::uint8_t{ 0 });

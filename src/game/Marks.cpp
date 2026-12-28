@@ -30,7 +30,8 @@ namespace Marks
 				if (MarkRules::IsMark({ .effect = static_cast<std::int32_t>(std::to_underlying(a_base->GetArchetype())),
 						.function = static_cast<std::int32_t>(std::to_underlying(data.functionData.function.get())),
 						.value = value,
-						.ofItself = data.object.get() == RE::CONDITIONITEMOBJECT::kSelf && !data.flags.swapTarget })) {
+						.ofItself = data.object.get() == RE::CONDITIONITEMOBJECT::kSelf && !data.flags.swapTarget,
+						.offAtNought = !data.flags.global && MarkRules::OffAtNought(static_cast<std::int32_t>(data.flags.opCode), data.comparisonValue.f) })) {
 					return static_cast<RE::ActorValue>(value);
 				}
 			}
