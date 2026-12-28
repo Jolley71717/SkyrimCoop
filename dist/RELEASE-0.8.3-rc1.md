@@ -15,15 +15,15 @@ How to play: press **F1**, in the game or on the main menu, to open the mod's me
 Fixed in 0.8.3:
 
 - **Shut in Harkon's hall (Bloodline).** If a friend said yes to Harkon and left the session before his lesson was over, you could stay locked in the great hall of Castle Volkihar, unable to fight. Now the doors open and you can fight again about a minute after they leave ([#339](https://github.com/Jolley71717/SkyrimCoop/issues/339)).
-- **Telrav at Nilheim.** If one or two of the guards at his camp were already dead, Telrav stopped on the way and nothing more happened. Now he walks on to the camp as he should.
+- **Telrav at Nilheim.** If one or two of the three guards at his camp were already dead, Telrav stopped on the way and nothing more happened. Now he walks on to the camp. We played it with one guard dead.
 - **The barrier to the Soul Cairn (Beyond Death).** The barrier on the stairs in Valerica's laboratory could come back after the quest had already let you through. That happened to the friend of a player who had become a vampire, and to anyone who was cured later. Now the way stays open.
-- **The last door of Kilkreath (The Break of Dawn).** If a friend took Dawnbreaker while you were not with them, you could end up locked in the last room, with no way to open the door. Now you are brought out, to your friend or to Meridia's statue.
+- **The last door of Kilkreath (The Break of Dawn).** If a friend took Dawnbreaker while you were not with them, you could end up locked in the last room, with no way to open the door. Now you are brought out to Meridia's statue, or to your friend if they are somewhere outside.
 
 The fixes for Telrav, the Soul Cairn and Kilkreath also help when you play alone. If another mod has changed that part of the game, SkyrimCoop leaves it as that mod made it.
 
 Known issues:
 
-- **Harkon's hall (Bloodline).** If you joined after your friend had said yes to Harkon, or your friend was a vampire before that and comes back with an older save, it can take up to 20 minutes until the doors open. If you leave the hall on purpose before Harkon has his answer, you are brought back in. A friend who comes in late sees the scene from its start. Harkon's speech and offer, both answers and his lesson haven't been played with two players yet.
+- **Harkon's hall (Bloodline).** If you joined after your friend had said yes to Harkon, or your friend was a vampire before that and comes back with an older save, it can take up to 20 minutes until the doors open. We know that wait from our automatic tests only. If you leave the hall on purpose before Harkon has his answer, you are brought back in. A friend who comes in late sees the scene from its start. Harkon's speech and offer, both answers and his lesson haven't been played with two players yet.
 - **Fort battles in the civil war.** A battle for a fort can fail to begin. We don't know why yet, and this version doesn't fix it. It does write down who is missing from the battle, so a bug report from you would help us a lot.
 - **Controls and saves.** If a quest ends while it still holds you, it is best to wait until you can move before you save. A save made in 0.8.0 or later remembers which quest holds you, and the wait goes on after a load. We saw that with the ride to Miraak. A save from an older version may not know it. If your controls don't come back, load an earlier save.
 - **The ride to Miraak.** Only one player can ride the dragon. The others can follow after the landing, without their followers, who come back to them once they are out. Whoever closes the game between the fight and Miraak's death gets no dragon souls. The light that runs from him to the player at his end shows in one game only.
@@ -99,7 +99,7 @@ How it was tested: the automatic tests all pass. The fixes were then played on 1
 
 The 30-minute run of this candidate is in the notes of 0.8.3. How the earlier features were tested is in the notes of [0.8.2](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.2), [0.8.1](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.1), [0.8.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.0) and the versions before them.
 
-Not seen in a game yet: the fixes with two people on two PCs; Telrav and the Soul Cairn with a friend; anything new on older versions of the game; these quests played from beginning to end by a group; and what the lists above name. No native speaker has read the translations.
+Not seen in a game yet: the fixes with two people on two PCs; Telrav with two of his guards dead; Telrav and the Soul Cairn with a friend; being brought to a friend outside Kilkreath, as every run ended at the statue; anything new on older versions of the game; these quests played from beginning to end by a group; and what the lists above name. No native speaker has read the translations.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
