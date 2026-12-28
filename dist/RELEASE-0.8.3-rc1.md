@@ -94,7 +94,7 @@ How it was tested: the automatic tests all pass. The fixes were then played on 1
 
 - *Harkon's hall, two real games on one PC and a scripted third player:* the vampire left the session during the lesson. A little over a minute later the friend in the hall could fight, the door was unlocked, and they walked out through it.
 - *Telrav, one game, alone:* with one of the three guards dead he walked to the camp and the ambush began.
-- *The Soul Cairn, one game, alone:* the barrier came up as our player walked into the laboratory, and it was gone again right after. We didn't walk on into the Soul Cairn.
+- *The Soul Cairn, one game, alone:* the quest was already settled and the barrier was still up, as in a save where you were shut out, and our player was far away. When they came into the laboratory, the barrier went away. It came up once more as they walked on inside, and it was gone again right after. We didn't walk on into the Soul Cairn.
 - *Kilkreath, one game alone and two real games on one PC:* a friend was locked in the last room and out of the session while the other took the sword. Back in the session, they were brought to Meridia's statue, and the quest was over for both.
 
 The 30-minute run of this candidate is in the notes of 0.8.3. How the earlier features were tested is in the notes of [0.8.2](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.2), [0.8.1](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.1), [0.8.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.0) and the versions before them.
