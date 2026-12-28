@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/AwaitedRule.h"
 #include "game/QuestRules.h"
 
@@ -168,6 +169,48 @@ TEST("awaited: the one Harkon bit is gone in the middle of his lesson: the frien
 		CHECK(!watch.Look(left));
 	}
 	CHECK(watch.Look(left));
+}
+
+TEST("awaited: the one Harkon bit is gone, or back without the lesson, though others are in the session")
+{
+	using Player = AwaitedRule::Bitten::Player;
+	const Player        bitten{ 2, "Bitten", true }, other{ 3, "Other", false };
+	AwaitedRule::Bitten who;
+	CHECK(!who.Gone({ other }));  // taken before this game came: not known who
+	who.Took(2, "Bitten");
+	CHECK(!who.Gone({ bitten, other }));
+	CHECK(!who.Gone({ { 2, "Bitten", std::nullopt }, other }));  // on a loading screen, or not seen yet
+	CHECK(who.Gone({ { 2, "Bitten", false }, other }));          // they loaded a save from before the bite
+	CHECK(who.Gone({ other }));                                  // a third player there is not them
+	CHECK(who.Gone({}));
+	CHECK(!who.Gone({ other, { 5, "Bitten", true } }));  // back in the lesson, as another number
+	CHECK(!who.Gone({ other, { 5, "Renamed", true } }));
+	CHECK(who.Gone({ other, { 6, "Bitten", false } }));
+	who.WeTook();
+	CHECK(who.Gone({ bitten, other }));
+	who = {};
+	CHECK(!who.Gone({ other }));
+
+	AwaitedRule::Lesson left{ .taken = true, .friends = true, .gone = true };  // of three, one stays with ours
+	AwaitedRule::LessonWatch watch;
+	for (int i = 1; i < AwaitedRule::LESSON_ALONE; ++i) {
+		CHECK(!watch.Look(left));
+	}
+	CHECK(watch.Look(left));
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Awaited.cpp"));
+	CHECK(code.contains("out.gone = bitten.Gone(others);"));
+	const auto forget = code.find("void ForgetWorld()");
+	REQUIRE(forget != std::string::npos);
+	CHECK(code.find("bitten", forget) == std::string::npos);  // a load is no end of the session
+	const auto sync = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	const auto news = sync.find("if (!view.Heard(entry, ours)) {");
+	REQUIRE(news != std::string::npos);
+	CHECK(sync.find("Awaited::Heard(EditorId(quest), entry.index, a_batch.playerId, ours);", news) != std::string::npos);  // what the session has already is nobody's bite
+	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
+	CHECK(session.contains("Awaited::Clear();"));
 }
 
 TEST("awaited: Harkon's lesson is each player's own, and its end no stage that waits for a friend to be near")

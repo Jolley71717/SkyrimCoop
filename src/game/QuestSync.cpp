@@ -7,6 +7,7 @@
 #include "Text.h"
 
 #include "DevLine.h"
+#include "game/Awaited.h"
 #include "game/BeastBlood.h"
 #include "game/BranchRules.h"
 #include "game/BusyRules.h"
@@ -3870,6 +3871,9 @@ namespace QuestSync
 				continue;
 			}
 			++counts.heard;
+			if (const auto quest = entry.kind == Entry::kStage ? QuestOf(entry.questId) : nullptr) {
+				Awaited::Heard(EditorId(quest), entry.index, a_batch.playerId, ours);
+			}
 			if (ours) {
 				continue;  // our own report, now the session's: this game has it
 			}

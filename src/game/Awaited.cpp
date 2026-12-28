@@ -13,6 +13,8 @@
 #include <array>
 #include <format>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Awaited
 {
@@ -25,6 +27,7 @@ namespace Awaited
 
 		std::array<AwaitedRule::Watch, ROWS.size()> watches;
 		AwaitedRule::LessonWatch                    lesson;
+		AwaitedRule::Bitten                         bitten;  // of the session: a load forgets it not
 		Clock::time_point                           nextLook{};
 		std::uint32_t                               placed = 0;
 
@@ -57,7 +60,16 @@ namespace Awaited
 			if (!story || !taught) {
 				return {};
 			}
-			return { .taken = story->running && story->first, .over = story->second, .ours = taught->running || taught->first, .friends = !RemotePlayers::Friends().empty() };
+			AwaitedRule::Lesson out{ .taken = story->running && story->first, .over = story->second, .ours = taught->running || taught->first };
+			if (out.taken && !out.over && !out.ours) {
+				std::vector<AwaitedRule::Bitten::Player> others;
+				for (const auto& one : RemotePlayers::Friends()) {
+					others.push_back({ one.id, one.name, RemotePlayers::Vampire(one.id) });
+				}
+				out.friends = !others.empty();
+				out.gone = bitten.Gone(others);
+			}
+			return out;
 		}
 	}
 
@@ -111,6 +123,23 @@ namespace Awaited
 			}
 			}
 		}
+	}
+
+	void Heard(std::string_view a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_ours)
+	{
+		if (a_stage != AwaitedRule::LESSON_TAKEN || a_quest != AwaitedRule::LESSON_STORY) {
+			return;
+		}
+		if (a_ours) {
+			bitten.WeTook();
+		} else if (a_playerId != 0) {
+			bitten.Took(a_playerId, RemotePlayers::NameOf(a_playerId));
+		}
+	}
+
+	void Clear()
+	{
+		bitten = {};
 	}
 
 	void ForgetWorld()
