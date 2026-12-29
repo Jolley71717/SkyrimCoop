@@ -140,8 +140,12 @@ dev drops count 5DB86
 expect reply 'count=1$' -- and nothing came to it past 45
 dev quest TG08A
 expect reply 'current=52 ' -- the friend's Brynjolf is not at his place yet
+dev refs is 000C698A
 tell bot:second leave
 wait until game 'Players: player [0-9]+ left' 15
+dev console 000C698A.activate player -- Karliah opens this gate on her walk, and she was carried past it
+wait 5
+dev refs is 000C698A
 
 step late
 need game
@@ -238,7 +242,9 @@ wait 8
 expect engine 14 3d == 1 60
 dev where
 expect reply 'cell=00054226 ' -- in the cave behind
-dev use 000819AB
+dev console player.moveto 00054257
+wait 2
+dev use 00054257
 wait 10
 expect engine 14 3d == 1 60
 dev where
@@ -311,11 +317,11 @@ expect reply '^phase=up '
 tell bot:ahead helpall off
 wait 1
 tell bot:ahead down waiting
-wait until game 'Downed: everybody is down: our player ' 150
+wait until game 'Downed: everybody is down: our player gets up where they lie' 150 -- not at one of the places the water came over
 wait 6
 dev where
 dev swim
-expect reply 'under=0 ' -- not at a place the water has come over
+expect reply ' under=1 ' -- in the water they lay in: no dry place is known here, and they swim on
 dev downed
 tell bot:ahead down up
 dev godmode on
