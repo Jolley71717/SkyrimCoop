@@ -1,5 +1,6 @@
 #include "game/Conversations.h"
 
+#include "Config.h"
 #include "MainThread.h"
 
 #include "DevLine.h"
@@ -15,6 +16,7 @@
 #include "game/RemotePlayers.h"
 #include "game/SubtitleTime.h"
 #include "game/TalkRules.h"
+#include "game/WorldObjects.h"
 
 #include <Windows.h>  // TryEnterCriticalSection: the menu's own lock (ReadTopic)
 
@@ -765,6 +767,66 @@ namespace Conversations
 			menuShutHere = true;
 			NoteThread();
 			RE::BSUIMessageData::SendUIBoolMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, true);
+		}
+
+		// ---- who ends a talk (developer channel only: without it nothing is hooked) ----
+
+		// The engine's end of a talk (+5F0AD0, ID 35294; SE +5706E0): with a_shut it has the menu go as well. And its own word to the menu
+		// to go (+98E450, ID 52856; SE +8D5DA0), which a moved or deleted speaker, a line and a package that fail say with no end before it.
+		using EndTalkFn = void (*)(RE::MenuTopicManager*, RE::TESObjectREFR*, bool);
+		using HideMenuFn = void (*)();
+		EndTalkFn  originalEndTalk = nullptr;
+		HideMenuFn originalHideMenu = nullptr;
+
+		// Said in the log while the menu is up: what asked, by the engine's functions on the way there, and how the speaker stood.
+		void TellEnd(std::string_view a_what)
+		{
+			const auto topics = Topics();
+			if (!topics || !topics->menuOpen) {
+				return;
+			}
+			std::array<void*, 32> frames{};
+			const auto            taken = ::RtlCaptureStackBackTrace(0, static_cast<DWORD>(frames.size()), frames.data(), nullptr);
+			const auto            text = REL::Module::get().segment(REL::Segment::textx);
+			std::string           way;
+			for (std::size_t i = 0; i < taken; ++i) {
+				const auto at = reinterpret_cast<std::uintptr_t>(frames[i]);
+				if (at >= text.address() && at < text.address() + text.size()) {
+					way += std::format(" +{:X}", at - REL::Module::get().base());
+				}
+			}
+			const auto speaker = topics->speaker.get();
+			const auto actor = speaker ? speaker->As<RE::Actor>() : nullptr;
+			const auto package = actor ? actor->GetCurrentPackage() : nullptr;
+			logs::info("Talk: {} with {:08X}: the menu's own close {}, goodbye {}, package {:08X}, combat {}, dead {}, {:.0f} units off; asked by{}", a_what,
+				speaker ? speaker->GetFormID() : 0, topics->shutMenu ? 1 : 0, topics->forceGoodbye ? 1 : 0, package ? package->GetFormID() : 0,
+				actor && actor->IsInCombat() ? 1 : 0, actor && actor->IsDead() ? 1 : 0, speaker ? DistanceTo(speaker.get()).value_or(-1.0f) : -1.0f,
+				way.empty() ? " nothing of the game's" : way);
+		}
+
+		void EndTalk(RE::MenuTopicManager* a_topics, RE::TESObjectREFR* a_ref, bool a_shut)
+		{
+			TellEnd(a_shut ? "the game ends the talk" : "the game ends the talk, the menu stays");
+			originalEndTalk(a_topics, a_ref, a_shut);
+		}
+
+		void HideMenu()
+		{
+			TellEnd("the game has the menu go");
+			originalHideMenu();
+		}
+
+		void WatchEnds()
+		{
+			if (!Config::Get().devChannel) {
+				return;
+			}
+			constexpr std::array<std::uint8_t, 6> END_START{ 0x48, 0x8B, 0xC4, 0x55, 0x56, 0x57 };
+			const std::array<std::uint8_t, 6>     HIDE_START{ static_cast<std::uint8_t>(REL::Module::IsAE() ? 0x40 : 0x41), static_cast<std::uint8_t>(REL::Module::IsAE() ? 0x57 : 0x56), 0x48, 0x83, 0xEC, 0x30 };
+			EntryHook::Hook<EndTalkFn>(REL::RelocationID(34467, 35294).address(),  // +5F0AD0; SE +5706E0
+				END_START, &EndTalk, originalEndTalk, "Talk", "talk's end", "the log does not say what ends one");
+			EntryHook::Hook<HideMenuFn>(REL::RelocationID(51918, 52856).address(),  // +98E450; SE +8D5DA0
+				HIDE_START, &HideMenu, originalHideMenu, "Talk", "menu's end", "the log does not say what ends one");
 		}
 
 		// The NPC a menu with no speaker was for: the menu's last speaker (MenuTopicManager::lastSpeaker), else the actor
@@ -1536,6 +1598,7 @@ namespace Conversations
 		EntryHook::Hook<SelectRowFn>(REL::RelocationID(34444, 35269).address(),  // +5EE6D0; SE +56E5F0
 			SELECT_ROW_START, &SelectRow, originalSelectRow, "Talk", "Dialogue Menu's row select",
 			"the topics our player picks are not shown to friends");
+		WatchEnds();
 		installed = true;
 		logs::info("Talk: watching the dialogue's topic events; conversations are read each tick");
 		return true;
@@ -1773,7 +1836,19 @@ namespace Conversations
 		if (words[0] == "topics") {
 			return ShownTopics();
 		}
-		return "error: usage: talk [status] | talk pick [n] | talk subs | talk topics";
+		// The talk shut as the game's own close does; and one taken up with an NPC loaded here, as the activate key does, unless
+		// our player is in one.
+		if (words[0] == "shut" && words.size() == 1) {
+			if (!DialogueOpen()) {
+				return "no talk open";
+			}
+			ShutMenu();
+			return "shut";
+		}
+		if (words[0] == "with" && words.size() == 2) {
+			return DialogueOpen() ? "in a talk" : WorldObjects::Use(words[1]);
+		}
+		return "error: usage: talk [status] | talk pick [n] | talk subs | talk topics | talk shut | talk with <hex id>";
 	}
 
 	std::string Lines(std::string_view a_args)

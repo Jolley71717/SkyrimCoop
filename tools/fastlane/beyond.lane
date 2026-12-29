@@ -103,8 +103,129 @@ wait 10
 expect engine 02007A31 life == 0 -- check: he lives
 dev use 02007A31 -- our player talks with him, as the activate key does
 wait until game 'Talk: 02007A31.s line [0-9A-F]+ said' 10 -- check: and he answers
-wait 6
+dev talk shut -- scene: the talk is gone in his first words, if the game did not end it itself
+wait 3
 dev talk
+need reply 'menu=0 ' -- scene
+dev gifts word 020030D4
+need reply 'known=0'
+# He is talked to again, and again whenever the talk is gone; each press skips a line or takes the first answer.
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev talk with 02007A31
+dev pad button a
+watch 3 'done=\S*\b30\b' 'quest DLC1VQDragon' 'done=\S+' 'talk topics' '^.+$'
+dev quest DLC1VQDragon
+expect reply 'done=\S*\b30\b' -- check: he is heard out
+dev gifts word 020030D4
+expect reply 'known=1' -- check: and our player has the shout
+dev gifts word 020030D6
+expect reply 'known=1' -- check
+dev gifts word 020030D7
+expect reply 'known=1' -- check
 dev console player.moveto 02004C72
 wait 8
 expect engine 14 3d == 1 60
