@@ -474,3 +474,4 @@ shutin.home = Your journey there is over. You are back on the mountain now.
 shutin.tower = The doors of the tower are locked. You are outside it now.
 shutin.house = The house is locked up for good. You are outside its door now.
 shutin.hall = The doors of the hall are locked. You are inside it now.
+shutin.inside = The door is locked. You are inside now.

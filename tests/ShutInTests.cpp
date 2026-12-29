@@ -225,6 +225,74 @@ TEST("shut in: a friend is gone to before that, also after a loading screen of t
 	CHECK(watch.Look(true, true, true, now + ALONE) == Way::kAlone);
 }
 
+TEST("shut out: whoever uses a door a quest locked behind a friend is let through it, and only then")
+{
+	const DoorFacts all{ .running = true, .shut = true, .locked = true, .friendIn = true };
+	CHECK(Judge(all) == Through::kYes);
+	for (const auto change : std::initializer_list<void (*)(DoorFacts&)>{ [](DoorFacts& a_f) { a_f.running = false; }, [](DoorFacts& a_f) { a_f.shut = false; }, [](DoorFacts& a_f) { a_f.over = true; }, [](DoorFacts& a_f) { a_f.locked = false; } }) {
+		auto facts = all;
+		change(facts);
+		facts.needed = true;
+		CHECK(Judge(facts) == Through::kNotOurs);  // failed, not so far, past it, or the game's own door opens
+	}
+	// with nobody in there only where the quest can go on: nobody is locked in with one that can't
+	auto alone = all;
+	alone.friendIn = false;
+	CHECK(Judge(alone) == Through::kNobody);
+	alone.needed = true;
+	CHECK(Judge(alone) == Through::kYes);
+}
+
+TEST("shut out: not into a friend's fight out of there, but in once they are gone")
+{
+	DoorFacts facts{ .running = true, .shut = true, .locked = true, .uproar = true, .friendIn = true, .needed = true };
+	CHECK(Judge(facts) == Through::kUproar);
+	facts.friendIn = false;
+	facts.friendNear = true;  // on the bridge, or on a loading screen
+	CHECK(Judge(facts) == Through::kUproar);
+	facts.friendNear = false;
+	CHECK(Judge(facts) == Through::kYes);
+	facts.uproar = false;  // before the murder a friend before the door too is in nobody's way
+	facts.friendNear = true;
+	CHECK(Judge(facts) == Through::kYes);
+}
+
+TEST("shut out: the doors are the Emperor's tower and the abandoned house, each from its lock to where people are let out again")
+{
+	REQUIRE(DOORS.size() == 2);
+	const auto& [tower, house] = DOORS;
+	CHECK(std::string_view{ tower.quest } == "DB09" && tower.door == 0x00037F3D && tower.shuts == 20 && tower.over == 70 && tower.uproar == 60);
+	CHECK(tower.needs[0].alias == 2 && tower.needs[0].until == 50 && tower.needs[1].alias == 3 && tower.needs[1].until == 60);
+	CHECK(std::string_view{ house.quest } == "DA10" && house.door == 0x0001CDD2 && house.shuts == 15 && house.over == 80 && house.uproar == 0);
+	CHECK(house.needs[0].alias == 21 && house.needs[0].until == 70 && house.needs[1].until == 0);
+	CHECK(DoorOf(0x00037F3D) == &tower && DoorOf(0x0001CDD2) == &house);
+	CHECK(!DoorOf(0) && !DoorOf(0x000199D9) && !DoorOf(0x00018BF9));  // from inside: the quest's own lock holds
+	for (const auto& row : ROWS) {
+		for (const auto& door : DOORS) {
+			// nobody is let in where a row would bring them out at once
+			CHECK(std::string_view{ row.quest } != door.quest || row.shuts >= door.over);
+		}
+	}
+}
+
+TEST("shut out: by our player's own use of the door, to where the door itself leads")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/ShutIn.cpp"));
+	CHECK(code.contains("a_event->actionRef->IsPlayerRef() && ShutInRules::DoorOf(a_event->objectActivated->GetFormID())"));
+	CHECK(code.contains("ShutInRules::DoorOf(pressed.exchange(0)); door && LocalPlayer::InWorld()"));
+	const auto look = code.find("void LookAtDoor(");
+	REQUIRE(look != std::string::npos);
+	CHECK(code.find("LookAtDoor(", look + 20) == code.rfind("LookAtDoor("));  // nothing but that use asks
+	CHECK(code.contains(".running = stages->running"));
+	CHECK(code.contains("room.cell != 0 && Locked(a_door.door)"));
+	CHECK(code.contains("Bring::MoveToSpot({ .cell = room.cell, .x = data->position.x"));
+	CHECK(code.contains("actor->IsDead() || actor->IsDisabled()"));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("ShutIn::Install();"));
+}
+
 TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fight passes, and forgotten with the world")
 {
 	const auto root = SourceTree::Root();

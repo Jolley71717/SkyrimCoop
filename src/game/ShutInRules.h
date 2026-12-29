@@ -247,4 +247,96 @@ namespace ShutInRules
 		bool                             put = false;   // where the row says, once: a move that does not get them out is no way out either
 		bool                             seen = false;  // a friend was past the doors in this stay: the stage came from them
 	};
+
+	// ---- shut out ----
+	//
+	// The other way round: a stage locks the way in behind a friend, for a key nobody has, and our player is still outside. In their
+	// game the quest goes on all the same, so they miss it, and with that friend gone it stands still behind the door. Whoever uses
+	// the locked door is let through it, as if it were open. Nobody is taken in unasked: they may only be passing. Where the door
+	// stands, what it leads to and where one comes in are the door's own, read in the game: one a plugin has moved is followed.
+
+	// Somebody the rest of the quest needs in the room, by the quest's alias, until that stage is done.
+	struct Need
+	{
+		std::uint32_t alias = 0;
+		std::uint16_t until = 0;  // 0: no more of them
+	};
+
+	struct Door
+	{
+		const char*         spotName;    // for the log
+		const char*         quest;       // its editor ID
+		std::uint32_t       door = 0;    // the one outside; Skyrim.esm's
+		std::uint16_t       shuts = 0;   // the first stage at which it is locked behind somebody
+		std::uint16_t       over = 0;    // from this one on nobody belongs in there
+		std::uint16_t       uproar = 0;  // from this one on not while a friend is in there or before it: they are fighting their way out, and it is over in a moment. 0: never so
+		std::array<Need, 2> needs{};     // with no friend in there
+	};
+
+	inline constexpr std::array DOORS{
+		// "To Kill an Empire": a box inside the main door (at 20) and stage 30 lock it behind whoever goes in to cook, until 200. What
+		// is left to do can be done from any stage: Gianna (alias 2) asks for the soup again at 30, and walks out with it at 40 by her
+		// packages alone; from 50 the dining room is open, and the death of the Emperor's stand-in (alias 3) sets 60, which opens
+		// the bridge. At 60 the guards are after the killer. From 70 on the tower's row in ROWS lets people out, not in
+		Door{ .spotName = "the Emperor's tower", .quest = "DB09", .door = 0x00037F3D, .shuts = 20, .over = 70, .uproar = 60, .needs = { Need{ .alias = 2, .until = 50 }, Need{ .alias = 3, .until = 60 } } },
+		// "The House of Horrors": its only door is locked from 15 to 80. Everything in there hangs on Tyranus (alias 21): his death in the
+		// house (70) opens the cellar, whatever came before it, and the altar down there sets 80, which opens the door
+		Door{ .spotName = "the abandoned house", .quest = "DA10", .door = 0x0001CDD2, .shuts = 15, .over = 80, .needs = { Need{ .alias = 21, .until = 70 } } },
+	};
+
+	[[nodiscard]] constexpr const Door* DoorOf(std::uint32_t a_ref)
+	{
+		for (const auto& door : DOORS) {
+			if (door.door == a_ref) {
+				return &door;
+			}
+		}
+		return nullptr;
+	}
+
+	struct DoorFacts
+	{
+		bool running = false;     // the quest: one that failed or ended calls nobody in any more
+		bool shut = false;        // Door::shuts is done here
+		bool over = false;        // Door::over
+		bool locked = false;      // our own door is, for a key our player hasn't got
+		bool uproar = false;      // Door::uproar
+		bool friendIn = false;    // a friend is in the room behind it
+		bool friendNear = false;  // ... or outdoors where the door is, or nowhere yet (a loading screen)
+		bool needed = false;      // everybody the quest needs is in there, alive
+	};
+
+	enum class Through
+	{
+		kYes,
+		kNotOurs,  // the door is no matter of this: open, or locked for another reason
+		kUproar,   // the friend's fight in there first
+		kNobody,   // the quest could not go on in there
+	};
+
+	[[nodiscard]] constexpr Through Judge(const DoorFacts& a_facts)
+	{
+		if (!a_facts.running || !a_facts.shut || a_facts.over || !a_facts.locked) {
+			return Through::kNotOurs;
+		}
+		if (a_facts.uproar && (a_facts.friendIn || a_facts.friendNear)) {
+			return Through::kUproar;
+		}
+		return a_facts.friendIn || a_facts.needed ? Through::kYes : Through::kNobody;
+	}
+
+	[[nodiscard]] constexpr const char* ThroughName(Through a_through)
+	{
+		switch (a_through) {
+		case Through::kYes:
+			return "let in";
+		case Through::kUproar:
+			return "not while a friend fights their way out";
+		case Through::kNobody:
+			return "somebody the quest needs is not in there";
+		case Through::kNotOurs:
+			break;
+		}
+		return "nothing to do with it";
+	}
 }
