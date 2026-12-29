@@ -1,0 +1,8 @@
+0.8.5 plays together with every 0.8 version, but everybody should update, because a fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
+Skyrim no longer freezes when a lot of bodies pile up in one spot. This is a limit in the game itself and can happen when you play alone too. The fix is not in use on 1.5.97.
+In Beyond Death, the barrier to the Boneyard now comes down for everyone.
+In Beyond Death, Durnehviir stays alive after he comes back, so each of you can talk to him and learn to summon him.
+In The Gardener of Men, a friend who is far away is no longer pulled into the talk with Hermaeus Mora.
+In The Gardener of Men, the scene in the village goes on after Storn's death, also if the friend whose game led it leaves.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.5 has only been tried there, in one real game, the two quests with a scripted friend. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
