@@ -65,7 +65,7 @@ build/windows/x64/releasedbg/SkyrimCoopTests.exe --shard 1/4   # every fourth te
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux: builds the game-free targets with line coverage (`tools/coverage.sh`), runs the unit tests, the rig harness self-test, the line-ending lint (`tools/lint-line-endings.sh`) and the engine-direct lint (`tools/lint-engine-direct.sh`), and puts the coverage in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
+| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux, three jobs side by side: the game-free targets built with line coverage and the unit tests (`tools/coverage.sh`); the rig harness self-test; the lints, among them the line-ending lint (`tools/lint-line-endings.sh`) and the engine-direct lint (`tools/lint-engine-direct.sh`). A last job passes only when all three did. The coverage goes in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
 | `build.yml` | the repository owner's pushes to a branch, and by hand | Windows: builds everything, the plugin included, and runs the unit tests |
 | `vet.yml` | by hand, for an outside pull request | reads and builds the pull request's code on a throwaway machine and reports what it found |
 | `review-label.yml`, `vet-label.yml` | pull request events | keep the `reviewed` and `vetted` labels honest: a new commit removes them |
