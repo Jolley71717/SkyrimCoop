@@ -3,6 +3,7 @@
 #include "game/GuildEndRules.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
+#include "game/NpcSync.h"
 #include "game/QuestMends.h"
 #include "game/QuestSync.h"
 
@@ -35,6 +36,33 @@ namespace GuildEnd
 		std::uint32_t             counted = 0;
 		std::uint32_t             gates = 0;
 		std::string               water = "none";  // as last seen
+		std::optional<std::int32_t> walked;        // the walks counted here, as last seen
+
+		// The engine's word of a package begun, ended or changed, as its script machine reads it (1.7.104 +9DDD80).
+		struct PackageEvent
+		{
+			RE::NiPointer<RE::TESObjectREFR> actor;    // 00
+			RE::FormID                       package;  // 08
+			std::int32_t                     type;     // 0C: 0 begun, 1 ended, 2 changed
+		};
+		static_assert(sizeof(PackageEvent) == 0x10);
+
+		class PackageSink final : public RE::BSTEventSink<RE::TESPackageEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESPackageEvent* a_event, RE::BSTEventSource<RE::TESPackageEvent>*) override
+			{
+				const auto event = reinterpret_cast<const PackageEvent*>(a_event);
+				if (event && event->type == 1 && event->actor && std::ranges::find(GuildEndRules::WALK_PACKAGES, event->package) != GuildEndRules::WALK_PACKAGES.end()) {
+					SKSE::GetTaskInterface()->AddTask([who = event->actor->GetFormID(), package = event->package] {
+						const auto actor = RE::TESForm::LookupByID<RE::Actor>(who);
+						logs::info("GuildEnd: the walk of {:08X} ended here (package {:08X}), {}", who, package, actor && NpcSync::OthersCopy(actor) ? "a friend's copy" : "our own to run");
+					});
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		PackageSink packages;
 
 		bool Done(std::string_view a_quest, std::uint16_t a_stage)
 		{
@@ -194,8 +222,14 @@ namespace GuildEnd
 			const auto stages = QuestSync::StagesHere(GuildEndRules::OATH, 0, 0);
 			const auto walk = stages && stages->running ? GuildEndRules::WalkAt(stages->current) : nullptr;
 			const bool there = walk && StandsAt(a_quest, GuildEndRules::KARLIAH, walk->karliah) && StandsAt(a_quest, GuildEndRules::BRYNJOLF, walk->brynjolf);
-			auto       script = there ? ScriptOf(a_quest, GuildEndRules::OATH_SCRIPT) : nullptr;
+			auto       script = walk ? ScriptOf(a_quest, GuildEndRules::OATH_SCRIPT) : nullptr;
 			const auto count = walk ? NumberOf(script, walk->counts) : std::nullopt;
+			if (count != walked) {
+				walked = count;
+				if (count) {
+					logs::info("GuildEnd: {} walk(s) counted here at {} {}", *count, GuildEndRules::OATH, walk->at);
+				}
+			}
 			if (!walks.Counts(walk, there, count) || QuestMends::Stands(GuildEndRules::OATH_OWN) != Answer::kStands) {
 				return;
 			}
@@ -224,6 +258,13 @@ namespace GuildEnd
 		}
 	}
 
+	void Install()
+	{
+		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
+			events->AddEventSink<RE::TESPackageEvent>(&packages);
+		}
+	}
+
 	void Frame()
 	{
 		const auto now = Clock::now();
@@ -247,6 +288,7 @@ namespace GuildEnd
 		flood = {};
 		stone = {};
 		walks = {};
+		walked.reset();
 		gate = {};
 		water = "none";
 	}

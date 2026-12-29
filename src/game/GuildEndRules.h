@@ -157,6 +157,10 @@ namespace GuildEndRules
 
 	inline constexpr float         AT_PLACE = 160.0f;  // a walk ends at its marker; somebody may have been in the way
 	inline constexpr std::uint32_t STOOD = 4;          // looks: the end of a walk here is counted by then
+	inline constexpr std::uint32_t NONE_HERE = 30;     // looks, for a walk whose function sets the stage: a friend's game with a walk ended in it goes on long before
+
+	// The packages whose end counts a walk, for the log: which walk ended here, and whether by an NPC of ours or by a friend's copy.
+	inline constexpr std::array<std::uint32_t, 7> WALK_PACKAGES{ 0x000BA043, 0x000BA044, 0x0005A147, 0x0005A143, 0x00058EEA, 0x000FA71A, 0x00058EEC };
 
 	[[nodiscard]] constexpr const Walk* WalkAt(std::uint16_t a_stage)
 	{
@@ -172,15 +176,17 @@ namespace GuildEndRules
 	{
 	public:
 		// a_there: both stand at their places. a_counted: what this game has; none: the script can't be asked.
-		// A walk whose function sets the stage: with none counted here the other games have both, and one of them goes on.
+		// A walk whose function sets the stage: with none counted here the other games have both, and one of them goes on. But the
+		// friends whose games counted them may have left before. Nobody goes on then, so after a long stand they are counted here too,
+		// one at a time; the function itself does nothing once the stage is done.
 		[[nodiscard]] constexpr bool Counts(const Walk* a_walk, bool a_there, std::optional<std::int32_t> a_counted)
 		{
-			if (!a_walk || a_walk != walk || !a_there || !a_counted || *a_counted >= 2 || (a_walk->calls && *a_counted != 1)) {
+			if (!a_walk || a_walk != walk || !a_there || !a_counted || *a_counted >= 2) {
 				walk = a_walk;
 				looks = 0;
 				return false;
 			}
-			if (++looks < STOOD) {
+			if (++looks < (a_walk->calls && *a_counted < 1 ? NONE_HERE : STOOD)) {
 				return false;
 			}
 			looks = 0;

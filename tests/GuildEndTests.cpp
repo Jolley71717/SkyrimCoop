@@ -126,7 +126,11 @@ TEST("guild end: Karliah and Brynjolf are both counted where both stand, whichev
 	CHECK(counts(watch, circle, true, std::nullopt, 100) == 0);
 	CHECK(counts(watch, suit, true, 1, 100) > 0);
 	WalkWatch theirs;
-	CHECK(counts(theirs, suit, true, 0, 100) == 0);  // both ended elsewhere: the stage comes from there
+	CHECK(counts(theirs, suit, true, 0, NONE_HERE) == 0);  // both ended elsewhere: the stage comes from there
+	CHECK(counts(theirs, suit, true, 0, 1) == 1);              // ... or the friends left before: one is counted
+	CHECK(counts(theirs, suit, true, 1, STOOD) == 1);          // ... and then the other
+	WalkWatch gone;
+	CHECK(counts(gone, suit, false, 0, 100) == 0);
 	WalkWatch next;
 	CHECK(counts(next, suit, true, 1, STOOD) == 0);
 	CHECK(counts(next, circle, true, 1, STOOD) == 0);  // another walk begins anew
@@ -159,10 +163,25 @@ TEST("guild end: the hall's shakes reach nobody outside it, and all others are t
 
 TEST("group down: a place that water has come over since is no place to get up")
 {
-	CHECK(!SafeSpot::Drowned(-7100.0f, std::nullopt));
-	CHECK(!SafeSpot::Drowned(-7100.0f, -7050.0f));  // to the hips
-	CHECK(SafeSpot::Drowned(-7100.0f, -6300.0f));
+	CHECK(!SafeSpot::Drowned(-7100.0f, std::nullopt, std::nullopt));
+	CHECK(!SafeSpot::Drowned(-7100.0f, -7640.0f, -7050.0f));  // to the hips
+	CHECK(SafeSpot::Drowned(-7100.0f, -7640.0f, -6300.0f));
+	CHECK(SafeSpot::Drowned(-7100.0f, std::nullopt, -6300.0f));
+	CHECK(!SafeSpot::Drowned(-7100.0f, -6300.0f, -6300.0f));  // a dry room under a pool: it was so as they stood there
+	CHECK(!SafeSpot::Drowned(-7100.0f, -6300.0f, -7640.0f));
+	// The height is kept with each place of the way.
+	const SafeSpot::Place here{ .cell = HALL };
+	SafeSpot::Way         way;
+	const auto            clear = [](const SafeSpot::Point&, const SafeSpot::Point&, float) { return SafeSpot::Met{}; };
+	for (int i = 0; i < 4; ++i) {
+		way.Keep(here, { .at = { 100.0f * static_cast<float>(i), 0.0f, -7100.0f }, .calm = true, .water = i < 2 ? -6300.0f : -7640.0f }, SafeSpot::BODY, clear);
+	}
+	const auto found = way.Find(here, { 300.0f, 0.0f, -7100.0f }, SafeSpot::BODY, clear, [](const SafeSpot::Point&) { return true; },
+		[](const SafeSpot::Sample& a_one) { return !SafeSpot::Drowned(a_one.at.z, a_one.water, -6300.0f); });
+	REQUIRE(found.spot.has_value());
+	CHECK(found.spot->at.x < 150.0f);
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/SafeSpots.cpp")).contains("SafeSpot::Drowned(a_at.z, Water::HeightAt(at, cell))"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/SafeSpots.cpp")).contains("SafeSpot::Drowned(at.z, a_sample.water, Water::HeightAt(at, cell))"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/SafeSpots.cpp")).contains("sample.water = Water::HeightAt("));
 }

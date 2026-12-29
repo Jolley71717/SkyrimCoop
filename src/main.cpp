@@ -550,6 +550,7 @@ namespace
 		}
 		QuestMends::Install();
 		ShutIn::Install();
+		GuildEnd::Install();
 		if (!QuestRewards::Install()) {
 			logs::warn("Rewards: quest rewards are each player's own in this game; a session still runs");
 		}
