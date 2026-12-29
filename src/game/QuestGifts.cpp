@@ -8,6 +8,7 @@
 #include "game/LootSync.h"
 #include "game/QuestSync.h"
 #include "game/RewardRules.h"
+#include "net/FormsCommand.h"
 
 #include <array>
 #include <map>
@@ -556,8 +557,13 @@ namespace QuestGifts
 			}
 			return "gifts=" + (out.empty() ? "none"s : out);
 		}
+		if (a_args.starts_with("word ")) {  // whether our player knows a word of power
+			const auto id = FormsCommand::ParseHex(a_args.substr(5));
+			const auto word = id ? RE::TESForm::LookupByID<RE::TESWordOfPower>(*id) : nullptr;
+			return word ? std::format("word={:08X} known={}", word->GetFormID(), word->GetKnown() ? 1 : 0) : "error: no such word"s;
+		}
 		if (!a_args.empty()) {
-			return "error: usage: gifts [list]";
+			return "error: usage: gifts [list | word <hex id>]";
 		}
 		return std::format("known={} waiting={} ours={} said={} heard={} given={} owed={} placed={} dropped={} refused={} full={} taught={} learned={} last=\"{}\"", book.All().size(), book.Waiting().size(), counts.ours,
 			counts.said, counts.heard, counts.given, counts.owed, counts.placed, counts.dropped, counts.refused, counts.full, counts.taught, counts.learned, last);

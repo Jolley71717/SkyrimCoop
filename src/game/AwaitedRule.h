@@ -23,6 +23,10 @@
 // in between, nobody's comes: a friend's own scene waits for him to be there, and after 180 nothing calls him any more. So with
 // him off here and 180 done for a while, 200 is set here. And that scene, still at a step before the one that ends in 200 once 200 is
 // done, can only stand still, and would keep him from talking: it is ended, as 220 does.
+//
+// Durnehviir (DLC1VQDragon): the script of his death fades him, switches him off and sets 10, whose fragment raises him, puts him on his
+// perch in the Soul Cairn and switches him on. That script runs in every game he died in. A friend's 10 may come before our own has
+// switched him off, and a stage is done once: he stayed off, and there was no talk with him (20, 30).
 namespace AwaitedRule
 {
 	using Clock = std::chrono::steady_clock;
@@ -40,12 +44,14 @@ namespace AwaitedRule
 		std::uint16_t    brought = 0;  // the stage of the first quest just before `from`, which a scene ends in it
 		std::uint32_t    scene = 0;    // that scene
 		std::uint32_t    ends = 0;     // ... and its phase, from 0, that sets `from`
+		std::string_view plugin = "Skyrim.esm";  // whose forms these are
 	};
 
 	// The marker is the one the next quest's stage for testing puts him at (MQ303 1). Out of the trap he waits some 2000 units from it, and
 	// where 120 puts him is some 14000 away.
 	inline constexpr std::array ROWS{
 		Row{ "MQ301", 200, "MQ303", 50, 0x00045921, 0x00046F03, 8000.0f, "Odahviing", 180, 0x00046EF5, 12 },
+		Row{ "DLC1VQDragon", 10, "DLC1VQDragon", 30, 0x00007A31, 0x00011580, 20000.0f, "Durnehviir", 0, 0, 0, "Dawnguard.esm" },
 	};
 
 	struct Seen
@@ -80,6 +86,7 @@ namespace AwaitedRule
 	inline constexpr std::chrono::seconds SETTLES{ 10 };   // for the script engine to have done it, and the game to have it stand there
 	inline constexpr int                  MOST_TRIES = 3;  // so soon after one another
 	inline constexpr std::chrono::seconds LATER{ 60 };     // after those: a script of the quest may take them away for as long as our player is elsewhere
+	inline constexpr int                  MISSING_LOOKS = 2;  // in a row: a fragment that brings them raises them first and switches them on a moment later
 	inline constexpr int                  STAGE_LOOKS = 60;  // looks in a row, one a second of play: the caller's scene has set it long before
 	inline constexpr int                  SCENE_LOOKS = 30;
 
@@ -88,13 +95,14 @@ namespace AwaitedRule
 	public:
 		[[nodiscard]] Do Look(const Row& a_row, const Seen& a_seen, Clock::time_point a_now)
 		{
-			unended = Unended(a_seen) ? unended + 1 : 0;
-			stands = Stands(a_seen) ? stands + 1 : 0;
+			unended = a_row.brought != 0 && Unended(a_seen) ? unended + 1 : 0;
+			stands = a_row.scene != 0 && Stands(a_seen) ? stands + 1 : 0;
 			if (unended >= STAGE_LOOKS) {
 				unended = 0;
 				return Do::kSetStage;
 			}
-			if (!Missing(a_row, a_seen)) {
+			missing = Missing(a_row, a_seen) ? missing + 1 : 0;
+			if (missing == 0) {
 				if (!placed || a_now - *placed >= SETTLES) {
 					placed.reset();
 					tries = 0;
@@ -105,7 +113,7 @@ namespace AwaitedRule
 				}
 				return Do::kNothing;
 			}
-			if (placed && a_now - *placed < (tries < MOST_TRIES ? SETTLES : LATER)) {
+			if (missing < MISSING_LOOKS || (placed && a_now - *placed < (tries < MOST_TRIES ? SETTLES : LATER))) {
 				return Do::kNothing;
 			}
 			++tries;
@@ -117,6 +125,7 @@ namespace AwaitedRule
 	private:
 		std::optional<Clock::time_point> placed;
 		int                              tries = 0;
+		int                              missing = 0;  // looks in a row
 		int                              unended = 0;  // looks in a row
 		int                              stands = 0;
 	};

@@ -4,6 +4,7 @@
 #include "game/AwaitedRule.h"
 #include "game/QuestRules.h"
 
+#include <algorithm>
 #include <utility>
 
 // Who a quest has waiting for our player though a friend's game brought them (src/game/AwaitedRule.h). That he is really in the
@@ -65,16 +66,24 @@ TEST("awaited: they are put there once and given time, seldom after a few times,
 	const auto          start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
 	const Seen          there{ .from = true, .there = true, .away = 10.0f };
 	CHECK(watch.Look(row, there, start) == Do::kNothing);
+	CHECK(watch.Look(row, OFF, start - seconds{ 1 }) == Do::kNothing);  // a fragment may be about to switch them on
 	CHECK(watch.Look(row, OFF, start) == Do::kPlace);
 	CHECK(watch.Look(row, OFF, start + seconds{ 9 }) == Do::kNothing);
 	CHECK(watch.Look(row, OFF, start + seconds{ 10 }) == Do::kPlace);
 	CHECK(watch.Look(row, there, start + seconds{ 11 }) == Do::kNothing);  // there for a moment: the tries still count
+	CHECK(watch.Look(row, OFF, start + seconds{ 12 }) == Do::kNothing);
 	CHECK(watch.Look(row, OFF, start + seconds{ 20 }) == Do::kPlace);
 	CHECK(watch.Look(row, OFF, start + seconds{ 79 }) == Do::kNothing);  // not for ever so often
 	CHECK(watch.Look(row, OFF, start + seconds{ 80 }) == Do::kPlace);
 	CHECK(watch.Look(row, there, start + seconds{ 90 }) == Do::kNothing);
-	CHECK(watch.Look(row, OFF, start + seconds{ 91 }) == Do::kPlace);
+	CHECK(watch.Look(row, OFF, start + seconds{ 91 }) == Do::kNothing);
+	CHECK(watch.Look(row, OFF, start + seconds{ 92 }) == Do::kPlace);
 	CHECK(watch.Tries() == 1);
+
+	AwaitedRule::Watch brought;  // one look between a fragment's raise and its enable
+	CHECK(brought.Look(row, OFF, start) == Do::kNothing);
+	CHECK(brought.Look(row, there, start + seconds{ 1 }) == Do::kNothing);
+	CHECK(brought.Look(row, OFF, start + seconds{ 2 }) == Do::kNothing);
 }
 
 TEST("awaited: whoever had Odahviing in the trap is gone before the stage that says so: our game sets it, not while their scene may still")
@@ -108,7 +117,8 @@ TEST("awaited: whoever had Odahviing in the trap is gone before the stage that s
 	}
 	auto done = sprung;
 	done.from = true;
-	CHECK(watch.Look(row, done, start + seconds{ 60 }) == Do::kPlace);
+	CHECK(watch.Look(row, done, start + seconds{ 60 }) == Do::kNothing);
+	CHECK(watch.Look(row, done, start + seconds{ 61 }) == Do::kPlace);
 }
 
 TEST("awaited: his scene, still before the step that ends in the stage though the stage is done, is ended after a while")
@@ -217,4 +227,28 @@ TEST("awaited: Harkon's lesson is each player's own, and its end no stage that w
 {
 	CHECK(QuestRules::OnlyItsPlayerBegins({ .type = 6, .editorId = std::string{ AwaitedRule::LESSON } }));
 	CHECK(!QuestRules::StageRuleOf(QuestRules::STAGE_RULES, AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_OVER));
+}
+
+TEST("awaited: Durnehviir, switched off after a friend's stage raised him, is put on his perch until he has spoken, and the row sets no stage")
+{
+	const auto row = std::ranges::find(ROWS, std::string_view{ "DLC1VQDragon" }, &AwaitedRule::Row::quest);
+	REQUIRE(row != ROWS.end());
+	CHECK(row->from == 10 && row->until == 30 && row->plugin == "Dawnguard.esm");
+	const auto start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
+	AwaitedRule::Watch watch;
+	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .off = true, .away = 0.0f }, start - seconds{ 1 }) == Do::kNothing);
+	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .off = true, .away = 0.0f }, start) == Do::kPlace);
+	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .away = 0.0f }, start + seconds{ 1 }) == Do::kNothing);
+	AwaitedRule::Watch dead;
+	CHECK(dead.Look(*row, Seen{ .from = true, .off = true }, start) == Do::kNothing);  // his script takes a dead one away
+	// Before the fight, off as the game has him: the stage before `from` is none, and must not bring 10. Nor is there a scene to end.
+	AwaitedRule::Watch before;
+	AwaitedRule::Watch after;
+	for (int i = 1; i < 200; ++i) {
+		CHECK(before.Look(*row, Seen{ .there = true, .off = true, .brought = true }, start + seconds{ i }) == Do::kNothing);
+		CHECK(after.Look(*row, Seen{ .from = true, .there = true, .away = 0.0f, .behind = true }, start + seconds{ i }) == Do::kNothing);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Awaited.cpp")).contains("LookupForm<T>(a_id, a_row.plugin)"));
 }

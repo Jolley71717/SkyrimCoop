@@ -45,9 +45,10 @@ namespace Keeps
 
 	// Before a stage of the session's word is made here, or a quest started for it. a_past: a stage of a quest the session
 	// had finished before our player came to it (KeepRules::PAST_GIFTS). a_near:
-	// the player who set it is near ours, so it may take our player along (StageMoves.h).
+	// the player who set it is near ours, so it may take our player along (StageMoves.h). a_now: another player set it in this session,
+	// and its word was heard at a_heard; else it is caught up with, done nobody knows when (KeepRules::StageRaises).
 	// False: the functions asked about are not whole (Looked), so a mod's quest is not to be touched.
-	[[nodiscard]] bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near);
+	[[nodiscard]] bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near, bool a_now, std::chrono::steady_clock::time_point a_heard);
 	[[nodiscard]] bool BeforeStart(const RE::TESQuest* a_quest, bool a_near);
 
 	// Whether a stage of such a quest started this one just now.

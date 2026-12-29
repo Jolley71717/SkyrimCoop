@@ -1377,6 +1377,7 @@ namespace QuestRules
 			std::uint32_t     reporter = 0;
 			Clock::time_point heard{};             // of play (NotPlayed)
 			bool              nearAtStep = false;  // the friend who did it was near ours when its word was heard
+			Clock::time_point came{};              // when it was first heard, never moved on: what else was heard before or after it (CopyHealth::Raises)
 			bool              gone = false;        // ... and has left the session since
 			bool              held = false;        // judged kFar once (said once, TakeHeld)
 			Clock::time_point quiet{};             // an ending stage (ENDINGS), or one behind a scene: since when its quest has not moved on here
@@ -1430,7 +1431,7 @@ namespace QuestRules
 					return true;
 				}
 			}
-			wants.push_back({ a_entry, a_reporter, a_now, a_nearAtStep });
+			wants.push_back({ a_entry, a_reporter, a_now, a_nearAtStep, a_now });
 			return true;
 		}
 

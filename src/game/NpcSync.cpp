@@ -2733,9 +2733,18 @@ namespace NpcSync
 				const bool ours = owner != owners.end() && owner->second == ourId;
 				const bool reanimated = Reanimated(actor.get());
 				bool       raisedHere = false;
+				std::optional<CopyHealth::Raises::Word> word;
 				{
 					std::scoped_lock l{ raiseLock };
 					raisedHere = raises.Look(npc.id, actor->IsDead(), reanimated, a_now);
+					word = raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);
+				}
+				if (word && sessionDead.contains(key)) {
+					const bool shared = QuestSync::SharesQuest(word->quest);
+					const bool counts = theDead.RaisedBy(key, *word, shared);
+					logs::info("NPCs: {:08X} lives here by a stage of the quest {:08X} ({}){}", key.id, word->quest, word->friends ? "a friend's" : "ours",
+						counts ? "" : shared ? ": not the session's raise" : ": a quest of one's own, so what was seen here tells");
+					raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts, shared);
 				}
 				const auto looks = CopyHealth::LookOfDead(actor->IsDead(), reanimated, ours, npc.deathSent, raisedHere);
 				// Raised here on purpose (a quest's Resurrect, the console's resurrect: CopyHealth::Raises), in whichever game:
@@ -2745,8 +2754,7 @@ namespace NpcSync
 					++counts.sessionRaises;
 					logs::info("NPCs: {:08X} is dead in the session and was raised here (a script's or the console's): the session's raise{}", key.id,
 						ours ? ", said now" : ", said once this game runs it");
-					sessionDead.erase(key);
-					ourDeaths.erase(key);
+					theDead.Rose(key);
 					deadHere.Forget(npc.id);
 					SharedRolls::Lives(key.id);
 					health.erase(key);  // a copy's runner's death kills it here no more
@@ -4607,8 +4615,7 @@ namespace NpcSync
 						if (!key.IsSpawn()) {
 							SharedRolls::Died(key.id, death.life, death.ago, true);
 						}
-						sessionDead[key] = death;
-						ourDeaths.insert(key);
+						theDead.Said(death, a_now);
 						if (deathsSaid.size() < 256) {
 							deathsSaid.push_back(key);
 						}
@@ -4630,8 +4637,7 @@ namespace NpcSync
 					// again.
 					npc.deathSent = false;
 					npc.reporter.Reset();
-					sessionDead.erase(key);
-					ourDeaths.erase(key);
+					theDead.Rose(key);
 					if (!key.IsSpawn()) {
 						SharedRolls::Lives(key.id);
 					}
@@ -5717,8 +5723,7 @@ namespace NpcSync
 			if (sessionDead.contains(npc.key) || (!npc.key.IsSpawn() && SharedRolls::Back(npc.key.id))) {
 				copy.SessionRaised();
 			}
-			sessionDead.erase(npc.key);
-			ourDeaths.erase(npc.key);
+			theDead.Rose(npc.key);
 			if (!npc.key.IsSpawn()) {
 				storyLeft.Forget(npc.key.id);
 				SharedRolls::Lives(npc.key.id);
@@ -5733,8 +5738,13 @@ namespace NpcSync
 		}
 		for (const auto& death : a_msg.deaths) {
 			++counts.deathsIn;
-			if (!theDead.Word(death, ourId, death.key.IsSpawn() ? 0 : SharedRolls::SessionLife(death.key.id))) {
+			const bool news = !sessionDead.contains(death.key);
+			if (!theDead.Word(death, ourId, death.key.IsSpawn() ? 0 : SharedRolls::SessionLife(death.key.id), Clock::now())) {
 				continue;  // of a life that is over; or a spawn of our own: this game said it, and what lives here under its id by now is another one
+			}
+			if (news) {
+				std::scoped_lock l{ raiseLock };
+				raises.Died(death.key.id, Clock::now());
 			}
 			if (!death.key.IsSpawn()) {
 				// Our save is the session's world: one it had dead before a friend's game said so has been dead since then.
@@ -5757,6 +5767,12 @@ namespace NpcSync
 			// raised and this game comes to run it.
 			HeldDeadKey(death.key);
 		}
+	}
+
+	void StageRaised(RE::FormID a_id, RE::FormID a_quest, bool a_friends, Clock::time_point a_heard)
+	{
+		std::scoped_lock l{ raiseLock };
+		raises.Asked(a_id, a_quest, a_friends, Clock::now(), a_heard);
 	}
 
 	void NextLives()

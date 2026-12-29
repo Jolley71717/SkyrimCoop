@@ -190,6 +190,19 @@ namespace QuestMendRules
 
 	[[nodiscard]] constexpr bool OpensWay(bool a_settled, bool a_wall, bool a_hurt) { return a_settled && (a_wall || a_hurt); }
 
+	// ---- The barrier before Valerica (DLC1VQ05) ----
+	//
+	// Stage 40, the last keeper's death, switches it off. If all three died before our player spoke with Valerica, the quest's script
+	// does it as they die, and her line then sets 50 at once, without 40. A friend's game is told the stage alone, so the wall stayed
+	// up there with the quest past it, and shut its player out of the Boneyard for good. With 40 or 50 done it is off.
+	inline constexpr std::string_view             KEEPERS = "DLC1VQ05";
+	inline constexpr std::array<std::uint16_t, 2> KEEPERS_DEAD{ 40, 50 };  // any of them done here
+	inline constexpr std::uint32_t                BARRIER_MARKER = 0x000154B6;  // what the walls follow; always loaded
+	inline constexpr Own                          BARRIER{ "the barrier before Valerica", "Dawnguard.esm", { BARRIER_MARKER },
+        { Shape{ "DLC1VQ05QuestScript", "AltKeepersDie", 3, { "GetValue", "Disable", "SetValue" } } } };
+
+	[[nodiscard]] constexpr bool OpensBarrier(bool a_dead, bool a_on) { return a_dead && a_on; }
+
 	// ---- A fort battle that does not begin (CWFortSiegeFort) ----
 	//
 	// Only said in the log, once for each battle: why it happens is not known. Its stage 0 sets the battle up, and the word of the

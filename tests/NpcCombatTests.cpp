@@ -2535,3 +2535,218 @@ TEST("npc death: a hold on a death is ended where a script began it, and no othe
 	CHECK(!CopyHealth::HeldByScript(1, 0));  // the engine's own, for a kill move
 	CHECK(!CopyHealth::HeldByScript(0, 1));  // nothing is held
 }
+
+TEST("npc combat rules: a stage's word that it raises one is kept, loaded or not, until they are next seen here; a death heard after it ends it")
+{
+	using CopyHealth::Raises;
+	const auto        t = CopyHealth::Clock::time_point{} + 100s;
+	constexpr auto    ID = 0x02007A31u;
+	constexpr auto    QUEST = 0x0200C73Au;
+	{
+		Raises raises;  // raised out of sight, seen on his perch an hour later
+		raises.Asked(ID, QUEST, true, t);
+		raises.Unloaded(ID);
+		raises.Forget(t + 1h);
+		CHECK(!raises.Look(ID, false, false, t + 1h));  // the other signs say nothing
+		const auto word = raises.Told(ID, false, false, true, t + 1h);
+		REQUIRE(word);
+		CHECK(word->quest == QUEST && word->friends);
+		CHECK(!raises.Told(ID, false, false, true, t + 1h));  // once
+		CHECK(!raises.Told(ID + 1, false, false, true, t + 1h));
+	}
+	{
+		Raises raises;  // the look comes before the raise is done
+		raises.Asked(ID, QUEST, false, t);
+		CHECK(!raises.Told(ID, true, false, true, t + 1s));
+		CHECK(raises.Told(ID, false, false, true, t + 2s));
+	}
+	{
+		Raises raises;  // the raise did not take, or they died again: a later life is no raise
+		raises.Asked(ID, QUEST, false, t);
+		CHECK(!raises.Told(ID, true, false, true, t + Raises::RAISE_FRESH));
+		CHECK(!raises.Told(ID, false, false, true, t + 1min));
+	}
+	{
+		Raises raises;  // a spell has the body up
+		raises.Asked(ID, QUEST, false, t);
+		CHECK(!raises.Told(ID, false, true, true, t + 1min));
+		CHECK(!raises.Told(ID, false, false, true, t + 2min));
+	}
+	{
+		Raises raises;  // a real death after it
+		raises.Asked(ID, QUEST, false, t);
+		raises.Died(ID, t + 30s);
+		CHECK(!raises.Told(ID, false, false, true, t + 1min));
+		raises.Asked(ID, QUEST, false, t);
+		raises.Clear();
+		CHECK(!raises.Told(ID, false, false, true, t + 1min));
+	}
+}
+
+TEST("npc combat rules: a stage heard just before the death it answers raises them, not loaded here")
+{
+	using CopyHealth::Raises;
+	const auto t = CopyHealth::Clock::time_point{} + 100s;
+	const auto lives = [&](std::chrono::milliseconds a_after) {  // the stage heard and made at t, the death heard a_after later
+		Raises                  raises;
+		CopyHealth::SessionDead dead;
+		raises.Asked(GUARD.id, 0x000DA100, true, t, t);
+		REQUIRE(dead.Word({ .key = GUARD, .killer = 2 }, 1, 0, t + a_after));
+		raises.Died(GUARD.id, t + a_after);
+		const auto word = raises.Told(GUARD.id, false, false, true, t + 1h);
+		return CopyHealth::RaisedOnPurpose(raises.Look(GUARD.id, false, false, t + 1h), word ? std::optional{ dead.RaisedBy(GUARD, *word, true) } : std::nullopt, true);
+	};
+	CHECK(lives(250ms));
+	CHECK(lives(3s));
+	CHECK(!lives(4s));
+	CHECK(!lives(1min));
+}
+
+TEST("npc combat rules: a stage heard just before the death it answers judges that death, made at once or late")
+{
+	using CopyHealth::Raises;
+	const auto t = CopyHealth::Clock::time_point{} + 100s;
+	const auto counts = [&](std::chrono::milliseconds a_after) {  // the stage heard at t, the death a_after later, made here at t + 2 min
+		CopyHealth::SessionDead dead;
+		REQUIRE(dead.Word({ .key = GUARD, .killer = 2 }, 1, 0, t + a_after));
+		return dead.RaisedBy(GUARD, Raises::Word{ .quest = 0x000DA100, .friends = true, .at = t + 2min, .heard = t }, true);
+	};
+	CHECK(counts(-10s));
+	CHECK(counts(250ms));
+	CHECK(counts(3s));
+	CHECK(!counts(4s));
+	CHECK(!counts(1min));
+}
+
+TEST("npc combat rules: a stage's word stays with one who lives here while the death it answers may be on its way")
+{
+	using CopyHealth::Raises;
+	const auto t = CopyHealth::Clock::time_point{} + 100s;
+	Raises     raises;
+	raises.Asked(GUARD.id, 0x000DA100, true, t, t);
+	CHECK(!raises.Told(GUARD.id, false, false, false, t + 100ms));  // a look before the death is heard
+	raises.Died(GUARD.id, t + 250ms);
+	CHECK(raises.Told(GUARD.id, false, false, true, t + 300ms));
+	raises.Asked(GUARD.id, 0x000DA100, true, t, t);  // no death came: it is over
+	CHECK(raises.Told(GUARD.id, false, false, false, t + 4s));
+	CHECK(!raises.Told(GUARD.id, false, false, true, t + 5s));
+}
+
+TEST("npc combat rules: a stage's word decides over the body seen to rise here")
+{
+	using CopyHealth::Raises;
+	using CopyHealth::RaisedOnPurpose;
+	const auto t = CopyHealth::Clock::time_point{} + 100s;
+	// They lie dead in front of our player, who is in a talk; the stage heard at t is made after it and raises the body.
+	const auto rises = [&](std::chrono::milliseconds a_after) {
+		Raises                  raises;
+		CopyHealth::SessionDead dead;
+		REQUIRE(dead.Word({ .key = GUARD, .killer = 2 }, 1, 0, t + a_after));
+		CHECK(!raises.Look(GUARD.id, true, false, t + 90s));
+		raises.Asked(GUARD.id, 0x000DA100, true, t + 2min, t);
+		raises.Hooked(GUARD.id, t + 2min);
+		const bool seen = raises.Look(GUARD.id, false, false, t + 2min + 1s);
+		CHECK(seen);
+		const auto word = raises.Told(GUARD.id, false, false, true, t + 2min + 1s);
+		REQUIRE(word);
+		return RaisedOnPurpose(seen, dead.RaisedBy(GUARD, *word, true), true);
+	};
+	CHECK(rises(250ms));
+	CHECK(!rises(1min));
+	CHECK(RaisedOnPurpose(true, std::nullopt, true));  // no stage's: what was seen here tells
+	CHECK(!RaisedOnPurpose(false, std::nullopt, true));
+	CHECK(RaisedOnPurpose(false, true, true));
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	CHECK(code.contains("raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts, shared);"));
+	CHECK(code.contains("raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);"));
+}
+
+TEST("npc combat rules: a quest each player has alone raises one who lies here as ever, its stage's word or not")
+{
+	using CopyHealth::Raises;
+	using CopyHealth::RaisedOnPurpose;
+	const auto              t = CopyHealth::Clock::time_point{} + 100s;
+	Raises                  raises;
+	CopyHealth::SessionDead dead;
+	REQUIRE(dead.Word({ .key = GUARD, .killer = 1 }, 1, 0, t));
+	CHECK(!raises.Look(GUARD.id, true, false, t + 1s));
+	raises.Asked(GUARD.id, 0x000DA100, false, t + 1min);
+	const bool seen = raises.Look(GUARD.id, false, false, t + 1min + 1s);
+	const auto word = raises.Told(GUARD.id, false, false, true, t + 1min + 1s);
+	REQUIRE(seen && word);
+	const bool counts = dead.RaisedBy(GUARD, *word, false);
+	CHECK(!counts);
+	CHECK(RaisedOnPurpose(seen, counts, false));  // seen to rise: everybody's raise, as before there was a word
+	CHECK(!RaisedOnPurpose(false, counts, false));  // out of sight it is only theirs
+	CHECK(!RaisedOnPurpose(false, true, false));
+}
+
+TEST("npc combat rules: a stage's raise ends the session's death; a friend's stage made here late does not undo a death heard after it")
+{
+	using CopyHealth::DeadLooks;
+	using CopyHealth::Raises;
+	using CopyHealth::SessionDead;
+	const auto     t = CopyHealth::Clock::time_point{} + 100s;
+	constexpr auto QUEST = 0x0200C73Au;
+	// The note as it is seen alive here: a friend's stage heard at a_heard and made at a_made; ours as it runs.
+	const auto word = [&](bool a_friends, CopyHealth::Clock::time_point a_heard, CopyHealth::Clock::time_point a_made) {
+		Raises raises;
+		raises.Asked(GUARD.id, QUEST, a_friends, a_made, a_heard);
+		const auto told = raises.Told(GUARD.id, false, false, true, a_made + 1s);
+		return told ? *told : Raises::Word{};
+	};
+	const auto friends = word(true, t, t + 2min);
+	CHECK(friends.friends && friends.heard == t && friends.at == t + 2min);
+	const auto ours = word(false, {}, t);
+	CHECK(!ours.friends && ours.heard == t);
+
+	SessionDead dead;
+	CHECK(dead.Word({ .key = GUARD, .killer = 1 }, 1, 0, t - 10s));
+	CHECK(dead.RaisedBy(GUARD, friends, true));
+	CHECK(dead.RaisedBy(GUARD, ours, true));
+	CHECK(!dead.RaisedBy(GUARD, ours, false));  // a quest each player has alone
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));  // everybody else the session has dead stays dead
+	CHECK(dead.Word({ .key = GUARD, .killer = 1 }, 1, 0, t + 1min));  // the same death, said again
+	CHECK(dead.RaisedBy(GUARD, friends, true));
+
+	// The stage raises one who lives, our player is in a talk, the friend kills them, and only then is it made here.
+	SessionDead boss;
+	CHECK(boss.Word({ .key = GUARD, .killer = 2 }, 1, 0, t + 1min));
+	CHECK(!boss.RaisedBy(GUARD, friends, true));
+	CHECK(boss.RaisedBy(GUARD, ours, true));
+	CHECK(boss.Kills(GUARD, DeadLooks::kRisen, false));
+	// ... or this game does, which runs them.
+	SessionDead own;
+	own.Said({ .key = GUARD, .killer = 1 }, t + 1min);
+	CHECK(own.dead.contains(GUARD) && own.ours.contains(GUARD));
+	CHECK(!own.RaisedBy(GUARD, friends, true));
+
+	// Had back by the session and dead anew since: the new death's time counts, and a stage heard after that one raises them.
+	dead.Rose(GUARD);
+	CHECK(!dead.dead.contains(GUARD) && !dead.ours.contains(GUARD) && dead.since.empty());
+	CHECK(dead.Word({ .key = GUARD, .killer = 2 }, 1, 0, t + 1min));
+	CHECK(!dead.RaisedBy(GUARD, friends, true));
+	CHECK(dead.RaisedBy(GUARD, word(true, t + 2min, t + 3min), true));
+	dead.Clear();
+	CHECK(dead.since.empty());
+
+	SessionDead next;  // a death of their cell's next life is another
+	CHECK(next.Word({ .key = GUARD, .killer = 0 }, 1, 0, t - 10s));
+	CHECK(next.Word({ .key = GUARD, .killer = 0, .life = 1 }, 1, 1, t + 1min));
+	CHECK(!next.RaisedBy(GUARD, friends, true));
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	CHECK(code.contains("theDead.RaisedBy(key, *word, shared)"));
+	CHECK(code.contains("raises.Died(death.key.id, Clock::now());"));
+	CHECK(code.contains("theDead.Rose(npc.key);"));
+	CHECK(code.contains("theDead.Said(death, a_now);"));
+	CHECK(code.contains("SharedRolls::SessionLife(death.key.id), Clock::now())"));
+	CHECK(code.contains("raises.Asked(a_id, a_quest, a_friends, Clock::now(), a_heard);"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp")).contains("whose != KeepRules::Whose::kOurs, whose.heard);"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp")).contains("step->want.nearAtStep, step->want.came);"));
+}

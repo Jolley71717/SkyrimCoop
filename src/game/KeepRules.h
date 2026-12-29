@@ -373,10 +373,12 @@ namespace KeepRules
 	{
 		Whose whose = Whose::kOurs;
 		bool  away = false;
+		bool  before = false;  // done before now, nobody knows when: a stage caught up with
+		Clock::time_point heard{};  // when the session's word of it was heard, which may be long before it is made here; none: as it runs
 
 		constexpr By() = default;
-		constexpr By(Whose a_whose, bool a_away = false) :
-			whose(a_whose), away(a_away && a_whose != Whose::kOurs) {}
+		constexpr By(Whose a_whose, bool a_away = false, bool a_before = false, Clock::time_point a_heard = {}) :
+			whose(a_whose), away(a_away && a_whose != Whose::kOurs), before(a_before && a_whose != Whose::kOurs), heard(a_whose != Whose::kOurs ? a_heard : Clock::time_point{}) {}
 		constexpr operator Whose() const { return whose; }
 	};
 
@@ -385,6 +387,16 @@ namespace KeepRules
 	// ... of a run of an object's script a friend's stand-in began by using the object: the stages and scenes it starts are the
 	// session's, as that friend's word of them would be. a_near: our player is by the object, and so by the friend.
 	[[nodiscard]] constexpr By ByFriendsUse(bool a_near) { return { Whose::kSession, !a_near }; }
+
+	// Whether a script's Actor.Resurrect is the session's raise wherever they lie (CopyHealth::Raises): a stage's fragment asks for it,
+	// which runs in every game of the session, and the stage was set just now. One caught up with says nothing: they may have died since.
+	// Any other script's is each game's own: two of the game's bring their boss back as its cell resets (OnReset).
+	[[nodiscard]] constexpr bool StageRaises(std::uint32_t a_quest, bool a_line, std::uint32_t a_scene, std::string_view a_function, By a_by)
+	{
+		constexpr std::string_view FRAGMENT = "fragment_";
+		return a_quest != 0 && !a_line && a_scene == 0 && !a_by.before && a_by.whose != Whose::kPast && a_function.size() > FRAGMENT.size() &&
+		       std::ranges::equal(a_function.substr(0, FRAGMENT.size()), FRAGMENT, [](char a_a, char a_b) { return (a_a >= 'A' && a_a <= 'Z' ? a_a - 'A' + 'a' : a_a) == a_b; });
+	}
 
 	// Which fragments run for the session's word. Before a stage is made here (or a quest started) it is marked; its event
 	// names it, and the fragment the game then runs for it is remembered by its quest and its name, which is how a script

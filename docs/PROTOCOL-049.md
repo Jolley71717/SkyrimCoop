@@ -107,14 +107,14 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 
 ## The trampoline
 
-Every hook put in the game's code takes room from one trampoline, made once (`src/TrampolineRoom.h`: 1408 bytes, of which at least 128 stay free; the log says at each start how many are left, and it is an error when there are fewer). A call or a jump takes 14; an entry hook takes its function's first instructions and 28 (`src/game/EntryHook.h`). Hooks of virtual tables take none.
+Every hook put in the game's code takes room from one trampoline, made once (`src/TrampolineRoom.h`: 1536 bytes, of which at least 128 stay free; the log says at each start how many are left, and it is an error when there are fewer). A call or a jump takes 14; an entry hook takes its function's first instructions and 28 (`src/game/EntryHook.h`). Hooks of virtual tables take none.
 
 | Part | Hooks | Bytes |
 | --- | --- | --- |
 | RemotePlayers | three entries: 5, 6 and 8 bytes, and 28 each | 33 + 34 + 36 = 103 |
 | NpcSync | one entry: 5 + 28 | 33 |
 | StandInPeace | two entries: 6 and 5 bytes, and 28 each | 34 + 33 = 67 |
-| Conversations | one entry: 6 + 28 | 34 |
+| Conversations | one entry: 6 + 28; with the developer channel two more of 6 | 34 + 34 + 34 = 102 |
 | PlayerHits | three calls | 42 |
 | FaceHook | two calls | 28 |
 | SaveGuard | a call and a jump | 28 |
@@ -136,6 +136,6 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | ArrowLandings | one entry: 15 + 28 | 43 |
 | SolverRoom | a call | 14 |
 | MemoryGuard | in test runs only, four entries: 5, 5, 6 and 6 bytes, and 28 each; with `sMemoryGuard = page` one more of 7 | 33 + 33 + 34 + 34 + 35 = 169 |
-| **All** | | **1272** |
+| **All** | | **1340** |
 
 Each is the most either version of the game takes. Every call is counted, though calls that go to the same function of ours share one jump: the log can say a little less.

@@ -12,6 +12,7 @@
 #include "game/ControlsRule.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
+#include "game/NpcSync.h"
 #include "game/QuestGifts.h"
 #include "game/QuestRules.h"
 #include "game/RewardRules.h"
@@ -311,6 +312,7 @@ namespace Keeps
 			kGhost,       // Actor.SetGhost
 			kPlace,       // ObjectReference.PlaceActorAtMe
 			kWait,        // Utility.Wait
+			kRaise,       // Actor.Resurrect
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -367,6 +369,8 @@ namespace Keeps
 				add("Actor", "SetGhost", Act::kGhost);
 				add("ObjectReference", "PlaceActorAtMe", Act::kPlace);
 				add("Utility", "Wait", Act::kWait);
+				// a native of Actor: it queues what calls the actor's own Resurrect (+9FF500; SE +949A90, ID 53841)
+				add("Actor", "Resurrect", Act::kRaise);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -608,6 +612,19 @@ namespace Keeps
 			}
 			if (a_asked.act == Act::kWait) {
 				Bosses::Waits(a_stack);
+				return true;
+			}
+			if (a_asked.act == Act::kRaise) {  // only told of: always made
+				const auto who = frame->self.IsObject() ? frame->self.Unpack<RE::Actor*>() : nullptr;
+				const auto origin = OriginOf(a_stack);
+				KeepRules::By whose;
+				{
+					std::lock_guard guard{ lock };
+					whose = WhoseIs(origin);
+				}
+				if (who && !origin.object && KeepRules::StageRaises(origin.quest, origin.line, origin.scene, origin.function, whose)) {
+					NpcSync::StageRaised(who->GetFormID(), origin.quest, whose != KeepRules::Whose::kOurs, whose.heard);
+				}
 				return true;
 			}
 			if (const auto call = BossCall(a_asked, *frame); call && Bosses::LeavesOut(a_stack, *call)) {
@@ -1081,8 +1098,8 @@ namespace Keeps
 				if (!function && asked->act == Act::kShow) {
 					continue;  // the type is there once a script uses it: asked again before each use; no part of the guard over stages
 				}
-				if (!function && (asked->act == Act::kGhost || asked->act == Act::kPlace || asked->act == Act::kWait)) {
-					continue;  // a boss's own (Bosses): nothing of our player is kept by it
+				if (!function && (asked->act == Act::kGhost || asked->act == Act::kPlace || asked->act == Act::kWait || asked->act == Act::kRaise)) {
+					continue;  // a boss's own (Bosses), and a raise that is only told of: nothing of our player is kept by it
 				}
 				if (!function && unlinked) {
 					now.unlinked.push_back(std::format("{}.{}", asked->type, asked->function));
@@ -1307,14 +1324,14 @@ namespace Keeps
 		}
 	}
 
-	bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near)
+	bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near, bool a_now, Clock::time_point a_heard)
 	{
 		if (!installed || !a_quest) {
 			return false;
 		}
 		AskAll();
 		const auto      now = Clock::now();
-		const KeepRules::By whose{ a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession, !a_near };
+		const KeepRules::By whose{ a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession, !a_near, !a_now, a_heard };
 		const bool whole = Whole();
 		std::lock_guard guard{ lock };
 		marks.Stage(a_quest->GetFormID(), a_stage, now, whose);
@@ -1330,7 +1347,7 @@ namespace Keeps
 		AskAll();
 		const bool whole = Whole();
 		std::lock_guard guard{ lock };
-		marks.Start(a_quest->GetFormID(), Clock::now(), { KeepRules::Whose::kSession, !a_near });
+		marks.Start(a_quest->GetFormID(), Clock::now(), { KeepRules::Whose::kSession, !a_near, true });  // when it began there is not said
 		return whole;
 	}
 

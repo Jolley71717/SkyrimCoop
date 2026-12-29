@@ -177,3 +177,19 @@ TEST("mends: a fort's battle that does not begin is said once, after five minute
 	CHECK(said(false, 1) == 0);
 	CHECK(said(true, 2 * FORT_LONG) == 1);
 }
+
+TEST("mends: the barrier before Valerica is off once the last keeper is dead or she was spoken to after it, not before")
+{
+	CHECK(OpensBarrier(true, true));
+	CHECK(!OpensBarrier(true, false));
+	CHECK(!OpensBarrier(false, true));  // the keepers live: it is the quest's
+	CHECK(std::ranges::equal(KEEPERS_DEAD, std::array<std::uint16_t, 2>{ 40, 50 }));  // not 30, her word to go and kill them
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
+	const auto asks = code.find("|| Stands(QuestMendRules::BARRIER) != Answer::kStands");
+	const auto acts = code.find("Keeps::Disable(marker)");
+	REQUIRE(asks != std::string::npos && acts != std::string::npos);
+	CHECK(asks < acts);
+	CHECK(code.contains("LookAtBarrier();"));
+}

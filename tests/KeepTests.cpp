@@ -496,3 +496,31 @@ TEST("achievements: kept out only by the test command, at the one way out, and s
 		}
 	}
 }
+
+TEST("keep raises: a stage's fragment set now raises for the session, one caught up with and every other script do not")
+{
+	using KeepRules::By;
+	using KeepRules::StageRaises;
+	constexpr std::uint32_t DRAGON = 0x0200C73A;
+	CHECK(StageRaises(DRAGON, false, 0, "Fragment_0", By{}));
+	CHECK(StageRaises(DRAGON, false, 0, "fragment_12", By{ Whose::kSession }));
+	CHECK(StageRaises(DRAGON, false, 0, "Fragment_0", By{ Whose::kSession, true }));  // set far away: they are raised all the same
+	CHECK(!StageRaises(DRAGON, false, 0, "Fragment_0", By{ Whose::kSession, false, true }));  // they may have died since
+	CHECK(!StageRaises(DRAGON, false, 0, "Fragment_0", By{ Whose::kPast }));
+	CHECK(!StageRaises(0, false, 0, "OnReset", By{}));  // a boss its cell brings back
+	CHECK(!StageRaises(DRAGON, false, 0, "OnReset", By{}));
+	CHECK(!StageRaises(DRAGON, false, 0, "Fragment_", By{}));
+	CHECK(!StageRaises(DRAGON, true, 0, "Fragment_0", By{}));  // a talk's line, in one game only
+	CHECK(!StageRaises(DRAGON, false, 0x02001234, "Fragment_0", By{}));
+
+	// ... and a stage a caught-up stage sets is as old as that one.
+	Marks marks;
+	marks.Stage(ELDER, 25, T0, By{ Whose::kSession, false, true });
+	marks.Fragment(ELDER, "Fragment_7", marks.WhoseStage(ELDER, 25, false, T0 + 1s));
+	CHECK(marks.Runs(ELDER, "Fragment_7").before);
+	CHECK(!(By{ Whose::kOurs, true, true }.before));
+	// ... and a stage says when it was heard, to what its fragment raises (CopyHealth::Raises).
+	marks.Stage(ELDER, 30, T0 + 5min, By{ Whose::kSession, false, false, T0 });
+	marks.Fragment(ELDER, "Fragment_8", marks.WhoseStage(ELDER, 30, false, T0 + 5min + 1s));
+	CHECK(marks.Runs(ELDER, "Fragment_8").heard == T0);
+}

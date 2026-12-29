@@ -2037,8 +2037,8 @@ namespace QuestSync
 		}
 
 		// Makes one thing of the session's word here, by the game's own console command (a failed end: FailHere). a_reporter:
-		// who did it now, 0 for the session's past. a_nearAtStep: they were near ours as they did it.
-		void Make(const Entry& a_entry, std::uint32_t a_reporter, bool a_nearAtStep)
+		// who did it now, 0 for the session's past. a_nearAtStep: they were near ours as they did it. a_came: when its word was heard.
+		void Make(const Entry& a_entry, std::uint32_t a_reporter, bool a_nearAtStep, Clock::time_point a_came)
 		{
 			const auto quest = QuestOf(a_entry.questId);
 			if (!quest) {
@@ -2049,7 +2049,8 @@ namespace QuestSync
 			case Entry::kStage:
 				if (!MayTouch(quest, Keeps::BeforeStage(quest, a_entry.index, Withholds(quest->GetFormID(), a_reporter),
 										 !QuestRules::HoldsItsDoerOnly(name, a_entry.index) &&
-											 (a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0))))) {  // what its fragment would take from our player stays theirs
+											 (a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0)),
+										 a_reporter != 0, a_came))) {  // what its fragment would take from our player stays theirs
 					return;  // each player's own from the next frame (LookAtGuard)
 				}
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
@@ -3738,7 +3739,7 @@ namespace QuestSync
 				if (const auto quest = QuestOf(step->want.entry.questId)) {
 					HandOver(quest, step->want.entry, step->want.reporter, now);
 				}
-				Make(step->want.entry, step->want.reporter, step->want.nearAtStep);
+				Make(step->want.entry, step->want.reporter, step->want.nearAtStep, step->want.came);
 				break;
 			case QuestRules::Verdict::kHas:
 				++counts.has;
