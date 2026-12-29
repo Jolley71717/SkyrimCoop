@@ -27,9 +27,9 @@ dev session join 127.0.0.1:$PORT
 wait until game 'Session: in the session as player [0-9]+' 30
 bot friend --live 1 --cell 00039850 --worldspace 0 --x 1530 --y 7540 --z -514 --radius 0 --seconds 2400
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
-wait 4
-tell bot:friend claim 20545
-wait 1
+wait 15
+tell bot:friend claim 20545 fight
+wait until bot:friend 'owner 00020545 player [0-9]+ .ours.' 10 -- he is the friend's
 tell bot:friend keep 20545 1B07D
 wait 3
 dev crime 00020545
@@ -118,9 +118,9 @@ dev session join 127.0.0.1:$PORT
 wait until game 'Session: in the session as player [0-9]+' 30
 bot second --live 1 --cell 00039850 --worldspace 0 --x 1700 --y 7700 --z -514 --radius 0 --seconds 1500
 wait until bot:second 'welcomed as player ([0-9]+)' 15
-wait 4
-tell bot:second claim 20545
-wait 1
+wait 15
+tell bot:second claim 20545 fight
+wait until bot:second 'owner 00020545 player [0-9]+ .ours.' 10 -- he is the friend's
 tell bot:second keep 20545 1B07D
 wait 2
 dev console setstage TG08A 50
