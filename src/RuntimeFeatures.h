@@ -18,8 +18,9 @@ namespace RuntimeFeatures
 	};
 
 	// Every other engine reference has its 1.5.97 match (docs/DESIGN.md lists how each was matched).
-	inline constexpr std::array<OffOnSe, 1> OFF_ON_SE{ {
+	inline constexpr std::array<OffOnSe, 2> OFF_ON_SE{ {
 		{ "quit-contacts", "forgetting the ragdolls that still wait for a contact listener as the game quits" },
+		{ "physics-room", "more room for the physics when too many bodies lie in one heap" },
 	} };
 
 	[[nodiscard]] constexpr const OffOnSe* Find(std::string_view a_key)
