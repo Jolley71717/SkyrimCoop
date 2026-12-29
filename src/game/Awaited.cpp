@@ -7,11 +7,14 @@
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/QuestSync.h"
+#include "game/RemotePlayers.h"
 #include "game/Scenes.h"
 
 #include <array>
 #include <format>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Awaited
 {
@@ -23,6 +26,8 @@ namespace Awaited
 		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
 
 		std::array<AwaitedRule::Watch, ROWS.size()> watches;
+		AwaitedRule::LessonWatch                    lesson;
+		AwaitedRule::Bitten                         bitten;  // of the session: a load forgets it not
 		Clock::time_point                           nextLook{};
 		std::uint32_t                               placed = 0;
 
@@ -47,6 +52,25 @@ namespace Awaited
 			}
 			return out;
 		}
+
+		AwaitedRule::Lesson LookLesson()
+		{
+			const auto story = QuestSync::StagesHere(AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_TAKEN, AwaitedRule::LESSON_OVER);
+			const auto taught = QuestSync::StagesHere(AwaitedRule::LESSON, AwaitedRule::LESSON_BEGUN, 0);
+			if (!story || !taught) {
+				return {};
+			}
+			AwaitedRule::Lesson out{ .taken = story->running && story->first, .over = story->second, .ours = taught->running || taught->first };
+			if (out.taken && !out.over && !out.ours) {
+				std::vector<AwaitedRule::Bitten::Player> others;
+				for (const auto& one : RemotePlayers::Friends()) {
+					others.push_back({ one.id, one.name, RemotePlayers::Vampire(one.id) });
+				}
+				out.friends = !others.empty();
+				out.gone = bitten.Gone(others);
+			}
+			return out;
+		}
 	}
 
 	void Frame()
@@ -60,6 +84,11 @@ namespace Awaited
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
+		if (lesson.Look(LookLesson())) {
+			const auto why = Console::Run(std::format("setstage {} {}", AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_OVER));
+			logs::info("Quests: {} {} is done here and {} never began, for the one Harkon bit is not here to end it: {} is set here{}{}", AwaitedRule::LESSON_STORY,
+				AwaitedRule::LESSON_TAKEN, AwaitedRule::LESSON, AwaitedRule::LESSON_OVER, why.empty() ? "" : ", which did not run: ", why);
+		}
 		for (std::size_t k = 0; k < ROWS.size(); ++k) {
 			const auto& row = ROWS[k];
 			const auto  who = RE::TESForm::LookupByID<RE::Actor>(row.ref);
@@ -96,9 +125,27 @@ namespace Awaited
 		}
 	}
 
+	void Heard(std::string_view a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_ours)
+	{
+		if (a_stage != AwaitedRule::LESSON_TAKEN || a_quest != AwaitedRule::LESSON_STORY) {
+			return;
+		}
+		if (a_ours) {
+			bitten.WeTook();
+		} else if (a_playerId != 0) {
+			bitten.Took(a_playerId, RemotePlayers::NameOf(a_playerId));
+		}
+	}
+
+	void Clear()
+	{
+		bitten = {};
+	}
+
 	void ForgetWorld()
 	{
 		watches = {};
+		lesson = {};
 		nextLook = {};
 	}
 

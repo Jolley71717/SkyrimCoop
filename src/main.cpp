@@ -101,6 +101,7 @@
 #include "game/Crime.h"
 #include "game/Pickups.h"
 #include "game/QuestGifts.h"
+#include "game/QuestMends.h"
 #include "game/QuestRewards.h"
 #include "game/Traps.h"
 #include "game/WorldObjects.h"
@@ -234,6 +235,7 @@ namespace
 		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
+		QuestMends::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -316,6 +318,7 @@ namespace
 		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
+		QuestMends::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -462,6 +465,8 @@ namespace
 		PutBy::Frame();  // so too
 		GameThread::Stage("ShutIn::Frame");
 		ShutIn::Frame();  // so too
+		GameThread::Stage("QuestMends::Frame");
+		QuestMends::Frame();  // so too
 		GameThread::Stage("Keeps::BalconyFrame");
 		Keeps::BalconyFrame();
 		GameThread::Stage("Bosses::Tend");
@@ -537,6 +542,7 @@ namespace
 		if (!WorldObjects::Install()) {
 			logs::warn("World: doors, locks and mechanisms are not shared in this game; a session still runs");
 		}
+		QuestMends::Install();
 		if (!QuestRewards::Install()) {
 			logs::warn("Rewards: quest rewards are each player's own in this game; a session still runs");
 		}
@@ -828,6 +834,7 @@ namespace
 		Awaited::ForgetWorld();
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
+		QuestMends::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
