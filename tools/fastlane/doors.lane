@@ -119,28 +119,32 @@ expect engine 14 cell ~ 19454$ -- happened: in the tower (engine state)
 expect engine 0005A934 3d == 1 20 -- scene: the guards and the nobles are in there
 expect engine 0005A935 3d == 1 20
 expect engine 0005A932 3d == 1 20
+expect engine 0005A92E 3d == 1 20
+expect engine 0005A931 3d == 1 20
+expect engine 0004BCCB 3d == 1 20 -- the stand-in
+expect engine 0004BCC4 3d == 1 20 -- the cook
 wait 60
 expect engine 14 cell ~ 19454$
 dev peace hostile 0005A934 14
-expect reply '^hostile=0 ' -- check: a minute later no one in there is their enemy
+expect reply '^hostile=0 .*aCombat=0 ' -- check: a minute later no one in there is their enemy
 dev peace hostile 0005A935 14
-expect reply '^hostile=0 '
+expect reply '^hostile=0 .*aCombat=0 '
 dev peace hostile 0005A92E 14
-expect reply '^hostile=0 '
+expect reply '^hostile=0 .*aCombat=0 '
 dev peace hostile 0005A931 14
-expect reply '^hostile=0 '
+expect reply '^hostile=0 .*aCombat=0 '
 dev peace hostile 0005A932 14
-expect reply '^hostile=0 '
+expect reply '^hostile=0 .*aCombat=0 '
 dev peace hostile 0004BCCB 14
-expect reply '^hostile=0 '
+expect reply '^hostile=0 .*aCombat=0 '
 dev peace hostile 0004BCC4 14
-expect reply '^hostile=0 '
+expect reply '^hostile=0 .*aCombat=0 '
 dev console tcai -- scene: nobody fights again
 dev console player.placeatme 23ABE 1 -- set-up: a wolf, to see that the question above can be answered with yes
 wait 3
 set WOLF 'npcs list' 'local=(FF[0-9A-F]{6}) [^|]*role=run'
 dev peace hostile $WOLF 14
-expect reply '^hostile=1 ' -- so it can say yes
+expect reply '^hostile=1 .*aCombat=1 ' -- so it can say yes
 dev console $WOLF.kill
 
 step tower
