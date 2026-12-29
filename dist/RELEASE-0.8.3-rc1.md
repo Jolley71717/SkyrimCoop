@@ -16,7 +16,7 @@ Fixed in 0.8.3:
 
 - **Shut in Harkon's hall (Bloodline).** If a friend said yes to Harkon and left the session before his lesson was over, you could stay locked in the great hall of Castle Volkihar, unable to fight. Now the doors open and you can fight again about a minute after they leave ([#339](https://github.com/Jolley71717/SkyrimCoop/issues/339)).
 - **Telrav at Nilheim.** If one or two of the three guards at his camp were already dead, Telrav stopped on the way and nothing more happened. Now he walks on to the camp. We played it with one guard dead.
-- **The barrier to the Soul Cairn (Beyond Death).** The barrier on the stairs in Valerica's laboratory could come back after the quest had already let you through. That happened to the friend of a player who had become a vampire, and to anyone who was cured later. Now the way stays open.
+- **The barrier to the Soul Cairn (Chasing Echoes).** The barrier on the stairs in Valerica's laboratory could come back after the quest had already let you through. That happened to the friend of a player who had become a vampire, and to anyone who was cured later. Now the way stays open.
 - **The last door of Kilkreath (The Break of Dawn).** If a friend took Dawnbreaker while you were not with them, you could end up locked in the last room, with no way to open the door. Now you are brought out to Meridia's statue, or to your friend if they are somewhere outside.
 
 The fixes for Telrav, the Soul Cairn and Kilkreath also help when you play alone. If another mod has changed that part of the game, SkyrimCoop leaves it as that mod made it.
@@ -90,7 +90,7 @@ Known issues:
 - A plain copy of a special thing that an older version left in a friend's chest can stay there.
 - **Enemies that are always the same person or creature**, not picked by level, can still drop dead at once when they come back. If the host's level setting is on "own", that goes for all enemies.
 
-How it was tested: the automatic tests all pass. The fixes were then played on 1.7.104, in test versions with the same code. We set each quest to the right step for that and didn't play it from its beginning:
+How it was tested: the automatic tests all pass. The fixes were then played on 1.7.104, in test versions made on the way to this release. The two runs with two real games came before the last change to the fixes for the Soul Cairn and Kilkreath, and the runs alone after it. We set each quest to the right step for that and didn't play it from its beginning:
 
 - *Harkon's hall, two real games on one PC and a scripted third player:* the vampire left the session during the lesson. A little over a minute later the friend in the hall could fight, the door was unlocked, and they walked out through it.
 - *Telrav, one game, alone:* with one of the three guards dead he walked to the camp and the ambush began.
