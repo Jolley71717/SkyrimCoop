@@ -228,6 +228,29 @@ namespace SceneRules
 		std::set<std::uint32_t> scenes;
 	};
 
+	// ---- a phase nobody can end any more ----
+
+	// A phase with a condition of its own ends by that alone (+3ADE60, ID 24305; SE +34EC80, ID 23841). Read in the game's files: 9
+	// conditions of 2,141 scenes ask how somebody sits, and one alone wants one of the scene's own people seated, at least: DLC2MQ05's
+	// in the village, which waits for Storn. A body never sits down. Miraak's death asks for less (2, he is sitting down) and has a
+	// safeguard of its own (ApocryphaRules.h): left alone.
+	struct Seat
+	{
+		bool  only = false;      // the phase asks nothing else
+		bool  ofCast = false;    // of somebody in an alias of the quest, who isn't our player
+		bool  atLeast = false;   // sitting, that far or further (>=)
+		float state = 0.0f;      // the sit state wanted
+		bool  dead = false;      // whoever is to sit is dead in this world
+	};
+	// Long enough for their own end to be played, and for whoever leads to be heard first.
+	inline constexpr auto  SEAT_WAITS = 3s;
+	inline constexpr float SEATED = 3.0f;
+
+	[[nodiscard]] constexpr bool NeverSits(const Seat& a_seat, Clock::duration a_stood)
+	{
+		return a_seat.only && a_seat.ofCast && a_seat.atLeast && a_seat.state >= SEATED && a_seat.dead && a_stood >= SEAT_WAITS;
+	}
+
 	// ---- whose steps are done ----
 
 	// A step whose actor could not be had holds a scene of ours no longer than this in one phase.

@@ -47,6 +47,8 @@ TEST("stage moves: what puts the player somewhere is asked about, on the player 
 	CHECK(Asked("ObjectReference", "Activate", { 0, 0 }, { .playerActs = true, .door = true }));
 	CHECK(!Asked("ObjectReference", "Activate", { 0, 0 }, { .playerActs = true }));  // a lever, a chair
 	CHECK(!Asked("ObjectReference", "Activate", { 0, 0 }, { .door = true }));       // a guard goes through it
+	CHECK(Asked("ObjectReference", "Activate", { 0, 0 }, { .playerActs = true, .speaks = true }));  // the voice of a book, wherever they are
+	CHECK(!Asked("ObjectReference", "Activate", { 0, 0 }, { .speaks = true }));                     // a bard and his foe
 }
 
 TEST("stage moves: what holds the player is asked about, what lets them go is not")

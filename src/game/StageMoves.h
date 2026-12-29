@@ -57,7 +57,7 @@ namespace StageMoves
 		HoldCall{ "ObjectReference", "TranslateTo", Hold::kMove, true, "move them" },
 		HoldCall{ "ObjectReference", "SplineTranslateTo", Hold::kMove, true, "move them" },
 		HoldCall{ "ObjectReference", "SplineTranslateToRefNode", Hold::kMove, true, "move them" },
-		HoldCall{ "ObjectReference", "Activate", Hold::kDoor, false, "take them through a door" },
+		HoldCall{ "ObjectReference", "Activate", Hold::kDoor, false, "take them through a door or into a talk" },
 		HoldCall{ "Actor", "MoveToPackageLocation", Hold::kMove, true, "move them" },
 		HoldCall{ "Actor", "SetRestrained", Hold::kAlone, true, "restrain them" },
 		HoldCall{ "Actor", "SetDontMove", Hold::kAlone, true, "keep them from moving" },
@@ -90,6 +90,7 @@ namespace StageMoves
 		bool                   onPlayer = false;     // it is called on the player
 		bool                   playerActs = false;   // Activate: the player is who activates
 		bool                   door = false;         // ... and what they activate leads somewhere
+		bool                   speaks = false;       // ... or talks with whoever activates it: a person, or an object that speaks (a talking activator)
 		std::span<const float> args{};
 	};
 
@@ -108,7 +109,7 @@ namespace StageMoves
 		case Hold::kMenu:
 			return true;
 		case Hold::kDoor:
-			return a_call.playerActs && a_call.door;
+			return a_call.playerActs && (a_call.door || a_call.speaks);
 		case Hold::kControls:
 			return a_call.args.empty() || std::ranges::any_of(a_call.args, [](float a_one) { return a_one != 0.0f; });
 		case Hold::kAlone:
