@@ -1,17 +1,21 @@
-# Nobody is left in the Emperor's tower, nor in the abandoned house in Markarth, behind doors a quest locked (docs/DESIGN.md, "Shut in
-# behind a friend").
+# Nobody is left in the Emperor's tower, nor in the abandoned house in Markarth, behind doors a quest locked, nor outside of them (docs/DESIGN.md,
+# "Shut in behind a friend").
 #   tools\fastlane\fastlane.ps1 doors
 #
 # CLAIM    Two quests lock a place as somebody leaves it (DB09 70, DA10 500). Our player, still inside with every way
-#          out locked and nobody of theirs near, is set before the doors.
-# COVERS   src/game/ShutInRules.h (the tower's row, the house's), ShutIn.
-# SCENE    By the console; the friend is a bot, which says the tower's stages and stands far off.
+#          out locked and nobody of theirs near, is set before the doors. Both lock one behind a friend who went in, too (DB09 30, DA10 20):
+#          our player outside is let through it when they use it, with a friend in there or alone, and is left alone while they only stand there.
+#          One in there alone, without somebody the quest needs, is let out by it, and not in again before a friend is.
+# COVERS   src/game/ShutInRules.h (the tower's row, the house's; DOORS), ShutIn.
+# SCENE    By the console; the friend is a bot, which says the tower's stages, and stands in the tower or far off.
+#          The doors are used with the pad.
 # HAPPENED The log says who was moved; the place is read from the engine.
 # ELSE     Both doors are asked of the engine first: locked, for a key our player has not.
-# BREAK    0.7.0: our player stays inside.
+# BREAK    0.7.0: our player stays inside. 0.8.2 has no DOORS, by reading: they stay outside.
 # BACK     Load the save again afterwards, and do not save: the guards of Solitude are hostile.
-# Not in the lane: a second real game, the murder and the priest's fight themselves.
-title nobody is left in the Emperor's tower or in the abandoned house, whose doors a quest locks
+#          Of the fights the lane has only that none begins: with fighting on, a minute among the tower's guards at stage 40.
+# Not in the lane: a second real game, the murder and the priest's fight themselves, what is left of either quest after coming in.
+title nobody is left in the Emperor's tower or the abandoned house, or outside of them, behind a door a quest locked
 
 step setup
 need game
@@ -23,19 +27,130 @@ dev quest DB09
 need reply 'quest=DB09 .*enabled=0 .*current=0 ' -- a save in which it is not begun
 dev quest DA10
 need reply 'quest=DA10 .*enabled=0 .*current=0 ' -- nor this one
-bot ben --radius 0 --live 1 --seconds 600
+bot ben --radius 0 --live 1 --seconds 900
 dev session join 127.0.0.1:$PORT
 wait until bot:ben 'player [0-9]+ is here' 30
 
-step tower
+step tower-door
 need game
 dev console startquest DB09
 wait 3
-dev console coc SolitudeCastleDourEmperorsTower
+dev console coc SolitudeCastleDourEmperorsTower -- set-up: by its own door the city is outside
 wait 8
 expect engine 14 3d == 1 60
 tell bot:ben queststage 1EA58 5 -- locks the main door and the bridge's
 wait until game 'Quests: made DB09 stage 5 here' 60
+tell bot:ben queststage 1EA58 10 -- the cook and the commander are there
+wait until game 'Quests: made DB09 stage 10 here' 60
+dev console player.moveto 00037F3D -- set-up: outside, before the main door
+wait 8
+expect engine 14 3d == 1 60
+place 14 -60324 108300 -7930 180
+tell bot:ben queststage 1EA58 20
+tell bot:ben queststage 1EA58 30 -- the friend cooks in there: this stage locks it again
+wait until game 'Quests: made DB09 stage 30 here' 60
+tell bot:ben place 0 3C 0 0 0 -- and is gone, far off
+wait 3
+dev refs is 00037F3D
+need reply 'ref=00037F3D found=1 here=1 .* locked=1 ' -- scene: it is locked (engine state)
+dev walkto -60320 108050 0.5 30 20 -- to the door
+wait 25
+expect game none 'our player used the locked door' -- check: whoever only stands there is left alone
+aim 00037F3D 10
+press 00037F3D pad button a 100 -- they use it, with no friend in there
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: let in .friend in there 0, the quest.s people 1,' 15 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 cell ~ 19454$ -- check: in the tower (engine state)
+dev quest DB09
+expect reply 'quest=DB09 .*current=30 ' -- check: coming in did nothing to the quest: the murder is still to come
+
+step tower-out
+need game
+expect engine 14 cell ~ 19454$ -- scene: ours is in the tower, alone
+aim 000199D9 10
+press 000199D9 pad button a 100
+wait 6
+expect engine 14 cell ~ 19454$ -- check: with the cook there the quest's own lock holds
+dev console 0004BCC4.disable -- scene: the cook is not there
+wait 3
+aim 000199D9 10
+press 000199D9 pad button a 100 -- they use the door from inside
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: let out .friend in there 0, the quest.s people 0,' 15 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 y > 107400 -- check: before the main door (engine state)
+expect engine 14 y < 108800
+aim 00037F3D 10
+press 00037F3D pad button a 100
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: the quest can.t go on in there without a friend ' 15 -- check: not in again
+wait 3
+expect engine 14 y > 107400 -- check: still outside
+tell bot:ben place 19454 0 1524 -500 10 -- a friend is in there now
+wait 3
+aim 00037F3D 10
+press 00037F3D pad button a 100
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: let in .friend in there 1, the quest.s people 0,' 15 -- check: with them it goes on
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 cell ~ 19454$ -- check: in the tower (engine state)
+
+# The tower's own people are Penitus Oculatus and nobles, who come in with stage 40: they must take our player for the friend's company.
+step tower-calm
+need game
+dev console 0004BCC4.enable -- scene: the cook is back
+dev console 0004BCC5.disable -- scene: the commander, who waits before the door, is not in the way
+tell bot:ben queststage 1EA58 40 -- the friend and the cook bring in the soup
+wait until game 'Quests: made DB09 stage 40 here' 60
+dev console player.moveto 00037F3D -- scene: ours is outside
+wait 8
+expect engine 14 3d == 1 60
+place 14 -60322 108070 -7930 180 -- near enough to use it
+dev refs is 00037F3D
+need reply 'ref=00037F3D found=1 here=1 .* locked=1 ' -- scene: it is locked (engine state)
+dev console tcai -- scene: from here on everybody may fight
+wait 2
+aim 00037F3D 10
+press 00037F3D pad button a 100
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 40.: let in .friend in there 1,' 15 -- happened
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 cell ~ 19454$ -- happened: in the tower (engine state)
+expect engine 0005A934 3d == 1 20 -- scene: the guards and the nobles are in there
+expect engine 0005A935 3d == 1 20
+expect engine 0005A932 3d == 1 20
+expect engine 0005A92E 3d == 1 20
+expect engine 0005A931 3d == 1 20
+expect engine 0004BCCB 3d == 1 20 -- the stand-in
+expect engine 0004BCC4 3d == 1 20 -- the cook
+wait 60
+expect engine 14 cell ~ 19454$
+dev peace hostile 0005A934 14
+expect reply '^hostile=0 .*aCombat=0 ' -- check: a minute later no one in there is their enemy
+dev peace hostile 0005A935 14
+expect reply '^hostile=0 .*aCombat=0 '
+dev peace hostile 0005A92E 14
+expect reply '^hostile=0 .*aCombat=0 '
+dev peace hostile 0005A931 14
+expect reply '^hostile=0 .*aCombat=0 '
+dev peace hostile 0005A932 14
+expect reply '^hostile=0 .*aCombat=0 '
+dev peace hostile 0004BCCB 14
+expect reply '^hostile=0 .*aCombat=0 '
+dev peace hostile 0004BCC4 14
+expect reply '^hostile=0 .*aCombat=0 '
+dev console tcai -- scene: nobody fights again
+dev console player.placeatme 23ABE 1 -- set-up: a wolf, to see that the question above can be answered with yes
+wait 3
+set WOLF 'npcs list' 'local=(FF[0-9A-F]{6}) [^|]*role=run'
+dev peace hostile $WOLF 14
+expect reply '^hostile=1 .*aCombat=1 ' -- so it can say yes
+dev console $WOLF.kill
+
+step tower
+need game
+tell bot:ben place 0 3C 0 0 0 -- the friend is far off
+expect engine 14 cell ~ 19454$ -- scene: ours is in the tower
 tell bot:ben queststage 1EA58 70 -- the friend is out, and far off
 wait until game 'Quests: made DB09 stage 70 here' 60
 wait 3
@@ -49,7 +164,7 @@ expect engine 14 x < -59600
 expect engine 14 y > 107400
 expect engine 14 y < 108800
 
-step house
+step house-begin
 need game
 dev session leave -- set-up as our player's own game has it: in a session the host's game begins such a quest
 wait 3
@@ -71,6 +186,36 @@ dev session status
 need reply 'welcomed=1 '
 dev quest DA10
 need reply 'quest=DA10 .*enabled=1 ' -- scene: it is begun (engine state)
+
+step house-door
+need game
+dev console coc MarkarthOrigin
+wait 10
+expect engine 14 3d == 1 60
+dev console setstage DA10 10 -- set-up: the priest was talked to, and goes in
+dev console 000A733C.moveto 0001F31D -- set-up: he is in there
+dev console setstage DA10 15 -- set-up: a friend went in with him, and the door shut behind them
+dev console setstage DA10 20
+wait 3
+dev console player.moveto 0001CDD2
+wait 8
+expect engine 14 3d == 1 60
+place 14 -175705 6050 -3203 0
+dev refs is 0001CDD2
+need reply 'ref=0001CDD2 found=1 here=1 .* locked=1 ' -- scene: it is locked (engine state)
+wait 25
+expect engine 14 3d == 1 60
+expect game count 'ShutIn: our player used the locked door of' == 5 -- check: left alone while they only stand there
+aim 0001CDD2 10
+press 0001CDD2 pad button a 100 -- they use it, and no friend is in there any more
+wait until game 'ShutIn: our player used the locked door of the abandoned house .DA10, stage [0-9]+.: let in .friend in there 0, the quest.s people 1,' 15 -- check: the priest is in there
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 cell ~ 18BE9$ -- check: in the house (engine state)
+expect engine 000A733C 3d == 1 30 -- check: with him: the quest can go on
+
+step house
+need game
 dev console setstage DA10 500 -- the priest was attacked outside
 wait 3
 dev downed

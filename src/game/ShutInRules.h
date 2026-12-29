@@ -247,4 +247,148 @@ namespace ShutInRules
 		bool                             put = false;   // where the row says, once: a move that does not get them out is no way out either
 		bool                             seen = false;  // a friend was past the doors in this stay: the stage came from them
 	};
+
+	// ---- shut out ----
+	//
+	// The other way round: a stage locks the way in behind a friend, for a key nobody has, and our player is still outside. In their
+	// game the quest goes on all the same, so they miss it, and with that friend gone it stands still behind the door. Whoever uses
+	// the locked door is let through it, as if it were open. Nobody is taken in unasked: they may only be passing. Where the door
+	// stands, what it leads to and where one comes in are the door's own, read in the game: one a plugin has moved is followed.
+	// With no friend in there our player is let in only where the quest can go on by them alone; and whoever is in there where it
+	// can't, as the friend they came in with has left, is let out through the same door by using it.
+
+	// Somebody the rest of the quest needs in the room, by the quest's alias, from the one stage until the other.
+	struct Need
+	{
+		std::uint32_t alias = 0;
+		std::uint16_t from = 0;   // 0: from the first; before it the game has them switched off
+		std::uint16_t until = 0;  // 0: no such need
+	};
+
+	// Stages between which the quest goes on only for whoever had a talk themselves: it sets a number of the quest's own script, in the
+	// talker's game alone, and the next talk asks for it.
+	struct OwnTalk
+	{
+		const char*   script = nullptr;
+		const char*   property = nullptr;
+		std::uint16_t from = 0;
+		std::uint16_t until = 0;
+	};
+
+	struct Door
+	{
+		const char*         spotName;    // for the log
+		const char*         quest;       // its editor ID
+		std::uint32_t       door = 0;    // the one outside; Skyrim.esm's
+		std::uint32_t       inner = 0;   // ... and its other side
+		std::uint16_t       shuts = 0;   // the first stage at which it is locked behind somebody
+		std::uint16_t       over = 0;    // from this one on nobody belongs in there
+		std::uint16_t       uproar = 0;  // from this one on not while a friend is in there or before it: they are fighting their way out, and it is over in a moment. 0: never so
+		std::array<Need, 2> needs{};     // with no friend in there
+		OwnTalk             talk{};      // so too
+	};
+
+	inline constexpr std::array DOORS{
+		// "To Kill an Empire": a box inside the main door (at 20) and stage 30 lock it behind whoever goes in to cook, until 200. Alone it
+		// goes on so: at 20 Gianna (alias 2) greets anybody; at 25, where she wants a cook's hat, only whoever she has met; at 30 she asks
+		// anybody for the soup again, and at 40 walks out with it by her packages alone. The Emperor's stand-in (alias 3) is switched on by
+		// 40, and his death from 50 on sets 60, which opens the bridge. At 60 the guards are after the killer. From 70 on the tower's row
+		// in ROWS lets people out, not in
+		Door{ .spotName = "the Emperor's tower", .quest = "DB09", .door = 0x00037F3D, .inner = 0x000199D9, .shuts = 20, .over = 70, .uproar = 60,
+			.needs = { Need{ .alias = 2, .until = 50 }, Need{ .alias = 3, .from = 40, .until = 60 } },
+			.talk = { .script = "pDB09Script", .property = "pGiannaMet", .from = 25, .until = 30 } },
+		// "The House of Horrors": its only door is locked from 15 to 80. Everything in there hangs on Tyranus (alias 21): his death in the
+		// house (70) opens the cellar, whatever came before it, and the altar down there sets 80, which opens the door
+		Door{ .spotName = "the abandoned house", .quest = "DA10", .door = 0x0001CDD2, .inner = 0x00018BF9, .shuts = 15, .over = 80, .needs = { Need{ .alias = 21, .until = 70 } } },
+	};
+
+	// The row of a door, by either side of it.
+	[[nodiscard]] constexpr const Door* DoorOf(std::uint32_t a_ref)
+	{
+		for (const auto& door : DOORS) {
+			if (a_ref != 0 && (door.door == a_ref || door.inner == a_ref)) {
+				return &door;
+			}
+		}
+		return nullptr;
+	}
+
+	// Whether everybody the quest needs now is in there. a_done: a stage is; a_there: that alias is in the room, alive.
+	template <class Done, class There>
+	[[nodiscard]] constexpr bool Needed(const Door& a_door, Done&& a_done, There&& a_there)
+	{
+		return std::ranges::all_of(a_door.needs, [&](const Need& a_need) {
+			const bool asked = a_need.until != 0 && !a_done(a_need.until) && (a_need.from == 0 || a_done(a_need.from));
+			return !asked || a_there(a_need.alias);
+		});
+	}
+
+	// Whether the quest stands where only the one who had the talk can go on.
+	template <class Done>
+	[[nodiscard]] constexpr bool WantsTalk(const Door& a_door, Done&& a_done)
+	{
+		return a_door.talk.until != 0 && a_done(a_door.talk.from) && !a_done(a_door.talk.until);
+	}
+
+	struct DoorFacts
+	{
+		bool                running = false;     // the quest: one that failed or ended calls nobody in any more
+		bool                shut = false;        // Door::shuts is done here
+		bool                over = false;        // Door::over
+		bool                locked = false;      // our own door is, for a key our player hasn't got
+		bool                uproar = false;      // Door::uproar
+		bool                friendIn = false;    // a friend is in the room behind it
+		bool                friendNear = false;  // ... or outdoors where the door is, or nowhere yet (a loading screen)
+		bool                friendLost = false;  // a friend is nowhere yet
+		bool                needed = false;      // Needed
+		bool                wantsTalk = false;   // WantsTalk
+		std::optional<bool> talked;              // our player had that talk; none: the script can't be asked
+	};
+
+	enum class Through
+	{
+		kYes,
+		kNotOurs,  // the door is no matter of this: open, or locked for another reason
+		kUproar,   // the friend's fight in there first
+		kNobody,   // the quest could not go on in there
+	};
+
+	// The door is locked behind somebody by the row's quest. All else is the game's own lock.
+	[[nodiscard]] constexpr bool Ours(const DoorFacts& a_facts) { return a_facts.running && a_facts.shut && !a_facts.over && a_facts.locked; }
+
+	// Our player uses it from outside.
+	[[nodiscard]] constexpr Through JudgeIn(const DoorFacts& a_facts)
+	{
+		if (!Ours(a_facts)) {
+			return Through::kNotOurs;
+		}
+		if (a_facts.uproar && (a_facts.friendIn || a_facts.friendNear)) {
+			return Through::kUproar;
+		}
+		const bool goesOn = a_facts.needed && (!a_facts.wantsTalk || a_facts.talked.value_or(false));
+		return a_facts.friendIn || goesOn ? Through::kYes : Through::kNobody;
+	}
+
+	// ... and from inside: out, only where the quest can't go on by them alone and no friend is there. Played alone it can: everybody
+	// it needs is in there, and the talk was theirs. A script that can't be asked is taken for that.
+	[[nodiscard]] constexpr bool JudgeOut(const DoorFacts& a_facts)
+	{
+		const bool stands = !a_facts.needed || (a_facts.wantsTalk && !a_facts.talked.value_or(true));
+		return Ours(a_facts) && !a_facts.friendIn && !a_facts.friendLost && stands;
+	}
+
+	[[nodiscard]] constexpr const char* ThroughName(Through a_through)
+	{
+		switch (a_through) {
+		case Through::kYes:
+			return "let in";
+		case Through::kUproar:
+			return "not while a friend fights their way out";
+		case Through::kNobody:
+			return "the quest can't go on in there without a friend";
+		case Through::kNotOurs:
+			break;
+		}
+		return "nothing to do with it";
+	}
 }

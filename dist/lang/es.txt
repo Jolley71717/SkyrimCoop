@@ -474,3 +474,7 @@ shutin.home = Tu viaje allí ha terminado. Has vuelto a la montaña.
 shutin.tower = Las puertas de la torre están cerradas. Ahora estás fuera.
 shutin.house = La casa ha quedado cerrada. Ahora estás fuera, ante la puerta.
 shutin.hall = Las puertas del salón están cerradas. Ahora estás dentro.
+shutin.inside = La puerta está cerrada. Ahora estás dentro.
+shutin.let_out = La misión no puede seguir ahí dentro sin un amigo. Ahora estás fuera.
+shutin.uproar = Un amigo se está abriendo paso hacia la salida. Prueba la puerta otra vez en un momento.
+shutin.nobody = La misión no puede seguir ahí dentro sin un amigo en el interior.

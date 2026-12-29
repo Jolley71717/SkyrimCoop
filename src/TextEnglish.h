@@ -521,6 +521,10 @@ namespace Text
 		{ "shutin.tower", "The doors of the tower are locked. You are outside it now." },
 		{ "shutin.house", "The house is locked up for good. You are outside its door now." },
 		{ "shutin.hall", "The doors of the hall are locked. You are inside it now." },
+		{ "shutin.inside", "The door is locked. You are inside now." },
+		{ "shutin.let_out", "The quest can't go on in there without a friend. You are outside now." },
+		{ "shutin.uproar", "A friend is fighting their way out. Try the door again in a moment." },
+		{ "shutin.nobody", "The quest can't go on in there without a friend inside." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a

@@ -543,6 +543,7 @@ namespace
 			logs::warn("World: doors, locks and mechanisms are not shared in this game; a session still runs");
 		}
 		QuestMends::Install();
+		ShutIn::Install();
 		if (!QuestRewards::Install()) {
 			logs::warn("Rewards: quest rewards are each player's own in this game; a session still runs");
 		}

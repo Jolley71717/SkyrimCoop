@@ -474,3 +474,7 @@ shutin.home = Deine Reise dorthin ist zu Ende. Du bist wieder auf dem Berg.
 shutin.tower = Die Türen des Turms sind verschlossen. Du stehst jetzt davor.
 shutin.house = Das Haus ist endgültig verschlossen. Du stehst jetzt vor der Tür.
 shutin.hall = Die Türen der Halle sind verschlossen. Du bist jetzt drinnen.
+shutin.inside = Die Tür ist verschlossen. Du bist jetzt drinnen.
+shutin.let_out = Ohne einen Freund geht die Quest dort drinnen nicht weiter. Du bist jetzt draußen.
+shutin.uproar = Ein Freund kämpft sich gerade den Weg nach draußen frei. Versuch es gleich noch einmal an der Tür.
+shutin.nobody = Die Quest geht dort drinnen nur weiter, wenn ein Freund drinnen ist.

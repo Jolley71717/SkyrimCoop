@@ -474,3 +474,7 @@ shutin.home = 你在那裡的旅程已經結束。你現在回到了山上。
 shutin.tower = 塔樓的門已鎖上。你現在來到了塔外。
 shutin.house = 這座房子已被鎖死。你現在來到了門外。
 shutin.hall = 大廳的門已鎖上。你現在來到了裡面。
+shutin.inside = 門已鎖上。你現在來到了裡面。
+shutin.let_out = 沒有好友在場，任務無法在裡面繼續。你現在來到了外面。
+shutin.uproar = 一位好友正在殺出重圍。請稍後再試這扇門。
+shutin.nobody = 裡面沒有好友，任務無法繼續。
