@@ -358,7 +358,7 @@ TEST("menu: a new game together is offered at the main menu; its room lists ever
 	const auto ready = Select(friendModel, friendWorld, "ready");
 	REQUIRE(ready);
 	CHECK(ready->kind == Command::Kind::kReady && ready->value == "true");
-	CHECK(view.body == Text::Get("menu.room.body") + "\n" + Text::Get("menu.room.intro"));  // what friends see of each other before they meet
+	CHECK(view.body == Text::Get("menu.room.body") + "\n" + Text::Get("menu.room.intro") + "\n" + Text::Get("menu.room.sound"));  // what friends see of each other before they meet
 	friendWorld.room.members[1].ready = true;
 	const auto unready = Select(friendModel, friendWorld, "ready");
 	REQUIRE(unready);
@@ -375,6 +375,7 @@ TEST("menu: a new game together is offered at the main menu; its room lists ever
 	friendWorld.room.canBegin = true;
 	REQUIRE(has(late.Show(friendWorld), "room"));
 	(void)Select(late, friendWorld, "room");
+	CHECK(late.Show(friendWorld).body.ends_with(Text::Get("menu.room.sound")));  // their own start is still before them
 	const auto begin = Select(late, friendWorld, "begin");
 	REQUIRE(begin);
 	CHECK(begin->kind == Command::Kind::kBegin);

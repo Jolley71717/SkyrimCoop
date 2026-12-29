@@ -7,6 +7,7 @@
 #include "game/Changes.h"
 #include "game/Damage.h"
 #include "game/EffectRules.h"
+#include "game/Followers.h"
 #include "game/MindRules.h"
 #include "game/Minds.h"
 #include "game/NpcSync.h"
@@ -111,7 +112,7 @@ namespace Effects
 		{
 			// Ours: held back (refused here) and sent, by route; noted but not sent (no key, not another game's now,
 			// repeats); refused by the server's budget is the server's to say.
-			std::uint64_t heldBack = 0, both = 0, sent = 0, noKey = 0, notOthers = 0, repeats = 0, overflow = 0, noIndex = 0;
+			std::uint64_t heldBack = 0, both = 0, sent = 0, noKey = 0, notOthers = 0, repeats = 0, overflow = 0, noIndex = 0, notWon = 0;
 			// Ours whose conditions ask of our player: met here, and not; put on here, the NPC ours by the time they went.
 			std::uint64_t met = 0, notMet = 0, crossed = 0;
 			// Ours held back from a copy whose scripts were told of it here.
@@ -312,6 +313,13 @@ namespace Effects
 			kNotMet,
 		};
 
+		// Whether an effect takes hold on a_target by its own conditions, asked here.
+		bool Holds(const RE::Effect* a_effect, RE::Actor* a_target, RE::Actor* a_caster)
+		{
+			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
+			return holds(a_effect->baseEffect->conditions) && holds(a_effect->conditions);
+		}
+
 		// The conditions of an effect of our player's, asked here when they ask something of our player.
 		Judged JudgeConditions(const RE::Effect* a_effect, RE::Actor* a_target, RE::Actor* a_caster)
 		{
@@ -321,8 +329,7 @@ namespace Effects
 			if (!MindRules::AsksCaster(asked)) {
 				return Judged::kThere;
 			}
-			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
-			return holds(a_effect->baseEffect->conditions) && holds(a_effect->conditions) ? Judged::kMet : Judged::kNotMet;
+			return Holds(a_effect, a_target, a_caster) ? Judged::kMet : Judged::kNotMet;
 		}
 
 		// The highest level our player's calm, fear or fury works on: the spell's, with their perks (Animage, Rage and the like;
@@ -394,6 +401,11 @@ namespace Effects
 		if (EffectRules::TakesNpc(a_archetype, a_data.magnitude, Changes::NamesCreature(base), FormIds::IsRuntime(a_target->GetFormID()), a_target->GetCurrentScene() != nullptr)) {
 			route = EffectRules::Route::kTake;
 		}
+		// Bend Will wins a person over for the player of the game it takes hold in: ours, or it is lost, never the friend who runs them.
+		const bool wins = Changes::WinsOver(base);
+		if (wins) {
+			route = EffectRules::Route::kTake;
+		}
 		// Of a spell, enchantment or poison our player made (a run-time form): no other game has it, so it goes as what it is
 		// made of. A magic effect made as the game ran (none of the game's own) can't be named at all: taken here.
 		const bool madeHere = a_data.magicItem && FormIds::IsRuntime(a_data.magicItem->GetFormID());
@@ -403,16 +415,22 @@ namespace Effects
 		const auto index = IndexOf(a_data.magicItem, a_data.effect);
 		const auto judged = index && base ? JudgeConditions(a_data.effect, a_target, a_caster) : Judged::kThere;
 		const auto magnitude = index && base && MindRules::LevelCapped(a_archetype) ? LevelOf(a_caster, a_target, a_data.magicItem, a_data.magnitude) : a_data.magnitude;
+		const bool holds = !wins || Holds(a_data.effect, a_target, a_caster);
 		std::scoped_lock l{ notedLock };
-		if (judged == Judged::kNotMet) {
+		if (judged == Judged::kNotMet || !holds) {
 			++counts.notMet;  // nowhere: here the game's own check says the same
-			if (route == EffectRules::Route::kRunner && fails.size() < MAX_FAILS) {
+			if ((route == EffectRules::Route::kRunner || wins) && fails.size() < MAX_FAILS) {
 				// The engine tells the scripts before it asks the conditions (+5D1DA0).
 				fails.push_back({ .target = a_target->GetFormID(), .base = base->GetFormID() });
 			}
 			return route != EffectRules::Route::kBoth;
 		}
 		counts.met += judged == Judged::kMet ? 1 : 0;
+		if (wins && EffectRules::WinOver(true, holds, EffectRules::WonFree(false, FormIds::IsRuntime(a_target->GetFormID()), a_target->GetCurrentScene() != nullptr), index.has_value() && !madeHere,
+						noted.size() < MAX_NOTED) == EffectRules::Win::kNowhere) {
+			++counts.notWon;  // whose follower they are is asked in Frame: the list is the main thread's
+			return true;
+		}
 		if (!index) {
 			++counts.noIndex;  // an effect not of the item it came with: taken here, as before
 			return false;
@@ -649,6 +667,11 @@ namespace Effects
 			if (EffectRules::TellsScripts(one.route, runner, ourId, actor->IsDead())) {
 				Tell(actor, one.base);
 				toldOf.Told(*key, one.base, now);
+			}
+			if (Changes::WinsOver(RE::TESForm::LookupByID<RE::EffectSetting>(one.base)) && !EffectRules::WonFree(Followers::IsFriends(key->id), key->IsSpawn(), actor->GetCurrentScene() != nullptr)) {
+				++counts.notWon;
+				logs::info("Effects: {:08X} is not won over: a friend's follower, or in a scene", key->id);
+				continue;
 			}
 			if (one.route == EffectRules::Route::kTake && runner != ourId) {
 				if (taking.size() < MAX_NOTED) {
@@ -994,10 +1017,10 @@ namespace Effects
 			c = counts;
 		}
 		return std::format(
-			"active={} ours: heldBack={} both={} sent={} noKey={} notOthers={} repeats={} overflow={} noIndex={} waiting={} byKind={} | theirs: heard={} applied={} refusedByGame={} "
+			"active={} ours: heldBack={} both={} sent={} noKey={} notOthers={} repeats={} overflow={} noIndex={} notWon={} waiting={} byKind={} | theirs: heard={} applied={} refusedByGame={} "
 			"notOurs={} noActor={} dead={} noItem={} noStandIn={} byKind={} | slowTime: sent={} heard={} shared={} far={} elsewhere={} refused={} | made: sent={} applied={} full={} | "
 			"looks: sent={} heard={} shown={} notHere={} ours={} none={} | conditions: met={} notMet={} | crossed={} | told={} toldBefore={}",
-			active ? 1 : 0, c.heldBack, c.both, c.sent, c.noKey, c.notOthers, c.repeats, c.overflow, c.noIndex, waiting, held.empty() ? "none" : held, c.heard, c.applied,
+			active ? 1 : 0, c.heldBack, c.both, c.sent, c.noKey, c.notOthers, c.repeats, c.overflow, c.noIndex, c.notWon, waiting, held.empty() ? "none" : held, c.heard, c.applied,
 			c.refusedByGame, c.notOurs, c.noActor, c.dead, c.noItem, c.noStandIn, applied.empty() ? "none" : applied, c.slowSent, c.slowHeard, c.slowShared, c.slowFar, c.slowElsewhere,
 			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone, c.met, c.notMet, c.crossed, c.told, c.toldBefore);
 	}

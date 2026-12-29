@@ -38,6 +38,9 @@ namespace Changes
 
 	// Whether an effect's script names a creature. Any thread.
 	[[nodiscard]] bool NamesCreature(const RE::EffectSetting* a_base);
+	// Whether an effect's script makes its target an ally of the game's own player (ChangeRules::WinsOver): known once the scripts of
+	// all effects that are a script's doing were read, a moment after the session began. Any thread.
+	[[nodiscard]] bool WinsOver(const RE::EffectSetting* a_base);
 	// An effect took hold on an actor here (the magic target hook). Any thread.
 	void Touched(RE::MagicTarget* a_target, const RE::MagicTarget::AddTargetData& a_data);
 	// The script of a boss takes him out of our world for a moment (Bosses): if this game runs him he is held through it, and the

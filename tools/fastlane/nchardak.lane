@@ -51,19 +51,23 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
 wait 3
 
-# The friend's cube opens it and is handed back. What a real game says of it: the use, the pedestal's animation, the seal open.
+# Our player presses the pedestal in vain, and the friend's cube opens it and is handed back. What a real game says of it: the use, the pedestal's animation, the seal open.
 step door
 need game
-tell bot:friend use 0401D4C2 040173BB:1
+dev use 0401D4C2 -- our player presses it first, and has no cube
+wait 1
+tell bot:friend use 0401D4C2 -- as a real game says it: no cube is lent for it
 wait until game 'World: player [0-9]+ used 0401D4C2, which holds an item' 20 -- happened
 tell bot:friend piece 0401D4C2 Forward 040142F1
 tell bot:friend door 0401D4C1 open
-wait 15
-wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 5 -- happened: its script runs here
+wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 4 -- check: its script runs here as soon as the pedestal rests, though our player used it just before
+wait 3
 dev script 0401D4C1
 expect reply 'isSealed_var=0' -- check: the seal is off here too, by its script's own word
 dev refs is 0401753B
-expect reply 'blocked=0' -- check: and our player can go through the door
+expect reply 'blocked=0' -- check: and our player can go through the door, seconds after the friend
+wait 10
+wait until game 'World: use [0-9]+ of 0401D4C2 left it as it was: 0 effect' 5 -- check: what the friend's use did is not said as our player's
 dev drops count 040173BB
 expect reply 'count=0$' -- check: with no cube given to us for it
 
@@ -187,8 +191,8 @@ wait 5
 tell bot:friend use 0401D4C2 040173BB:1
 tell bot:friend piece 0401D4C2 Forward 040142F1
 wait until game 'World: player [0-9]+ used 0401D4C2, which holds an item' 20
-wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 40 -- happened: what the friend's game said before that was heard too
-wait 8
+wait until game 'Held: 0401D4C2 is run once more for a friend.s use that kept nothing' 2 -- happened: what the friend's game said before that was heard too
+wait 14 -- the cube lent for the use goes back
 dev drops count 040173BB
 expect reply 'count=3$' -- check: a cube handed back in the friend's game goes neither out of our bag nor into it
 expect game none 'Held: 0401C71[7] is run once more' -- check: its script never ran for the refused use

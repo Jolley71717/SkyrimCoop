@@ -555,6 +555,48 @@ namespace HeldRules
 		return a_said.mechanism != 0 && std::ranges::any_of(a_said.effects, [&](const Protocol::UseEffect& a_e) { return a_e.ref == a_said.mechanism && a_e.what == Protocol::UseEffect::kAnim; });
 	}
 
+	// How long our own runs leave a thing alone after a use or a run at it. Most scripts don't say when they are done, so the time is long.
+	// One whose state says that it rests (Place::full) may have a friend's use sooner (Passes): the seal of a door drew open at once, and the
+	// door let nobody through for as long as our player had pressed its pedestal just before, without a cube.
+	class Quiet
+	{
+	public:
+		// a_soon: from when on a thing at rest by its state may have a run for a friend's use.
+		void Hush(std::uint32_t a_ref, Clock::time_point a_until, Clock::time_point a_soon)
+		{
+			auto& one = all[a_ref];
+			one.until = (std::max)(one.until, a_until);
+			one.soon = (std::max)(one.soon, a_soon);
+		}
+		[[nodiscard]] bool Has(std::uint32_t a_ref) const { return all.contains(a_ref); }
+		[[nodiscard]] bool Over(std::uint32_t a_ref, Clock::time_point a_now) const
+		{
+			const auto it = all.find(a_ref);
+			return it == all.end() || it->second.until <= a_now;
+		}
+		// Whether its state is worth asking now.
+		[[nodiscard]] bool Soon(std::uint32_t a_ref, Clock::time_point a_now) const
+		{
+			const auto it = all.find(a_ref);
+			return it == all.end() || it->second.soon <= a_now;
+		}
+		// ... and it was: whether the run may begin. a_rests: by its state; none: its script has no such states.
+		[[nodiscard]] bool May(std::uint32_t a_ref, bool a_rests, Clock::time_point a_now) const { return Over(a_ref, a_now) || (a_rests && Soon(a_ref, a_now)); }
+		void Look(Clock::time_point a_now)
+		{
+			std::erase_if(all, [&](const auto& a_one) { return a_one.second.until <= a_now; });
+		}
+		void Clear() { all.clear(); }
+
+	private:
+		struct One
+		{
+			Clock::time_point until{};
+			Clock::time_point soon{};
+		};
+		std::unordered_map<std::uint32_t, One> all;
+	};
+
 	// Friends' uses that handed the item straight back (Kept): there is no word on such a thing, and what the use did near it is more than
 	// can be seen from outside (a sealed door's script lets nobody through until it was told itself). So the thing's own script is run here
 	// once for each, told of an item (Answers), as the friend's was.

@@ -244,6 +244,25 @@ namespace EffectRules
 		return a_namesCreature && !a_spawn && !a_scene && (a_archetype == kScript || a_magnitude <= SCRIPT_ALONE);
 	}
 
+	// What wins a person over (Bend Will's second word) makes them an ally of the player of the game it takes hold in: ours, or it is
+	// lost. a_others: another game runs them; a_holds: its conditions do, so it does something to them at all; a_free: they can change
+	// hands for it (WonFree); a_named: it can be named to be put on later; a_room: and there is room to keep it till then.
+	enum class Win
+	{
+		kHere,     // at once: ours to run, or nobody's
+		kTake,     // once our game runs them
+		kNowhere,  // never on a copy: it would be the ally of nobody, or of the friend who runs them
+	};
+	[[nodiscard]] constexpr Win WinOver(bool a_others, bool a_holds, bool a_free, bool a_named, bool a_room)
+	{
+		return !a_others ? Win::kHere : a_holds && a_free && a_named && a_room ? Win::kTake : Win::kNowhere;
+	}
+
+	// Whether a person another game runs may be taken over to be won over. The game keeps such an effect off a player's follower by the
+	// teammate mark, which a friend's has in the friend's game alone (a_friends): theirs stays theirs. One made as a game ran (a_spawn)
+	// can't change hands, and one in a scene under way (a_scene) is not taken out of it, as in TakesNpc.
+	[[nodiscard]] constexpr bool WonFree(bool a_friends, bool a_spawn, bool a_scene) { return !a_friends && !a_spawn && !a_scene; }
+
 	[[nodiscard]] constexpr std::string_view RouteName(Route a_route)
 	{
 		switch (a_route) {

@@ -6,6 +6,7 @@
 #include "game/HeldRules.h"
 #include "game/HeldScripts.h"
 #include "game/PexRead.h"
+#include "game/UseRules.h"
 
 #include <algorithm>
 #include <array>
@@ -1018,6 +1019,60 @@ TEST("held: a friend's use that handed the item straight back is made here once,
 	(void)passes.Heard(0x10, 2, 50);
 	passes.Clear();
 	CHECK(!passes.Any());
+}
+
+TEST("held: a friend's use that kept nothing runs the script at once, and touches nothing in our bag, not a cube lent for that very use")
+{
+	using Do = HeldRules::Answers::Do;
+	using Answer = HeldRules::Answers::Answer;
+	HeldRules::Answers told{ { 0x20, 1 }, true };
+	CHECK((told.Count(true, false, 1) == Answer{ Do::kSay, 1 }));
+	CHECK((told.Take(true, 1) == Answer{ Do::kSay, 1 }));  // one there, on loan: not taken
+	CHECK((told.Give(true, true) == Answer{ Do::kSay, 1 }));  // and none given
+	const auto held = SourceTree::WithoutComments(SourceTree::Read("src/game/Held.cpp"));
+	const auto pass = held.find("void Pass(");
+	const auto begin = held.find("void Begin(");
+	REQUIRE(pass != std::string::npos && begin != std::string::npos && begin < pass);
+	const auto passes = held.substr(pass, held.find("void EraseBusy(", pass) - pass);
+	CHECK(!passes.contains("LentToUs"));  // a loan lasts ten seconds, and is no matter of this run's
+	CHECK(passes.contains("if (place->busy || !quiet.May(a_ref, place->full.has_value(), a_now)) {"));
+	const auto ends = passes.find("WorldObjects::EndUse(a_ref);");
+	CHECK(ends < passes.find("Send(ref"));
+	CHECK(held.substr(begin, pass - begin).contains("LentToUs"));  // a run that may move what is in the bag waits for it still
+	CHECK(held.contains("quiet.Hush(a_place.ref, now + QUIET, now + BEGINS);"));
+}
+
+TEST("held: after our own player's use a friend's is made as soon as the thing's state says that it rests; one that can't say waits its time out")
+{
+	HeldRules::Quiet quiet;
+	CHECK(quiet.May(0x10, false, T0));
+	quiet.Hush(0x10, T0 + 10s, T0 + 2s);
+	CHECK(quiet.Has(0x10) && !quiet.Over(0x10, T0 + 9s) && quiet.Over(0x10, T0 + 10s));
+	CHECK(!quiet.Soon(0x10, T0 + 1s) && !quiet.May(0x10, true, T0 + 1s));  // our use's script may not have begun
+	CHECK(quiet.May(0x10, true, T0 + 2s));
+	CHECK(!quiet.May(0x10, false, T0 + 9s) && quiet.May(0x10, false, T0 + 10s));
+	quiet.Hush(0x10, T0 + 3s, T0 + 3s);  // looked at, and busy: again in a moment, and nothing of the ten seconds is lost
+	CHECK(!quiet.Soon(0x10, T0 + 2s) && quiet.May(0x10, true, T0 + 3s) && !quiet.Over(0x10, T0 + 9s));
+	quiet.Look(T0 + 9s);
+	CHECK(quiet.Has(0x10));
+	quiet.Look(T0 + 10s);
+	CHECK(!quiet.Has(0x10));
+}
+
+TEST("held: what our run for a friend's use does is not said as our player's use of the same thing just before")
+{
+	UseRules::Capture capture;
+	using Tells = UseRules::Capture::Tells;
+	capture.Begin(5, 0x10, T0, Tells::kWaits);  // pressed without a cube
+	capture.Begin(6, 0x11, T0);
+	CHECK(capture.Add(5, 0x10, Protocol::UseEffect::kAnim, "Forward", T0 + 1s));
+	capture.End(0x10, T0 + 3s);
+	CHECK(!capture.Add(5, 0x10, Protocol::UseEffect::kAnim, "Forward", T0 + 3s));  // a friend's game would run its script for it, and shut the door
+	CHECK(capture.Add(6, 0x11, Protocol::UseEffect::kAnim, "Forward", T0 + 3s));   // another thing's
+	CHECK(capture.Watched(T0 + 3s).size() == 1);
+	CHECK(capture.Decide(5, true).size() == 1);  // what it did before is said still
+	capture.End(0x11, T0 + 60s);
+	CHECK(capture.Watched(T0 + 10s).empty());  // never made longer
 }
 
 TEST("held: of a use from before our player came the script is run till it ends as the last word says, twice at most")

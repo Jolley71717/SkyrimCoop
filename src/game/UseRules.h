@@ -615,6 +615,16 @@ namespace UseRules
 			}
 			watches.push_back({ .seq = a_seq, .mechanism = a_mechanism, .start = a_now, .until = a_now + WATCH_FOR, .lastSent = a_now, .tells = a_tells });
 		}
+		// A run of ours for a friend's use of a_mechanism begins at a_now: what it does is none of our player's use just before. Said as
+		// theirs it would run the script in the friends' games once more, and shut the door again there.
+		void End(std::uint32_t a_mechanism, Clock::time_point a_now)
+		{
+			for (auto& watch : watches) {
+				if (watch.mechanism == a_mechanism) {
+					watch.until = (std::min)(watch.until, a_now);
+				}
+			}
+		}
 		[[nodiscard]] Tells Told(std::uint32_t a_seq) const
 		{
 			const auto it = std::ranges::find(watches, a_seq, &Watch::seq);

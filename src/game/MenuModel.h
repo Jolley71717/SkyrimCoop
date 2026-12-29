@@ -1551,7 +1551,9 @@ namespace MenuModel
 				if (a_world.role == Role::kNone || !a_world.welcomed) {
 					return Text::Get(a_world.role == Role::kHost ? "menu.starting" : "menu.joining");
 				}
-				return Text::Get(a_world.room.started ? "menu.room.started" : "menu.room.body") + "\n" + Text::Get("menu.room.intro");
+				// Without sound the ride's talk never ends, in the game alone too: said to whoever has their own start before them.
+				return Text::Get(a_world.room.started ? "menu.room.started" : "menu.room.body") + "\n" + Text::Get("menu.room.intro") +
+				       (!a_world.room.started || a_world.room.canBegin ? "\n" + Text::Get("menu.room.sound") : std::string{});
 			case Page::kChat:
 				return a_world.chat.empty() ? Text::Get("chat.none") : std::string{};
 			case Page::kPlayers:

@@ -5,6 +5,7 @@
 #include "Protocol.h"
 #include "ServerFixture.h"
 #include "../bot/Script.h"
+#include "SourceTree.h"
 #include "game/ChangeRules.h"
 #include "game/EffectRules.h"
 
@@ -76,6 +77,72 @@ TEST("change rules: an effect that is all its script's, which names a creature, 
 	CHECK(!TakesNpc(EffectRules::kScript, 0.0f, true, true, false));    // another game's spawn can't change hands
 	CHECK(!TakesNpc(EffectRules::kScript, 0.0f, true, false, true));  // in a scene under way
 	CHECK(EffectRules::RouteName(EffectRules::Route::kTake) == "take");
+}
+
+namespace
+{
+	using PexRead::Instruction;
+
+	// An effect's script with that OnEffectStart, in the shape of the game's own.
+	PexRead::Script Begins(std::vector<Instruction> a_code, std::string a_name = "OnEffectStart")
+	{
+		return { .name = "Effect", .functions = { { .name = std::move(a_name), .params = { { "akTarget", "Actor" }, { "akCaster", "Actor" } }, .code = std::move(a_code) } } };
+	}
+	Instruction Teammate(std::string a_on, std::int8_t a_is) { return { .op = PexRead::kCallMethod, .args = { "SetPlayerTeammate", std::move(a_on), "::NoneVar", "", "" }, .truths = { -1, -1, -1, a_is, 0 } }; }
+}
+
+TEST("change rules: a script that makes its target the player's ally as it begins, whatever else is so, wins them over")
+{
+	using ChangeRules::WinsOver;
+	CHECK(WinsOver(Begins({ Teammate("akTarget", 1), { .op = PexRead::kCallMethod, .args = { "StopCombat", "akTarget", "::NoneVar" } } })));  // Bend Will
+	CHECK(WinsOver(Begins({ { .op = PexRead::kAssign, .args = { "selfRef", "akTarget" } }, Teammate("SELFREF", 1) })));                         // the spider's scroll
+	CHECK(!WinsOver(Begins({ Teammate("akCaster", 1) })));
+	CHECK(!WinsOver(Begins({ Teammate("akTarget", 0) })));
+	CHECK(!WinsOver(Begins({ Teammate("akTarget", 1) }, "OnEffectFinish")));
+	CHECK(!WinsOver(Begins({ { .op = PexRead::kJumpUnless, .args = { "::bMakePlayerTeammate_var", "" } }, Teammate("akTarget", 1) })));  // Animal Allegiance: a property says
+	CHECK(!WinsOver(Begins({ { .op = PexRead::kAssign, .args = { "one", "akTarget" } }, { .op = PexRead::kAssign, .args = { "one", "akCaster" } }, Teammate("one", 1) })));
+	CHECK(!WinsOver(Begins({})));
+}
+
+TEST("change rules: a person is won over once ours to run, never as a friend's copy, and no longer than they are ours")
+{
+	using EffectRules::Win;
+	using EffectRules::WinOver;
+	CHECK(WinOver(false, true, true, true, true) == Win::kHere);
+	CHECK(WinOver(false, false, false, false, false) == Win::kHere);
+	CHECK(WinOver(true, true, true, true, true) == Win::kTake);
+	CHECK(WinOver(true, false, true, true, true) == Win::kNowhere);
+	CHECK(WinOver(true, true, false, true, true) == Win::kNowhere);
+	CHECK(WinOver(true, true, true, false, true) == Win::kNowhere);
+	CHECK(WinOver(true, true, true, true, false) == Win::kNowhere);
+	CHECK(ChangeRules::EndsWon(3, 2));
+	CHECK(!ChangeRules::EndsWon(2, 2));
+	CHECK(!ChangeRules::EndsWon(0, 2));  // nobody's: it runs out by itself, as alone
+	const auto effects = SourceTree::WithoutComments(SourceTree::Read("src/game/Effects.cpp"));
+	const auto wins = effects.find("const bool wins = Changes::WinsOver(base);");
+	REQUIRE(wins != std::string::npos);
+	CHECK(effects.find("route = EffectRules::Route::kTake;", wins) < effects.find("const bool madeHere", wins));
+	const auto changes = SourceTree::WithoutComments(SourceTree::Read("src/game/Changes.cpp"));
+	CHECK(changes.contains("ChangeRules::EndsWon(NpcSync::RunnerOf({ actor->GetFormID(), 0 }), ourId)"));
+	CHECK(changes.contains("won->Dispel(true);"));
+	CHECK(changes.contains("EndWon(now);"));
+	CHECK(changes.contains("active = true;\n\t\tReadWins();"));
+}
+
+TEST("change rules: a friend's follower is not won over, nor somebody in a scene or one a friend's game made")
+{
+	using EffectRules::WonFree;
+	CHECK(WonFree(false, false, false));
+	CHECK(!WonFree(true, false, false));  // the mark that keeps the effect off a follower is in the friend's game alone
+	CHECK(!WonFree(false, true, false));
+	CHECK(!WonFree(false, false, true));
+	const auto effects = SourceTree::WithoutComments(SourceTree::Read("src/game/Effects.cpp"));
+	CHECK(effects.contains("WonFree(false, FormIds::IsRuntime(a_target->GetFormID()), a_target->GetCurrentScene() != nullptr)"));
+	const auto frame = effects.find("void Frame(");
+	const auto asks = effects.find("!EffectRules::WonFree(Followers::IsFriends(key->id), key->IsSpawn(), actor->GetCurrentScene() != nullptr)", frame);
+	const auto claims = effects.find("Protocol::ClaimWhy::kChange", frame);
+	REQUIRE(frame != std::string::npos && asks != std::string::npos && claims != std::string::npos);
+	CHECK(asks < claims);  // before the server is asked for them
 }
 
 TEST("change rules: a script's property names a creature by its type, whatever its capitals")

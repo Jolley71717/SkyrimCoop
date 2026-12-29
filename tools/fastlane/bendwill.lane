@@ -1,0 +1,112 @@
+# Bend Will's second word on a person a friend's game runs makes them our player's ally, and only for its thirty seconds
+# (docs/DESIGN.md, "Won over").
+#   tools\fastlane\fastlane.ps1 bendwill
+#
+# CLAIM    A friend's own follower is not won over. Anybody else sides with the player who shouted, and is as before once it is over, or once a friend's game runs them, or in a
+#          save made meanwhile.
+# COVERS   ChangeRules::WinsOver and EndsWon, EffectRules::WinOver, Changes (ReadWins, EndWon), Effects::Forwards.
+# ENGINE   The effect's script (0401FF1F, spells 0401FF1E and 040179E1) sets the teammate mark on its target as it begins and takes it off
+#          as it ends, each time for the game it runs in. `followers` lists who has that mark here.
+# SCENE    By the console: the inn, the shout known. The friend is a bot, whose game runs the innkeeper's man. The shout is played by the pad.
+# HAPPENED Our game asks for the man and gets him; the friend's game hears whose he is.
+# ELSE     Before the shout nobody has the mark.
+# BREAK    The unit tests, red without each rule. On 0.8.3, by reading: the effect goes to the friend's game, and `ours` stays none.
+# BACK     It writes a save of its own (SkyrimCoopLaneBend). Load a save after it.
+# Not in the lane: a second real game, so the friend's own view of him; the third word on a dragon.
+title a person won over by our player's Bend Will is ours, and nobody's once it is over
+
+step setup
+need game
+dev godmode on
+dev console coc RiverwoodSleepingGiantInn -- scene
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20 -- scene: the innkeeper's man
+dev console player.addshout 040179D8 -- scene: Bend Will, two words of it
+dev console player.teachword 040179D9
+dev console player.unlockword 040179D9
+dev console player.teachword 040179DA
+dev console player.unlockword 040179DA
+dev 'quests word 040179DA'
+need reply 'known=1 unlocked=1 shout=1'
+dev console player.setav shoutrecoverymult 0 -- scene: no wait between shouts
+dev actions equip voice 040179D8
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+place 14 -265 -341 0 0 -- scene: nobody stands between them and him
+bot friend --live 1 --x -355 --y -231 --radius 1 --face 180 --seconds 400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+set ME 'session status' 'player=([0-9]+)'
+dev changes
+need reply ' wins=[1-9]' -- scene: such effects were found by their scripts
+dev followers
+need reply ' ours=none ' -- scene: nobody is with our player
+
+step follower
+need game
+# He is the friend's own follower: the game leaves one alone by the teammate mark, which he has in the friend's game only.
+tell bot:friend follower 13486
+wait until bot:friend 'follower 00013486 player [0-9]+ .ours.' 20
+tell bot:friend claim 13486 follower
+tell bot:friend keep 13486 13479
+wait until game 'Followers: our 00013486 is out of sight' 30 -- scene: a copy shows the friend's
+set COPY 'npcs 00013486' ' local=(FF[0-9A-F]{6}) '
+expect engine $COPY 3d == 1 10
+aim $COPY 10
+dev pad button rb 1200
+wait 5
+dev effects
+expect reply ' notWon=[1-9]' -- check: the shout struck him, and he was not won over
+dev npcs 00013486
+expect reply ' role=copy ' -- check: the friend's game runs him still
+dev followers
+expect reply ' owners=00013486:[0-9]+ ' -- check: and he is the friend's follower
+expect reply ' ours=none '
+tell bot:friend dismiss 13486
+wait 8
+
+step won
+need game
+tell bot:friend claim 13486 fight
+tell bot:friend keep 13486 13479
+wait until game 'NPCs: 00013486 is run by player [0-9]+ now' 15
+placed 00013486 -265 -231 0 180
+dev crime 00013486
+need reply 'copy=1 ' -- scene: a copy here
+aim 00013486 10
+dev pad button rb 1200
+wait until game 'NPCs: 00013486 is run here now' 8 -- happened: our game asked for him, and has him
+wait 3
+dev followers
+expect reply ' ours=[^ ]*00013486' -- check: with our player
+expect bot:friend has 'owner 00013486 player $ME' -- check: and the friend's game hears who runs him
+wait 32 -- its thirty seconds
+dev followers
+expect reply ' ours=none ' -- check: over
+expect engine 00013486 3d == 1
+
+step taken
+need game
+aim 00013486 10
+dev pad button rb 1200
+wait 4
+dev followers
+need reply ' ours=[^ ]*00013486' -- scene: won over again
+dev console save SkyrimCoopLaneBend -- scene: saved while he is our player's
+wait 5
+tell bot:friend claim 13486 change -- the friend's own effect takes him over
+tell bot:friend keep 13486 13479
+wait until game 'NPCs: 00013486 is run by player [0-9]+ now' 10 -- happened
+wait until game 'Changes: 00013486 is our player.s ally no more' 5 -- check
+wait 3
+dev followers
+expect reply ' ours=none ' -- check: nobody's here
+
+step loaded
+need game
+dev console load SkyrimCoopLaneBend
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+expect game count 'is our player.s ally no more' >= 2 -- check: the save has the effect in it, and the friend's game runs him: ended here
+dev followers
+expect reply ' ours=none ' -- check

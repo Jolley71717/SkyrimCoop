@@ -130,6 +130,7 @@ menu.room.in_world = Um novo jogo espera por você. Volte ao menu principal para
 menu.room.body = Todos que entrarem aqui começam um novo jogo com você. O anfitrião inicia quando todos estiverem prontos.
 menu.room.started = O novo jogo começou. Cada um joga a própria abertura, e vocês se encontram ao sair de Helgen.
 menu.room.intro = Durante a viagem de carroça, seus amigos ficam sentados na sua carroça se houver lugar. Depois, vocês não se veem até sair de Helgen.
+menu.room.sound = Veja se o som está funcionando antes de começar. Sem ele, a viagem de carroça até Helgen nunca termina.
 menu.room.member = Um jogador na sala de espera.
 menu.ready = Estou pronto
 menu.ready.what = Diga que você está pronto. Selecione de novo para desfazer.

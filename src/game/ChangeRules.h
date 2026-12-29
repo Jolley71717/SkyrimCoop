@@ -1,9 +1,13 @@
 #pragma once
 
+#include "game/PexRead.h"
+
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // Changed targets (docs/DESIGN.md, "Changed targets"): the rules, free of the game. The game's side is src/game/Changes.cpp;
 // tests/ChangeTests.cpp.
@@ -42,6 +46,40 @@ namespace ChangeRules
 		}
 		return false;
 	}
+
+	// Whether an effect's script wins its target over for the player: as it begins, and whatever else is so, it makes the target
+	// itself a teammate of the player's (Bend Will's second word on a person, a mind control spider's scroll), who is that game's own.
+	// One that does so only on a condition (Animal Allegiance's script, by a property) says nothing.
+	[[nodiscard]] inline bool WinsOver(const PexRead::Script& a_script)
+	{
+		return std::ranges::any_of(a_script.functions, [](const PexRead::Function& a_function) {
+			if (!PexRead::Same(a_function.name, "OnEffectStart") || a_function.params.empty()) {
+				return false;
+			}
+			std::vector<std::string_view> targets{ a_function.params.front().name };
+			const auto                    isTarget = [&](std::string_view a_name) { return std::ranges::any_of(targets, [&](std::string_view a_one) { return PexRead::Same(a_one, a_name); }); };
+			for (const auto& one : a_function.code) {
+				if (one.op == PexRead::kJump || one.op == PexRead::kJumpIf || one.op == PexRead::kJumpUnless || one.op == PexRead::kReturn) {
+					return false;
+				}
+				if ((one.op == PexRead::kAssign || one.op == PexRead::kCast) && one.args.size() >= 2) {
+					const bool is = isTarget(one.args[1]);
+					std::erase_if(targets, [&](std::string_view a_one) { return PexRead::Same(a_one, one.args[0]); });
+					if (is) {
+						targets.push_back(one.args[0]);
+					}
+				}
+				if (one.op == PexRead::kCallMethod && one.args.size() >= 4 && PexRead::Same(one.args[0], "SetPlayerTeammate") && isTarget(one.args[1])) {
+					return one.truths.size() >= 4 && one.truths[3] == 1;
+				}
+			}
+			return false;
+		});
+	}
+
+	// Whether such an effect on an NPC here is ended by us: it holds for the player whose game runs the NPC. Taken over by another
+	// game, or run by another as a save with the effect in it is loaded, ours would stay our player's ally there for good.
+	[[nodiscard]] constexpr bool EndsWon(std::uint32_t a_runner, std::uint32_t a_ourId) { return a_runner != 0 && a_runner != a_ourId; }
 
 	// Whether an NPC of ours that another game has changed is kept unseen here. It stays in our world all the while: never
 	// disabled, so nothing of this is in a save, and a cell let go of takes no more with it than any other: a_attached, its cell's
