@@ -23,6 +23,8 @@ on:
   pull_request_target:
     types: [opened, reopened, synchronize, labeled]
 
+cache-mode: none  # GitHub refuses this workflow any cache, read or write
+
 permissions:
   pull-requests: write
   issues: write

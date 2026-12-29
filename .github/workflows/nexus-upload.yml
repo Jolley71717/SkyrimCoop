@@ -21,6 +21,8 @@ on:
         type: boolean
         default: false
 
+cache-mode: none  # GitHub refuses this workflow any cache, read or write
+
 permissions:
   contents: read
 
