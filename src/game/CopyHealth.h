@@ -765,8 +765,8 @@ namespace CopyHealth
 		// A death heard this soon after a stage is the one the stage answers. A script sets the stage the moment they die, while the
 		// death goes out with its runner's next scan of them (250 ms) and stages are taken in before deaths, so the stage is mostly
 		// heard first; the rest is for a slow line.
-		// The accepted miss: one who is raised and dies anew within these seconds lives again, and can be killed again. The other way
-		// round, one the quest needs would stay dead for good.
+		// The accepted miss: a new death of one just raised, heard within three seconds of the stage, is taken for the old one: they live
+		// again, and can be killed again. The other way round, one the quest needs would stay dead for good.
 		static constexpr auto ANSWERS = 3s;
 
 		// The engine's resurrect of a dead one, loaded (the hook, any thread: the caller locks).

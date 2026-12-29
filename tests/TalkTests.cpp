@@ -779,23 +779,67 @@ TEST("talk rules: a menu with no speaker is shut at once, again a while later, a
 {
 	Speakerless menu;
 	const auto  t0 = std::chrono::steady_clock::now();
-	CHECK(!menu.Frame(false, false, HULDA, t0));                 // no menu
-	CHECK(!menu.Frame(true, true, HULDA, t0));                   // a speaker: a talk as ever
+	CHECK(!menu.Frame(false, false, HULDA, false, 100.0f, t0));                 // no menu
+	CHECK(!menu.Frame(true, true, HULDA, false, 100.0f, t0));                   // a speaker: a talk as ever
 	CHECK(menu.Claimed(t0) == 0u);
-	CHECK(menu.Frame(true, false, HULDA, t0));                   // no speaker: shut at once
+	CHECK(menu.Frame(true, false, HULDA, false, 100.0f, t0));                   // no speaker: shut at once
 	CHECK(menu.Claimed(t0) == HULDA);
-	CHECK(!menu.Frame(true, false, HULDA, t0 + 100ms));          // its hide plays out
-	CHECK(menu.Frame(true, false, HULDA, t0 + Speakerless::SHUT_AGAIN));  // still open: again
-	CHECK(menu.Frame(true, false, 0, t0 + 2 * Speakerless::SHUT_AGAIN));
-	CHECK(!menu.Frame(true, false, 0, t0 + 10s));                // MAX_SHUTS a menu
+	CHECK(!menu.Frame(true, false, HULDA, false, 100.0f, t0 + 100ms));          // its hide plays out
+	CHECK(menu.Frame(true, false, HULDA, false, 100.0f, t0 + Speakerless::SHUT_AGAIN));  // still open: again
 	CHECK(menu.Claimed(t0 + Speakerless::SHUT_AGAIN + Speakerless::CLAIM_FOR - 1ms) == HULDA);
 	CHECK(menu.Claimed(t0 + Speakerless::SHUT_AGAIN + Speakerless::CLAIM_FOR) == 0u);
-	CHECK(!menu.Frame(false, false, 0, t0 + 11s));               // closed: the next menu starts afresh
-	CHECK(menu.Frame(true, false, 0, t0 + 12s));                 // a menu with no NPC known is shut too
-	CHECK(menu.Claimed(t0 + 12s) == 0u);
-	menu.Frame(true, false, HULDA, t0 + 20s);
+	for (int i = 2; i < 60; ++i) {
+		CHECK(menu.Frame(true, false, 0, false, 100.0f, t0 + i * Speakerless::SHUT_AGAIN));  // and again: never given up
+	}
+	CHECK(!menu.Frame(false, false, 0, false, 100.0f, t0 + 61s));               // closed: the next menu starts afresh
+	CHECK(menu.Frame(true, false, 0, false, 100.0f, t0 + 61s + 1ms));           // a menu with no NPC known is shut too
+	CHECK(menu.Claimed(t0 + 62s) == 0u);
+	menu.Frame(true, false, HULDA, false, 100.0f, t0 + 70s);
 	menu.Clear();
-	CHECK(menu.Claimed(t0 + 20s) == 0u);
+	CHECK(menu.Claimed(t0 + 70s) == 0u);
+}
+
+TEST("talk rules: a menu whose speaker the game has still to start is given a while, and not a moment more")
+{
+	const auto t0 = std::chrono::steady_clock::now();
+	const auto over = Speakerless::WAIT_FOR;
+	CHECK(over > 5s);  // the game's own timer before it starts the talk
+	{
+		Speakerless menu;  // the speaker comes: never shut
+		CHECK(!menu.Frame(true, false, HULDA, true, 100.0f, t0));
+		CHECK(menu.Claimed(t0) == HULDA);  // the session hears of the talk meanwhile
+		CHECK(!menu.Frame(true, false, HULDA, true, 100.0f, t0 + over - 1ms));
+		CHECK(!menu.Frame(true, true, HULDA, false, 100.0f, t0 + over));
+		CHECK(!menu.Frame(true, true, HULDA, false, 100.0f, t0 + over + 60s));
+		CHECK(!menu.Frame(true, false, HULDA, true, 100.0f, t0 + over + 61s));  // gone again, and still to come: a wait of its own
+	}
+	{
+		Speakerless menu;  // it never comes: shut, and again while the menu is there, marked or not
+		CHECK(!menu.Frame(true, false, HULDA, true, 100.0f, t0));
+		CHECK(menu.Frame(true, false, HULDA, true, 100.0f, t0 + over));
+		CHECK(!menu.Frame(true, false, HULDA, true, 100.0f, t0 + over + 100ms));
+		CHECK(menu.Frame(true, false, HULDA, true, 100.0f, t0 + over + Speakerless::SHUT_AGAIN));
+		CHECK(!menu.Frame(false, false, 0, false, 100.0f, t0 + 20s));
+		CHECK(!menu.Frame(true, false, HULDA, true, 100.0f, t0 + 21s));  // the next menu waits its own while
+	}
+	{
+		Speakerless menu;  // the game calls the talk off: no more to wait for
+		CHECK(!menu.Frame(true, false, HULDA, true, 100.0f, t0));
+		CHECK(menu.Frame(true, false, HULDA, false, 100.0f, t0 + 1s));
+	}
+}
+
+TEST("talk rules: our player is not held in a menu with no speaker while they lose health")
+{
+	const auto t0 = std::chrono::steady_clock::now();
+	Speakerless menu;
+	CHECK(!menu.Frame(true, true, HULDA, false, 100.0f, t0));
+	CHECK(!menu.Frame(true, false, HULDA, true, 60.0f, t0 + 1s));   // lost before this wait: no blow of now
+	CHECK(!menu.Frame(true, false, HULDA, true, 60.0f, t0 + 2s));
+	CHECK(!menu.Frame(true, false, HULDA, true, 61.0f, t0 + 3s));   // it comes back by itself
+	CHECK(menu.Frame(true, false, HULDA, true, 60.5f, t0 + 3s + 16ms));
+	CHECK(!menu.Frame(true, false, HULDA, true, 50.0f, t0 + 3s + 32ms));  // its hide plays out
+	CHECK(!menu.Frame(true, true, HULDA, false, 40.0f, t0 + 4s));   // a talk as ever is the game's own affair
 }
 
 TEST("talk rules: the talk is said on start, every REFRESH, off LINGER after; busy ends ours once and keeps its lines home")
