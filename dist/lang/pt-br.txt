@@ -475,3 +475,6 @@ shutin.tower = As portas da torre estão trancadas. Agora você está do lado de
 shutin.house = A casa foi trancada de vez. Agora você está do lado de fora da porta.
 shutin.hall = As portas do salão estão trancadas. Agora você está lá dentro.
 shutin.inside = A porta está trancada. Agora você está lá dentro.
+shutin.let_out = A missão não pode continuar lá dentro sem um amigo. Agora você está do lado de fora.
+shutin.uproar = Um amigo está lutando para sair. Tente a porta de novo daqui a pouco.
+shutin.nobody = A missão não pode continuar lá dentro sem um amigo no local.

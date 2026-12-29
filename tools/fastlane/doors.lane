@@ -4,7 +4,8 @@
 #
 # CLAIM    Two quests lock a place as somebody leaves it (DB09 70, DA10 500). Our player, still inside with every way
 #          out locked and nobody of theirs near, is set before the doors. Both lock one behind a friend who went in, too (DB09 30, DA10 20):
-#          our player outside is let through it when they use it, and is left alone while they only stand there.
+#          our player outside is let through it when they use it, with a friend in there or alone, and is left alone while they only stand there.
+#          One in there alone, without somebody the quest needs, is let out by it, and not in again before a friend is.
 # COVERS   src/game/ShutInRules.h (the tower's row, the house's; DOORS), ShutIn.
 # SCENE    By the console; the friend is a bot, which says the tower's stages, and stands in the tower or far off.
 #          The doors are used with the pad.
@@ -44,10 +45,10 @@ dev console player.moveto 00037F3D -- set-up: outside, before the main door
 wait 8
 expect engine 14 3d == 1 60
 place 14 -60324 108300 -7930 180
-tell bot:ben place 19454 0 1524 -500 10 -- the friend went in by it
 tell bot:ben queststage 1EA58 20
-tell bot:ben queststage 1EA58 30 -- they cook: this stage locks it again
+tell bot:ben queststage 1EA58 30 -- the friend cooks in there: this stage locks it again
 wait until game 'Quests: made DB09 stage 30 here' 60
+tell bot:ben place 0 3C 0 0 0 -- and is gone, far off
 wait 3
 dev refs is 00037F3D
 need reply 'ref=00037F3D found=1 here=1 .* locked=1 ' -- scene: it is locked (engine state)
@@ -55,13 +56,43 @@ dev walkto -60320 108050 0.5 30 20 -- to the door
 wait 25
 expect game none 'our player used the locked door' -- check: whoever only stands there is left alone
 aim 00037F3D 10
-press 00037F3D pad button a 100 -- they use it
-wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: let in .friend in there 1, ' 15 -- check
+press 00037F3D pad button a 100 -- they use it, with no friend in there
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: let in .friend in there 0, the quest.s people 1,' 15 -- check
 wait 8
 expect engine 14 3d == 1 60
 expect engine 14 cell ~ 19454$ -- check: in the tower (engine state)
 dev quest DB09
 expect reply 'quest=DB09 .*current=30 ' -- check: coming in did nothing to the quest: the murder is still to come
+
+step tower-out
+need game
+expect engine 14 cell ~ 19454$ -- scene: ours is in the tower, alone
+aim 000199D9 10
+press 000199D9 pad button a 100
+wait 6
+expect engine 14 cell ~ 19454$ -- check: with the cook there the quest's own lock holds
+dev console 0004BCC4.disable -- scene: the cook is not there
+wait 3
+aim 000199D9 10
+press 000199D9 pad button a 100 -- they use the door from inside
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: let out .friend in there 0, the quest.s people 0,' 15 -- check
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 y > 107400 -- check: before the main door (engine state)
+expect engine 14 y < 108800
+aim 00037F3D 10
+press 00037F3D pad button a 100
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: the quest can.t go on in there without a friend ' 15 -- check: not in again
+wait 3
+expect engine 14 y > 107400 -- check: still outside
+tell bot:ben place 19454 0 1524 -500 10 -- a friend is in there now
+wait 3
+aim 00037F3D 10
+press 00037F3D pad button a 100
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 30.: let in .friend in there 1, the quest.s people 0,' 15 -- check: with them it goes on
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 cell ~ 19454$ -- check: in the tower (engine state)
 
 step tower
 need game
@@ -121,10 +152,10 @@ dev refs is 0001CDD2
 need reply 'ref=0001CDD2 found=1 here=1 .* locked=1 ' -- scene: it is locked (engine state)
 wait 25
 expect engine 14 3d == 1 60
-expect game count 'ShutIn: our player used the locked door of' == 1 -- check: left alone while they only stand there
+expect game count 'ShutIn: our player used the locked door of' == 4 -- check: left alone while they only stand there
 aim 0001CDD2 10
 press 0001CDD2 pad button a 100 -- they use it, and no friend is in there any more
-wait until game 'ShutIn: our player used the locked door of the abandoned house .DA10, stage [0-9]+.: let in .friend in there 0, the quest.s people 1.' 15 -- check: the priest is in there
+wait until game 'ShutIn: our player used the locked door of the abandoned house .DA10, stage [0-9]+.: let in .friend in there 0, the quest.s people 1,' 15 -- check: the priest is in there
 wait 8
 expect engine 14 3d == 1 60
 expect engine 14 cell ~ 18BE9$ -- check: in the house (engine state)

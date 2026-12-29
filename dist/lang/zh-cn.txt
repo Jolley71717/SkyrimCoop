@@ -475,3 +475,6 @@ shutin.tower = 塔楼的门已锁上。你现在来到了塔外。
 shutin.house = 这座房子已被锁死。你现在来到了门外。
 shutin.hall = 大厅的门已锁上。你现在来到了里面。
 shutin.inside = 门已锁上。你现在来到了里面。
+shutin.let_out = 没有好友在场，任务无法在里面继续。你现在来到了外面。
+shutin.uproar = 一位好友正在杀出重围。请稍后再试这扇门。
+shutin.nobody = 里面没有好友，任务无法继续。

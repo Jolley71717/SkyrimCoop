@@ -259,8 +259,9 @@ namespace ShutIn
 
 		// ---- shut out: ShutInRules::DOORS ----
 
-		std::atomic<RE::FormID> pressed{ 0 };  // one of those doors, used by our player and not looked at yet
+		std::atomic<RE::FormID> pressed{ 0 };  // one side of those doors, used by our player and not looked at yet
 		std::uint32_t           letIn = 0;
+		std::uint32_t           letOut = 0;
 		std::string_view        lastAnswer = "none";
 
 		// Our player's use of a door is sent before the door looks at its lock, and also where its activation is blocked, as this tower's
@@ -291,9 +292,25 @@ namespace ShutIn
 			return cell && cell->GetFormID() == a_room;
 		}
 
-		void LookAtDoor(const ShutInRules::Door& a_door)
+		// Whether our player had a row's talk themselves (OwnTalk): the number their own talk sets in the quest's script.
+		std::optional<bool> Talked(const RE::TESQuest* a_quest, const ShutInRules::OwnTalk& a_talk)
 		{
-			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_door.door);
+			using namespace RE::BSScript;
+			const auto                  vm = a_talk.script ? Internal::VirtualMachine::GetSingleton() : nullptr;
+			const auto                  policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto                  handle = policy ? policy->GetHandleForObject(a_quest->GetFormType(), a_quest) : 0;
+			RE::BSTSmartPointer<Object> object;
+			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_talk.script, object) || !object) {
+				return std::nullopt;
+			}
+			const auto value = object->GetVariable(RE::BSFixedString{ std::format("::{}_var", a_talk.property).c_str() });  // an auto property's own variable
+			return value && value->IsInt() ? std::optional{ value->GetSInt() != 0 } : std::nullopt;
+		}
+
+		void LookAtDoor(const ShutInRules::Door& a_door, RE::FormID a_used)
+		{
+			const bool out = a_used == a_door.inner;
+			const auto door = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_used);
 			const auto teleport = door ? door->extraList.GetByType<RE::ExtraTeleport>() : nullptr;
 			const auto data = teleport ? teleport->teleportData : nullptr;
 			const auto other = data ? data->linkedDoor.get() : RE::NiPointer<RE::TESObjectREFR>{};
@@ -302,38 +319,54 @@ namespace ShutIn
 			if (!other || !quest || !stages) {
 				return;
 			}
-			const auto outside = PlaceOf(door);
-			const auto room = PlaceOf(other.get());
+			const auto here = PlaceOf(door);
+			const auto there = PlaceOf(other.get());
+			const auto room = (out ? here : there).cell;
+			const auto world = (out ? there : here).world;
+			const auto done = [&](std::uint16_t a_stage) { return Done(a_door.quest, a_stage); };
 
-			ShutInRules::DoorFacts facts{ .running = stages->running, .shut = stages->first || stages->current >= a_door.shuts, .over = stages->second, .locked = room.cell != 0 && Locked(a_door.door), .uproar = Done(a_door.quest, a_door.uproar) };
+			ShutInRules::DoorFacts facts{ .running = stages->running, .shut = stages->first || stages->current >= a_door.shuts, .over = stages->second, .locked = room != 0 && Locked(a_used), .uproar = done(a_door.uproar) };
 			for (const auto& one : RemotePlayers::Friends()) {
 				if (!one.state) {
-					facts.friendNear = true;
+					facts.friendNear = facts.friendLost = true;
 					continue;
 				}
-				facts.friendIn = facts.friendIn || one.state->cell == room.cell;
-				facts.friendNear = facts.friendNear || (one.state->cell == 0 && one.state->worldspace == outside.world);
+				facts.friendIn = facts.friendIn || one.state->cell == room;
+				facts.friendNear = facts.friendNear || (one.state->cell == 0 && one.state->worldspace == world);
 			}
-			facts.needed = std::ranges::all_of(a_door.needs, [&](const ShutInRules::Need& a_need) {
-				return a_need.until == 0 || Done(a_door.quest, a_need.until) || ThereAlive(quest, a_need.alias, room.cell);
-			});
-			const auto through = ShutInRules::Judge(facts);
-			if (through == ShutInRules::Through::kNotOurs) {
+			facts.needed = ShutInRules::Needed(a_door, done, [&](std::uint32_t a_alias) { return ThereAlive(quest, a_alias, room); });
+			facts.wantsTalk = ShutInRules::WantsTalk(a_door, done);
+			facts.talked = Talked(quest, a_door.talk);
+
+			const auto through = out ? (ShutInRules::JudgeOut(facts) ? ShutInRules::Through::kYes : ShutInRules::Through::kNotOurs) : ShutInRules::JudgeIn(facts);
+			switch (through) {
+			case ShutInRules::Through::kNotOurs:
 				return;
-			}
-			lastAnswer = ShutInRules::ThroughName(through);
-			auto answer = BringRules::Answer::kCame;
-			if (through == ShutInRules::Through::kYes) {
-				answer = Bring::MoveToSpot({ .cell = room.cell, .x = data->position.x, .y = data->position.y, .z = data->position.z, .heading = data->rotation.z });
-				if (answer == BringRules::Answer::kCame) {
+			case ShutInRules::Through::kUproar:
+				lastAnswer = ShutInRules::ThroughName(through);
+				Show(std::string{ Text::Get("shutin.uproar") });
+				break;
+			case ShutInRules::Through::kNobody:
+				lastAnswer = ShutInRules::ThroughName(through);
+				Show(std::string{ Text::Get("shutin.nobody") });
+				break;
+			case ShutInRules::Through::kYes:
+				if (const auto answer = Bring::MoveToSpot({ .cell = there.cell, .world = there.world, .x = data->position.x, .y = data->position.y, .z = data->position.z, .heading = data->rotation.z }); answer != BringRules::Answer::kCame) {
+					lastAnswer = BringRules::AnswerName(answer);
+					Show(Text::Format("crossing.cant", { { "why", Text::Get(BringRules::WhyText(answer)) } }));
+				} else if (out) {
+					lastAnswer = "let out";
+					++letOut;
+					Show(std::string{ Text::Get("shutin.let_out") });
+				} else {
+					lastAnswer = ShutInRules::ThroughName(through);
 					++letIn;
 					Show(std::string{ Text::Get("shutin.inside") });
-				} else {
-					lastAnswer = BringRules::AnswerName(answer);
 				}
+				break;
 			}
-			logs::info("ShutIn: our player used the locked door of {} ({}, stage {}): {} (friend in there {}, the quest's people {})", a_door.spotName, a_door.quest, stages->current, lastAnswer,
-				facts.friendIn ? 1 : 0, facts.needed ? 1 : 0);
+			logs::info("ShutIn: our player used the locked door of {} ({}, stage {}): {} (friend in there {}, the quest's people {}, their own talk {})", a_door.spotName, a_door.quest, stages->current, lastAnswer,
+				facts.friendIn ? 1 : 0, facts.needed ? 1 : 0, !facts.wantsTalk ? "not asked" : !facts.talked ? "unknown" : *facts.talked ? "had" : "missing");
 		}
 	}
 
@@ -346,8 +379,9 @@ namespace ShutIn
 
 	void Frame()
 	{
-		if (const auto door = ShutInRules::DoorOf(pressed.exchange(0)); door && LocalPlayer::InWorld()) {
-			LookAtDoor(*door);
+		const auto used = pressed.exchange(0);
+		if (const auto door = ShutInRules::DoorOf(used); door && LocalPlayer::InWorld()) {
+			LookAtDoor(*door, used);
 		}
 		const auto now = Clock::now();
 		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld()) {
@@ -372,7 +406,7 @@ namespace ShutIn
 
 	std::string Describe()
 	{
-		std::string out = std::format("moved={} letIn={} door=\"{}\"", moved, letIn, lastAnswer);
+		std::string out = std::format("moved={} letIn={} letOut={} door=\"{}\"", moved, letIn, letOut, lastAnswer);
 		for (std::size_t k = 0; k < ROWS.size(); ++k) {
 			const auto& one = seen[k];
 			out += std::format(" {}:{} shut={} over={} inside={} locked={} proven={} key={}", ROWS[k].quest, ROWS[k].shuts, one.shut ? 1 : 0, one.over ? 1 : 0, one.inside ? 1 : 0, one.locked ? 1 : 0, one.proven ? 1 : 0, one.keyHere ? 1 : 0);

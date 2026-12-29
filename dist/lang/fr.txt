@@ -475,3 +475,6 @@ shutin.tower = Les portes de la tour sont verrouillées. Vous êtes maintenant d
 shutin.house = La maison est définitivement verrouillée. Vous êtes maintenant devant la porte.
 shutin.hall = Les portes de la salle sont verrouillées. Vous êtes maintenant à l'intérieur.
 shutin.inside = La porte est verrouillée. Vous êtes maintenant à l'intérieur.
+shutin.let_out = La quête ne peut pas continuer là-dedans sans un ami. Vous êtes maintenant dehors.
+shutin.uproar = Un ami se fraie un chemin vers la sortie. Réessayez la porte dans un instant.
+shutin.nobody = La quête ne peut pas continuer là-dedans sans un ami à l'intérieur.
