@@ -3751,7 +3751,8 @@ namespace WorldObjects
 		return "error: the game refused it";
 	}
 
-	// The runs that wait now. One that waits is not run by the script machine meanwhile, so its frames stand still.
+	// The runs that wait now in a function that takes its time. One that waits is not run by the script machine meanwhile, so its
+	// frames stand still.
 	std::string ScriptsAsleep(std::string_view a_word)
 	{
 		const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
@@ -3762,9 +3763,12 @@ namespace WorldObjects
 		std::size_t found = 0;
 		std::string out;
 		RE::BSSpinLockGuard guard{ vm->runningStacksLock };
-		for (const auto& [id, stack] : vm->waitingLatentReturns) {
+		for (const auto& [id, stack] : vm->allRunningStacks) {
+			if (!stack || stack->state != RE::BSScript::Stack::State::kWaitingOnLatentFunction) {
+				continue;
+			}
 			++all;
-			for (auto frame = stack ? stack->top : nullptr; frame; frame = frame->previousFrame) {
+			for (auto frame = stack->top; frame; frame = frame->previousFrame) {
 				const auto function = frame->owningFunction.get();
 				const auto name = function ? std::format("{}.{}", function->GetObjectTypeName().c_str(), function->GetName().c_str()) : std::string{};
 				if (name.contains(a_word)) {

@@ -3353,6 +3353,59 @@ TEST("quests: the ride to Miraak is made for every friend, and only its rider is
 	CHECK(code.contains("!QuestRules::HoldsItsDoerOnly(name, a_entry.index) &&"));  // the calls that hold are left out, the friend near or not
 }
 
+TEST("quests: Quaranir's coming waits until our player is in the hall, and is passed over once the quest has ended")
+{
+	using QuestRules::Verdict;
+	using QuestRules::WaitNow;
+	CHECK(QuestRules::WaitIn(true, false) == WaitNow::kMake);
+	CHECK(QuestRules::WaitIn(false, false) == WaitNow::kWait);
+	CHECK(QuestRules::WaitIn(false, true) == WaitNow::kPass);
+	CHECK(QuestRules::WaitIn(true, true) == WaitNow::kPass);  // walked in after it all: he has gone
+	const auto row = QuestRules::RoomWaitOf("mg08", 50);
+	REQUIRE(row);
+	CHECK(row->at.cell == 0x01380E && row->at.plugin == "Skyrim.esm" && row->until == 200);
+	CHECK(!QuestRules::RoomWaitOf("MG08", 40) && !QuestRules::RoomWaitOf("MG07", 50));
+
+	// far away for as long as they like: nothing of the quest is made behind it. Then the friend ends it.
+	constexpr std::uint32_t MG08 = 0x0001F258;
+	QuestRules::Maker       maker;
+	const auto              start = T0;
+	bool                    over = false;
+	bool                    inRoom = false;
+	maker.Add({ MG08, QuestRules::Entry::kStage, 50, 0 }, 2, start, false);
+	const auto look = [&](const QuestRules::Entry& a_entry, std::uint32_t) {
+		QuestRules::Here one{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 40 };
+		if (a_entry.index == 50) {
+			const auto now = QuestRules::WaitIn(inRoom, over);
+			one.hold = now == WaitNow::kWait;
+			one.waitOver = now == WaitNow::kPass;
+		}
+		return one;
+	};
+	CHECK(!maker.Next(start, look));
+	CHECK(!maker.Next(start + std::chrono::hours{ 1 }, look));
+	auto walked = maker;
+	inRoom = true;
+	auto step = walked.Next(start + std::chrono::hours{ 2 }, look);
+	REQUIRE(step);
+	CHECK(step->want.entry.index == 50 && step->verdict == Verdict::kMake);
+	inRoom = false;
+	over = true;
+	maker.Add({ MG08, QuestRules::Entry::kStage, 200, 0 }, 2, start + std::chrono::hours{ 2 }, false);
+	step = maker.Next(start + std::chrono::hours{ 2 }, look);
+	REQUIRE(step);
+	CHECK(step->want.entry.index == 50 && step->verdict == Verdict::kPassed);
+	step = maker.Next(start + std::chrono::hours{ 2 } + std::chrono::seconds{ 1 }, look);
+	REQUIRE(step);
+	CHECK(step->want.entry.index == 200 && step->verdict == Verdict::kMake);
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	CHECK(code.contains("here.hold = here.hold || now == QuestRules::WaitNow::kWait;"));
+	CHECK(code.contains("here.waitOver = now == QuestRules::WaitNow::kPass;"));
+}
+
 TEST("quests: the stage that shuts Harkon's hall is left to the own walk of whoever is not in it yet")
 {
 	using QuestRules::Verdict;

@@ -1,0 +1,159 @@
+# "The Eye of Magnus" (MG08) for two: the wall on the College's bridge, the staff, Quaranir's coming, and the Eye once it is taken away
+# (docs/DESIGN.md, "The game's own quest faults" and "Quests"). About 8 minutes.
+#   tools\fastlane\fastlane.ps1 eye
+#
+# CLAIM    A far friend's stages leave our player nowhere stuck: with 20 from them the wall is gone and our player walks through; with 30
+#          our staff works on the Eye; 50 does not begin its wait while our player is elsewhere, and is made as they come in; with 200 the
+#          Eye and Quaranir are gone.
+# COVERS   QuestMendRules::OpensCollege, ReadiesEye, TakesEyeAway; QuestRules::ROOM_WAITS (WaitIn).
+# ENGINE   000ACB72 is the box the wall (000E1533) and its snow follow. The Eye's script (000239A1, the staff's effect) takes Ancano's
+#          ghost off, in the fight alone. The script runs that wait are read in the script machine.
+# SCENE    By the console: MG07 begun, the staff put in our player's hand. The friend is a bot, far away, who only says stages. Our player
+#          walks, aims and fires by the pad.
+# BREAK    Step `fault` sets 50 and 200 by the console, which no rule of ours judges: the script then waits for ever. On the build before,
+#          one game start: the wall stayed on and our player stood before it at (113430,108622) and behind it at (114180,109371), the staff
+#          did nothing, the Eye and Quaranir stayed. The unit tests, red without each rule.
+# BACK     It writes a save of its own (SkyrimCoopLaneEye). Load a save after it.
+# Not in the lane: a second real game; Ancano's own scene, his death, and the monks' scene; a save that carries the script that waits.
+title the Eye of Magnus, for two
+
+step setup
+need game
+dev godmode on
+dev session leave
+wait 3
+dev quest MG07
+need reply 'quest=MG07 .*current=0 ' -- not begun
+dev console player.moveto 00053F18
+wait 10
+expect engine 14 3d == 1 60
+dev console startquest MG07
+wait 6
+dev console setstage MG07 10
+wait 4
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0 --worldspace 3C --x 19000 --y -44000 --z -3000 --radius 0 --seconds 1500
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 3
+
+step wall
+need game
+tell bot:friend queststage 1F257 50
+wait until game 'Quests: made MG07 stage 50 here' 40
+wait 5
+dev refs is 000ACB72
+need reply 'enabled=1 ' -- scene: the wall stands, and nothing of ours took it away yet
+tell bot:friend queststage 1F257 200
+wait until game 'Quests: made MG07 stage 200 here' 40
+wait 10
+dev quest MG08
+need reply 'quest=MG08 .*enabled=1 .*current=10 '
+dev refs is 000ACB72
+expect reply 'enabled=1 ' -- check: 10 leaves it be
+dev console save SkyrimCoopLaneEye
+wait until game 'Save: saving .SkyrimCoopLaneEye' 10
+wait 4
+tell bot:friend queststage 1F258 20
+wait until game 'Quests: made MG08 stage 20 here' 40 -- happened
+wait until game 'Mends: the wall on the College.s bridge is taken away' 10 -- happened
+wait 3
+dev refs is 000ACB72
+expect reply 'enabled=0 ' -- check: off
+dev refs is 000E1533
+expect reply 'enabled=0 ' -- check: and the wall that is seen
+dev walkto 114500 109750 0.7 80 30
+wait 28
+dev where
+expect reply 'pos=\(114[345][0-9]{2},109[0-9]{3},' -- check: our player walked through; before the mend they stood at (113430,108622)
+dev walkto stop
+
+step staff
+need game
+dev console player.additem 35369 1
+wait 2
+dev actions equip right 00035369
+wait 3
+dev console player.moveto 0010DEA2
+wait 10
+expect engine 14 3d == 1 60
+place 14 0 -2900 0 0
+tell bot:friend queststage 1F258 30
+wait until game 'Quests: made MG08 stage 30 here' 40
+wait until game 'Mends: the staff works on the Eye of Magnus here too' 10 -- happened
+dev guards 1E7D8
+dev lookat 00025224
+wait 2
+dev lookat stop
+dev pad trigger r 1 150 -- set-up: the draw
+wait 3
+dev pad trigger r 1 3000
+wait until game 'Guards: a script here has 0001E7D8 no longer ghost' 10 -- check: the Eye's own script answered our staff
+dev guards 1E7D8
+wait 12
+
+step coming
+need game
+dev console player.moveto 00053F18
+wait 10
+expect engine 14 3d == 1 60
+tell bot:friend queststage 1F258 40
+wait until game 'Quests: made MG08 stage 40 here' 40
+wait 5
+tell bot:friend queststage 1F258 50
+wait until game 'Quests: MG08 stage 50 waits here until our player is in the room it needs' 20 -- happened
+wait 5
+dev script asleep QF_MG08
+expect reply 'found=0' -- check: no script of ours waits for him
+dev refs is 0002BA3D
+expect reply 'enabled=0 ' -- check: he was not called
+dev console player.moveto 0010DEA2 -- set-up: our player comes in
+wait 10
+expect engine 14 3d == 1 60
+wait until game 'Quests: made MG08 stage 50 here' 20 -- check: made as they came
+wait 8
+dev refs is 0002BA3D
+expect reply 'enabled=1 ' -- check: he is there
+dev script asleep QF_MG08
+expect reply 'found=0' -- check: and the script is through
+
+step gone
+need game
+dev refs is 00025224
+need reply 'enabled=1 '
+tell bot:friend queststage 1F258 200
+wait until game 'Quests: made MG08 stage 200 here' 40
+wait 5
+dev downed
+dev refs is 00025224
+expect reply 'enabled=0 ' -- check: the Eye is gone
+dev refs is 0002BA3D
+expect reply 'enabled=0 ' -- check: and Quaranir
+
+step fault
+need game
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneEye -- set-up: the quest at 10 again, alone
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev console setstage MG08 30
+wait 3
+dev console setstage MG08 40
+wait 3
+dev console setstage MG08 50 -- as the build before made a far friend's
+wait 6
+dev script asleep QF_MG08
+expect reply 'found=1' -- the fault: it waits for him in a room nobody is in
+dev console setstage MG08 200
+wait 12
+dev quest MG08
+expect reply 'current=200 '
+dev script asleep QF_MG08
+expect reply 'found=1' -- and goes on after the quest's end
+
+step cleanup
+need game
+dev walkto stop
+dev pad unplug

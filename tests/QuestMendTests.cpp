@@ -178,6 +178,50 @@ TEST("mends: a fort's battle that does not begin is said once, after five minute
 	CHECK(said(true, 2 * FORT_LONG) == 1);
 }
 
+TEST("mends: the wall on the College's bridge is off once a friend's staff has opened it, not before")
+{
+	CHECK(OpensCollege(true, true));
+	CHECK(!OpensCollege(false, true));  // MG07 50 has just put it there
+	CHECK(!OpensCollege(true, false));
+	CHECK(std::ranges::equal(COLLEGE_OPEN, std::array<std::uint16_t, 5>{ 20, 30, 40, 50, 200 }));  // not 10: the wall is what 10 is about
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
+	const auto asks = code.find("|| Stands(QuestMendRules::COLLEGE) != Answer::kStands");
+	const auto acts = code.find("++college;");  // beside its Disable
+	REQUIRE(asks != std::string::npos && acts != std::string::npos);
+	CHECK(asks < acts);
+	CHECK(code.contains("LookAtCollege();"));
+	CHECK(code.substr(asks, acts - asks).contains("Keeps::Disable(wall);"));
+}
+
+TEST("mends: the staff is let work on the Eye only in the fight, and never while Ancano's own scene plays")
+{
+	CHECK(ReadiesEye(true, true, false, false, false));
+	CHECK(!ReadiesEye(true, false, false, false, false));  // before 30
+	CHECK(!ReadiesEye(true, true, true, false, false));    // Ancano is dead
+	CHECK(!ReadiesEye(true, true, false, true, false));    // set already
+	CHECK(!ReadiesEye(true, true, false, false, true));    // the scene sets it at its end
+	CHECK(!ReadiesEye(false, true, false, false, false));
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
+	CHECK(code.contains("Plays(QuestMendRules::EYE_TAUNT)"));
+	CHECK(code.contains("LookAtEye();"));
+}
+
+TEST("mends: the Eye and the monks are gone once the quest has ended, but not from under the monks' own scene")
+{
+	CHECK(TakesEyeAway(true, false, true));
+	CHECK(!TakesEyeAway(false, false, true));
+	CHECK(!TakesEyeAway(true, true, true));
+	CHECK(!TakesEyeAway(true, false, false));
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
+	CHECK(code.contains("TakesEyeAway(true, Plays(QuestMendRules::EYE_MONKS), !thing->IsDisabled())"));
+}
+
 TEST("mends: the barrier before Valerica is off once the last keeper is dead or she was spoken to after it, not before")
 {
 	CHECK(OpensBarrier(true, true));

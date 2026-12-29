@@ -1918,6 +1918,8 @@ namespace QuestSync
 			return row ? QuestRules::EffectName(row->effect) : "moves the player"sv;
 		}
 
+		std::set<std::pair<std::uint32_t, std::uint16_t>> roomWaits;  // ROOM_WAITS said to wait
+
 		// What this game reads of one thing the session says (QuestRules::Judge).
 		QuestRules::Here Look(const Entry& a_entry, std::uint32_t a_reporter)
 		{
@@ -1947,6 +1949,14 @@ namespace QuestSync
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
 				here.hold = here.hold || Apocrypha::WaitsTillLeft(EditorId(quest), a_entry.index);  // what a friend's leaving ends there
+				if (const auto wait = here.started && !here.has ? QuestRules::RoomWaitOf(EditorId(quest), a_entry.index) : nullptr) {
+					const auto now = QuestRules::WaitIn(InRoom(wait->at), StageDone(quest, wait->until) || view.Known(Entry{ a_entry.questId, Entry::kStage, wait->until, 0 }));
+					here.waitOver = now == QuestRules::WaitNow::kPass;
+					here.hold = here.hold || now == QuestRules::WaitNow::kWait;
+					if (now == QuestRules::WaitNow::kWait && roomWaits.insert({ a_entry.questId, a_entry.index }).second) {
+						logs::info("Quests: {} stage {} waits here until our player is in the room it needs", QuestName(a_entry.questId), a_entry.index);
+					}
+				}
 				here.otherEnd = !here.has && (EndsAnotherWay(quest, a_entry.index) || BranchRules::OtherAnswer(EditorId(quest), a_entry.index, DidStage));
 				{
 					const auto row = RowNow(quest, a_entry.index);
