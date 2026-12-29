@@ -208,6 +208,7 @@ TEST("mends: the staff is let work on the Eye only in the fight, and never while
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
 	CHECK(code.contains("Plays(QuestMendRules::EYE_TAUNT)"));
 	CHECK(code.contains("LookAtEye();"));
+	CHECK(std::string_view{ EYE_SCRIPT } == "MG08QuestScript");  // of the quest's scripts the one that has it
 }
 
 TEST("mends: the Eye and the monks are gone once the quest has ended, but not from under the monks' own scene")
@@ -219,6 +220,7 @@ TEST("mends: the Eye and the monks are gone once the quest has ended, but not fr
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestMends.cpp"));
+	CHECK(code.contains("data->LookupForm(id, QuestMendRules::EYE_AWAY.plugin)"));  // the monks are actors: a lookup by the type of a reference finds none
 	CHECK(code.contains("TakesEyeAway(true, Plays(QuestMendRules::EYE_MONKS), !thing->IsDisabled())"));
 }
 

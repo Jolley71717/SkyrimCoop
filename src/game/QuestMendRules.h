@@ -219,7 +219,7 @@ namespace QuestMendRules
 	// The staff does nothing to the Eye, and Ancano does not raise his shield again, until the quest's script has GoTime set. Only the
 	// scene in which Ancano mocks the player sets it, at its end, just before or after stage 30; a game in which that scene did not play
 	// has the stage alone. Nothing else reads it: it makes nobody mortal, sets no stage and starts no fight.
-	inline constexpr const char*   EYE_SCRIPT = "MG08Script";
+	inline constexpr const char*   EYE_SCRIPT = "MG08QuestScript";
 	inline constexpr const char*   EYE_TIME = "GoTime";
 	inline constexpr std::uint16_t EYE_FIGHT = 30;
 	inline constexpr std::uint16_t EYE_WON = 40;

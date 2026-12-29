@@ -130,6 +130,8 @@ dev refs is 00025224
 expect reply 'enabled=0 ' -- check: the Eye is gone
 dev refs is 0002BA3D
 expect reply 'enabled=0 ' -- check: and Quaranir
+dev downed
+expect reply 'college=1 eyeReady=1 eyeAway=[2-4]' -- check: each mended here, once
 
 step fault
 need game

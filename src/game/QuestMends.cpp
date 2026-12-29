@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace QuestMends
@@ -34,6 +35,7 @@ namespace QuestMends
 		std::uint32_t     barrier = 0;   // looks at which the barrier before Valerica was taken away
 		std::uint32_t     college = 0;   // ... the wall on the College's bridge
 		std::uint32_t     eyeReady = 0;  // ... the fight at the Eye was made ready
+		bool              eyeSaid = false;  // that it can't be
 		std::uint32_t     eyeAway = 0;   // things of the monks' scene switched off
 		QuestMendRules::FortWatch fort;
 
@@ -237,6 +239,9 @@ namespace QuestMends
 			}
 			if (stages->running && stages->first && !stages->second && stages->current < QuestMendRules::EYE_WON) {
 				const auto set = EyeTime(false);
+				if (!set && !std::exchange(eyeSaid, true)) {
+					logs::info("Mends: the fight at the Eye of Magnus is left alone: {} has no {} here", QuestMendRules::EYE_SCRIPT, QuestMendRules::EYE_TIME);
+				}
 				if (set && QuestMendRules::ReadiesEye(stages->running, stages->first, stages->second, *set, Plays(QuestMendRules::EYE_TAUNT)) &&
 					Stands(QuestMendRules::EYE_READY) == Answer::kStands) {
 					(void)EyeTime(true);
@@ -249,7 +254,8 @@ namespace QuestMends
 			}
 			const auto data = RE::TESDataHandler::GetSingleton();
 			for (const auto id : QuestMendRules::EYE_LEAVES) {
-				const auto thing = data ? data->LookupForm<RE::TESObjectREFR>(id, QuestMendRules::EYE_AWAY.plugin) : nullptr;  // some only while the hall is loaded
+				const auto form = data ? data->LookupForm(id, QuestMendRules::EYE_AWAY.plugin) : nullptr;  // three are actors: no lookup by the type of a reference finds them
+				const auto thing = form ? form->AsReference() : nullptr;
 				if (thing && QuestMendRules::TakesEyeAway(true, Plays(QuestMendRules::EYE_MONKS), !thing->IsDisabled()) && Stands(QuestMendRules::EYE_AWAY) == Answer::kStands) {
 					Keeps::Disable(thing);  // as the scene does it
 					++eyeAway;
