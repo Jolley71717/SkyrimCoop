@@ -2737,13 +2737,13 @@ namespace NpcSync
 				{
 					std::scoped_lock l{ raiseLock };
 					raisedHere = raises.Look(npc.id, actor->IsDead(), reanimated, a_now);
-					word = raises.Told(npc.id, actor->IsDead(), reanimated, a_now);
+					word = raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);
 				}
 				if (word && sessionDead.contains(key)) {
 					const bool counts = theDead.RaisedBy(key, *word, QuestSync::SharesQuest(word->quest));
 					logs::info("NPCs: {:08X} lives here by a stage of the quest {:08X} ({}){}", key.id, word->quest, word->friends ? "a friend's" : "ours",
 						counts ? "" : ": not the session's raise");
-					raisedHere = raisedHere || counts;
+					raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts);
 				}
 				const auto looks = CopyHealth::LookOfDead(actor->IsDead(), reanimated, ours, npc.deathSent, raisedHere);
 				// Raised here on purpose (a quest's Resurrect, the console's resurrect: CopyHealth::Raises), in whichever game:
@@ -5743,7 +5743,7 @@ namespace NpcSync
 			}
 			if (news) {
 				std::scoped_lock l{ raiseLock };
-				raises.Died(death.key.id);
+				raises.Died(death.key.id, Clock::now());
 			}
 			if (!death.key.IsSpawn()) {
 				// Our save is the session's world: one it had dead before a friend's game said so has been dead since then.
