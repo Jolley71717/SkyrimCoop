@@ -289,7 +289,7 @@ PL
 	perl "$d/chan.pl" "$d/p1" 11.5 & perl "$d/chan.pl" "$d/p2" 22.5 &
 	for _ in $(seq 50); do [ -s "$d/p1" ] && [ -s "$d/p2" ] && break; sleep 0.1; done
 	echo tok > "$d/tok"
-	n=$( DEV_PORT=$(cat "$d/p1") VM_TUNNEL_PORT=$(cat "$d/p2") HOST_TOKEN=$d/tok VM_TOKEN=$d/tok; jp_fast host vm "$d/fast.txt" 2; wc -l < "$d/fast.txt" )
+	n=$( DEV_PORT=$(<"$d/p1") VM_TUNNEL_PORT=$(<"$d/p2") HOST_TOKEN=$d/tok VM_TOKEN=$d/tok; jp_fast host vm "$d/fast.txt" 2; wc -l < "$d/fast.txt" )
 	t "jp_fast reads both, its columns in place" "$(cut -d' ' -f1-6,8 "$d/fast.txt" | sort -u)" "11.5 22.5 2 engine 1 3 2"
 	t "... at least ten times a second ($n readings in 2 s)" "$([ "$n" -ge 15 ] && echo yes)" "yes"
 	: > "$d/none.txt"; ( DEV_PORT=1 VM_TUNNEL_PORT=1 HOST_TOKEN=$d/tok VM_TOKEN=$d/tok; jp_fast host vm "$d/none.txt" 1 ) 2>/dev/null

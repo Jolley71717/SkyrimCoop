@@ -359,5 +359,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	bad1 late-notoffered 'a late joiner with no new game of their own fails' 'the room offers its own new game'
 	bad1 late-nobegin 'a late joiner whose new game never starts fails' 'begun later'
 	bad1 late-restarted 'an opening put back by a late joiner fails' 'host: its opening did not go back'
+	[ $bad -eq 0 ] && echo "newgame.sh selftest: all ok"
 	rm -rf "${CHECKS:?}"; exit $bad
 fi

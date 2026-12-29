@@ -609,9 +609,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		claws_puzzle() { :; }
 		dc() {
 			case "$2" in
-				where) if [ "$(cat "$d/at")" = BleakFallsBarrow02 ]; then echo "cell=000371DD world=00000000 pos=(0,0,0)"; else echo "cell=00009750 world=0000003C pos=(0,0,0)"; fi ;;
-				"refs triggers 20000") if [ "$(cat "$d/at")" = BleakFallsBarrow01 ]; then echo "triggers=2 | ref=000B0001 class=noscript dist=10 enabled=1 enter=- | ref=000B0002 class=shared dist=20 enabled=1 enter=defaultActivateSelfTrigger"; else echo "triggers=1 | ref=000B0003 class=shared dist=5 enabled=0 enter=X"; fi ;;
-				"refs near 20000 mechanism") if [ "$(cat "$d/at")" = BleakFallsBarrow01 ]; then echo "near=3 | $W5 | ref=000AA8CD kind=mechanism loaded=1 dist=4000 wants=- name=Pillar | ref=000AA8CB kind=mechanism loaded=1 dist=4100 wants=- name=Pillar"; else echo "near=4 | $W5 | $W6 | $W1 | $W7"; fi ;;
+				where) if [ "$(<"$d/at")" = BleakFallsBarrow02 ]; then echo "cell=000371DD world=00000000 pos=(0,0,0)"; else echo "cell=00009750 world=0000003C pos=(0,0,0)"; fi ;;
+				"refs triggers 20000") if [ "$(<"$d/at")" = BleakFallsBarrow01 ]; then echo "triggers=2 | ref=000B0001 class=noscript dist=10 enabled=1 enter=- | ref=000B0002 class=shared dist=20 enabled=1 enter=defaultActivateSelfTrigger"; else echo "triggers=1 | ref=000B0003 class=shared dist=5 enabled=0 enter=X"; fi ;;
+				"refs near 20000 mechanism") if [ "$(<"$d/at")" = BleakFallsBarrow01 ]; then echo "near=3 | $W5 | ref=000AA8CD kind=mechanism loaded=1 dist=4000 wants=- name=Pillar | ref=000AA8CB kind=mechanism loaded=1 dist=4100 wants=- name=Pillar"; else echo "near=4 | $W5 | $W6 | $W1 | $W7"; fi ;;
 				"script "*) echo same ;;
 				*) echo "error: the fake has no '$2'" ;;
 			esac

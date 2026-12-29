@@ -577,20 +577,20 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				local fid=0001A2B3 b=0; k=sit
 				case "$2" in "sit find station"*) k=work; b=7; [ "$FS_MODE" = chop ] && b=0 ;; "sit find work"*) k=work; fid=0001A2B9 ;; esac
 				if [ "$FS_MODE" = nofurn ]; then echo "furniture none"
-				else local aimed=0; [ "$(cat "$FS/turns")" -ge 3 ] && [ "$FS_MODE" != noaim ] && aimed=1
+				else local aimed=0; [ "$(<"$FS/turns")" -ge 3 ] && [ "$FS_MODE" != noaim ] && aimed=1
 					echo "furniture id=$fid base=000BB7C1 kind=$k bench=$b markers=2 dist=300 x=500 y=600 z=0 aimed=$aimed"; fi ;;
 			"vm where") echo "cell=${FS_CELL:-00009732} world=0000003C pos=(1,2,3)" ;;
 			"vm console player.setpos x "*) echo "${2##* }" > "$FS/x"; echo ran ;;
 			"vm walkto "[0-9]*) echo walked >> "$FS/walked"; echo "walking to (500,600)" ;;
 			*" walkto") echo "not walking; last: arrived" ;;
-			"vm pad stick r"*) echo $(( $(cat "$FS/turns") + 1 )) > "$FS/turns"; echo ok ;;
+			"vm pad stick r"*) echo $(( $(<"$FS/turns") + 1 )) > "$FS/turns"; echo ok ;;
 			"vm pad button a") [ "$FS_MODE" != nosit ] && { echo 1 > "$FS/in"; echo 1 > "$FS/was"; }; echo ok ;;
 			"vm pad stick l"* | "vm pad button b") [ "$FS_MODE" != noup ] && echo 0 > "$FS/in"; echo ok ;;
 			"vm sit")
-				in=$(cat "$FS/in"); kept=$([ "$in" = 1 ] && [ "$FS_MODE" != nokept ] && echo 9 || echo 2)
+				in=$(<"$FS/in"); kept=$([ "$in" = 1 ] && [ "$FS_MODE" != nokept ] && echo 9 || echo 2)
 				echo "ours in=$in state=$([ "$in" = 1 ] && echo 3 || echo 0) furn=$([ "$in" = 1 ] && echo 0001A2B3 || echo 00000000) base=000BB7C1 kind=sit marker=0 said=$in sent=1 | sits sent=1 heard=0 eventsKept=$kept" ;;
 			"host sit")
-				in=$(cat "$FS/in"); [ "$FS_MODE" = stuck ] && [ "$(cat "$FS/was")" = 1 ] && in=1
+				in=$(<"$FS/in"); [ "$FS_MODE" = stuck ] && [ "$(<"$FS/was")" = 1 ] && in=1
 				k=sit; [ "$FS_KIND" = work ] && k=work
 				part=""
 				if [ "$in" = 1 ]; then
@@ -599,11 +599,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					part=" | sitter player=2 on=1 kind=$k furn=0001A2B3 base=000BB7C1 found=$found lacked=0 taken=0 near=1 dist=10 here=FF0008AE state=$st occupies=$occ inWanted=$seated inOther=0 seated=$seated held=1 assist=0 rounds=0 tried=activate seatedBy=activate givenUp=0 stands=0 quicks=0 stalls=0 marker=0 markerHere=0 sender=2 handover=0 heard=1"
 				fi
 				# after its friend got up: one stand asked for (none for a stand-in never put in), written in its update (nowrite: never)
-				local sa=0 sw=0; [ "$(cat "$FS/was")" = 1 ] && [ "$(cat "$FS/in")" = 0 ] && [ "$FS_MODE" != noseat ] && { sa=1; [ "$FS_MODE" != nowrite ] && sw=1; }
+				local sa=0 sw=0; [ "$(<"$FS/was")" = 1 ] && [ "$(<"$FS/in")" = 0 ] && [ "$FS_MODE" != noseat ] && { sa=1; [ "$FS_MODE" != nowrite ] && sw=1; }
 				echo "ours in=0 state=0 furn=00000000 base=00000000 kind=- marker=255 said=0 sent=0$part | sits sent=0 heard=2 releases=0 stands=$sa standsWritten=$sw standsWaiting=$((sa - sw)) quicks=0 eventsKept=0" ;;
 			*) echo ok ;; esac; }
 		( sit_save() { echo 1 > "$FS/keeps"; }; sit_cell() { echo 2 > "$FS/keeps"; }
-			A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; sit_way vm host "${FS_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "keeps=$(cat "$FS/keeps")" )
+			A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; sit_way vm host "${FS_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "keeps=$(<"$FS/keeps")" )
 	}
 	# SIT_SPOTS: the player is put before the furniture of its row, no walk; a row's that is not the free one there gives way to
 	# the next; a cell with no row, or none aimed at, walks as before
@@ -651,12 +651,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console 0001A2E0.activate 0001A001") [ "$FN_MODE" != nosit ] && { echo 1 > "$FN/in"; echo 1 > "$FN/was"; }; echo ran ;;
 			"vm sit off 0001A001") echo 0 > "$FN/in"; echo "off: 0001A001" ;;
 			"vm sit")
-				in=$(cat "$FN/in")
+				in=$(<"$FN/in")
 				echo "ours in=0 state=0 furn=00000000 base=00000000 kind=- marker=255 said=$in sent=1$([ "$in" = 1 ] && echo " | said npc=0001A001 furn=0001A2E0 base=000F5A1B kind=sleep") | sits sent=1" ;;
 			"host sit")
-				in=$(cat "$FN/in"); [ "$FN_MODE" = stuck ] && [ "$(cat "$FN/was")" = 1 ] && in=1
+				in=$(<"$FN/in"); [ "$FN_MODE" = stuck ] && [ "$(<"$FN/was")" = 1 ] && in=1
 				seated=1; [ "$FN_MODE" = noseat ] && seated=0
-				local q; q=$(cat "$FN/q"); case "$FN_MODE" in churn) q=$((q + 1)); seated=$((q % 2)) ;; loop) q=$((q + 1)); seated=0 ;; outloop) [ "$in" = 0 ] && q=$((q + 1)) ;; esac; echo "$q" > "$FN/q"
+				local q; q=$(<"$FN/q"); case "$FN_MODE" in churn) q=$((q + 1)); seated=$((q % 2)) ;; loop) q=$((q + 1)); seated=0 ;; outloop) [ "$in" = 0 ] && q=$((q + 1)) ;; esac; echo "$q" > "$FN/q"
 				part=""; [ "$in" = 1 ] && part=" | sitter npc=0001A001 on=1 kind=sleep furn=0001A2E0 base=000F5A1B found=0001A2E0 state=7 occupies=0001A2E0 inWanted=$seated inOther=0 seated=$seated seatedBy=console quicks=$q stalls=0 stands=0 rounds=$([ "$FN_MODE" = rounds ] && echo 5 || echo $seated)"
 				[ "$in" = 0 ] && [ "$FN_MODE" = outloop ] && part=" | sitter npc=0001A001 on=0 kind=sleep furn=0001A2E0 state=0 occupies=00000000 inWanted=0 inOther=1 seated=0 quicks=$q stalls=0 stands=0 rounds=0"
 				echo "ours in=0 state=0$part | sits sent=0 heard=1" ;;

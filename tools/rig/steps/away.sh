@@ -60,7 +60,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	AWAY_SETTLE=0; STRAYS_WAIT=0; wait_until() { "${@:2}"; }; sleep() { :; }
 	# The fake: where the player is, whether the old one comes back, and whether the plugin sends it out.
 	dc() {
-		local here back=0 stray=0; here=$(cat "$d/cell"); [ -e "$d/went" ] && [ "$here" = "$SMOKE_CELL" ] && case $MODE in fixed) back=1 ;; double) stray=1 ;; esac
+		local here back=0 stray=0; here=$(<"$d/cell"); [ -e "$d/went" ] && [ "$here" = "$SMOKE_CELL" ] && case $MODE in fixed) back=1 ;; double) stray=1 ;; esac
 		case "$2" in
 			"console coc nowhere") echo "no such cell" ;;
 			"console coc "*) [ "$MODE" = lost ] || echo "${2##* }" >"$d/cell"; [ "${2##* }" = "$SMOKE_CELL" ] || : >"$d/went"; echo ran ;;
@@ -77,6 +77,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(leg none); t "away: none brought back is a warning, no pass" "$(n PASS) $(n FAIL) $(n WARN)" "5 0 1"
 	o=$(placed() { false; }; leg fixed); t "away: a friend never placed fails, and its absence far away is no pass" "$(n PASS) $(n FAIL)" "0 1"
 	o=$(leg lost); t "away: a coc that ran and moved nobody is the rig's, no pass of what is far away" "$(n RIG) $(n PASS) $(n FAIL)" "1 1 0"
-	o=$(AWAY_CELLS=nowhere leg fixed); t "away: a coc refused is the rig's" "$(n RIG) $(n FAIL) $(cat "$d/cell")" "1 0 $SMOKE_CELL"
+	o=$(AWAY_CELLS=nowhere leg fixed); t "away: a coc refused is the rig's" "$(n RIG) $(n FAIL) $(<"$d/cell")" "1 0 $SMOKE_CELL"
+	[ $bad -eq 0 ] && echo "away.sh selftest: all ok"
 	rm -rf "$d"; exit $bad
 fi

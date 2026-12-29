@@ -755,8 +755,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		for k in arrow missile flame beam lobber cone; do echo 0 > "$FS/o_$k"; echo 0 > "$FS/t_$k"; done
 		for k in bow cast shout sent launched seen natives odual tdual left hp_lost onplayer mana heal; do echo 0 > "$FS/$k"; done
 		echo none > "$FS/right"; echo none > "$FS/lefthand"
-		fs_by() { local k out=""; for k in arrow missile flame beam lobber cone; do [ "$(cat "$FS/$1_$k")" -gt 0 ] && out+="${out:+,}$k:$(cat "$FS/$1_$k")"; done; echo "${out:-none}"; }
-		fs_inc() { echo $(( $(cat "$FS/$1") + ${2:-1} )) > "$FS/$1"; }
+		fs_by() { local k out=""; for k in arrow missile flame beam lobber cone; do [ "$(<"$FS/$1_$k")" -gt 0 ] && out+="${out:+,}$k:$(<"$FS/$1_$k")"; done; echo "${out:-none}"; }
+		fs_inc() { echo $(( $(<"$FS/$1") + ${2:-1} )) > "$FS/$1"; }
 		fs_kind_of() { case $1 in "$ACTIONS_BOW"|0200F19F) echo arrow ;; 00000A01) echo missile ;; 00000A02) echo flame ;; 00000A03) echo beam ;; 00000A04) echo lobber ;; *) echo none ;; esac; }
 		fs_shot() {  # fs_shot <kind> <graph kind> [dual]: the mover's game launches it
 			fs_inc "$2"
@@ -779,13 +779,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() { local k hooked=7/7; case "$1 $2" in
 			"vm shots")
 				[ "$FS_MODE" = nohook ] && hooked=6/7
-				echo "shots active=1 hooked=$hooked | ours seen=1 sent=$(cat "$FS/sent") byKind=$(fs_by o) npc=0 dual=$(cat "$FS/odual") coalesced=0 dropped=0 | theirs in=0 launched=0 byKind=none dual=0 | hits hit=0 onPlayer=0 again=0 againOnPlayer=0 | natives ended=0 survived=0 | flying oursSeen=0 live=0 | aim left=0.0 | hook firsts=1" ;;
+				echo "shots active=1 hooked=$hooked | ours seen=1 sent=$(<"$FS/sent") byKind=$(fs_by o) npc=0 dual=$(<"$FS/odual") coalesced=0 dropped=0 | theirs in=0 launched=0 byKind=none dual=0 | hits hit=0 onPlayer=0 again=0 againOnPlayer=0 | natives ended=0 survived=0 | flying oursSeen=0 live=0 | aim left=0.0 | hook firsts=1" ;;
 			"host shots")
-				echo "shots active=1 hooked=7/7 | ours seen=0 sent=0 byKind=none npc=0 dual=0 | theirs in=1 launched=$(cat "$FS/launched") byKind=$(fs_by t) dual=$(cat "$FS/tdual") launchFailed=0 | hits hit=$(cat "$FS/onplayer") onPlayer=$(cat "$FS/onplayer") again=0 againOnPlayer=0 | natives ended=$(cat "$FS/natives") survived=0 | flying oursSeen=$(cat "$FS/seen") live=0 | aim left=0.0 | hook firsts=0" ;;
-			"vm actions") echo "actions hooked=1 byKind=bow:$(cat "$FS/bow"),cast:$(cat "$FS/cast"),shout:$(cat "$FS/shout") magickaSpent=$(cat "$FS/mana").0 | player 1 standin=FF000801" ;;
+				echo "shots active=1 hooked=7/7 | ours seen=0 sent=0 byKind=none npc=0 dual=0 | theirs in=1 launched=$(<"$FS/launched") byKind=$(fs_by t) dual=$(<"$FS/tdual") launchFailed=0 | hits hit=$(<"$FS/onplayer") onPlayer=$(<"$FS/onplayer") again=0 againOnPlayer=0 | natives ended=$(<"$FS/natives") survived=0 | flying oursSeen=$(<"$FS/seen") live=0 | aim left=0.0 | hook firsts=0" ;;
+			"vm actions") echo "actions hooked=1 byKind=bow:$(<"$FS/bow"),cast:$(<"$FS/cast"),shout:$(<"$FS/shout") magickaSpent=$(<"$FS/mana").0 | player 1 standin=FF000801" ;;
 			"host console player.modav healratemult "*) fs_inc heal "${2##* }"; echo ran ;;
-			"host actions") [ "$(cat "$FS/heal")" -ge 0 ] && echo 0 > "$FS/hp_lost"   # its healing on: the loss is back before the read
-				echo "actions hooked=1 byKind=none hp=$((120 - $(cat "$FS/hp_lost"))).0/120.0 | player 2 standin=FF0008AE magicRefused=0 casts=0 blows=0 damaged=0 undone=0.0" ;;
+			"host actions") [ "$(<"$FS/heal")" -ge 0 ] && echo 0 > "$FS/hp_lost"   # its healing on: the loss is back before the read
+				echo "actions hooked=1 byKind=none hp=$((120 - $(<"$FS/hp_lost"))).0/120.0 | player 2 standin=FF0008AE magicRefused=0 casts=0 blows=0 damaged=0 undone=0.0" ;;
 			"vm shots find crossbow") [ "$FS_MODE" = nocrossbow ] && echo "none: no crossbow or bolt in the load order" || echo 'weapon=0200F19F ammo=0200CAB9 name="Crossbow"' ;;
 			"vm shots find missile") echo 'spell=00000A01 projectile=00000B01 kind=missile casting=ff shout=0 name="Bolt"' ;;
 			"vm shots find flame") echo 'spell=00000A02 projectile=00000B02 kind=flame casting=held shout=0 name="Flames"' ;;
@@ -794,8 +794,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm pad trigger l 1 1500") [ "$FS_MODE" = deaf ] || echo 1 > "$FS/left"; echo ok ;;
 			"vm pad trigger r "*)
 				[ "$FS_MODE" = deaf ] && { echo ok; return; }
-				k=$(fs_kind_of "$(cat "$FS/right")")
-				if [ "$(cat "$FS/left")" = 1 ]; then
+				k=$(fs_kind_of "$(<"$FS/right")")
+				if [ "$(<"$FS/left")" = 1 ]; then
 					echo 0 > "$FS/left"
 					if [ "$FS_MODE" = nodual ]; then fs_shot "$k" cast; fs_shot "$k" cast; else fs_shot "$k" cast dual; fi
 				elif [ "$k" = arrow ]; then fs_shot arrow bow
@@ -821,7 +821,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: two presses that make no dual cast are a WARN" "$(fake_shots nodual)" "PASS:24 WARN:1 "
 	t "way: a dual cast launched as a single fails" "$(fake_shots lostdual)" "FAIL:1 PASS:25 "
 	t "way: a stand-in's arrow that hurts the watcher's player fails" "$(fake_shots harm)" "FAIL:1 PASS:26 "
-	t "way: the healing stopped for the arrow is given back" "$(cat "$d/fs.heal")" "0"
+	t "way: the healing stopped for the arrow is given back" "$(<"$d/fs.heal")" "0"
 	t "way: a stand-in's arrow that hits nothing is a WARN, not a PASS" "$(fake_shots miss)" "PASS:25 WARN:1 "
 	# nomana: the arrow and the bolt (3 each), then the missile's cast spent nothing: the rig's, and ends the way
 	t "way: a cast that spent no magicka is the rig's, never the mod's, and ends the way" "$(fake_shots nomana)" "PASS:7 RIG:1 "
@@ -853,7 +853,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a friend's companion harmed the watcher). With a spawn the hit spares the watcher's player (friendly fire is off)
 	fake_npc_cast() {
 		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; FN_SPAWN=${2:-}; echo 0 > "$FN/cast"
-		dc() { local c; c=$(cat "$FN/cast"); case "$1 $2" in
+		dc() { local c; c=$(<"$FN/cast"); case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2" ;;
 			"vm standins") echo "players=1 | player 1 standin=FF000801 placed=1" ;;
 			"vm console 0001A001.cast $SHOTS_NPC_SPELL FF000801 instant") [ "$FN_MODE" = refused ] && { echo "refused"; return; }; echo 1 > "$FN/cast"; echo ran ;;
@@ -941,12 +941,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_save() {
 		FV=$d/fv.$RANDOM; mkdir -p "$FV"; FV_MODE=$1; echo 0 > "$FV/saved"; echo 0 > "$FV/live"; echo 0 > "$FV/ended"
 		act_equip() { return 0; }; act_draw() { return 0; }
-		log_since_mark() { [ "$(cat "$FV/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
+		log_since_mark() { [ "$(<"$FV/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
 		_rig_stop() { :; }; gone_from() { return 0; }; in_world() { return 0; }; vm_join() { echo joined; }; joined_both() { return 0; }; placed() { return 0; }
 		dc() { case "$1 $2" in
 			"host shots find lobber") [ "$FV_MODE" = norecord ] && echo 'spell=00000A04 kind=lobber' || echo 'spell=00000A04 projectile=00000B04 kind=lobber casting=ff shout=0 name="Rune"' ;;
 			"host pad trigger r 1 1500") echo 1 > "$FV/live"; echo ok ;;
-			"vm shots") echo "shots active=1 | flying live=$(cat "$FV/live") endedSave=$(cat "$FV/ended") endMissed=0" ;;
+			"vm shots") echo "shots active=1 | flying live=$(<"$FV/live") endedSave=$(<"$FV/ended") endMissed=0" ;;
 			"vm console save $SAVE_NAME") [ "$FV_MODE" = unsaved ] || { echo 1 > "$FV/saved"; echo 0 > "$FV/live"; echo 1 > "$FV/ended"; }; echo ran ;;
 			"vm cansave") [ "$FV_MODE" = refused ] && echo "can=0 why=mounting" || echo "can=1 why=none" ;;
 			"vm ping") echo pong ;;

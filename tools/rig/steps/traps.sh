@@ -528,9 +528,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "beside: short of the trap, a quarter round, behind it" "$(tr_beside 1000 0 0 0 300 0),$(tr_beside 1000 0 0 0 300 90),$(tr_beside 1000 0 0 0 300 180)" "300 0,0 300,-300 0"
 	t "beside: no line when on it" "$(tr_beside 5 5 5 5 300 0 || echo none)" none
 	# a trap 2000 u off whose near side is another floor (709 u once put there) and whose second side is 300 u from it
-	ap() { ( FAR=$1; PUTS=$d/puts; echo 0 > "$PUTS"; dc() { case "$2" in where) echo "pos=(2000,0,0)" ;; "console player.setpos z"*) echo $(($(cat "$PUTS") + 1)) > "$PUTS"; echo ran ;; *) echo ran ;; esac; }
-		tr_ref() { echo "ref=$2 found=1 x=0 y=0 z=10"; }; tr_dist() { case "$(cat "$PUTS")" in 0) echo 2000 ;; "$FAR"|[1-$FAR]) echo 709 ;; *) echo 300 ;; esac; }
-		walk_up() { echo "walk after $(cat "$PUTS")"; }; healed() { :; }; rig_fault() { echo "RIG $1"; }; tr_approach host 000876EB 250; echo "rc=$?" ) | tr '\n' ' '; }
+	ap() { ( FAR=$1; PUTS=$d/puts; echo 0 > "$PUTS"; dc() { case "$2" in where) echo "pos=(2000,0,0)" ;; "console player.setpos z"*) echo $(($(<"$PUTS") + 1)) > "$PUTS"; echo ran ;; *) echo ran ;; esac; }
+		tr_ref() { echo "ref=$2 found=1 x=0 y=0 z=10"; }; tr_dist() { case "$(<"$PUTS")" in 0) echo 2000 ;; "$FAR"|[1-$FAR]) echo 709 ;; *) echo 300 ;; esac; }
+		walk_up() { echo "walk after $(<"$PUTS")"; }; healed() { :; }; rig_fault() { echo "RIG $1"; }; tr_approach host 000876EB 250; echo "rc=$?" ) | tr '\n' ' '; }
 	t "approach: put on a side that is another floor: the next side, then walked" "$(ap 1)" "walk after 2 rc=0 "
 	t "approach: near it on no side: RIG, nothing walked" "$(ap 4 | grep -o '^RIG [a-z]*\|rc=.*')" "RIG walk
 rc=1 "

@@ -535,8 +535,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local cur; cur=$(fget "$1" "$2" obj "5:1,10:0,20:0,30:0")
 		fput "$1" "$2" obj "$(tr ',' '\n' <<<"$cur" | awk -F: -v i="$3" -v s="$4" -v OFS=: '$1 == i { $2 = s } { print }' | paste -sd,)"
 	}
-	fmade() { echo $(($(cat "$FK/$1.made") + 1)) > "$FK/$1.made"; echo "[00:00:00.000] [1] [I] $2" >> "$FK/$1.log"; }
-	away() { [ "$(cat "$FK/away")" = 1 ]; }
+	fmade() { echo $(($(<"$FK/$1.made") + 1)) > "$FK/$1.made"; echo "[00:00:00.000] [1] [I] $2" >> "$FK/$1.log"; }
+	away() { [ "$(<"$FK/away")" = 1 ]; }
 	# fdo <who> <quest> <what> <args...>: done in <who>; in the other as SHARE says
 	fdo() {
 		local w=$1 q=$2 what=$3 o; o=$(other "$w"); shift 3
@@ -603,10 +603,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"console load "*)
 				for q in MGRAppJzargo01 MGRAppOnmund01; do [ -f "$FK/vm.$q.savedend" ] || continue; read -r s i < "$FK/vm.$q.savedend"; fput vm $q completed "$s"; fput vm $q failed "$i"; done
 				for q in DA03 DB05 DC07; do [ -f "$FK/vm.$q.saved" ] && cp -f "$FK/vm.$q.saved" "$FK/vm.$q.done" && cp -f "$FK/vm.$q.savedcur" "$FK/vm.$q.current"; done
-				echo $(($(cat "$FK/vm.asks") + 1)) > "$FK/vm.asks"; away || fsync; echo ran ;;
+				echo $(($(<"$FK/vm.asks") + 1)) > "$FK/vm.asks"; away || fsync; echo ran ;;
 			"session leave") echo 1 > "$FK/away"; echo left ;;
 			"steam stophost") echo stopped ;;
-			quests) echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) quests=812 doneBit=trusted made=$(cat "$FK/$w.made") asks=$(cat "$FK/$w.asks") snapshots=$(cat "$FK/$w.snap")/40 moved=0 lastMoved=none stuck=0 lastStuck=none unmade=0 lastUnmade=none offmain=0 norun=0" ;;
+			quests) echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) quests=812 doneBit=trusted made=$(<"$FK/$w.made") asks=$(<"$FK/$w.asks") snapshots=$(<"$FK/$w.snap")/40 moved=0 lastMoved=none stuck=0 lastStuck=none unmade=0 lastUnmade=none offmain=0 norun=0" ;;
 			standins) echo "standin=00000000" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
@@ -614,7 +614,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	log_since_mark() { grep -aE -- "$2" "$FK/$1.log"; }
 	in_world() { :; }; welcomed() { :; }; joined_both() { :; }; gone_from() { :; }
 	vm_join() { echo 0 > "$FK/away"; fsync; return 0; }
-	session_up() { echo 0 > "$FK/away"; echo $(($(cat "$FK/host.snap") + 1)) > "$FK/host.snap"; fsync; return 0; }
+	session_up() { echo 0 > "$FK/away"; echo $(($(<"$FK/host.snap") + 1)) > "$FK/host.snap"; fsync; return 0; }
 	run() { local sd=$d/r$1; mkdir -p "$sd"; ( A_OUT=$sd; a_init qt >/dev/null; "${@:2}"; a_summary ) 2>&1; }
 	verdicts() { grep -oE '^(PASS|FAIL|WARN|RIG|RIGFAULT) ' <<<"$1" | tr -d ' ' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
 	count() { grep -cE "$2" <<<"$1"; }

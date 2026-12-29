@@ -52,5 +52,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "a place missing" "n=0 moving=0 mean=-1 max=0 dirgap=-1 headgap=-1 legs=0 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,300,0,0,,,0,0,0,----
 	t "no direction read" "n=1 moving=1 mean=5 max=5 dirgap=-1 headgap=0.000 legs=0 side=0 sneakshown=0 falsesneak=0" 1,3,4,0,300,0,0,0,0,0,none,none,m---
 	t "sneaking, shown in one of two" "n=2 moving=2 mean=0 max=0 dirgap=0.000 headgap=0.000 legs=100 side=0 sneakshown=50 falsesneak=0" 1,0,0,0,90,0,1,0,0,0,90,0,ms-- 2,0,0,0,90,0,1,0,0,0,90,0,m---
+	[ $bad -eq 0 ] && echo "gait-stats.sh selftest: all ok"
 	rm -f "$f"; exit $bad
 fi

@@ -560,13 +560,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm session status") echo "role=client connection=up welcomed=1 player=2 host=0 players=2" ;;
 			"vm ride base") [ "$FR_MODE" = nobase ] && echo "base none" || echo "base=00068D5C" ;;
 			"vm console player.placeatme 00068D5C 1") echo 1 > "$FR/placed"; echo ran ;;
-			"vm console FF000AB0.disable") [ "$(cat "$FR/on")" = 1 ] && echo 2 > "$FR/gone" || echo 1 > "$FR/gone"; echo ran ;;
+			"vm console FF000AB0.disable") [ "$(<"$FR/on")" = 1 ] && echo 2 > "$FR/gone" || echo 1 > "$FR/gone"; echo ran ;;
 			"vm console player.dismountactor") [ "$FR_MODE" != stuck ] && echo 0 > "$FR/on"; echo ran ;;
 			"vm where") echo "pos=(500,600,0)" ;;
 			"vm console "*) echo ran ;;
 			"vm ride find 600")
-				if [ "$(cat "$FR/placed")" = 1 ]; then
-					local aimed=0 b=00068D5C; [ "$(cat "$FR/turns")" -ge 3 ] && [ "$FR_MODE" != noaim ] && aimed=1; [ "$FR_MODE" = otherhorse ] && b=00068D5D
+				if [ "$(<"$FR/placed")" = 1 ]; then
+					local aimed=0 b=00068D5C; [ "$(<"$FR/turns")" -ge 3 ] && [ "$FR_MODE" != noaim ] && aimed=1; [ "$FR_MODE" = otherhorse ] && b=00068D5D
 					echo "mount id=FF000AB0 base=$b key=none dist=120 x=500 y=600 z=0 aimed=$aimed"
 				else echo "mount none"; fi ;;
 			"vm walkto "[0-9]*) echo "walking to (500,600)" ;;
@@ -574,14 +574,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm lookat FF000AB0 aim") echo 3 > "$FR/turns"; echo "looking off=0 pitchOff=0 on=none" ;;
 			"vm pad stick l"*) echo 1 > "$FR/rode"; echo ok ;;
 			"vm pad button a")
-				if [ "$(cat "$FR/on")" = 1 ]; then [ "$FR_MODE" = noff ] || [ "$FR_MODE" = stuck ] || echo 0 > "$FR/on"
+				if [ "$(<"$FR/on")" = 1 ]; then [ "$FR_MODE" = noff ] || [ "$FR_MODE" = stuck ] || echo 0 > "$FR/on"
 				elif [ "$FR_MODE" != nomount ]; then echo 1 > "$FR/on"; fi
 				echo ok ;;
 			"vm ride")
-				on=$(cat "$FR/on"); mk=none; [ "$on" = 1 ] && [ "$FR_MODE" != unshared ] && mk=FF000AB0@2
+				on=$(<"$FR/on"); mk=none; [ "$on" = 1 ] && [ "$FR_MODE" != unshared ] && mk=FF000AB0@2
 				echo "ours on=$on mount=$mk mountActor=00000000 getting=0 said=$on sent=1 | rides sent=1 heard=0 notBelieved=0 lacked=0 activates=0 consoles=0 quicks=0 dismounts=0 holds=0 releases=0" ;;
 			"host ride")
-				on=$(cat "$FR/on"); rode=$(cat "$FR/rode"); reads=$(cat "$FR/reads")
+				on=$(<"$FR/on"); rode=$(<"$FR/rode"); reads=$(<"$FR/reads")
 				[ "$rode" = 1 ] && { reads=$((reads + 1)); echo $reads > "$FR/reads"; }
 				[ "$FR_MODE" = stuckon ] && [ "$rode" = 1 ] && on=1
 				part=""
@@ -596,7 +596,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "ours on=0 mount=none mountActor=00000000 getting=0 said=0 sent=0$part | rides sent=0 heard=2 notBelieved=0 lacked=0 activates=1 consoles=0 quicks=0 dismounts=0 holds=0 releases=0" ;;
 			*) echo ok ;; esac; }
 		( ride_save() { echo 1 > "$FR/keeps"; }; ride_rejoin() { echo 1 > "$FR/keeps"; RD_ID=2; }
-			A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; ride_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; [ "$(cat "$FR/keeps")" = 1 ] && echo -n "kept"; case $(cat "$FR/placed")$(cat "$FR/gone") in 10) echo -n " left" ;; 12) echo -n " UNDER" ;; esac )
+			A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; ride_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; [ "$(<"$FR/keeps")" = 1 ] && echo -n "kept"; case $(<"$FR/placed")$(<"$FR/gone") in 10) echo -n " left" ;; 12) echo -n " UNDER" ;; esac )
 	}
 	# ok: seated (1), on the copy of the mover's horse (1), stays seated (1), in its saddle (1), carried (1), off (1); the
 	# save and rejoin run (kept)
@@ -631,25 +631,25 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_keep() {
 		FK=$d/fk.$RANDOM; mkdir -p "$FK"; FK_MODE=$1; echo 0 > "$FK/saved"; echo 1 > "$FK/in"; echo 0 > "$FK/left"
 		dc() { local s l rel seated; case "$1 $2" in
-			"vm session status") echo "player=$([ "$(cat "$FK/left")" = 1 ] && echo 3 || echo 2)" ;;
+			"vm session status") echo "player=$([ "$(<"$FK/left")" = 1 ] && echo 3 || echo 2)" ;;
 			"host session status") echo "player=1" ;;
 			"vm console save"*) echo 1 > "$FK/saved"; echo ran ;;
 			*" ping") echo pong ;;
 			"vm session leave") echo 0 > "$FK/in"; echo 1 > "$FK/left"; echo "left role=none" ;;
-			"vm standins") echo "players=1 standins=1 keptInRide=$([ "$(cat "$FK/saved")" = 1 ] && [ "$FK_MODE" = kept ] && echo 1 || echo 0)" ;;
-			"vm strays") [ "$FK_MODE" = stray ] && [ "$(cat "$FK/saved")" = 1 ] && echo "strays=1" || echo "strays=0" ;;
+			"vm standins") echo "players=1 standins=1 keptInRide=$([ "$(<"$FK/saved")" = 1 ] && [ "$FK_MODE" = kept ] && echo 1 || echo 0)" ;;
+			"vm strays") [ "$FK_MODE" = stray ] && [ "$(<"$FK/saved")" = 1 ] && echo "strays=1" || echo "strays=0" ;;
 			*" strays") echo "strays=0" ;;
 			"vm ride")
-				s=$(cat "$FK/saved"); l=$(cat "$FK/left"); rel=$s; seated=1
+				s=$(<"$FK/saved"); l=$(<"$FK/left"); rel=$s; seated=1
 				case $FK_MODE in kept|neither) rel=0;; esac
 				[ "$FK_MODE" = noseat ] && [ "$s" = 1 ] && seated=0
 				[ "$FK_MODE" = rejoinoff ] && [ "$l" = 1 ] && seated=0
 				echo "ours on=1 mount=FF000AB0@$([ "$l" = 1 ] && echo 3 || echo 2) | rider player=1 on=1 mount=FF000AB1@1 engineOn=$seated onOther=0 seated=$seated gap=10 | rides sent=1 releases=$rel" ;;
 			"host ride")
-				l=$(cat "$FK/left"); rel=$l; [ "$FK_MODE" = leaverelease ] && rel=0
+				l=$(<"$FK/left"); rel=$l; [ "$FK_MODE" = leaverelease ] && rel=0
 				echo "ours on=1 mount=FF000AB1@1 | rider player=$([ "$l" = 1 ] && echo 3 || echo 2) on=1 mount=FF000AB0@3 engineOn=1 onOther=0 seated=1 gap=10 | rides sent=1 releases=$rel" ;;
 			*) echo ok ;; esac; }
-		( log_since_mark() { [ "$(cat "$FK/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
+		( log_since_mark() { [ "$(<"$FK/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
 			vm_join() { echo 1 > "$FK/in"; }; joined_both() { true; }; gone_from() { true; }; placed() { true; }
 			A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; if [ "$2" = save ]; then ride_save 1 >/dev/null; else ride_rejoin "$3" "$4" >/dev/null; echo -n "id=$RD_ID "; fi
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
@@ -680,23 +680,23 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm session status") echo "player=2" ;;
 			"host session status") echo "player=1" ;;
 			"vm npcs list")
-				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
+				on=$(<"$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
 				[ "$FN_MODE" = noperson ] && echo "npcs=0" && return
 				[ "$FN_MODE" = notaken ] && echo "npcs=1 | 0001A001 local=0001A001 owner=1 role=copy kind=human at=(100,0,0) dead=0 child=0" && return
 				[ "$FN_MODE" = farhorse ] && echo "npcs=1 | 0001A001 local=0001A001 owner=2 role=run kind=human at=(100,0,0) dead=0 child=0" && return
 				echo "npcs=2 | 0001A001 local=0001A001 owner=2 role=run kind=human at=(100,0,0) dead=0 child=0 | 00097E1E local=00097E1E owner=$owner role=copy kind=horse at=(50,0,0) dead=0 child=0" ;;
 			"host npcs list")
-				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
+				on=$(<"$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
 				echo "npcs=2 | 0001A001 local=0001A001 owner=2 role=copy kind=human at=(100,0,0) dead=0 child=0 | 00097E1E local=00097E1E owner=$owner role=$([ "$owner" = 1 ] && echo run || echo copy) kind=horse at=(50,0,0) dead=0 child=0" ;;
 			"host ride order") [ "$FN_MODE" = nohorse ] && echo "horse none" || echo "horse id=00097E1E base=00068D5C loaded=0 dist=9000 seen=3" ;;
 			"host console 00097E1E.moveto player") echo 1 > "$FN/moved"; echo ran ;;
 			"vm console 0001A001.mountactor 00097E1E") [ "$FN_MODE" != nomount ] && echo 1 > "$FN/on"; echo ran ;;
 			"vm ride off 0001A001") echo 0 > "$FN/on"; echo "off: 0001A001" ;;
 			"vm ride")
-				on=$(cat "$FN/on")
+				on=$(<"$FN/on")
 				echo "ours on=0 mount=none$([ "$on" = 1 ] && echo " | said npc=0001A001 mount=00097E1E") | rides sent=1" ;;
 			"host ride")
-				on=$(cat "$FN/on"); [ "$FN_MODE" = stuckon ] && [ "$(cat "$FN/moved")" = 1 ] && [ -f "$FN/rode" ] && on=1
+				on=$(<"$FN/on"); [ "$FN_MODE" = stuckon ] && [ "$(<"$FN/moved")" = 1 ] && [ -f "$FN/rode" ] && on=1
 				[ "$on" = 1 ] && touch "$FN/rode"
 				part=""; seated=1; [ "$FN_MODE" = noseat ] && seated=0
 				[ "$on" = 1 ] && part=" | rider npc=0001A001 on=1 mount=00097E1E mountHere=00097E1E riderHere=0001A001 engineOn=$seated onOther=0 seated=$seated gap=8"

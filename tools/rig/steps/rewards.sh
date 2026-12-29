@@ -337,15 +337,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		done
 		echo "$HOUR" > "$FK/hour"; : > "$FK/console"
 	}
-	fg() { field "$2" "$(cat "$FK/$1")"; }
+	fg() { field "$2" "$(<"$FK/$1")"; }
 	fp() { sed -i "s/\b$2=[^ ]*/$2=$3/" "$FK/$1"; }
 	fi_() { fp "$1" "$2" $(( $(fg "$1" "$2") + ${3:-1} )); }
 	held() { cat "$FK/$1.$2"; }
 	hold() { echo $(( $(held "$1" "$2") + $3 )) > "$FK/$1.$2"; }
-	top() { if [ "$(cat "$FK/$1.c02")" = 1 ] && [ "$(cat "$FK/$1.gwr")" = 0 ]; then echo "$REW_ROWS_TOP"; else echo "$REW_ROWS_TOP_CLOSED"; fi; }
+	top() { if [ "$(<"$FK/$1.c02")" = 1 ] && [ "$(<"$FK/$1.gwr")" = 0 ]; then echo "$REW_ROWS_TOP"; else echo "$REW_ROWS_TOP_CLOSED"; fi; }
 	rows() { echo "$2" > "$FK/$1.rows"; }
-	nrows() { local r; r=$(cat "$FK/$1.rows"); [ "$r" = - ] && echo 0 || wc -w <<<"$r"; }
-	shown() { local i=0 x out=""; for x in $(cat "$FK/$1.rows"); do [ "$x" = - ] && continue; out+="${out:+,}$i:$x"; i=$((i + 1)); done; echo "${out:--}"; }
+	nrows() { local r; r=$(<"$FK/$1.rows"); [ "$r" = - ] && echo 0 || wc -w <<<"$r"; }
+	shown() { local i=0 x out=""; for x in $(<"$FK/$1.rows"); do [ "$x" = - ] && continue; out+="${out:+,}$i:$x"; i=$((i + 1)); done; echo "${out:--}"; }
 	give() {  # give <talker> <item>: the topic's fragment, and what the session does with it
 		local t=$1 o; o=$(other "$1")
 		[ "$GIVES" = 1 ] || return 0
@@ -357,13 +357,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		return 0
 	}
 	press() {  # press <who> <up|down|a>
-		local w=$1 n hl x; n=$(nrows "$w"); hl=$(cat "$FK/$w.hl")
+		local w=$1 n hl x; n=$(nrows "$w"); hl=$(<"$FK/$w.hl")
 		case $2 in
 			up) if [ "$hl" -lt 0 ]; then hl=$((n - 1)); elif [ "$hl" -gt 0 ]; then hl=$((hl - 1)); elif [ "$WRAP" = 1 ]; then hl=$((n - 1)); fi ;;
 			down) if [ "$hl" -lt 0 ]; then hl=0; elif [ "$hl" -lt $((n - 1)) ]; then hl=$((hl + 1)); elif [ "$WRAP" = 1 ]; then hl=0; fi ;;
 			a)
 				[ "$hl" -ge 0 ] && [ "${DEAF:-0}" != 1 ] || return 0
-				read -ra x <<<"$(cat "$FK/$w.rows")"; x=${x[$hl]}
+				read -ra x <<<"$(<"$FK/$w.rows")"; x=${x[$hl]}
 				if [ "${BQ:-0}" = 1 ] && [ "${x%%:*}" = "$REWARDS_BRANCH" ]; then echo none > "$FK/$w.picked"; else fi_ "$w" playerLines; echo "$x" > "$FK/$w.picked"; fi
 				case ${x%%:*} in
 					"$REWARDS_BRANCH") rows "$w" "$REW_ROWS_ARMS"; hl=0 ;;
@@ -377,14 +377,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local w=$1 c=$2 a; read -ra a <<<"$c"
 		case "$c" in
 			talk) cat "$FK/$w" ;;
-			"talk topics") if [ "$(fg "$w" menu)" = 1 ]; then echo "rows=$(nrows "$w") shown=$(shown "$w") picked=$(cat "$FK/$w.picked")"; else echo "error: no Dialogue Menu open"; fi ;;
+			"talk topics") if [ "$(fg "$w" menu)" = 1 ]; then echo "rows=$(nrows "$w") shown=$(shown "$w") picked=$(<"$FK/$w.picked")"; else echo "error: no Dialogue Menu open"; fi ;;
 			rewards) sed -e "s/rwhy=\([0-9]*\)/why=reward:\1,notTalking:0,trading:0,noQuest:0,kind:0,made:0,bought:0/" "$FK/$w.r" ;;
 			"rewards list") echo waiting=none ;;
 			"drops count "*) echo "count=$(held "$w" "${a[2]}")" ;;
-			clock) echo "clock=owner hour=$(cat "$FK/hour") timescale=20" ;;
+			clock) echo "clock=owner hour=$(<"$FK/hour") timescale=20" ;;
 			"quest $REWARDS_QUEST") echo "quest=$REWARDS_QUEST id=$REWARDS_QUEST_ID type=5 class=shared enabled=1 completed=0 current=0 done=- seen=-" ;;
 			"quest $REWARDS_SETUP_QUEST")
-				if [ "$(cat "$FK/$w.c02")" = 1 ]; then echo "quest=C02 id=0004B2DA type=5 class=shared enabled=1 completed=1 current=200 stages=10,200 done=10,200 seen=200"
+				if [ "$(<"$FK/$w.c02")" = 1 ]; then echo "quest=C02 id=0004B2DA type=5 class=shared enabled=1 completed=1 current=200 stages=10,200 done=10,200 seen=200"
 				else echo "quest=C02 id=0004B2DA type=5 class=shared enabled=0 completed=0 current=0 stages=10,200 done=- seen=-"; fi ;;
 			"ref $REWARDS_NPC") echo "ref=$REWARDS_NPC kind=npc open=0 locked=0 level=0 loaded=1 known=1/1/1 dist=900 at=(29200,-2300,-2100) enabled=1 wants=- name=Eorlund" ;;
 			"console setstage $REWARDS_SETUP_QUEST $REWARDS_SETUP_STAGE")
@@ -401,7 +401,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"pad off") echo off ;;
 			"pad button a")
 				if [ "$(fg "$w" menu)" = 1 ]; then press "$w" a
-				elif [ "$(cat "$FK/$w.walked")" = 1 ] && [ "$(cat "$FK/$w.aimed")" = 1 ]; then
+				elif [ "$(<"$FK/$w.walked")" = 1 ] && [ "$(<"$FK/$w.aimed")" = 1 ]; then
 					fp "$w" menu 1; fp "$w" partner "$REWARDS_NPC"; fp "$w" current "$REWARDS_NPC"; fi_ "$w" talks; [ "${DEAF:-0}" = 1 ] || fi_ "$w" said
 					if [ "${INBRANCH:-0}" = 1 ]; then rows "$w" "$REW_ROWS_ARMS"; else rows "$w" "$(top "$w")"; fi; echo -1 > "$FK/$w.hl"; echo none > "$FK/$w.picked"
 				fi; echo "button a" ;;
@@ -418,9 +418,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# the pick: the highlight moved to the row, the pick read back
 	fake 1; echo 1 > "$FK/host.c02"; o=$(run 1 talk_open host "$REWARDS_NPC"); o=$(run 2 rewards_choose host "$REWARDS_BRANCH" branch)
-	t "choose: the branch, picked with the pad and read back" "$(verdicts "$o")$(cat "$FK/host.picked")" "PASS=1 0004B6FF:0004B71A"
+	t "choose: the branch, picked with the pad and read back" "$(verdicts "$o")$(<"$FK/host.picked")" "PASS=1 0004B6FF:0004B71A"
 	o=$(run 3 rewards_choose host "$REWARDS_VM_TOPIC" dagger)
-	t "choose: ... then a weapon at its row, from the top" "$(verdicts "$o")$(cat "$FK/host.picked") $(held host "$REWARDS_VM_ITEM")" "PASS=1 0004B6FD:0004B704 1"
+	t "choose: ... then a weapon at its row, from the top" "$(verdicts "$o")$(<"$FK/host.picked") $(held host "$REWARDS_VM_ITEM")" "PASS=1 0004B6FD:0004B704 1"
 	fake 1 1 1; echo 1 > "$FK/host.c02"; run 4 talk_open host "$REWARDS_NPC" >/dev/null; o=$(run 5 rewards_choose host "$REWARDS_BRANCH" branch)
 	t "choose: a menu that wraps picks another row: RIG, never a FAIL" "$(verdicts "$o")" "RIG=1 "
 	fake 1; run 6 talk_open host "$REWARDS_NPC" >/dev/null
@@ -433,7 +433,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(run 40 rewards_choose host "$REWARDS_HOST_TOPIC" sword); BQ=0
 	t "choose: ... then the weapon" "$(verdicts "$o")$(held host "$REWARDS_HOST_ITEM")" "PASS=1 1"
 	fake 1; INBRANCH=1; echo 1 > "$FK/host.c02"; run 41 talk_open host "$REWARDS_NPC" >/dev/null; o=$(run 42 rewards_choose host "$REWARDS_BRANCH" branch "$REWARDS_HOST_TOPIC"); INBRANCH=0
-	t "choose: a menu already in the branch passes, nothing pressed" "$(count "$o" '^PASS .*already, nothing pressed')$(cat "$FK/host.hl")" "1-1"
+	t "choose: a menu already in the branch passes, nothing pressed" "$(count "$o" '^PASS .*already, nothing pressed')$(<"$FK/host.hl")" "1-1"
 	fake 1; DEAF=1; echo 1 > "$FK/host.c02"; run 43 talk_open host "$REWARDS_NPC" >/dev/null; o=$(run 44 rewards_choose host "$REWARDS_BRANCH" branch "$REWARDS_HOST_TOPIC"); DEAF=0
 	t "choose: presses that take nothing are RIG naming said=" "$(count "$o" '^RIG .*no topic went after two tries.* said=0 ')" 1
 	fake 1; BQ=1; echo 1 > "$FK/host.c02"; echo 1 > "$FK/vm.c02"; o=$(run 45 rewards_way host "$REWARDS_HOST_TOPIC" "$REWARDS_HOST_ITEM" sword); BQ=0
@@ -443,12 +443,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# the set-up
 	fake 1 1 0 1 23; o=$(run 10 rewards_setup)
-	t "setup: the hour set, the stage set by the host and made in the VM" "$(verdicts "$o")$(cat "$FK/hour") $(cat "$FK/vm.c02")" "PASS=3 10 1"
+	t "setup: the hour set, the stage set by the host and made in the VM" "$(verdicts "$o")$(<"$FK/hour") $(<"$FK/vm.c02")" "PASS=3 10 1"
 	t "setup: ... the host's console only" "$(grep -c '^vm ' "$FK/console")" 0
 	fake 1 1 0 1 12; o=$(run 11 rewards_setup)
-	t "setup: an hour within Eorlund's is kept" "$(cat "$FK/hour") $(grep -c hour "$FK/console")" "12 0"
+	t "setup: an hour within Eorlund's is kept" "$(<"$FK/hour") $(grep -c hour "$FK/console")" "12 0"
 	fake 1 0; o=$(run 12 rewards_setup)
-	t "setup: a stage the session did not make in the VM is set by the VM's console, said as HEAL" "$(verdicts "$o")$(cat "$FK/vm.c02")" "HEAL=1 PASS=2 1"
+	t "setup: a stage the session did not make in the VM is set by the VM's console, said as HEAL" "$(verdicts "$o")$(<"$FK/vm.c02")" "HEAL=1 PASS=2 1"
 
 	# each way
 	fake 1; echo 1 > "$FK/host.c02"; echo 1 > "$FK/vm.c02"; o=$(run 20 rewards_way host "$REWARDS_HOST_TOPIC" "$REWARDS_HOST_ITEM" sword)
@@ -475,12 +475,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "step: all well, no FAIL, RIG or WARN" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
 	t "step: ... each player given each weapon once, checked" "$(count "$o" '^PASS (host|vm): its player is given the')" 2
 	t "step: ... what each held before, held again" "$(held host "$REWARDS_HOST_ITEM") $(held host "$REWARDS_VM_ITEM") $(held vm "$REWARDS_HOST_ITEM") $(held vm "$REWARDS_VM_ITEM")" "2 0 0 0"
-	t "step: ... GotWeaponReward 0 again in both" "$(cat "$FK/host.gwr") $(cat "$FK/vm.gwr")" "0 0"
+	t "step: ... GotWeaponReward 0 again in both" "$(<"$FK/host.gwr") $(<"$FK/vm.gwr")" "0 0"
 	t "step: ... back in the run's cell" "$(tail -1 "$FK/console")" "both coc $SMOKE_CELL"
 	t "step: ... the reward never given by the console" "$(grep -c additem "$FK/console")" 0
 	fake 0; o=$(run 31 step_rewards)
 	t "step: with no reward shared it fails" "$( [ "$(count "$o" '^FAIL ')" -ge 2 ] && echo yes)" yes
-	t "step: ... and still puts the world back" "$(held host "$REWARDS_HOST_ITEM") $(held vm "$REWARDS_VM_ITEM") $(cat "$FK/host.gwr") $(cat "$FK/vm.gwr")" "0 0 0 0"
+	t "step: ... and still puts the world back" "$(held host "$REWARDS_HOST_ITEM") $(held vm "$REWARDS_VM_ITEM") $(<"$FK/host.gwr") $(<"$FK/vm.gwr")" "0 0 0 0"
 
 	# the step is wired into the harness: after talk, before final, a session step, in the default run, never re-run
 	t "rewards is a step, after talk, before final" "$(case " $STEPS " in *" talk "*"rewards "*"final "*) echo yes;; esac)" yes

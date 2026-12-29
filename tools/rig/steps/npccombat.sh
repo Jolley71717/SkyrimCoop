@@ -527,48 +527,48 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		echo 0 > "$FK/gb"; echo 0 > "$FK/tb"; echo 0 > "$FK/own"
 		fk_line() {  # fk_line <who> <id>: the one NPC's line, in that game
 			local hp dead killer ess=0; [ "$FK_MODE" = essential ] && ess=1
-			dead=$(cat "$FK/dead"); killer=$(cat "$FK/killer")
-			if [ "$1" = host ]; then hp=$(cat "$FK/rhp"); else hp=$(cat "$FK/whp"); fi
-			echo "npcs=1 | 0001A690 local=$2 owner=$(cat "$FK/owner") role=$([ "$1" = host ] && echo run || echo copy) kind=creature at=(900,200,0) dead=$dead child=0 weapon=0 combat=$(cat "$FK/combat") hp=$hp sessionDead=$dead killer=$killer confidence=0 aggression=0 health=$(awk -v h="$hp" 'BEGIN { printf "%.0f", h * 200 }') max=200 essential=$ess"
+			dead=$(<"$FK/dead"); killer=$(<"$FK/killer")
+			if [ "$1" = host ]; then hp=$(<"$FK/rhp"); else hp=$(<"$FK/whp"); fi
+			echo "npcs=1 | 0001A690 local=$2 owner=$(<"$FK/owner") role=$([ "$1" = host ] && echo run || echo copy) kind=creature at=(900,200,0) dead=$dead child=0 weapon=0 combat=$(<"$FK/combat") hp=$hp sessionDead=$dead killer=$killer confidence=0 aggression=0 health=$(awk -v h="$hp" 'BEGIN { printf "%.0f", h * 200 }') max=200 essential=$ess"
 		}
 		fk_set() { echo "$2" > "$FK/$1"; }
-		fk_sub() { awk -v a="$(cat "$FK/$1")" -v b="$2" 'BEGIN { v = a - b; if (v < 0) v = 0; printf "%.3f\n", v }' > "$FK/$1.n"; mv -f "$FK/$1.n" "$FK/$1"; }
+		fk_sub() { awk -v a="$(<"$FK/$1")" -v b="$2" 'BEGIN { v = a - b; if (v < 0) v = 0; printf "%.3f\n", v }' > "$FK/$1.n"; mv -f "$FK/$1.n" "$FK/$1"; }
 		: > "$d/fk.hp"
 		dc() { case "$2" in
 			*player.modav*) echo "$1 $2" >> "$d/fk.hp"; echo ran ;;
 			'npcs list') if [ "$1" = host ]; then echo "$RUN_LIST"; else echo "$SEE_LIST"; fi ;;
 			'npcs '*) fk_line "$1" "${2#npcs }" ;;
-			npcs) if [ "$1" = host ]; then echo "hitsInApplied=$(cat "$FK/in") hitsLost=0 ownBlowsSaid=$(cat "$FK/own")"; else echo "hitsSent=$(cat "$FK/sent") hitsApplied=$(cat "$FK/applied") copyKills=$(cat "$FK/kills") hitsLost=0 givenBack=$(cat "$FK/gb") takenBack=$(cat "$FK/tb")"; fi ;;
+			npcs) if [ "$1" = host ]; then echo "hitsInApplied=$(<"$FK/in") hitsLost=0 ownBlowsSaid=$(<"$FK/own")"; else echo "hitsSent=$(<"$FK/sent") hitsApplied=$(<"$FK/applied") copyKills=$(<"$FK/kills") hitsLost=0 givenBack=$(<"$FK/gb") takenBack=$(<"$FK/tb")"; fi ;;
 			'session status') if [ "$1" = host ]; then echo 'player=1'; else echo 'player=2'; fi ;;
 			where) echo 'cell=00000000 world=0000003C pos=(${FK_AT:-700},200,0) modal=0' ;;
 			# the hitter's console on its copy: set back, and counted (as the plugin does), unless the mode keeps it
 			*damageav*) if [ "$1" = vm ]; then
-					if [ "$FK_MODE" = keepdrop ]; then fk_sub whp "$(awk -v d="${2##* }" 'BEGIN { printf "%.3f", d / 200 }')"; else fk_set gb $(($(cat "$FK/gb") + 1)); fi
+					if [ "$FK_MODE" = keepdrop ]; then fk_sub whp "$(awk -v d="${2##* }" 'BEGIN { printf "%.3f", d / 200 }')"; else fk_set gb $(($(<"$FK/gb") + 1)); fi
 					echo ran; return
 				fi
-				local h; h=$(awk -v d="${2##* }" -v r="$(cat "$FK/rhp")" 'BEGIN { printf "%.3f", r - d / 200 }'); fk_set rhp "$h"; fk_set whp "$h"; echo ran ;;
+				local h; h=$(awk -v d="${2##* }" -v r="$(<"$FK/rhp")" 'BEGIN { printf "%.3f", r - d / 200 }'); fk_set rhp "$h"; fk_set whp "$h"; echo ran ;;
 			*player.cast*)
 				if [ "$1" = host ]; then  # the runner's own blow: dealt there, shown in the copy, said unless the mode keeps it
-					fk_sub rhp 0.1; fk_sub whp 0.1; [ "$FK_MODE" = noown ] || fk_set own $(($(cat "$FK/own") + 1)); echo ran; return
+					fk_sub rhp 0.1; fk_sub whp 0.1; [ "$FK_MODE" = noown ] || fk_set own $(($(<"$FK/own") + 1)); echo ran; return
 				fi
 				[ "$FK_MODE" = miss ] && { echo ran; return; }
 				[ "$FK_MODE" = refused ] && { echo "error: the game refused it: it did not compile (a missing or unknown parameter: see its console)"; return; }
 				[ "$FK_MODE" = taken ] && fk_set owner 2
 				fk_sub whp 0.1
 				[ "$FK_MODE" = nosend ] && { echo ran; return; }
-				fk_set sent $(($(cat "$FK/sent") + 1))
+				fk_set sent $(($(<"$FK/sent") + 1))
 				[ "$FK_MODE" = noapply ] && { echo ran; return; }
-				fk_sub rhp 0.1; fk_set applied $(($(cat "$FK/applied") + 1)); fk_set in $(($(cat "$FK/in") + 1))
-				if [ "$(cat "$FK/rhp")" = 0.000 ] && [ "$FK_MODE" != nokill ]; then fk_set dead 1; fk_set killer 2; fi
+				fk_sub rhp 0.1; fk_set applied $(($(<"$FK/applied") + 1)); fk_set in $(($(<"$FK/in") + 1))
+				if [ "$(<"$FK/rhp")" = 0.000 ] && [ "$FK_MODE" != nokill ]; then fk_set dead 1; fk_set killer 2; fi
 				echo ran ;;   # as the dev console answers a cast that ran
 			*startcombat*) [ "$FK_MODE" = nofight ] || fk_set combat 1; echo ran ;;
 			*stopcombat*) fk_set combat 0; echo ran ;;
 			*restoreav*) if [ "$1" = vm ]; then
-					if [ "$FK_MODE" = keepgain ]; then fk_sub whp "-$(awk -v d="${2##* }" 'BEGIN { printf "%.3f", d / 200 }')"; else fk_set tb $(($(cat "$FK/tb") + 1)); fi
+					if [ "$FK_MODE" = keepgain ]; then fk_sub whp "-$(awk -v d="${2##* }" 'BEGIN { printf "%.3f", d / 200 }')"; else fk_set tb $(($(<"$FK/tb") + 1)); fi
 				fi
 				echo ran ;;
 			*resurrect*) fk_set dead 0; fk_set killer 0; fk_set rhp 1.000; fk_set whp 1.000; echo ran ;;
-			*.kill) fk_set dead 1; fk_set killer 0; fk_set kills $(($(cat "$FK/kills") + 1)); echo ran ;;
+			*.kill) fk_set dead 1; fk_set killer 0; fk_set kills $(($(<"$FK/kills") + 1)); echo ran ;;
 			console*) echo ran ;;
 			actions) echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
@@ -600,13 +600,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		FR=$d/fr.$RANDOM; mkdir -p "$FR"; echo 0 > "$FR/hdead"; echo 0 > "$FR/vdead"; echo 1 > "$FR/vin"; echo 3 > "$FR/kol"; FR_MODE=$1
 		dc() { local dd vin; case "$2" in
 			'npcs list') if [ "$1" = host ]; then echo "$RUN_LIST"; else echo "$SEE_LIST"; fi ;;
-			'npcs '*) if [ "$1" = host ]; then dd=$(cat "$FR/hdead"); else dd=$(cat "$FR/vdead"); fi
+			'npcs '*) if [ "$1" = host ]; then dd=$(<"$FR/hdead"); else dd=$(<"$FR/vdead"); fi
 				echo "npcs=1 | 0001A690 local=${2#npcs } owner=1 role=$([ "$1" = host ] && echo run || echo copy) kind=creature at=(900,200,0) dead=$dd child=0 weapon=0 combat=0 hp=1.000 sessionDead=$dd killer=0 health=200 max=200 essential=0 protected=0" ;;
-			npcs) echo "killsOnLoad=$(cat "$FR/kol") copyKills=0 hitsLost=0" ;;
-			'session status') vin=$(cat "$FR/vin"); if [ "$1" = host ]; then echo "player=1 players=$vin welcomed=1 connection=up"; else echo "player=2 welcomed=$vin connection=$([ "$vin" = 1 ] && echo up || echo down)"; fi ;;
+			npcs) echo "killsOnLoad=$(<"$FR/kol") copyKills=0 hitsLost=0" ;;
+			'session status') vin=$(<"$FR/vin"); if [ "$1" = host ]; then echo "player=1 players=$vin welcomed=1 connection=up"; else echo "player=2 welcomed=$vin connection=$([ "$vin" = 1 ] && echo up || echo down)"; fi ;;
 			'session leave') echo 0 > "$FR/vin"; echo left ;;
 			status) echo 'lobby=5' ;;
-			'steam join '*) echo 1 > "$FR/vin"; if [ "$FR_MODE" = ok ] && [ "$(cat "$FR/hdead")" = 1 ]; then echo 1 > "$FR/vdead"; echo 4 > "$FR/kol"; fi; echo joining ;;
+			'steam join '*) echo 1 > "$FR/vin"; if [ "$FR_MODE" = ok ] && [ "$(<"$FR/hdead")" = 1 ]; then echo 1 > "$FR/vdead"; echo 4 > "$FR/kol"; fi; echo joining ;;
 			where) echo 'cell=00000000 world=0000003C pos=(100,200,0) modal=0' ;;
 			*.kill) echo 1 > "$FR/hdead"; echo ran ;;
 			*resurrect*) echo 0 > "$FR/hdead"; echo 0 > "$FR/vdead"; echo ran ;;

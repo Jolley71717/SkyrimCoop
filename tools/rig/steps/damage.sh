@@ -1031,10 +1031,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			esac
 		}
 		dc() { case "$1 $2" in
-			"vm damage on "*) echo "0001A690: us.blow=1/$(cat "$DK/blow").0 us.lasting=9/$(cat "$DK/lasting").0" ;;
+			"vm damage on "*) echo "0001A690: us.blow=1/$(<"$DK/blow").0 us.lasting=9/$(<"$DK/lasting").0" ;;
 			"host damage on "*) echo "0001A690: nothing held=9/35.0" ;;
-			"host npcs "*) echo "npcs=1 | 0001A690 role=run hp=$(cat "$DK/rhp") max=350" ;;
-			"vm npcs "*) echo "npcs=1 | 0001A690 role=copy hp=$(cat "$DK/whp") max=350" ;;
+			"host npcs "*) echo "npcs=1 | 0001A690 role=run hp=$(<"$DK/rhp") max=350" ;;
+			"vm npcs "*) echo "npcs=1 | 0001A690 role=copy hp=$(<"$DK/whp") max=350" ;;
 			*) echo ran ;; esac; }
 		( A_OUT=$d/dk$RANDOM; mkdir -p "$A_OUT"; a_init dk >/dev/null; dm_kind host 0001A690 vm 0001A690 flames t >/dev/null; verdicts )
 	}
@@ -1051,7 +1051,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# effect took some).
 	fake_hurt() {
 		DH=$d/dh.$RANDOM; DH_MODE=$1; echo 0 > "$DH"
-		dc() { local c hp=400 p=0 s=0 b=0.0; c=$(cat "$DH"); [ "$DH_MODE" = miss ] && c=0
+		dc() { local c hp=400 p=0 s=0 b=0.0; c=$(<"$DH"); [ "$DH_MODE" = miss ] && c=0
 			if [ "$c" != 0 ]; then p=25; hp=375; [ "$DH_MODE" = double ] && hp=350; [ "$DH_MODE" = friend ] && { s=5; hp=370; }; [ "$DH_MODE" = back ] && b=19.6; fi
 			case "$2" in
 				damage) echo "counting=1 copy>us.effect=1/$p.0:stands standIn>us.effect=1/$s.0:back standIn>us.blow=1/$b:back" ;;
@@ -1067,7 +1067,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "hurt: a stand-in's blow given back meanwhile is not a loss" "$(fake_hurt back)" "PASS PASS "
 	# _dm_snap: a blow that lands between the counts and the health read is read with both (the counts read again).
 	SN=$d/sn; echo 0 > "$SN"
-	dc() { local c; c=$(cat "$SN")
+	dc() { local c; c=$(<"$SN")
 		case "$2" in
 			actions) echo 1 > "$SN"; echo "actions hp=375.0/400.0" ;;
 			damage) [ "$c" = 0 ] && echo "runHere>us.blow=1/10.0:stands" || echo "runHere>us.blow=2/35.0:stands" ;; esac; }
@@ -1081,7 +1081,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# sent nothing), lost (sent, never put on), resisted (heard, not taken), dupe (heard twice), uncounted (its loss not counted).
 	fake_sent() {
 		DS=$d/ds.$RANDOM; DS_MODE=$1; echo 0 > "$DS"
-		dc() { local c s=0 a=0 n=0 u=0 hp=400 p=0; c=$(cat "$DS")
+		dc() { local c s=0 a=0 n=0 u=0 hp=400 p=0; c=$(<"$DS")
 			if [ "$c" != 0 ]; then
 				[ "$DS_MODE" != unsent ] && s=1
 				case $DS_MODE in ok | dupe | uncounted) a=1; hp=380; p=20 ;; resisted) n=1 ;; esac
@@ -1114,11 +1114,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_burn() {
 		DB=$d/db.$RANDOM; DB_MODE=$1; echo 0 > "$DB"; echo 6 > "$DB.u"
 		dm_hold() { return 0; }; dm_near() { :; }
-		act_press() { [ "$DB_MODE" = missed ] || [ "$DB_MODE" = elsewhere ] || echo $(($(cat "$DB.u") + 5)) > "$DB.u"; [ "$DB_MODE" = alive ] || [ "$DB_MODE" = missed ] || echo 1 > "$DB"; }
-		dc() { local x k=2 role=copy; x=$(cat "$DB"); [ "$1" = host ] && [ "$DB_MODE" != handed ] && role=run; [ "$1" = vm ] && [ "$DB_MODE" = copylives ] && x=0; [ "$1" = host ] && [ "$DB_MODE" = nobody ] && k=0
+		act_press() { [ "$DB_MODE" = missed ] || [ "$DB_MODE" = elsewhere ] || echo $(($(<"$DB.u") + 5)) > "$DB.u"; [ "$DB_MODE" = alive ] || [ "$DB_MODE" = missed ] || echo 1 > "$DB"; }
+		dc() { local x k=2 role=copy; x=$(<"$DB"); [ "$1" = host ] && [ "$DB_MODE" != handed ] && role=run; [ "$1" = vm ] && [ "$DB_MODE" = copylives ] && x=0; [ "$1" = host ] && [ "$DB_MODE" = nobody ] && k=0
 			case "$2" in
 				'npcs '*) echo "npcs=1 | 0001A690 role=$role hp=0.100 dead=$x sessionDead=$x killer=$k health=50 max=50" ;;
-				'damage on '*) echo "0001A690: us.lasting=3/$(cat "$DB.u").0" ;;
+				'damage on '*) echo "0001A690: us.lasting=3/$(<"$DB.u").0" ;;
 				*) echo ran ;; esac; }
 		( A_OUT=$d/db$RANDOM; mkdir -p "$A_OUT"; a_init db >/dev/null; dm_burn_kill host 0001A690 vm 0001A690 2 t >/dev/null; verdicts )
 	}
@@ -1141,12 +1141,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			if [ "$1" = host ]; then
 				case $DG_MODE in
 					far) DM_WALK="not walking; last: arrived" ;;
-					stuck | wall) if [ "$(cat "$DG.s")" = 0 ] || [ "$DG_MODE" = wall ]; then DM_WALK="not walking; last: stuck to 0001A690 dist=1391 closest=1256"
+					stuck | wall) if [ "$(<"$DG.s")" = 0 ] || [ "$DG_MODE" = wall ]; then DM_WALK="not walking; last: stuck to 0001A690 dist=1391 closest=1256"
 						else DM_WALK="not walking; last: arrived"; echo 300 > "$DG"; fi ;;
 					*) DM_WALK="not walking; last: arrived"; echo 300 > "$DG" ;;
 				esac
 			else DM_WALK="not walking; last: arrived"; [ "$DG_MODE" = apart ] || echo 200 > "$DG.h"; fi; }
-		pos_of() { echo "0 0 0"; }; standin_at() { echo "$(cat "$DG.h") 0 0"; }; _dm_at() { echo "0 1000 0"; }
+		pos_of() { echo "0 0 0"; }; standin_at() { echo "$(<"$DG.h") 0 0"; }; _dm_at() { echo "0 1000 0"; }
 		[ "$DG_MODE" = ok ] && echo 300 > "$DG"
 		dc() { case "$2" in standins) echo "standins=1 standin=FF000801 at=(1,1,1)" ;; "walkto "*" "*" 0.7 150 "*) echo 1 > "$DG.s"; echo "walking" ;;
 			walkto) echo "not walking; last: arrived" ;; *) echo ran ;; esac; }
@@ -1215,9 +1215,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_ready() {
 		DR=$d/dr.$RANDOM; echo 0 > "$DR"; DR_SHORT=$1
 		dm_choose() { local n; n=$(($(wc -w <<<"$5") + 1)); [ "$n" -le 3 ] || return 1; COMBAT_KEY=0001A69$n; COMBAT_R=$COMBAT_KEY; COMBAT_W=$COMBAT_KEY; COMBAT_KIND=human; }
-		combat_engage() { :; }; npccombat_putback() { echo $(($(cat "$DR") + 1)) > "$DR"; }; dm_steady() { :; }; dm_holding() { shift 2; "$@"; }
+		combat_engage() { :; }; npccombat_putback() { echo $(($(<"$DR") + 1)) > "$DR"; }; dm_steady() { :; }; dm_holding() { shift 2; "$@"; }
 		dm_gather() { if [ "${2: -1}" -le "$DR_SHORT" ]; then DM_FAULT=(walk "$5: gather" "short of $2"); return 1; fi; DM_FAULT=(); }
-		( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; DAMAGE_TRIES=3 dm_ready host vm 1 t >/dev/null && echo "ready $COMBAT_KEY"; echo "putback=$(cat "$DR")"; verdicts )
+		( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; DAMAGE_TRIES=3 dm_ready host vm 1 t >/dev/null && echo "ready $COMBAT_KEY"; echo "putback=$(<"$DR")"; verdicts )
 	}
 	t "ready: the first gathers" "$(fake_ready 0 | tr '\n' ' ')" "ready 0001A691 putback=0 "
 	t "ready: the first short, the second gathers" "$(fake_ready 1 | tr '\n' ' ')" "ready 0001A692 putback=1 "
@@ -1248,7 +1248,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_raise() {
 		DK=$d/dk.$RANDOM; DK_MODE=$1; echo 1 > "$DK"
 		dc() { case "$2" in
-			'npcs '*) local x; x=$(cat "$DK"); echo "npcs=1 | 0001A690 local=0001A690 owner=1 role=run dead=$x sessionDead=$x hp=0.5" ;;
+			'npcs '*) local x; x=$(<"$DK"); echo "npcs=1 | 0001A690 local=0001A690 owner=1 role=run dead=$x sessionDead=$x hp=0.5" ;;
 			*resurrect*) [ "$DK_MODE" = up ] && echo 0 > "$DK"; echo ran ;;
 			*) echo ran ;; esac; }
 		wait_until() { local s=$1; shift; "$@"; }
@@ -1289,7 +1289,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_made() {
 		DP=$d/dp.$RANDOM; DP_MODE=$1; echo 0 > "$DP"
 		dm_hold() { return 0; }; dm_swing() { [ "$DP_MODE" = miss ] || echo 1 > "$DP"; }
-		dc() { local n a o; n=$(cat "$DP"); a=$n; [ "$DP_MODE" = lost ] && a=0
+		dc() { local n a o; n=$(<"$DP"); a=$n; [ "$DP_MODE" = lost ] && a=0
 			case "$2" in
 				'effects poison made '*) echo "poisoned=1 poison=FF000900 made=1" ;;
 				'effects last') o=0001A690; [ "$DP_MODE" = elsewhere ] && o=0001348C; echo "sent: FF000900 #0 (kind 0, both, made) on $o (runner player 1) | put on: none" ;;
@@ -1310,14 +1310,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dm_hold() { return 0; }; dm_near() { DM_AIM="looking off=1 pitchOff=2 on=FF000801"; }; _dm_aimed() { return 0; }
 		pos_of() { echo "0 0 0"; }; standin_at() { [ "$DE_MODE" = far ] && echo "1156 0 0" || echo "90 0 0"; }
 		act_press() { [ "$DE_MODE" = nopress ] && return; echo 40 > "$DE.m"; [ "$DE_MODE" = refused ] || echo 1 > "$DE"; }
-		dc() { local n; n=$(cat "$DE"); case "$2" in
+		dc() { local n; n=$(<"$DE"); case "$2" in
 			playerhits) echo "playerHits active=1 healsSent=$n healsTaken=$n" ;;
 			standins) echo "standins=1 standin=FF000801" ;;
 			'session status') echo "connection=up player=1" ;;
 			'console player.damageav'*) echo "${2##* }" > "$DE_TOOK"; echo $((${2##* } * 100 / ${DE_MAX:-100})) > "$DE.w"; echo ran ;;   # in percent of its health
-			party) local w o t; w=$(cat "$DE.w"); o=$((100 - w + n * 30)); t=$o; [ "$DE_MODE" = unseen ] && t=$((100 - w)); [ "$DE_MODE" = never ] && t=100
+			party) local w o t; w=$(<"$DE.w"); o=$((100 - w + n * 30)); t=$o; [ "$DE_MODE" = unseen ] && t=$((100 - w)); [ "$DE_MODE" = never ] && t=100
 				if [ "$1" = host ]; then echo "ours health=$o travelling=0 | player 2 health=77 heard=1"; else echo "ours health=77 travelling=0 | player 1 health=$t travelling=0 heard=3"; fi ;;
-			actions) echo "actions hp=$([ "$DE_MODE" = weak ] && echo 50 || echo $(((100 - $(cat "$DE.w") + n * 30) * ${DE_MAX:-100} / 100))).0/${DE_MAX:-100}.0 magickaSpent=$(cat "$DE.m") | player 1 standin=FF000801" ;;
+			actions) echo "actions hp=$([ "$DE_MODE" = weak ] && echo 50 || echo $(((100 - $(<"$DE.w") + n * 30) * ${DE_MAX:-100} / 100))).0/${DE_MAX:-100}.0 magickaSpent=$(<"$DE.m") | player 1 standin=FF000801" ;;
 			*) echo ran ;; esac; }
 		( A_OUT=$d/de$RANDOM; mkdir -p "$A_OUT"; a_init de >/dev/null; dm_heal vm host t >/dev/null; verdicts )
 	}
@@ -1326,7 +1326,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "heal: a health the healer's game never shows fails, wound and heal" "$(fake_heal never)" "FAIL PASS FAIL "
 	t "heal: a player with too little health to wound is the rig's" "$(fake_heal weak)" "RIG "
 	t "heal: the wound is 60, or 15 percent of a large health" "$(dm_wound 100) $(dm_wound 400) $(dm_wound 401.5) $(dm_wound 60100)" "60 60 61 9015"
-	t "heal: a player of 60,000 is wounded enough to show" "$(DE_MAX=60000 fake_heal ok) $(cat "$d/de.wound")" "PASS PASS PASS  9000"
+	t "heal: a player of 60,000 is wounded enough to show" "$(DE_MAX=60000 fake_heal ok) $(<"$d/de.wound")" "PASS PASS PASS  9000"
 	t "heal: refused fails" "$(fake_heal refused)" "PASS FAIL "
 	t "heal: nothing cast is the rig's" "$(fake_heal nopress)" "PASS RIG "
 	t "heal: a walk that fell short is the rig's" "$(fake_heal far)" "RIG "

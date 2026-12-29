@@ -660,12 +660,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		for w in host vm; do echo 0 > "$FK/$w.made"; : > "$FK/$w.log"; done
 		echo 0 > "$FK/away"; echo 0 > "$FK/runs"; echo 0 > "$FK/stops"; echo 0 > "$FK/adopted"; for c in orphans held ended menu; do echo 0 > "$FK/$c"; done; : > "$FK/saved"
 	}
-	fget() { cat "$FK/$1.$2.$3" 2>/dev/null || echo "$4"; }   # fget <who> <quest> <what> <default>
+	fget() { local v; if { IFS= read -r v < "$FK/$1.$2.$3"; } 2>/dev/null; then echo "$v"; else echo "$4"; fi; }   # fget <who> <quest> <what> <default>
 	fput() { echo "$4" > "$FK/$1.$2.$3"; }
 	fapp() { local cur; cur=$(fget "$1" "$2" "$3" -); if [ "$cur" = - ]; then fput "$1" "$2" "$3" "$4"; else fput "$1" "$2" "$3" "$cur,$4"; fi; }
-	fbump() { echo $(($(cat "$FK/$1") + 1)) > "$FK/$1"; }
+	fbump() { echo $(($(<"$FK/$1") + 1)) > "$FK/$1"; }
 	flog() { echo "[00:00:00.000] [1] [I] $2" >> "$FK/$1.log"; }
-	away() { [ "$(cat "$FK/away")" = 1 ]; }
+	away() { [ "$(<"$FK/away")" = 1 ]; }
 	isjob() { case "$JOBS" in *" $1 "*) return 0 ;; esac; return 1; }
 	haslocs() { case "$1" in LQ* | EQ*) return 0 ;; BQ*) [ "$PLAINLOCS" = 1 ] && return 0 ;; esac; return 1; }
 	# the host's run of q is on and the VM runs it as that run
@@ -681,7 +681,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			[ "$LEAK" = 1 ] && fput host "$q" running 1
 			return 0
 		fi
-		fbump runs; n=$(cat "$FK/runs"); fput host "$q" run "$n"; fput host "$q" live 1
+		fbump runs; n=$(<"$FK/runs"); fput host "$q" run "$n"; fput host "$q" live 1
 		away && return 0
 		haslocs "$q" && locs=1
 		case $SHARE in
@@ -735,7 +735,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		fi
 		shares "$q" || return 0
 		fapp "$o" "$q" done "$s"; fput "$o" "$q" current "$s"; fapp vm "$q" session "$s"
-		echo $(($(cat "$FK/$o.made") + 1)) > "$FK/$o.made"; flog "$o" "Quests: made $q stage $s here (the session's word)"
+		echo $(($(<"$FK/$o.made") + 1)) > "$FK/$o.made"; flog "$o" "Quests: made $q stage $s here (the session's word)"
 	}
 	# frun_over <quest>: the VM's game runs the job for a run that is over (its load, the host's world new): stopped there
 	# as no run's, unless ORPHANBUG=1 (today's: it runs on forever)
@@ -762,7 +762,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			ping) echo pong ;;
 			quests)
 				local slot=+0x28 map=verified ls=$LOCS; [ "$w" = vm ] && ls=$LOCSVM; [ "$ls" = 1 ] || { slot=none; map=unread; }
-				echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) made=$(cat "$FK/$w.made") moved=0 stuck=0 unmade=0 runs=1 runsSent=4 runsHeard=4 runsStarted=1 runsAdopted=$(cat "$FK/adopted") runsGaveUp=0 runsRetried=0 forced=2 forcedAtStart=2 locsAtStart=1 ownAtStart=0 startFailed=0 cannotStart=0 offmain=0 stopsMade=$(cat "$FK/stops") restarts=0 rewanted=0 notLoaded=0 locApart=0 rewritten=0 locSlot=$slot locMap=$map locChecked=5/5 locUnread=0 stopsHeld=$(cat "$FK/held") endsSaid=0 endedHere=$(cat "$FK/ended") stopsOld=0 orphansStopped=$(cat "$FK/orphans") candidates=0 lastOrphan=none lastStartThread=main lastRun=none" ;;
+				echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) made=$(<"$FK/$w.made") moved=0 stuck=0 unmade=0 runs=1 runsSent=4 runsHeard=4 runsStarted=1 runsAdopted=$(<"$FK/adopted") runsGaveUp=0 runsRetried=0 forced=2 forcedAtStart=2 locsAtStart=1 ownAtStart=0 startFailed=0 cannotStart=0 offmain=0 stopsMade=$(<"$FK/stops") restarts=0 rewanted=0 notLoaded=0 locApart=0 rewritten=0 locSlot=$slot locMap=$map locChecked=5/5 locUnread=0 stopsHeld=$(<"$FK/held") endsSaid=0 endedHere=$(<"$FK/ended") stopsOld=0 orphansStopped=$(<"$FK/orphans") candidates=0 lastOrphan=none lastStartThread=main lastRun=none" ;;
 			"quests runpick "*)
 				read -r _ _ cls n mode <<<"$c"
 				fpick "$cls" "$n" "${mode:-plain}" ;;
@@ -789,18 +789,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"console load "*)  # the VM's load: the save's jobs run again, the session's word on them gone; one no run claims stops
 				n=$(wc -l < "$FK/saved" | tr -d ' ')
 				flog vm "Quests: the loaded save ran $n radiant job(s) for the session's runs when it was saved: each stops here unless a run of the host's claims it"
-				for q in $(cat "$FK/saved"); do fput vm "$q" running 1; fput vm "$q" phase none; fput vm "$q" session -; frun_over "$q"; done
+				for q in $(<"$FK/saved"); do fput vm "$q" running 1; fput vm "$q" phase none; fput vm "$q" session -; frun_over "$q"; done
 				echo ran ;;
 			mainmenu)  # the host's game to the main menu: its world and its runs go
 				for q in $JOBS; do fput host "$q" running 0; fput host "$q" live 0; done; echo 1 > "$FK/menu"; echo ok ;;
 			"console coc "*)
-				if [ "$w" = host ] && [ "$(cat "$FK/menu")" = 1 ]; then  # a new world: the VM hears it, its jobs for runs are no run's
+				if [ "$w" = host ] && [ "$(<"$FK/menu")" = 1 ]; then  # a new world: the VM hears it, its jobs for runs are no run's
 					echo 0 > "$FK/menu"
 					flog vm "Quests: the host's world is new (player 1 loaded a save or came in): its quests follow"
 					for q in $JOBS; do [ "$(fget vm "$q" phase none)" = running ] && { fput vm "$q" phase none; if [ "$SELFENDVM" = 1 ]; then fput vm "$q" running 0; flog vm "Quests: $q stopped here by its own scripts while it ran for a run of the host's (run 0): nothing of it left to stop here"; else frun_over "$q"; fi; }; done
 				fi
 				echo ran ;;
-			where) if [ "$w" = host ] && [ "$(cat "$FK/menu")" = 1 ]; then echo "error: not in the world"; else place_where "$SMOKE_CELL"; fi ;;
+			where) if [ "$w" = host ] && [ "$(<"$FK/menu")" = 1 ]; then echo "error: not in the world"; else place_where "$SMOKE_CELL"; fi ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}

@@ -183,7 +183,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"travel go"*) echo "$1 $2" >> "$G"; [ "${STUCK:-}" = "$1 travel" ] || echo far > "${G%/*}/at-$1"; [ "$1" = vm ] && echo "$say_go" || echo "going to x" ;;
 				"console coc"*) echo "$1 home" >> "$G"; [ "${STUCK:-}" = "$1 coc" ] || echo home > "${G%/*}/at-$1"; echo ran ;;
 				"mapshare ref"*) echo "at=(100000,0,0) lands=(100000,0,0)" ;;
-				where) if [ "$1" = vm ] && [ "$stop" -gt 0 ] && [ "$(grep -c '^vm' "$G")" -ge "$stop" ]; then echo "error: timed out waiting for the game's main thread"; elif [ "$(cat "${G%/*}/at-$1")" = home ]; then echo "cell=00009732 world=0000003C pos=(18000,-47000,0) menus=HUD_Menu modal=0"; else echo "cell=00000001 world=0000003C pos=(100200,0,0) menus=HUD_Menu modal=0"; fi ;;
+				where) if [ "$1" = vm ] && [ "$stop" -gt 0 ] && [ "$(grep -c '^vm' "$G")" -ge "$stop" ]; then echo "error: timed out waiting for the game's main thread"; elif [ "$(<"${G%/*}/at-$1")" = home ]; then echo "cell=00009732 world=0000003C pos=(18000,-47000,0) menus=HUD_Menu modal=0"; else echo "cell=00000001 world=0000003C pos=(100200,0,0) menus=HUD_Menu modal=0"; fi ;;
 			esac
 		  }
 		  lp_together >/dev/null 2>&1; echo "$(cut -f1 "$A_RESULTS" | tr '\n' ' ')$(grep -c '^vm travel' "$G") $(sed -n 's/^vm travel go //p' "$G" | tr '\n' ' ')" )

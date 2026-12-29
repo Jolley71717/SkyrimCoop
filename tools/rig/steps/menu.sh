@@ -247,5 +247,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	h=$(menu_ini host); menu_keep_ini host; echo changed >> "$HOST_GAME/$MENU_INI"; menu_put_ini host "$h" >/dev/null
 	t "menu_put_ini: the ini is back byte for byte" "$(menu_ini host)" "$h"
 	t "menu_put_ini: one that is as it was is left alone" "$(menu_put_ini host "$h")" ""
+	[ $bad -eq 0 ] && echo "menu.sh selftest: all ok"
 	rm -rf "$d"; exit $bad
 fi

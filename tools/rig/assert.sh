@@ -158,7 +158,19 @@ a_attempt_void() {
 
 # --- comparisons -----------------------------------------------------------------------------------------------
 is_num() { [[ $1 =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; }
-_cmp() { awk -v a="$1" -v b="$3" "BEGIN{exit !(a $2 b)}"; }  # _cmp a <= b
+# _cmp a <= b: plain numbers are compared here, in millionths, with no program started (the steps ask it hundreds of times a
+# wait); anything else goes to awk, which has the say on it
+_cmp() {
+	local n='^(-?)([0-9]{1,9})(\.([0-9]{1,6}))?$' a b f
+	if [[ $1 =~ $n ]]; then
+		f=${BASH_REMATCH[4]}000000; a=$((${BASH_REMATCH[1]}(10#${BASH_REMATCH[2]} * 1000000 + 10#${f:0:6})))
+		if [[ $3 =~ $n ]]; then
+			f=${BASH_REMATCH[4]}000000; b=$((${BASH_REMATCH[1]}(10#${BASH_REMATCH[2]} * 1000000 + 10#${f:0:6})))
+			case $2 in "<"|"<="|">"|">="|"=="|"!=") return $((!(a $2 b))) ;; esac
+		fi
+	fi
+	awk -v a="$1" -v b="$3" "BEGIN{exit !(a $2 b)}"
+}
 # Two empty readings are equal and say nothing: a count that was never read, before and after, is a FAIL. A 0 wanted is a
 # "nothing happened" check: something in this step must have passed before it (_shown), or it stands on nothing.
 expect_eq() {
@@ -223,7 +235,14 @@ awards_guard() {
 	_rig_stop "achievements not kept out" "$lost"
 	return 1
 }
-xyz() { sed -n "s/.*$1(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p" <<<"$2" | head -1; }
+# xyz <name> <reply>: the three numbers of name(x,y,z), the line's last such; a reply of one line needs no program for it
+xyz() {
+	if [[ $2 != *$'\n'* && $1 != *[^a-zA-Z0-9=_\ ]* ]]; then
+		[[ $2 =~ .*"$1("([-0-9.]*),([-0-9.]*),([-0-9.]*)")" ]] && echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
+		return 0
+	fi
+	sed -n "s/.*$1(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p" <<<"$2" | head -1
+}
 dist2() {  # dist2 "x y z" "x y z": the distance on the ground, whole units; empty when either is missing
 	[ -n "$1" ] && [ -n "$2" ] || return 0
 	awk -v a="$1" -v b="$2" 'BEGIN{split(a, p, " "); split(b, q, " "); printf "%.0f\n", sqrt((p[1]-q[1])^2 + (p[2]-q[2])^2)}'

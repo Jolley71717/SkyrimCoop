@@ -178,5 +178,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		standins) echo 'players=1 standins=1 driven speed=5 direction=5 pitch=5 flight=0 | player 2 standin=FF0008AE placed=1 at=(12,20,30) heading=1.000 graphSpeed=0 equippedIds=none sentPitch=-25 graphPitch=-24.6 lookAt=0' ;; esac; }
 	still() { :; }; LOOKS="up,0.6,1" LOOK_SETTLE=0
 	t "gait_look: a row of the mover's pitch and the stand-in's graph Pitch" "$(gait_look host vm >/dev/null; sed -n 2p "$A_OUT/samples-look-host.csv")" "-25,-24.6"
+	[ $bad -eq 0 ] && echo "gaits.sh selftest: all ok"
 	rm -rf "$d"; exit $bad
 fi

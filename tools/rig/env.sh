@@ -47,7 +47,7 @@ VM_TOKEN="$STAGE/skyrim-vm-dev.token"
 . "$RIG/awards.sh"
 
 # say <text>: one line with the time, to stdout (a run's own log keeps it)
-say() { printf '%s %s\n' "$(date +%T)" "$*"; }
+say() { printf '%(%T)T %s\n' -1 "$*"; }
 
 vmssh() { ssh -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 -o BatchMode=yes "$VM_SSH" "$@" 2>/dev/null | tr -d '\r'; }
 vmscp() { scp -q -p -i "$VM_KEY" -o LogLevel=ERROR -o BatchMode=yes "$@"; }
@@ -79,7 +79,8 @@ host() { dc_one "$DEV_PORT" "$HOST_TOKEN" "$*"; }
 vm() { dc_one "$VM_TUNNEL_PORT" "$VM_TOKEN" "$*"; }
 
 # field <key> <status line>: the value of key=value in a status reply ("" when absent)
-field() { tr ' ' '\n' <<<"$2" | sed -n "s/^$1=//p" | head -1; }
+# No program is started for it: a step asks it hundreds of times a wait.
+field() { [[ $2 =~ (^|[' '$'\n'])"$1="([^' '$'\n']*) ]] || return 0; printf '%s\n' "${BASH_REMATCH[2]}"; }
 
 # tunnel: an ssh tunnel from this PC's 7793 to the VM's 7791, made when nothing listens on 7793
 tunnel_pid() { netstat -ano 2>/dev/null | tr -d '\r' | awk -v p="127.0.0.1:$VM_TUNNEL_PORT" '$2 == p && $4 == "LISTENING" {print $5; exit}'; }
