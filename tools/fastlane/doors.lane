@@ -13,6 +13,7 @@
 # ELSE     Both doors are asked of the engine first: locked, for a key our player has not.
 # BREAK    0.7.0: our player stays inside. 0.8.2 has no DOORS, by reading: they stay outside.
 # BACK     Load the save again afterwards, and do not save: the guards of Solitude are hostile.
+#          Of the fights the lane has only that none begins: with fighting on, a minute among the tower's guards at stage 40.
 # Not in the lane: a second real game, the murder and the priest's fight themselves, what is left of either quest after coming in.
 title nobody is left in the Emperor's tower or the abandoned house, or outside of them, behind a door a quest locked
 
@@ -26,7 +27,7 @@ dev quest DB09
 need reply 'quest=DB09 .*enabled=0 .*current=0 ' -- a save in which it is not begun
 dev quest DA10
 need reply 'quest=DA10 .*enabled=0 .*current=0 ' -- nor this one
-bot ben --radius 0 --live 1 --seconds 600
+bot ben --radius 0 --live 1 --seconds 900
 dev session join 127.0.0.1:$PORT
 wait until bot:ben 'player [0-9]+ is here' 30
 
@@ -94,6 +95,54 @@ wait 8
 expect engine 14 3d == 1 60
 expect engine 14 cell ~ 19454$ -- check: in the tower (engine state)
 
+# The tower's own people are Penitus Oculatus and nobles, who come in with stage 40: they must take our player for the friend's company.
+step tower-calm
+need game
+dev console 0004BCC4.enable -- scene: the cook is back
+dev console 0004BCC5.disable -- scene: the commander, who waits before the door, is not in the way
+tell bot:ben queststage 1EA58 40 -- the friend and the cook bring in the soup
+wait until game 'Quests: made DB09 stage 40 here' 60
+dev console player.moveto 00037F3D -- scene: ours is outside
+wait 8
+expect engine 14 3d == 1 60
+place 14 -60322 108070 -7930 180 -- near enough to use it
+dev refs is 00037F3D
+need reply 'ref=00037F3D found=1 here=1 .* locked=1 ' -- scene: it is locked (engine state)
+dev console tcai -- scene: from here on everybody may fight
+wait 2
+aim 00037F3D 10
+press 00037F3D pad button a 100
+wait until game 'ShutIn: our player used the locked door of the Emperor.s tower .DB09, stage 40.: let in .friend in there 1,' 15 -- happened
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 cell ~ 19454$ -- happened: in the tower (engine state)
+expect engine 0005A934 3d == 1 20 -- scene: the guards and the nobles are in there
+expect engine 0005A935 3d == 1 20
+expect engine 0005A932 3d == 1 20
+wait 60
+expect engine 14 cell ~ 19454$
+dev peace hostile 0005A934 14
+expect reply '^hostile=0 ' -- check: a minute later no one in there is their enemy
+dev peace hostile 0005A935 14
+expect reply '^hostile=0 '
+dev peace hostile 0005A92E 14
+expect reply '^hostile=0 '
+dev peace hostile 0005A931 14
+expect reply '^hostile=0 '
+dev peace hostile 0005A932 14
+expect reply '^hostile=0 '
+dev peace hostile 0004BCCB 14
+expect reply '^hostile=0 '
+dev peace hostile 0004BCC4 14
+expect reply '^hostile=0 '
+dev console tcai -- scene: nobody fights again
+dev console player.placeatme 23ABE 1 -- set-up: a wolf, to see that the question above can be answered with yes
+wait 3
+set WOLF 'npcs list' 'local=(FF[0-9A-F]{6}) [^|]*role=run'
+dev peace hostile $WOLF 14
+expect reply '^hostile=1 ' -- so it can say yes
+dev console $WOLF.kill
+
 step tower
 need game
 tell bot:ben place 0 3C 0 0 0 -- the friend is far off
@@ -147,12 +196,12 @@ wait 3
 dev console player.moveto 0001CDD2
 wait 8
 expect engine 14 3d == 1 60
-place 14 -175705 6050 -3170 0
+place 14 -175705 6050 -3203 0
 dev refs is 0001CDD2
 need reply 'ref=0001CDD2 found=1 here=1 .* locked=1 ' -- scene: it is locked (engine state)
 wait 25
 expect engine 14 3d == 1 60
-expect game count 'ShutIn: our player used the locked door of' == 4 -- check: left alone while they only stand there
+expect game count 'ShutIn: our player used the locked door of' == 5 -- check: left alone while they only stand there
 aim 0001CDD2 10
 press 0001CDD2 pad button a 100 -- they use it, and no friend is in there any more
 wait until game 'ShutIn: our player used the locked door of the abandoned house .DA10, stage [0-9]+.: let in .friend in there 0, the quest.s people 1,' 15 -- check: the priest is in there
