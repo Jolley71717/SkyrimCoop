@@ -12,19 +12,25 @@
 #   gate      for a push to a branch other than main: does it have an open PR? Reads the API only.
 #   tests, rig, checks   side by side, each on a machine of its own; untrusted: they run the PR's or branch's code.
 #             contents: read, no secrets, no credentials kept.
-#     tests   builds, runs the unit tests and measures the coverage. The reports go to the job summary and to the artifact
-#             "coverage" (Cobertura XML, gcovr's JSON and text reports, the test log; kept 90 days for main, 14 otherwise).
+#     tests   for the owner's own branches and pull requests, on their last build; `tests-clean` for all else (main, forks),
+#             from nothing. The same steps, and exactly one of the two runs. It builds, runs the unit tests and measures
+#             the coverage. The reports go to the job summary and to the artifact "coverage" (Cobertura XML, gcovr's
+#             JSON and text reports, the test log; kept 90 days for main, 14 otherwise).
 #     rig     the rig harness's own tests.
 #     checks  the lints, the lanes read by their runner, the game archives check. Nothing is built.
 #   verdict   checks out and runs nothing of the PR's. It has the name a pull request is judged by ("Unit tests and coverage
-#             ...") and passes only when all three passed: one that failed, was cancelled or was skipped fails it. A job that
-#             is skipped counts as passed on GitHub, so this one runs whatever became of them.
+#             ...") and passes only when tests (or tests-clean), rig and checks passed: one that failed, was cancelled
+#             or was skipped fails it. A job that is skipped counts as passed on GitHub, so this one runs whatever
+#             became of them.
 #   comment   trusted, PRs from this repository only: checks out and runs nothing. It reads coverage.json from this
 #             run's artifact and from main's latest run's as data (unzip -p of that one file; only numbers and folder
 #             names that pass a strict pattern are used) and writes the PR's coverage comment with pull-requests: write.
 #             A fork's PR never gets it: its token can't comment, and its artifact is not trusted to.
-# No cache is restored or saved (see build.yml), every action is pinned by commit, and pull_request_target and
-# workflow_run are not used. Windows builds and tests stay in build.yml.
+#   tidy      drops the older builds from the cache.
+# Only `tests` has a cache: its build folder, so that a push compiles only what changed (.github/scripts/reuse-build.sh; who
+# can write what it trusts is said in build.yml). GitHub keeps a pull request's cache for that pull request alone. Every
+# other job is locked out of it (cache-mode: none), and main's scope stays empty. Every action is pinned by commit, and
+# pull_request_target and workflow_run are not used. Windows builds and tests stay in build.yml.
 name: Tests
 run-name: Tests ${{ github.event_name == 'pull_request' && format('PR {0}', github.event.pull_request.number) || github.ref_name }}
 
@@ -36,6 +42,8 @@ on:
     branches-ignore: [vet-runner]
 
 permissions: {}
+
+cache-mode: none
 
 concurrency:
   group: tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
@@ -74,13 +82,20 @@ jobs:
     name: Build, unit tests and coverage
     needs: gate
     if: >-
-      !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
-      github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
+      !cancelled() && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && ((github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' &&
+      github.ref != 'refs/heads/main' && needs.gate.outputs.open_pr != 'true'))
+    cache-mode: write
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
-    steps:
+    env:
+      REUSE: 'true'
+      XMAKE_VERSION: '3.1.1'
+      XMAKE_PKG_INSTALLDIR: ${{ github.workspace }}/build/coverage/.packages  # kept with the build, see build.yml
+    steps: &steps
       # A PR's run checks out GitHub's merge of the PR into main; the Linux build needs no submodule.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -108,21 +123,61 @@ jobs:
           fi
           echo "pin $pin is not one of the library's $(grep -c . <<< "$tags") tag refs"
 
-      # No caches, restored or saved (its cache inputs all default to off).
+      # Its own caches all default to off.
       - uses: xmake-io/github-action-setup-xmake@3a1a5dddfc7fa625d9a698738334bf55655a861a  # v1.2.5
         with:
-          xmake-version: '3.1.1'
+          xmake-version: ${{ env.XMAKE_VERSION }}
 
       - name: Install g++ 14 and gcovr (Ubuntu's packages)
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends g++-14 gcovr
 
-      # Builds the tests, the server and the bot with coverage, runs the tests and writes the reports; its exit code
-      # is the number of failed tests.
-      - name: tools/coverage.sh
-        timeout-minutes: 40
-        run: bash tools/coverage.sh
+      # The compiler and what it compiles against are Ubuntu's packages, at whatever version is the newest today.
+      - name: Say which toolchain this is
+        if: env.REUSE == 'true'
+        run: |
+          set -euo pipefail
+          packages=$(dpkg-query -W -f '${Package}=${Version} ' g++-14 gcc-14 cpp-14 libgcc-14-dev libstdc++-14-dev libc6-dev linux-libc-dev binutils)
+          toolchain="${ImageOS:?}-${ImageVersion:?} xmake=${XMAKE_VERSION:?} $packages"
+          echo "$toolchain"
+          echo "TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          echo "TOOLCHAIN_KEY=$(sha256sum <<< "$toolchain" | cut -c1-16)" >> "$GITHUB_ENV"
+
+      - name: Take the last build
+        if: env.REUSE == 'true'
+        id: last
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: build/coverage
+          key: tests-${{ env.TOOLCHAIN_KEY }}-${{ github.sha }}
+          restore-keys: tests-${{ env.TOOLCHAIN_KEY }}-
+
+      - name: Keep of it what did not change
+        if: env.REUSE == 'true'
+        run: bash .github/scripts/reuse-build.sh take build/coverage "$TOOLCHAIN"
+
+      # The tests, the server and the bot, with coverage.
+      - name: Build
+        timeout-minutes: 30
+        run: bash tools/coverage.sh --build-only
+
+      - name: Note what the build folder was built from
+        if: env.REUSE == 'true'
+        run: bash .github/scripts/reuse-build.sh keep build/coverage "$TOOLCHAIN"
+
+      # Before the tests run, so what they write is never kept.
+      - name: Keep the build for the next push
+        if: env.REUSE == 'true' && steps.last.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: build/coverage
+          key: tests-${{ env.TOOLCHAIN_KEY }}-${{ github.sha }}
+
+      # Runs the tests and writes the reports; its exit code is the number of failed tests.
+      - name: Unit tests and coverage
+        timeout-minutes: 30
+        run: bash tools/coverage.sh --no-build
 
       - name: Summary
         if: always()
@@ -146,6 +201,51 @@ jobs:
           retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 90 || 14 }}
           if-no-files-found: warn
           path: build/coverage/report/
+
+  tests-clean:
+    name: Build, unit tests and coverage (from nothing)
+    needs: gate
+    # Whatever `tests` does not take: pushes to main, pull requests from a fork or by anyone else, and a run that someone
+    # else started again (the triggering actor; the actor stays the one who pushed).
+    if: >-
+      !cancelled() && ((github.event_name == 'pull_request' && (github.actor != github.repository_owner ||
+      github.triggering_actor != github.repository_owner || github.event.pull_request.head.repo.full_name != github.repository)) || (github.event_name == 'push' &&
+      github.actor == github.repository_owner && (github.ref == 'refs/heads/main' ||
+      (github.triggering_actor != github.repository_owner && needs.gate.outputs.open_pr != 'true'))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      REUSE: 'false'
+      XMAKE_VERSION: '3.1.1'
+      XMAKE_PKG_INSTALLDIR: ${{ github.workspace }}/build/coverage/.packages
+    steps: *steps
+
+  # The repository's caches share 10 GB, and only the newest build of a branch or pull request is of use: the ones before it
+  # go. A job of its own, as deleting needs `actions: write`: it checks out nothing and runs no code of ours.
+  tidy:
+    name: Drop the older builds
+    needs: tests
+    if: "!cancelled() && needs.tests.result != 'skipped'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$REPO/actions/caches" -f ref="$GITHUB_REF" -f key=tests- -f sort=created_at -f direction=desc \
+            -F per_page=100 --jq '.actions_caches[1:][].id' > old.txt
+          while read -r id; do
+            [[ "$id" =~ ^[0-9]+$ ]] || continue
+            gh api --method DELETE "repos/$REPO/actions/caches/$id" --silent || echo "cache $id was gone already"
+          done < old.txt
+          echo "deleted $(wc -l < old.txt) older builds of $GITHUB_REF"
 
   rig:
     name: Rig harness self-test
@@ -212,6 +312,11 @@ jobs:
           bash tools/lint-checks.sh
           pwsh -NoProfile -File tools/fastlane/selftest.ps1 -ReadOnly
 
+      # What a push's build takes over from the one before it (build.yml, `tests` here): its rules on a small repository.
+      - name: Build reuse check
+        if: success() || failure()
+        run: bash .github/scripts/reuse-build.sh selftest
+
       # tools/archives.ps1: a game archive cut off by a broken download is found by its own index. Seconds.
       - name: Game archives check
         if: success() || failure()
@@ -219,8 +324,8 @@ jobs:
 
   verdict:
     name: Unit tests and coverage (Linux, game-free targets)
-    needs: [gate, tests, rig, checks]
-    # always(), where the three have !cancelled(): with one of them cancelled or skipped this still runs, and fails.
+    needs: [gate, tests, tests-clean, rig, checks]
+    # always(), where the others have !cancelled(): with one of them cancelled or skipped this still runs, and fails.
     if: >-
       always() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
       github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
@@ -228,13 +333,19 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: All three passed
+      - name: All of them passed
         env:
-          TESTS: ${{ needs.tests.result }}
+          REUSED: ${{ needs.tests.result }}
+          CLEAN: ${{ needs.tests-clean.result }}
           RIG: ${{ needs.rig.result }}
           CHECKS: ${{ needs.checks.result }}
         run: |
           bad=0
+          # One of the two test jobs passed and the other had nothing to do; anything else is no pass.
+          case "$REUSED $CLEAN" in
+            "success skipped" | "skipped success") TESTS=success ;;
+            *) TESTS="$REUSED, from nothing: $CLEAN" ;;
+          esac
           for job in TESTS RIG CHECKS; do
             result=${!job:-unknown}
             echo "$job: $result"

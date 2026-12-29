@@ -51,6 +51,8 @@ on:
 
 permissions: {}
 
+cache-mode: none  # GitHub refuses this workflow any cache, read or write
+
 concurrency:
   group: vet-${{ inputs.pr }}
   cancel-in-progress: false

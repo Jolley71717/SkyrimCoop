@@ -7,6 +7,8 @@ on:
   pull_request_target:
     types: [synchronize]
 
+cache-mode: none  # GitHub refuses this workflow any cache, read or write
+
 permissions:
   pull-requests: write
   issues: write

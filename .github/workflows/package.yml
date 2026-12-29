@@ -28,6 +28,8 @@ on:
 
 permissions: {}
 
+cache-mode: none  # GitHub refuses this workflow any cache, read or write
+
 concurrency:
   group: package-${{ inputs.ref }}
   cancel-in-progress: false

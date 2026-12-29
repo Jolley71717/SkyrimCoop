@@ -7,9 +7,17 @@
 # commit. An outside PR's code is vetted with vet.yml, never built here.
 # The built plugin and the test log are kept for 7 days as the run's artifact "build-<ref>" (`gh run download <run id>`).
 # Release zips are made by package.yml (or tools/package.ps1). The job runs only for the repository owner, even if others get write access.
-# No cache, restored or saved: a build restoring a cache would trust whatever wrote it (an xmake binary, prebuilt
-# packages). vet.yml runs pull requests' code from the vet-runner branch, whose cache scope no other branch reads, and
-# fails a vet if main's scope holds any cache entry; keep every workflow cache-free.
+# A push builds on its branch's last build (job `build`): the build folder is kept in GitHub's cache, and only what changed
+# since is compiled (.github/scripts/reuse-build.sh, which says when it builds everything instead). It is saved before the
+# tests run, so a failed test never costs the next push its head start, and no test writes into what is kept.
+# Who can write what such a build trusts: a run can read the caches of its own branch and of the default branch, and a pull
+# request's run also those of its base branch. Only runs that the repository owner pushed and started get a cache here.
+# main's scope, which every branch reads, stays empty: nothing here runs for main, and vet.yml fails a vet if it holds any
+# entry. The check is in this file, so it does not bind anyone who is given write access: they could change it on a branch
+# and leave a cache there, which the owner's next push to that branch would trust. Nobody else has write access today;
+# before anyone gets it, think this through again.
+# A build by hand (job `clean`) starts from nothing and has no access to caches (cache-mode: none, as in every other job and
+# workflow but tests.yml's `tests`), and so does every package (package.yml).
 # A Windows minute costs twice a Linux one while the repository is private: this is the only workflow that builds on
 # Windows for a push, and a new push to the same branch cancels the build before it.
 name: Build
@@ -38,18 +46,27 @@ on:
 permissions:
   contents: read
 
+# GitHub's own lock: a job's token can neither read nor write a cache unless the job says otherwise.
+cache-mode: none
+
 concurrency:
   group: build-${{ inputs.ref || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.actor == github.repository_owner
+    # the actor pushed it, the triggering actor started this run: someone else's rerun is not given the cache
+    if: github.event_name == 'push' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    cache-mode: write
     runs-on: windows-2022
     timeout-minutes: 60
     env:
+      REUSE: 'true'
       REF: ${{ inputs.ref || github.sha }}
-    steps:
+      XMAKE_VERSION: '3.1.1'
+      # xmake's packages (ENet) are kept with the build: installed anew, their headers would be newer than every object
+      XMAKE_PKG_INSTALLDIR: ${{ github.workspace }}/build/.packages
+    steps: &steps
       - name: Refuse a ref that is not this repository's own
         if: github.event_name == 'workflow_dispatch'
         shell: bash
@@ -88,10 +105,29 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # No caches, restored or saved (its cache inputs all default to off).
+      # The compiler comes with the runner's image: a build of another image is never built on.
+      - name: Say which toolchain this is
+        shell: bash
+        run: echo "TOOLCHAIN=${ImageOS:?}-${ImageVersion:?}-xmake-${XMAKE_VERSION:?}" >> "$GITHUB_ENV"
+
+      - name: Take the branch's last build
+        if: env.REUSE == 'true'
+        id: last
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: build
+          key: build-${{ env.TOOLCHAIN }}-${{ github.sha }}
+          restore-keys: build-${{ env.TOOLCHAIN }}-
+
+      - name: Keep of it what did not change
+        if: env.REUSE == 'true'
+        shell: bash
+        run: bash .github/scripts/reuse-build.sh take build "$TOOLCHAIN"
+
+      # Its own caches all default to off.
       - uses: xmake-io/github-action-setup-xmake@3a1a5dddfc7fa625d9a698738334bf55655a861a  # v1.2.5
         with:
-          xmake-version: '3.1.1'
+          xmake-version: ${{ env.XMAKE_VERSION }}
 
       - name: Configure
         shell: pwsh
@@ -103,6 +139,18 @@ jobs:
           xmake build -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           tools/check-entry.ps1 -Dll build/windows/x64/releasedbg/SkyrimCoop.dll
+
+      - name: Note what the build folder was built from
+        if: env.REUSE == 'true'
+        shell: bash
+        run: bash .github/scripts/reuse-build.sh keep build "$TOOLCHAIN"
+
+      - name: Keep the build for the branch's next push
+        if: env.REUSE == 'true' && steps.last.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: build
+          key: build-${{ env.TOOLCHAIN }}-${{ github.sha }}
 
       - name: Unit tests
         shell: pwsh
@@ -145,3 +193,43 @@ jobs:
             build/windows/x64/releasedbg/SkyrimCoopTests.exe
             build/windows/x64/releasedbg/SkyrimCoopExitProbe.dll
             tests.log
+
+  # The repository's caches share 10 GB, and only the newest build of a branch or pull request is of use: the ones before it
+  # go. A job of its own, as deleting needs `actions: write`: it checks out nothing and runs no code of ours.
+  tidy:
+    name: Drop the older builds
+    needs: build
+    if: "!cancelled() && needs.build.result != 'skipped'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$REPO/actions/caches" -f ref="$GITHUB_REF" -f key=build- -f sort=created_at -f direction=desc \
+            -F per_page=100 --jq '.actions_caches[1:][].id' > old.txt
+          while read -r id; do
+            [[ "$id" =~ ^[0-9]+$ ]] || continue
+            gh api --method DELETE "repos/$REPO/actions/caches/$id" --silent || echo "cache $id was gone already"
+          done < old.txt
+          echo "deleted $(wc -l < old.txt) older builds of $GITHUB_REF"
+
+  # Builds by hand, and a push's build that someone else ran again.
+  clean:
+    name: build from nothing
+    if: >-
+      github.actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' || github.triggering_actor != github.repository_owner)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      REUSE: 'false'
+      REF: ${{ inputs.ref || github.sha }}
+      XMAKE_VERSION: '3.1.1'
+      XMAKE_PKG_INSTALLDIR: ${{ github.workspace }}/build/.packages
+    steps: *steps

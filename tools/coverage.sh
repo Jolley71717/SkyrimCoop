@@ -2,6 +2,8 @@
 # Line coverage of the unit tests, on Linux with gcc (CI: .github/workflows/tests.yml; also WSL Ubuntu 24.04).
 #
 #   tools/coverage.sh [test name filter]
+#   tools/coverage.sh --build-only   builds and stops there
+#   tools/coverage.sh --no-build     runs the tests of the build that is there (CI keeps the build folder in between)
 #
 # Builds the game-free targets (SkyrimCoopTests, the server and the bot) with --coverage -O0 into build/coverage (with
 # its own xmake configuration there, so the checkout's own `xmake f` is left alone), runs SkyrimCoopTests from scratch
@@ -29,6 +31,12 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 build="$root/build/coverage"
 out=${COVERAGE_OUT:-$build/report}
 filter=${1:-}
+do_build=1 do_tests=1
+case "$filter" in
+--build-only) do_tests=0 filter="" ;;
+--no-build) do_build=0 filter="" ;;
+--*) echo "coverage.sh: unknown option $filter" >&2; exit 125 ;;
+esac
 
 die() { echo "coverage.sh: $*" >&2; exit 125; }
 
@@ -50,6 +58,7 @@ mkdir -p "$build" "$out"
 # The project's xmake configuration for this build lives in build/coverage, not in .xmake/.
 export XMAKE_CONFIGDIR="$build/.xmake-config"
 
+if [ $do_build = 1 ]; then
 echo "== configure ($CXX, $GCOV)"
 # Atomic counters: the server and the tests run threads, and plain counters raced into negative counts that gcov
 # then reports (gcc bug 68080); gcovr is told to warn about any left rather than fail.
@@ -57,6 +66,8 @@ xmake f -y -p linux -m releasedbg -o "$build" --cc="$CC" --cxx="$CXX" --ld="$CXX
 	--cxxflags="--coverage -O0 -fprofile-update=atomic" --ldflags="--coverage" || die "xmake configure failed"
 echo "== build the game-free targets"
 xmake build -y || die "the build failed"
+fi
+[ $do_tests = 1 ] || exit 0
 
 tests=$(find "$build" -type f -name SkyrimCoopTests -perm -u+x | head -n 1)
 [ -n "$tests" ] || die "no SkyrimCoopTests under $build"
