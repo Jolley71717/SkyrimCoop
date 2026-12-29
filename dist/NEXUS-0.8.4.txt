@@ -1,0 +1,9 @@
+0.8.4 plays together with every 0.8 version, but everybody should update, because a fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
+In The House of Horrors, you can follow a friend into the abandoned house in Markarth after its door has locked. Just use the door.
+In To Kill an Empire, you can follow a friend into the Emperor's Tower in Solitude in the same way.
+If your friend leaves the game and the quest can't go on in there with you alone, the same door lets you out again.
+Bend Will now works on people a friend's game was moving. The person you win over follows you. A friend's follower stays with the friend.
+In Nchardak, if you pressed a pedestal without a cube just before a friend used theirs, the door lets you through after about 2 seconds instead of 10.
+The waiting room for a new game reminds you to check your sound before the wagon ride to Helgen.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.4 has only been tried there, in one real game with a scripted friend. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
