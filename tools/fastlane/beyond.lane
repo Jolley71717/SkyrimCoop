@@ -1,9 +1,10 @@
 # "Beyond Death" (DLC1VQ05) for two: the wall before Valerica, and Durnehviir after his death (docs/DESIGN.md, "The game's own quest
-# faults", "Who a quest has waiting", and the raises under "A body is the host's save's"). About 9 minutes.
+# faults", "Who a quest has waiting", and the raises under "A body is the host's save's"). About 7 minutes.
 #   tools\fastlane\fastlane.ps1 beyond
 #
 # CLAIM    With the quest at 50 our player walks through where the wall stood, whoever set the stage. Durnehviir, dead in the session and
-#          raised by a stage where nobody is, lives on his perch and speaks with our player. One who is only dead stays dead.
+#          raised by a stage where nobody is, lives on his perch, and our player hears him out and has his shout, a broken talk before
+#          it or not. One who is only dead stays dead.
 # COVERS   QuestMendRules::OpensBarrier, KeepRules::StageRaises, CopyHealth::Raises (Asked, Told), CopyHealth::SessionDead (RaisedBy),
 #          AwaitedRule::ROWS (Durnehviir).
 # ENGINE   The marker 020154B6 is what the wall's parts follow. DLC1VQDragon (0200C73A) 10 raises him, moves him to 02011580 and switches
@@ -11,9 +12,12 @@
 # SCENE    By the console: the quest at 29, later at 70, and his death at our player's hand. The friend is a bot. Our player walks by the pad.
 # BREAK    On 0.8.4 the first two were played: the marker stays on and our player stands at the wall; Durnehviir is killed again as he loads,
 #          and the activate key opens his body. The unit tests, red without each rule.
-# RUN      All four steps in one start of the game on 1.7.104, at 91bed25f: 37 checks passed, one failed. He greeted our player on his perch, but
-#          the talk was gone after 0.2 s, by the game or our player, and the check looked for it 6 s later (at a000885d it stayed up). Why it went
-#          is not known. The check asks for his line now, held against that log, not played again. 1.5.97 was not played.
+# RUN      All four steps in one start of the game on 1.7.104, at 01d599d9: 39 checks passed, one failed by the lane's own fault (it looked for the
+#          line of the one who only died after the talk; it is said as our player comes to the perch, and is asked for there now). Durnehviir was
+#          talked to again after his talk had ended, heard out to stage 30, and our player had the three words. Changed since, held against that
+#          log and not played: that line's place, and the wait for the end of our player's fight. 1.5.97 was not played.
+# FIGHT    Our player comes to the perch with an enemy of the Soul Cairn after them. Durnehviir joins their fight, and the game ends his talk for
+#          it (+6C93B0), alone and beside a friend alike.
 # BACK     It writes a save of its own (SkyrimCoopLaneBeyond). Load a save after it.
 # Not in the lane: a second real game; his death while a friend's game runs him and our player is by; the summons he teaches.
 title beyond death, for two
@@ -99,6 +103,7 @@ wait 8
 expect engine 14 3d == 1 60
 wait until game 'NPCs: 02007A31 lives here by a stage of the quest 0200C73A .ours.' 30 -- happened
 wait until game 'NPCs: 02007A31 is dead in the session and was raised here' 5 -- happened
+wait until game 'NPCs: 02004C72 is dead in the session .*: killed' 5 -- happened: alive here as he loaded; ash two seconds later, by the game's own script
 wait 10
 expect engine 02007A31 life == 0 -- check: he lives
 dev use 02007A31 -- our player talks with him, as the activate key does
@@ -107,6 +112,8 @@ dev talk shut -- scene: the talk is gone in his first words, if the game did not
 wait 3
 dev talk
 need reply 'menu=0 ' -- scene
+watch 90 'aCombat=0 ' 'peace hostile 14 2007A31' '^.+$'
+need reply 'aCombat=0 ' -- scene: our player's fight is over
 dev gifts word 020030D4
 need reply 'known=0'
 # He is talked to again, and again whenever the talk is gone; each press skips a line or takes the first answer.
@@ -229,7 +236,6 @@ expect reply 'known=1' -- check
 dev console player.moveto 02004C72
 wait 8
 expect engine 14 3d == 1 60
-wait until game 'NPCs: 02004C72 is dead in the session .*: killed' 5 -- happened: alive here as he loaded; ash two seconds later, by the game's own script
 expect engine 02004C72 life != 0 15 -- check: one who only died is dead here
 wait 15
 expect engine 02004C72 life != 0 -- check: and stays so, our player beside them
