@@ -13,6 +13,8 @@
 # BREAK    Step `fault` sets 50 and 200 by the console, which no rule of ours judges: the script then waits for ever. On the build before,
 #          one game start: the wall stayed on and our player stood before it at (113430,108622) and behind it at (114180,109371), the staff
 #          did nothing, the Eye and Quaranir stayed. The unit tests, red without each rule.
+# RUN      All steps in one start of the game on 1.7.104, at 4e82ba0d: 35 checks passed. At 000b15cf the staff was not let work and Quaranir
+#          stayed: faults of the mend, put right since. 1.5.97 was not played.
 # BACK     It writes a save of its own (SkyrimCoopLaneEye). Load a save after it.
 # Not in the lane: a second real game; Ancano's own scene, his death, and the monks' scene; a save that carries the script that waits.
 title the Eye of Magnus, for two

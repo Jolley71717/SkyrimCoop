@@ -1443,7 +1443,7 @@ Some quests of the game can stop, or leave the player where they can't go on, wi
   - *The staff.* The Eye answers it only once the quest's script has `GoTime` set, which the scene of Ancano's mockery does at its end. With 30 done, 40 not, and that scene not playing here, it is set. Only the Eye's script and Ancano's shield read it: it makes nobody mortal and sets no stage.
   - *The end.* The Eye and the monks go in the monks' scene, which plays for the one who spoke with Quaranir; then it sets 200. With 200 done and that scene not playing here, the Eye, Quaranir, Tandil and Gelebros are switched off.
 
-  `downed` counts them (`college=`, `eyeReady=`, `eyeAway=`). The paralysis Ancano casts in his scene leaves the player out by its own condition.
+  `downed` counts them (`college=`, `eyeReady=`, `eyeAway=`). The paralysis Ancano casts in his scene leaves the player out by its own condition (read, not played). The wall, the staff, the Eye and Quaranir were seen in one start of the game with a bot as the friend, at 4e82ba0d (the lane `eye`); his own scene and the monks' were not played.
 - **A fort's battle that does not begin** (`CWFortSiegeFort`) is not mended, as its cause is not known: after five minutes of play at stage 0 the log says once who leads it, whether he lives, and which roles that must be filled hold nobody. In the game the battle runs in, the host's in a session. It says so too of a battle whose officer was only not spoken to yet, as his word sets stage 10.
 
 ## Scenes that move a quest
