@@ -1,0 +1,9 @@
+0.8.6 plays together with every 0.8 version, but everybody should update, because a fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
+You can talk to people again while a fight is still on. Before, the talk could close as soon as it opened.
+In The Eye of Magnus, the barrier at the College now comes down for everyone, and the Eye answers everyone's staff. The Eye and the monks also leave every game at the end.
+In Blindsighted, a player who comes into the flooded hall late is no longer shut in there.
+In Trinity Restored, everyone gets the Nightingale armor once, also if a friend went on without you.
+In Trinity Restored, Karliah and Brynjolf no longer wait for good on the way to the oath, and the gate opens for everyone.
+The fight with Mercer no longer shakes the screen of a friend who is somewhere else.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.6 has only been tried there, in one real game with a bot as the friend. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
