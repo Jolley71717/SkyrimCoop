@@ -12,7 +12,7 @@
 #          A save that never was there: water at the top, every pedestal of the hall empty, our player with no cube. The quest does not run
 #          before step boilers. A bot has no game: it says its use, what that did near it as a real game says it, and how a pedestal stands.
 # HAPPENED `run once more for the session's word`, then the script's own numbers turn over.
-# ELSE     Our player's own use could open the door: they have no cube in step door, and use nothing.
+# ELSE     Our player's own use could open the door: in step door they press the pedestal first, without a cube, and have none after.
 # BREAK    Unit tests with planted faults for the rules (tests/HeldTests.cpp).
 # BACK     It saves nothing. Load a save of your own after it.
 #

@@ -4,7 +4,7 @@
 #
 # CLAIM    A friend's own follower is not won over. Anybody else sides with the player who shouted, and is as before once it is over, or once a friend's game runs them, or in a
 #          save made meanwhile.
-# COVERS   ChangeRules::WinsOver and EndsWon, EffectRules::WinOver, Changes (ReadWins, EndWon), Effects::Forwards.
+# COVERS   ChangeRules::WinsOver and EndsWon, EffectRules::WinOver and WonFree (a placed copy only), Changes (ReadWins, EndWon), Effects::Forwards.
 # ENGINE   The effect's script (0401FF1F, spells 0401FF1E and 040179E1) sets the teammate mark on its target as it begins and takes it off
 #          as it ends, each time for the game it runs in. `followers` lists who has that mark here.
 # SCENE    By the console: the inn, the shout known. The friend is a bot, whose game runs the innkeeper's man. The shout is played by the pad.
