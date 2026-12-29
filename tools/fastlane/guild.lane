@@ -156,7 +156,7 @@ wait 170
 dev crime 00020545
 expect reply 'copy=0 ' -- ours to run now
 dev quest TG08A
-expect reply 'current=5[57] ' -- he walked to his place, and both are counted
+expect reply 'current=(5[57]|60) ' -- he walked to his place, both are counted, and the oath goes on
 dev session leave
 wait 2
 restart server
