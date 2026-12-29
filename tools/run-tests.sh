@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # run-tests.sh <SkyrimCoopTests> <log> [processes]: every unit test once, shared out over that many processes (one per core
-# by default), and one log as if a single process had run them. tools/coverage.sh runs it.
+# by default), and one log as if a single process had run them. tools/coverage.sh and build.yml run it (Linux, and Windows in
+# Git Bash).
 #
 # Processes and not threads: the tests share static state. Each runs every n-th test (`--shard i/n`), so the slow ones spread.
 # The log holds each process's own, one after another under "== shard i/n", and at the end the whole: "3520 tests, 0 failed".
@@ -8,18 +9,20 @@
 # they ran as many as there are.
 #
 # Exit code: the number of failed tests (98 at most); 99 when a process crashed or ran nothing, or tests are missing; 124 when
-# one was stopped after 20 minutes. What went wrong is said, with the test's name.
+# one was stopped after 20 minutes ($TESTS_LIMIT sets another number of seconds). What went wrong is said, with the test's name.
 set -uo pipefail
 
 tests=$1 log=$2 n=${3:-$(nproc)}
 [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "run-tests.sh: \"$n\" is not a number of processes" >&2; exit 125; }
-limit=${TESTS_LIMIT:-20m}
+limit=${TESTS_LIMIT:-1200}
+[[ $limit =~ ^[1-9][0-9]*$ ]] || { echo "run-tests.sh: \"$limit\" is not a number of seconds" >&2; exit 125; }
 parts=$(mktemp -d) || exit 125
 trap 'rm -rf "$parts"' EXIT
 
 pids=()
 for ((i = 1; i <= n; i++)); do
-	timeout -k 10 "$limit" "$tests" --shard "$i/$n" > "$parts/$i" 2>&1 &
+	# It ends itself at the limit and says in which test; `timeout` is for one too far gone for that.
+	timeout -k 10 $((limit + 30)) "$tests" --shard "$i/$n" --limit "$limit" > "$parts/$i" 2>&1 &
 	pids[i]=$!
 done
 
@@ -36,8 +39,8 @@ for ((i = 1; i <= n; i++)); do
 	fi
 	# timeout's own codes, unless the shard ended by itself with that many failures: then its summary says the same number
 	if { [ "$code" = 124 ] || [ "$code" = 137 ]; } && { [ -z "$of" ] || [ "$code" != $((f % 256)) ]; }; then
-		# Told to stop, it names the test it was in ("CRASHED in ...: SIGTERM"); one that did not hear that shows its last lines.
-		echo "shard $i/$n was stopped after $limit. Its last lines:"
+		# It named the test it was in ("CRASHED in ...: its time was up"); one that could not shows its last lines.
+		echo "shard $i/$n was stopped after $limit seconds. Its last lines:"
 		tail -n 15 "$parts/$i"
 		stopped=1
 		continue

@@ -152,12 +152,20 @@ jobs:
           path: build
           key: build-${{ env.TOOLCHAIN }}-${{ github.sha }}
 
+      # Every test once, in four processes side by side (tools/run-tests.sh, a core each); tests.log holds them one after the
+      # other. The log here ends with what failed and with what went wrong in a share: stopped, crashed, tests missing.
       - name: Unit tests
-        shell: pwsh
+        shell: bash
         timeout-minutes: 15
+        env:
+          TESTS_LIMIT: '720'  # seconds, for each share: within the step's own limit, so that a hang is named
         run: |
-          & build/windows/x64/releasedbg/SkyrimCoopTests.exe | Tee-Object -FilePath tests.log
-          exit $LASTEXITCODE
+          code=0
+          said=$(bash tools/run-tests.sh build/windows/x64/releasedbg/SkyrimCoopTests.exe tests.log 4 2>&1) || code=$?
+          cat tests.log
+          tr -d '\r' < tests.log | grep -aE '^(  )?FAILED |^(CRASHED|EXITED) in |^FIXED[?] ' | head -n 200 || true
+          if [ -n "$said" ]; then echo "$said"; fi
+          exit $code
 
       # dist/SkyrimCoop-report.ps1 (the bug report for a game that won't start) on the cases the plugin's scrub passes,
       # in Windows PowerShell as players run it.
