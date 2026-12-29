@@ -50,7 +50,7 @@ wait 4
 
 step armour
 need game
-dev drops count FCC16
+dev drops count 5DB86
 expect reply 'count=0'
 tell bot:friend queststage 57F99 45
 wait until game 'Quests: made TG08A stage 45 here' 40
@@ -58,13 +58,13 @@ wait until game 'GuildEnd: the Nightingales. armour is given to our player, 4 pi
 wait 3
 dev script 57F99
 expect reply 'pTG08AStoneDone_var=1 ' -- written in the save's own words
-dev drops count FCC0B
+dev drops count FCC0C
 expect reply 'count=1$'
-dev drops count FCC14
+dev drops count 5DB87
 expect reply 'count=1$'
-dev drops count FCC15
+dev drops count 5DB88
 expect reply 'count=1$'
-dev drops count FCC16
+dev drops count 5DB86
 expect reply 'count=1$'
 
 step circle
@@ -74,7 +74,13 @@ wait 3
 dev console player.moveto 00047CD7
 dev console 00058F1A.moveto 000FA719
 tell bot:friend place 39850 0 5550 12003 -241
-wait 5
+wait 10
+tell bot:friend claim 20545 fight
+wait 2
+tell bot:friend keep 20545 1B07D
+wait 4
+dev crime 00020545
+expect reply 'copy=1 ' -- still the friend's, at his circle
 dev console setstage TG08A 52
 wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 52' 40
 wait 5
@@ -85,7 +91,7 @@ step kept
 need game
 dev session leave
 wait 2
-dev console player.removeitem FCC16 1
+dev console player.removeitem 5DB86 1
 wait 2
 dev console save SkyrimCoopLaneGuildSold
 wait until game 'Save: saving .SkyrimCoopLaneGuildSold' 10
@@ -94,9 +100,9 @@ dev console load SkyrimCoopLaneGuildSold
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 15
-dev drops count FCC16
+dev drops count 5DB86
 expect reply 'count=0' -- parted with: not given again
-dev drops count FCC0B
+dev drops count FCC0C
 expect reply 'count=1$' -- nor a second of the others
 dev downed
 expect reply 'guild: .*armour=1 '
@@ -130,7 +136,7 @@ dev console 00058F1A.moveto 000FA719
 wait 3
 dev console setstage TG08A 52
 wait 15
-dev drops count FCC16
+dev drops count 5DB86
 expect reply 'count=1$' -- and nothing came to it past 45
 dev quest TG08A
 expect reply 'current=52 ' -- the friend's Brynjolf is not at his place yet
@@ -139,7 +145,7 @@ wait until game 'Players: player [0-9]+ left' 15
 
 step late
 need game
-wait 40
+wait 170
 dev crime 00020545
 expect reply 'copy=0 ' -- ours to run now
 dev quest TG08A
@@ -232,7 +238,7 @@ wait 8
 expect engine 14 3d == 1 60
 dev where
 expect reply 'cell=00054226 ' -- in the cave behind
-dev use 00015D69
+dev use 000819AB
 wait 10
 expect engine 14 3d == 1 60
 dev where
@@ -301,6 +307,15 @@ dev swim
 dev where
 wait 12
 dev downed
+expect reply '^phase=up '
+tell bot:ahead helpall off
+wait 1
+tell bot:ahead down waiting
+wait until game 'Downed: everybody is down: our player ' 150
+wait 6
 dev where
 dev swim
+expect reply 'under=0 ' -- not at a place the water has come over
+dev downed
+tell bot:ahead down up
 dev godmode on

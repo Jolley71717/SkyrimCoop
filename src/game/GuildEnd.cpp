@@ -71,12 +71,15 @@ namespace GuildEnd
 			return value && value->IsInt() ? std::optional{ value->GetSInt() } : std::nullopt;
 		}
 
-		// True: it reads so now.
-		bool SetNumber(RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_name, std::int32_t a_value)
+		// Set at once, in the variable itself: a property set through the script engine reads so at a later look only, and a save made
+		// before that would hold the pieces without the word that they were given. True: it reads so now.
+		bool SetNumber(const RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_name, std::int32_t a_value)
 		{
-			RE::BSScript::Variable value;
-			value.SetSInt(a_value);
-			(void)RE::BSScript::Internal::VirtualMachine::GetSingleton()->SetPropertyValue(a_script, a_name, value);
+			const auto value = a_script ? a_script->GetVariable(RE::BSFixedString{ std::format("::{}_var", a_name).c_str() }) : nullptr;
+			if (!value || !value->IsInt()) {
+				return false;
+			}
+			value->SetSInt(a_value);
 			return NumberOf(a_script, a_name) == a_value;
 		}
 
@@ -133,13 +136,17 @@ namespace GuildEnd
 			logs::info("GuildEnd: the rocks are off the way out of the hall: the water stands at {:.0f}, and the quest went on without them", seen.at);
 		}
 
-		// Whether our player carries or wears one of these, or one drawn from it.
-		bool Has(RE::PlayerCharacter* a_player, const RE::TESForm* a_base)
+		// A piece is a list, one for each range of levels.
+		bool OfList(const RE::TESForm* a_base, const RE::TESForm* a_object)
 		{
 			const auto list = a_base->As<RE::TESLevItem>();
-			const auto held = a_player->GetInventoryCounts([&](RE::TESBoundObject& a_object) {
-				return &a_object == a_base || (list && std::ranges::any_of(list->entries, [&](const auto& a_entry) { return a_entry.form == &a_object; }));
-			});
+			return a_object == a_base || (list && std::ranges::any_of(list->entries, [&](const auto& a_entry) { return a_entry.form == a_object; }));
+		}
+
+		// Whether our player carries or wears one of these.
+		bool Has(RE::PlayerCharacter* a_player, const RE::TESForm* a_base)
+		{
+			const auto held = a_player->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return OfList(a_base, &a_object); });
 			return std::ranges::any_of(held, [](const auto& a_one) { return a_one.second > 0; });
 		}
 
@@ -164,7 +171,7 @@ namespace GuildEnd
 					continue;
 				}
 				const auto own = a_quest->GetAliasedRef(piece.alias).get();  // what the stone gives; gone with the quest's end
-				pieces += (own && own->GetBaseObject() == base ? Keeps::HandOver(own.get()) : Keeps::Hand(base, 1, nullptr)) ? 1 : 0;
+				pieces += (own && OfList(base, own->GetBaseObject()) ? Keeps::HandOver(own.get()) : Keeps::Hand(base, 1, nullptr)) ? 1 : 0;
 			}
 			++given;
 			logs::info("GuildEnd: the Nightingales' armour is given to our player, {} piece(s): the quest is past the stone, which never gave it to them", pieces);
