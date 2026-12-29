@@ -16,6 +16,7 @@
 #include "TrampolineRoom.h"
 #include "game/Apocrypha.h"
 #include "game/ArrowLandings.h"
+#include "game/SolverRoom.h"
 #include "game/DropSync.h"
 #include "game/Beasts.h"
 #include "game/Guards.h"
@@ -594,6 +595,7 @@ namespace
 		Guards::Install();  // a script that makes an NPC a ghost, or takes it off, told to the others (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		ArrowLandings::Install();  // the game's own fault with many arrows landing at once (says why if not)
+		SolverRoom::Install();  // the game's own standstill with too many bodies in one heap (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		SkillXp::Install();  // our player's use of skills, for catch-up XP and shared combat XP (says why if not)
