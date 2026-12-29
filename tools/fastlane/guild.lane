@@ -109,6 +109,8 @@ expect reply 'guild: .*armour=1 '
 
 step leaves
 need game
+dev session leave
+wait 2
 tell bot:friend quit
 wait 2
 restart server
