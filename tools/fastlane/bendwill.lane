@@ -49,7 +49,8 @@ wait until bot:friend 'follower 00013486 player [0-9]+ .ours.' 20
 tell bot:friend claim 13486 follower
 tell bot:friend keep 13486 13479
 wait until game 'Followers: our 00013486 is out of sight' 30 -- scene: a copy shows the friend's
-set COPY 'npcs 00013486' ' local=(FF[0-9A-F]{6}) '
+wait 5
+log COPY game '00013486 shown by a copy (FF[0-9A-F]{6}) '
 expect engine $COPY 3d == 1 10
 aim $COPY 10
 dev pad button rb 1200
@@ -61,14 +62,14 @@ expect reply ' role=copy ' -- check: the friend's game runs him still
 dev followers
 expect reply ' owners=00013486:[0-9]+ ' -- check: and he is the friend's follower
 expect reply ' ours=none '
-tell bot:friend dismiss 13486
-wait 8
 
 step won
 need game
+tell bot:friend dismiss 13486 -- scene: nobody's follower now
+wait 8
 tell bot:friend claim 13486 fight
 tell bot:friend keep 13486 13479
-wait until game 'NPCs: 00013486 is run by player [0-9]+ now' 15
+wait 5
 placed 00013486 -265 -231 0 180
 dev crime 00013486
 need reply 'copy=1 ' -- scene: a copy here
@@ -86,6 +87,12 @@ expect engine 00013486 3d == 1
 
 step taken
 need game
+tell bot:friend claim 13486 fight -- scene: the friend's game runs him again
+tell bot:friend keep 13486 13479
+wait until game 'NPCs: 00013486 is run by player [0-9]+ now' 15
+placed 00013486 -265 -231 0 180
+dev crime 00013486
+need reply 'copy=1 '
 aim 00013486 10
 dev pad button rb 1200
 wait 4
@@ -107,6 +114,6 @@ dev console load SkyrimCoopLaneBend
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 8
-expect game count 'is our player.s ally no more' >= 2 -- check: the save has the effect in it, and the friend's game runs him: ended here
+expect game count 'is our player.s ally no more' == 1 -- check: the save has the effect in it, and the friend's game runs him: ended here
 dev followers
 expect reply ' ours=none ' -- check
