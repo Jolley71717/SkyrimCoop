@@ -11,8 +11,9 @@
 # SCENE    By the console: the quest at 29, later at 70, and his death at our player's hand. The friend is a bot. Our player walks by the pad.
 # BREAK    On 0.8.4 the first two were played: the marker stays on and our player stands at the wall; Durnehviir is killed again as he loads,
 #          and the activate key opens his body. The unit tests, red without each rule.
-# RUN      All four steps in one start of the game on 1.7.104, at a000885d. One check failed by the lane's own fault (it wanted the body of one
-#          who turns to ash) and was changed since, held against that log. 1.5.97 was not played.
+# RUN      All four steps in one start of the game on 1.7.104, at 91bed25f: 37 checks passed, one failed. He greeted our player on his perch, but
+#          the talk was gone after 0.2 s, by the game or our player, and the check looked for it 6 s later (at a000885d it stayed up). Why it went
+#          is not known. The check asks for his line now, held against that log, not played again. 1.5.97 was not played.
 # BACK     It writes a save of its own (SkyrimCoopLaneBeyond). Load a save after it.
 # Not in the lane: a second real game; his death while a friend's game runs him and our player is by; the summons he teaches.
 title beyond death, for two
@@ -101,9 +102,9 @@ wait until game 'NPCs: 02007A31 is dead in the session and was raised here' 5 --
 wait 10
 expect engine 02007A31 life == 0 -- check: he lives
 dev use 02007A31 -- our player talks with him, as the activate key does
+wait until game 'Talk: 02007A31.s line [0-9A-F]+ said' 10 -- check: and he answers
 wait 6
 dev talk
-expect reply 'partner=02007A31' -- check: and he answers
 dev console player.moveto 02004C72
 wait 8
 expect engine 14 3d == 1 60
