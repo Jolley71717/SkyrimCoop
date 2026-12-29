@@ -2740,10 +2740,11 @@ namespace NpcSync
 					word = raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);
 				}
 				if (word && sessionDead.contains(key)) {
-					const bool counts = theDead.RaisedBy(key, *word, QuestSync::SharesQuest(word->quest));
+					const bool shared = QuestSync::SharesQuest(word->quest);
+					const bool counts = theDead.RaisedBy(key, *word, shared);
 					logs::info("NPCs: {:08X} lives here by a stage of the quest {:08X} ({}){}", key.id, word->quest, word->friends ? "a friend's" : "ours",
-						counts ? "" : ": not the session's raise");
-					raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts);
+						counts ? "" : shared ? ": not the session's raise" : ": a quest of one's own, so what was seen here tells");
+					raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts, shared);
 				}
 				const auto looks = CopyHealth::LookOfDead(actor->IsDead(), reanimated, ours, npc.deathSent, raisedHere);
 				// Raised here on purpose (a quest's Resurrect, the console's resurrect: CopyHealth::Raises), in whichever game:

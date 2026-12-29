@@ -735,15 +735,16 @@ namespace CopyHealth
 
 	// Whether it was a raise for the session, of one the session has dead. a_seen: Raises::Look's word (hooked, or dead here and then
 	// alive); a_word: SessionDead::RaisedBy's of a stage's word, none without one. The word decides, either way: a friend's stage
-	// made here late raises the body in front of us as well, and the death it does not answer must stand.
-	[[nodiscard]] constexpr bool RaisedOnPurpose(bool a_seen, std::optional<bool> a_word)
+	// made here late raises the body in front of us as well, and the death it does not answer must stand. Only for a quest every game
+	// of the session shares (a_shared): of one each player has alone the word tells nothing, and what was seen here does.
+	[[nodiscard]] constexpr bool RaisedOnPurpose(bool a_seen, std::optional<bool> a_word, bool a_shared)
 	{
-		return a_word.value_or(a_seen);
+		return a_shared ? a_word.value_or(a_seen) : a_seen;
 	}
 
 	// Whether one loaded here that lives again was raised on purpose (a quest's Resurrect, the console's resurrect, in
 	// whichever game: the session's raise) or came back by this game's respawn of its cell (killed again for the
-	// session's death), by form id. Three signs. A stage's word (the third) decides where there is one, else either of the others is
+	// session's death), by form id. Three signs. The word of a shared quest's stage (the third) decides where there is one, else either of the others is
 	// enough (RaisedOnPurpose):
 	// - the engine's resurrect (Actor::Resurrect, hooked: where Papyrus's Resurrect and the console's end) of a dead one
 	//   whose 3D is loaded, not one of ours (a copy raised for its runner's word), up to RAISE_FRESH before it is seen
