@@ -162,8 +162,9 @@ jobs:
         run: |
           code=0
           said=$(bash tools/run-tests.sh build/windows/x64/releasedbg/SkyrimCoopTests.exe tests.log 4 2>&1) || code=$?
-          cat tests.log
-          tr -d '\r' < tests.log | grep -aE '^(  )?FAILED |^(CRASHED|EXITED) in |^FIXED[?] ' | head -n 200 || true
+          # no log: the script stopped before it could write one, and says why in $said
+          if [ -f tests.log ]; then cat tests.log; elif [ $code = 0 ]; then code=125; echo "no tests.log was written"; fi
+          cat tests.log 2> /dev/null | tr -d '\r' | grep -aE '^(  )?FAILED |^(CRASHED|EXITED) in |^FIXED[?] ' | head -n 200 || true
           if [ -n "$said" ]; then echo "$said"; fi
           exit $code
 
