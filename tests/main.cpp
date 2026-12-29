@@ -1,11 +1,13 @@
 #include "Test.h"
 
 #include <atomic>
+#include <charconv>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <string_view>
 
 #ifdef _WIN32
 #	ifndef WIN32_LEAN_AND_MEAN
@@ -53,6 +55,8 @@ namespace
 			Crashed("SIGFPE (an arithmetic fault)");
 		case SIGILL:
 			Crashed("SIGILL (an illegal instruction)");
+		case SIGTERM:
+			Crashed("SIGTERM (told to stop: its time was up)");
 		default:
 			Crashed("a signal");
 		}
@@ -106,6 +110,26 @@ namespace
 	}
 #endif
 
+	// One of several processes that share the tests out, each running every a_of-th of them (tools/coverage.sh starts one
+	// per core): `--shard 2/4`. Processes and not threads: the tests share static state.
+	struct Shard
+	{
+		int index = 1;
+		int of = 1;
+	};
+
+	// "2/4", or false: a shard misread would leave tests out without a word.
+	bool ParseShard(const char* a_text, Shard& a_shard)
+	{
+		const char* const end = a_text + std::strlen(a_text);
+		const auto        index = std::from_chars(a_text, end, a_shard.index);
+		if (index.ec != std::errc{} || index.ptr == end || *index.ptr != '/') {
+			return false;
+		}
+		const auto of = std::from_chars(index.ptr + 1, end, a_shard.of);
+		return of.ec == std::errc{} && of.ptr == end && a_shard.index >= 1 && a_shard.index <= a_shard.of;
+	}
+
 	void InstallCrashHandlers()
 	{
 		// SIGABRT is process-wide everywhere. A test's own thread that ends in std::terminate reaches it too on
@@ -150,15 +174,38 @@ int main(int a_argc, char** a_argv)
 	std::setvbuf(stdout, buffer, _IOFBF, sizeof buffer);
 	InstallCrashHandlers();
 
-	const char* filter = a_argc > 1 ? a_argv[1] : nullptr;
+	const char* filter = nullptr;
+	Shard       shard;
+	bool        sharded = false;
+	for (int i = 1; i < a_argc; ++i) {
+		if (std::string_view{ a_argv[i] } == "--shard") {
+			if (++i >= a_argc || !ParseShard(a_argv[i], shard)) {
+				std::printf("--shard wants i/n, the i-th of n shares (1/4 to 4/4)%s%s\n", i < a_argc ? ", not " : "", i < a_argc ? a_argv[i] : "");
+				return 2;
+			}
+			sharded = true;
+		} else if (!filter) {
+			filter = a_argv[i];
+		}
+	}
+	if (sharded) {
+		// Past its time limit `timeout` ends it with this, and the log then names the test: the last line printed says
+		// only which test of this share ended last.
+		std::signal(SIGTERM, OnSignal);
+	}
+	int         matching = 0;  // the tests the filter leaves, in every share
+	const auto  mine = [&](const Test::Case& a_test) {
+		return (!filter || std::strstr(a_test.name, filter)) && matching++ % shard.of == shard.index - 1;
+	};
 	int         run = 0;
 	int         failed = 0;
 	int         known = 0;  // known bugs still failing
 	for (const auto& test : Test::Cases()) {
-		g_left += !filter || std::strstr(test.name, filter) ? 1 : 0;
+		g_left += mine(test) ? 1 : 0;
 	}
+	matching = 0;
 	for (const auto& test : Test::Cases()) {
-		if (filter && !std::strstr(test.name, filter)) {
+		if (!mine(test)) {
 			continue;
 		}
 		++run;
@@ -200,7 +247,11 @@ int main(int a_argc, char** a_argv)
 		std::printf("%s %s\n", ok ? "ok    " : "FAILED", test.name);
 		std::fflush(stdout);
 	}
-	std::printf("\n%d tests, %d failed", run, failed);
+	std::printf("\n");
+	if (sharded) {
+		std::printf("shard %d/%d of %d: ", shard.index, shard.of, matching);
+	}
+	std::printf("%d tests, %d failed", run, failed);
 	if (known > 0) {
 		std::printf(", %d known bugs still failing", known);
 	}

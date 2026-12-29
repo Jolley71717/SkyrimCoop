@@ -580,7 +580,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "pick: none when the VM's is not loaded" "$(loot_pick "$NEAR" "near=1 | ${C1/loaded=1/loaded=0}" container || echo none)" none
 	t "pick: a creature alive, not essential (never a person)" "$(loot_pick "$NEAR" "$NEAR" npc)" 0001B003
 	t "pick: not one dead in the VM's game" "$(loot_pick "$NEAR" "near=1 | $B3" npc || echo none)" none
-	lc() { ( doors_coc() { echo "$1" > "$d/cell"; }; dc() { if [ "$(cat "$d/cell")" = "$LIVE" ]; then echo "$NEAR"; else echo "near=1 | $B3"; fi; }; warn() { echo "W ${1##* }"; }; LOOT_BODY_CELLS="A B C"; loot_creature; echo "$? $LOOT_CREATURE $(cat "$d/cell")" ) }
+	lc() { ( doors_coc() { echo "$1" > "$d/cell"; }; dc() { if [ "$(<"$d/cell")" = "$LIVE" ]; then echo "$NEAR"; else echo "near=1 | $B3"; fi; }; warn() { echo "W ${1##* }"; }; LOOT_BODY_CELLS="A B C"; loot_creature; echo "$? $LOOT_CREATURE $(<"$d/cell")" ) }
 	LIVE=B; t "creature: all dead in the first cell: the next one's" "$(lc | tr '\n' ' ')" "W A 0 0001B003 B "
 	LIVE=none; t "creature: alive in none" "$(lc | tr '\n' ' ')" "W A W B W C 1  C "
 	t "kinds" "$(loot_kinds "near=2 | $C1 | $N3")" "container:0001A6B0:owned=0 npc:0001B003:owned= "
@@ -611,10 +611,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"loot take "*|"loot put "*)
 				local n=${a[4]}; [ "${a[1]}" = take ] && n=$((-n))
 				[ "$OWN" = 1 ] && add "$w" "${a[2]}" "${a[3]}" "$n"
-				if [ "${a[3]}" = 000ED617 ] && [ "${BOOKS:-}" != shared ]; then echo $(( $(cat "$FK/$w.kept") + 1 )) > "$FK/$w.kept"
+				if [ "${a[3]}" = 000ED617 ] && [ "${BOOKS:-}" != shared ]; then echo $(( $(<"$FK/$w.kept") + 1 )) > "$FK/$w.kept"
 				elif [ "$SHARE" = 1 ]; then add "$(other "$w")" "${a[2]}" "${a[3]}" "$n"; fi
 				[ "${a[1]}" = take ] && echo "took ${a[4]}" || echo "put ${a[4]}" ;;
-			loot) echo "installed=1 kept=book:$(cat "$FK/$w.kept") offmain=0" ;;
+			loot) echo "installed=1 kept=book:$(<"$FK/$w.kept") offmain=0" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}
@@ -658,16 +658,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console save "*) cp "$FK/vm.0001A6B0.0000000F" "$FK/chest"; cp "$FK/vm.14.0000000F" "$FK/bags"; echo 0 > "$FK/theirs"; echo ran ;;
 			"vm console load "*)
 				[ "$AGAIN" = kept ] || cp "$FK/bags" "$FK/vm.14.0000000F"
-				echo $(( $(cat "$FK/chest") + $(cat "$FK/theirs") - $([ "$AGAIN" = remade ] && echo 2 || echo 0) )) > "$FK/vm.0001A6B0.0000000F"
+				echo $(( $(<"$FK/chest") + $(<"$FK/theirs") - $([ "$AGAIN" = remade ] && echo 2 || echo 0) )) > "$FK/vm.0001A6B0.0000000F"
 				case $AGAIN in ok|kept) add host 0001A6B0 0000000F 2 ;; esac
-				echo $(( $(cat "$FK/asks") + 1 )) > "$FK/asks"; echo 1 > "$FK/held"; echo ran ;;
+				echo $(( $(<"$FK/asks") + 1 )) > "$FK/asks"; echo 1 > "$FK/held"; echo ran ;;
 			*" loot take "*|*" loot put "*)
 				n=${a[4]}; [ "${a[1]}" = take ] && n=$((-n))
 				add "$w" "${a[2]}" "${a[3]}" "$n"; add "$w" 14 "${a[3]}" $((-n)); add "$(other "$w")" "${a[2]}" "${a[3]}" "$n"
-				[ "$w" = host ] && [ -f "$FK/theirs" ] && echo $(( $(cat "$FK/theirs") + n )) > "$FK/theirs"
+				[ "$w" = host ] && [ -f "$FK/theirs" ] && echo $(( $(<"$FK/theirs") + n )) > "$FK/theirs"
 				[ "${a[1]}" = take ] && echo "took ${a[4]}" || echo "put ${a[4]}" ;;
 			*" console player.additem "*) add "$w" 14 "${a[2]}" "${a[3]}"; echo ran ;;
-			"vm loot") echo "installed=1 asks=$(cat "$FK/asks") caughtUp=$(cat "$FK/asks") asking=0 held=$(cat "$FK/held")" ;;
+			"vm loot") echo "installed=1 asks=$(<"$FK/asks") caughtUp=$(<"$FK/asks") asking=0 held=$(<"$FK/held")" ;;
 			"vm ping") echo pong ;;
 			"vm session leave") echo "error: the fake ends here" ;;
 			*" loot inv "*) echo "ref=${a[2]} items=1 | 0000000F:$(get "$w" "${a[2]}" 0000000F):misc:shared" ;;
@@ -698,10 +698,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sp_dc() {
 		local w=$1 c=$2 a st; read -ra a <<<"$c"
 		case "$w $c" in
-			"host loot near "*) if [ "$(cat "$FK/placed")" = 1 ]; then st=npc; [ "$(cat "$FK/hdead")" = 1 ] && st=body
+			"host loot near "*) if [ "$(<"$FK/placed")" = 1 ]; then st=npc; [ "$(<"$FK/hdead")" = 1 ] && st=body
 				echo "near=2 | $N3 | ref=FF000A01 kind=$st loaded=1 items=1 shared=1 vendor=0 storage=0 runtime=1 creature=1 essential=0 dist=90 at=(1,2,3)"; else echo "near=1 | $N3"; fi ;;
-			"vm loot near "*) st=npc; [ "$(cat "$FK/hdead")" = 1 ] && [ "$SPAWN" != alive ] && st=body
-				[ "$(cat "$FK/raised")" = 1 ] && [ "$SPAWN" = staysdead ] && st=body
+			"vm loot near "*) st=npc; [ "$(<"$FK/hdead")" = 1 ] && [ "$SPAWN" != alive ] && st=body
+				[ "$(<"$FK/raised")" = 1 ] && [ "$SPAWN" = staysdead ] && st=body
 				echo "near=2 | $N3 | ref=FF000B02 kind=$st loaded=1 items=1 shared=1 vendor=0 storage=0 runtime=1 creature=1 essential=0 dist=90 at=(1,2,3)" ;;
 			"host console player.placeatme 00068D6E 1") echo 1 > "$FK/placed"; echo ran ;;
 			"host console FF000A01.kill") echo 1 > "$FK/hdead"; echo ran ;;
@@ -709,17 +709,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host console player.additem 0000000F "*) add host 14 0000000F "${a[3]}"; echo ran ;;
 			"vm console save "*) [ "$SPAWN" = savelost ] && add host FF000A01 0000000F 1; echo 1 > "$FK/ras"; echo ran ;;  # savelost: the take before it never reached the host
 			"host session status") echo "players=1 player=1" ;;
-			"vm npcs list") if [ "$SPAWN" = nocopy ] || { [ "$SPAWN" = keepout ] && [ "$(cat "$FK/menu")" = FF000B02 ] && [ "$(cat "$FK/opens")" -ge 2 ]; }; then echo "npcs=0"; else echo "npcs=1 | FF000A01 spawner=1 role=copy local=FF000B02 dead=$(cat "$FK/hdead")"; fi ;;
+			"vm npcs list") if [ "$SPAWN" = nocopy ] || { [ "$SPAWN" = keepout ] && [ "$(<"$FK/menu")" = FF000B02 ] && [ "$(<"$FK/opens")" -ge 2 ]; }; then echo "npcs=0"; else echo "npcs=1 | FF000A01 spawner=1 role=copy local=FF000B02 dead=$(<"$FK/hdead")"; fi ;;
 			"vm ping") echo pong ;;
 			"vm npcs") echo "npcs=1 bodiesOpened=1 bodiesClosed=$([ "$SPAWN" != noblock ] && cat "$FK/raised" || echo 0)" ;;
-			"vm use FF000B02") [ "$SPAWN" = blocked ] || echo FF000B02 > "$FK/menu"; echo $(( $(cat "$FK/opens") + 1 )) > "$FK/opens"; echo used ;;
-			"vm loot") echo "installed=1 menu=$(cat "$FK/menu") readAtSave=$(cat "$FK/ras")" ;;
+			"vm use FF000B02") [ "$SPAWN" = blocked ] || echo FF000B02 > "$FK/menu"; echo $(( $(<"$FK/opens") + 1 )) > "$FK/opens"; echo used ;;
+			"vm loot") echo "installed=1 menu=$(<"$FK/menu") readAtSave=$(<"$FK/ras")" ;;
 			"vm pad button b") echo 00000000 > "$FK/menu"; echo ok ;;
 			*" loot inv "*) echo "ref=${a[2]} items=1 | 0000000F:$(get "$w" "${a[2]}" 0000000F):misc:shared" ;;
 			*" loot take "*|*" loot put "*)
 				local n=${a[4]}; [ "${a[1]}" = take ] && n=$((-n))
 				add "$w" "${a[2]}" "${a[3]}" "$n"; [ "$w" = host ] && [ "${a[1]}" = put ] && add host 14 "${a[3]}" $((-${a[4]}))
-				if [ "$SPAWN" != noshare ] && [ "$(cat "$FK/lose")" != 1 ] && ! { [ "$SPAWN" = keepout ] && [ "$(cat "$FK/opens")" -ge 2 ]; }; then local o=$(other "$w") t; t=$(twin "${a[2]}"); add "$o" "$t" "${a[3]}" "$n"; [ "$(get "$o" "$t" "${a[3]}")" -lt 0 ] && echo 0 > "$FK/$o.$t.${a[3]}"; fi
+				if [ "$SPAWN" != noshare ] && [ "$(<"$FK/lose")" != 1 ] && ! { [ "$SPAWN" = keepout ] && [ "$(<"$FK/opens")" -ge 2 ]; }; then local o=$(other "$w") t; t=$(twin "${a[2]}"); add "$o" "$t" "${a[3]}" "$n"; [ "$(get "$o" "$t" "${a[3]}")" -lt 0 ] && echo 0 > "$FK/$o.$t.${a[3]}"; fi
 				[ "${a[1]}" = take ] && echo "took ${a[4]}" || echo "put ${a[4]}" ;;
 			*" console "*) echo ran ;;
 			*) echo "error: the fake has no '$c'" ;;

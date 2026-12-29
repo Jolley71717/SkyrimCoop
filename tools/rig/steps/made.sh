@@ -412,7 +412,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "placed by: none" "$(mr_placed_by vm 'host FF000801')" ""
 	fake_drop() {  # <stays: no|yes>: the maker lists it until the disable (or always), the watcher's copy with it
 		local d; d=$(mktemp -d); echo 0 > "$d/off"; DROP_STAYS=$1
-		dc() { local off; off=$(cat "$d/off"); case "$2" in
+		dc() { local off; off=$(<"$d/off"); case "$2" in
 			*.disable) [ "$DROP_STAYS" = yes ] || echo 1 > "$d/off"; echo ran ;;
 			'npcs made') [ "$off" = 1 ] && echo "ours=0" || echo "ours=1 | ours local=FF000801 phase=shared adopted=0 twin=none made=00068D6E" ;;
 			'npcs list') [ "$off" = 1 ] && echo "npcs=0" || echo "npcs=1 | FF000801 spawner=1 local=FF000C01 owner=1 role=copy at=(1,2,3)" ;;

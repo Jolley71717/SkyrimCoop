@@ -579,7 +579,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		echo 9.000 > "$FK/vm.hour"; echo 3.3750 > "$FK/vm.days"; echo 4 > "$FK/vm.day"
 		[ "$1" = none ] || echo 1 > "$FK/vm.heard"
 	}
-	g() { cat "$FK/$1.$2"; }
+	g() { local v; IFS= read -r v < "$FK/$1.$2"; echo "$v"; }
+	# gall <who>: all of that game's values into FV at once: a clock reply shows 18, each a process of its own through $(g)
+	declare -gA FV=()
+	gall() { local f; for f in "$FK/$1".*; do IFS= read -r "FV[${f##*.}]" < "$f"; done; }
 	s() { echo "$3" > "$FK/$1.$2"; }
 	inc() { s "$1" "$2" $(( $(g "$1" "$2") + 1 )); }
 	say() { echo "[00:00:00.000] [1] [I] $2" >> "$FK/$1.log"; }
@@ -659,7 +662,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local w=$1 c=$2 v
 		case "$c" in
 			ping) echo pong ;;
-			clock) echo "ready=1 opening=0 hour=$(g $w hour) days=$(g $w days) raw=$(g $w days) midnights=3 day=$(g $w day) month=8 scale=$(g $w scale) own=$(g $w own) outside=1 world=$(fworld $w) weather=$(g $w weather) override=$(g $w override) overrideWeather=$(g $w overrideWeather) owner=$([ $w = vm ] && [ "$(g vm heard)" -gt 0 ] && echo 1 || echo 0) heard=$(g $w heard) heardAge=1.0 ownerHour=- ownerWeather=00000000 offset=- moving=0.000 reports=9 lineUps=$(g $w lineUps) hourSets=$(g $w hourSets) backSets=$(g $w backSets) midnightSteps=$(g $w midnightSteps) forced=$(g $w forced) eased=$(g $w eased) held=$(g $w held) scaleSets=0 scaleBacks=$(g $w scaleBacks) place=$(g $w place) waiting=$(g $w menu) waits=0 mq101=stopped/completed/1000 canMove=1 pinned=$(g $w pinned) pins=1 pinReleases=0 saveUnpins=0 magic=0 magicWindows=$(g $w magicWindows) asks=$(g $w asks) askReleases=$(g $w askReleases) magicAsked=$(g $w magicAsked) asked=$(g $w asked) askedBy=$([ "$(g $w asked)" = 00000000 ] && echo 0 || echo 2) askSets=$(g $w askSets) askIgnored=0 askLetGo=$(g $w askLetGo) joinedDays=3.375 fading=$(g $w fading)" ;;
+			clock) gall $w; echo "ready=1 opening=0 hour=${FV[hour]} days=${FV[days]} raw=${FV[days]} midnights=3 day=${FV[day]} month=8 scale=${FV[scale]} own=${FV[own]} outside=1 world=$(fworld $w) weather=${FV[weather]} override=${FV[override]} overrideWeather=${FV[overrideWeather]} owner=$([ $w = vm ] && [ "$(g vm heard)" -gt 0 ] && echo 1 || echo 0) heard=${FV[heard]} heardAge=1.0 ownerHour=- ownerWeather=00000000 offset=- moving=0.000 reports=9 lineUps=${FV[lineUps]} hourSets=${FV[hourSets]} backSets=${FV[backSets]} midnightSteps=${FV[midnightSteps]} forced=${FV[forced]} eased=${FV[eased]} held=${FV[held]} scaleSets=0 scaleBacks=${FV[scaleBacks]} place=${FV[place]} waiting=${FV[menu]} waits=0 mq101=stopped/completed/1000 canMove=1 pinned=${FV[pinned]} pins=1 pinReleases=0 saveUnpins=0 magic=0 magicWindows=${FV[magicWindows]} asks=${FV[asks]} askReleases=${FV[askReleases]} magicAsked=${FV[magicAsked]} asked=${FV[asked]} askedBy=$([ "${FV[asked]}" = 00000000 ] && echo 0 || echo 2) askSets=${FV[askSets]} askIgnored=0 askLetGo=${FV[askLetGo]} joinedDays=3.375 fading=${FV[fading]}" ;;
 			"clock pick rain") echo "weather=0010A23F kind=rain of=12" ;;
 			"clock pick snow") echo "weather=0010E1F2 kind=snow of=9" ;;
 			"clock pick cloudy "*) if [ "$(g $w weather)" = 0010C001 ]; then echo "weather=0010C002 kind=cloudy of=10"; else echo "weather=0010C001 kind=cloudy of=10"; fi ;;

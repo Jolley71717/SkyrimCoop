@@ -484,26 +484,26 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local f; for f in hits wounds magic bounty attack magicka refused calmed placed finds forced fighting elsewhere kneel struck dupes; do echo 0 > "$FP/$f"; done
 		echo 100.0 > "$FP/hp"; : > "$FP/health"
 		[ "$FP_MODE" = fighting ] && echo 1 > "$FP/fighting"
-		fp_inc() { echo $(( $(cat "$FP/$1") + ${2:-1} )) > "$FP/$1"; }
+		fp_inc() { echo $(( $(<"$FP/$1") + ${2:-1} )) > "$FP/$1"; }
 		dc() { local hooks=1 ghost=1 tgt ts n targeting=0 dead=0; case "$1 $2" in
 			"vm standins") if [ "$FP_MODE" = nostandin ]; then echo "players=1 standins=0 leaving=0 | player 1 standin=00000000 placed=0 at=none"
 				else echo "players=1 standins=1 leaving=0 | player 1 standin=FF0008AE placed=1 dressed=1 at=(100,200,0) heading=0.000"; fi ;;
 			"vm where") if [ "$FP_MODE" = far ]; then echo "cell=0000A1B2 world=0000003C pos=(100,900,0) modal=0"; else echo "cell=0000A1B2 world=0000003C pos=(100,120,0) modal=0"; fi ;;
 			"vm peace")
 				[ "$FP_MODE" = nohooks ] && hooks=0; [ "$FP_MODE" = noghost ] && ghost=0
-				echo "peace turnAsked=$(cat "$FP/struck") hooks=target:1,talk:1,watch:1,flee:1,attack:$hooks targetAsked=20 targetRefused=0 attackAsked=40 attackRefused=$(cat "$FP/refused") sweeps=10 calmed=$(cat "$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(cat "$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(cat "$FP/bounty") ourHitsElsewhere=$(cat "$FP/elsewhere") lastHitElsewhere=0001A68A foes=1 foeAsksLet=$(cat "$FP/forced") turnedOn=$(cat "$FP/struck") lastTurnedOn=FF000900 | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(cat "$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(cat "$FP/hp") hpMax=100.0 dead=0 bleedout=$(cat "$FP/kneel") hitsOn=$(cat "$FP/hits") woundsOn=$(cat "$FP/wounds") healthBack=0.0 magicOn=$(cat "$FP/magic") blows=0 magicRefused=0" ;;
-			"vm peace targeting") [ "$FP_MODE" = targeted ] && [ "$(cat "$FP/attack")" -gt 0 ] && targeting=1
+				echo "peace turnAsked=$(<"$FP/struck") hooks=target:1,talk:1,watch:1,flee:1,attack:$hooks targetAsked=20 targetRefused=0 attackAsked=40 attackRefused=$(<"$FP/refused") sweeps=10 calmed=$(<"$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(<"$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(<"$FP/bounty") ourHitsElsewhere=$(<"$FP/elsewhere") lastHitElsewhere=0001A68A foes=1 foeAsksLet=$(<"$FP/forced") turnedOn=$(<"$FP/struck") lastTurnedOn=FF000900 | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(<"$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(<"$FP/hp") hpMax=100.0 dead=0 bleedout=$(<"$FP/kneel") hitsOn=$(<"$FP/hits") woundsOn=$(<"$FP/wounds") healthBack=0.0 magicOn=$(<"$FP/magic") blows=0 magicRefused=0" ;;
+			"vm peace targeting") [ "$FP_MODE" = targeted ] && [ "$(<"$FP/attack")" -gt 0 ] && targeting=1
 				[ "$targeting" = 1 ] && echo "targeting=1 standInsFighting=0 | 0001A68A base=0001A68B standIn=FF0008AE dead=0" || echo "targeting=0 standInsFighting=0" ;;
 			"host peace targeting") [ "$FP_MODE" = copyfights ] && echo "targeting=1 standInsFighting=0 | FF000901 base=00023ABE standIn=FF0008B2 dead=0" || echo "targeting=0 standInsFighting=0" ;;
 			"vm peace line FF0008AE") if [ "$FP_MODE" = blocked ]; then echo "line clear=0 n=1 standIn=FF0008AE beyond=3000 width=200 | 0001A68A along=400"
 				else echo "line clear=1 n=0 standIn=FF0008AE beyond=3000 width=200"; fi ;;
 			# an older wolf, FF0008FF, is always there too (left by another leg): never the one judged
-			"vm peace find 00023ABE 3000 all") if [ "$(cat "$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=FF0008FF"; else echo "actors base=00023ABE ids=FF0008FF,FF000900"; fi ;;
+			"vm peace find 00023ABE 3000 all") if [ "$(<"$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=FF0008FF"; else echo "actors base=00023ABE ids=FF0008FF,FF000900"; fi ;;
 			"vm peace find 00023ABE 3000"|"vm peace find 00023ABE 3000 FF000900")
-				if [ "$(cat "$FP/placed")" = 0 ]; then echo "actor none (no 00023ABE within 3000)"; return; fi
-				fp_inc finds; n=$(cat "$FP/finds"); ts=0
-				[ "$(cat "$FP/forced")" = 1 ] && ts=1
-				[ "$(cat "$FP/struck")" -gt 0 ] && [ "$FP_MODE" != notturned ] && ts=1
+				if [ "$(<"$FP/placed")" = 0 ]; then echo "actor none (no 00023ABE within 3000)"; return; fi
+				fp_inc finds; n=$(<"$FP/finds"); ts=0
+				[ "$(<"$FP/forced")" = 1 ] && ts=1
+				[ "$(<"$FP/struck")" -gt 0 ] && [ "$FP_MODE" != notturned ] && ts=1
 				case "$FP_MODE" in
 					picked) { [ "$n" = 3 ] || [ "$n" = 4 ]; } && ts=1 ;;
 					calmed) [ "$n" = 5 ] && echo 1 > "$FP/calmed" ;;
@@ -511,12 +511,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					wolfdead) [ "$n" -ge 4 ] && dead=1 ;;
 					wolfbites) echo 60.0 > "$FP/hp" ;;
 				esac
-				tgt=00000014; [ "$ts" = 1 ] && tgt=FF0008AE; [ "$FP_MODE" = refused ] && [ "$(cat "$FP/forced")" = 1 ] && tgt=00000000
+				tgt=00000014; [ "$ts" = 1 ] && tgt=FF0008AE; [ "$FP_MODE" = refused ] && [ "$(<"$FP/forced")" = 1 ] && tgt=00000000
 				echo "actor id=FF000900 base=00023ABE dist=150 dead=$dead combat=1 target=$tgt targetStandIn=$ts" ;;
 			"vm actions equip right "*) set -- $2; echo "equipped right $4 holds=$4" ;;
 			"vm walkto FF0008AE "*) echo "walking to FF0008AE" ;;
 			"vm walkto") echo "not walking; last: arrived" ;;
-			"vm actions") echo "actions hooked=1 recording=1 heard=1 byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=none seen=attack:$(cat "$FP/attack") staminaSpent=0.0 magickaSpent=$(cat "$FP/magicka").0 right=00012EB7 left=00000000 ammo=00000000 voice=00000000 unnamed=0 bound=0 $([ "$(grep -c give "$FP/health")" -gt "$(grep -c take "$FP/health")" ] && echo hp=5100.0/5100.0 || echo hp=100.0/100.0) | magicHooks character=1 player=1" ;;
+			"vm actions") echo "actions hooked=1 recording=1 heard=1 byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=none seen=attack:$(<"$FP/attack") staminaSpent=0.0 magickaSpent=$(<"$FP/magicka").0 right=00012EB7 left=00000000 ammo=00000000 voice=00000000 unnamed=0 bound=0 $([ "$(grep -c give "$FP/health")" -gt "$(grep -c take "$FP/health")" ] && echo hp=5100.0/5100.0 || echo hp=100.0/100.0) | magicHooks character=1 player=1" ;;
 			"vm pad trigger r 1 150")
 				[ "$FP_MODE" = noswing ] && { echo ok; return; }
 				fp_inc attack
@@ -533,13 +533,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console player.paycrimegold"*) echo 0 > "$FP/bounty"; echo ran ;;
 			"vm console FF0008AE.placeatme 00023ABE 1") [ "$FP_MODE" = noplace ] || echo 1 > "$FP/placed"; echo ran ;;
 			"vm console FF000900.startcombat FF0008AE") echo 1 > "$FP/forced"; [ "$FP_MODE" = refused ] && fp_inc refused; echo ran ;;
-			"host peace find 00023ABE 3000 all") if [ "$FP_MODE" = nocopy ] || [ "$(cat "$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=-"; else echo "actors base=00023ABE ids=FF000950"; fi ;;
+			"host peace find 00023ABE 3000 all") if [ "$FP_MODE" = nocopy ] || [ "$(<"$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=-"; else echo "actors base=00023ABE ids=FF000950"; fi ;;
 			"host peace find 00023ABE 3000"|"host peace find 00023ABE 3000 FF000950") [ "$FP_MODE" = nocopy ] && { echo "actor none (no 00023ABE within 3000)"; return; }
 				echo "actor id=FF000950 base=00023ABE dist=200 dead=0 combat=0 target=00000000 targetStandIn=0" ;;
 			"host console player.cast 00012FD0 FF000950 instant") fp_inc struck; [ "$FP_MODE" = calmfoe ] && echo 1 > "$FP/calmed"; [ "$FP_MODE" = dupes ] && echo 1 > "$FP/dupes"; echo ran ;;
 			"host lookat"|"host lookat FF000950 aim"*) [ "$FP_MODE" = noaim ] && { echo "looking off=108 pitchOff=-3 on=none"; return; }; echo "looking off=0 pitchOff=0 on=FF000950" ;;
-			"host npcs") n=$(cat "$FP/struck"); [ "$FP_MODE" = nohit ] && n=0; echo "npcs hitsSent=$n hitsApplied=0 givenBack=0 takenBack=0" ;;
-			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(cat "$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(cat "$FP/dupes")" ;;
+			"host npcs") n=$(<"$FP/struck"); [ "$FP_MODE" = nohit ] && n=0; echo "npcs hitsSent=$n hitsApplied=0 givenBack=0 takenBack=0" ;;
+			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(<"$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(<"$FP/dupes")" ;;
 			"host console"*) echo ran ;;
 			"host actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;
 			"vm console player.modav health 5000") echo give >> "$FP/health"; echo ran ;;
@@ -548,7 +548,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console"*) echo ran ;;
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fp$RANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null
-			"${FP_LEG:-peace_fire}" vm >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "bounty=$(cat "$FP/bounty")"
+			"${FP_LEG:-peace_fire}" vm >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "bounty=$(<"$FP/bounty")"
 			[ -n "${FP_SHOW_HEALTH:-}" ] && echo -n " health=$(paste -sd, "$FP/health")" )
 	}
 	# state: the hooks (1), a ghost (1), in no fight (1)

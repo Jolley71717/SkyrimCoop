@@ -277,5 +277,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "caught: no bounty but something gone" "$(verdicts through)" "FAIL host: is caught at 000000A2's pockets;3 passed;90"
 	t "caught: the press did not take is the rig's fault" "$(verdicts nopress)" "RIG host: is caught at 000000A2's pockets;3 passed;90"
 	t "pockets that do not open are the rig's fault" "$(verdicts shut)" "RIG host: opens 000000A2's pockets to slip gold in;RIG host: is caught at 000000A2's pockets;0 passed;90"
+	[ $bad -eq 0 ] && echo "pickpocket.sh selftest: all ok"
 	rm -rf "$d"; exit $bad
 fi

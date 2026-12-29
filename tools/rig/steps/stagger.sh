@@ -419,9 +419,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			for f in sent judged notOurs notCopies playedHere echoes played heard stag sstag blocking swings; do echo 0 > "$FS/$g.$f"; done
 			echo none > "$FS/$g.target"; echo none > "$FS/$g.last"; echo 0 > "$FS/$g.drawn"; echo 00000000 > "$FS/$g.left"; echo 00000000 > "$FS/$g.right"
 		done
-		fs_get() { cat "$FS/$1"; }
+		fs_get() { local v; IFS= read -r v < "$FS/$1"; echo "$v"; }
+		# fs_load <game>: all its values into FV at once: a reply shows a dozen, each a process of its own through $(fs_get)
+		declare -gA FV=()
+		fs_load() { local f; for f in "$FS/$1".*; do IFS= read -r "FV[${f##*.}]" < "$f"; done; }
 		fs_set() { echo "$2" > "$FS/$1"; }
-		fs_inc() { echo $(( $(cat "$FS/$1") + 1 )) > "$FS/$1"; }
+		fs_inc() { echo $(( $(<"$FS/$1") + 1 )) > "$FS/$1"; }
 		fs_other() { [ "$1" = vm ] && echo host || echo vm; }
 		fs_copy() { case "$1 $2" in "vm 0001B111"|"host 0001A67C") return 0 ;; esac; return 1; }
 		fs_hit() {  # $1 the striker, $2 what it hit, $3 power|cast
@@ -470,8 +473,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"npcs 0001"*) fs_one "$g" "$2" ;;
 				npcs) echo "npcs run=1 copies=1" ;;
 				standins) echo "standins n=1 | player $([ "$g" = host ] && echo 2 || echo 1) standin=FF000801 placed=1 dressed=1 at=(100,200,0) heading=1.500 target=(100,200,0) speed=0" ;;
-				reactions) echo "active=1 ours: sent=$(fs_get "$g.sent") byKind=$( [ "$(fs_get "$g.sent")" = 0 ] && echo none || echo "stagger:$(fs_get "$g.sent")") judgedOurs=$(fs_get "$g.judged") notOurs=0 notCopies=$(fs_get "$g.notCopies") heardDropped=0 dropped=0 waiting=0 touching=1 playedHere=$(fs_get "$g.playedHere") echoesSkipped=$(fs_get "$g.echoes") | theirs: in=$(fs_get "$g.played") played=$( [ "$(fs_get "$g.played")" = 0 ] && echo none || echo "stagger:$(fs_get "$g.played")") refused=0 tooSoon=0 notReactions=0 notRun=0 notHere=0 busy=0" ;;
-				actions) echo "actions hooked=1 recording=1 heard=$(fs_get "$g.heard") byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=$(fs_get "$g.last") seen=none staminaSpent=0.0 magickaSpent=0.0 right=$(fs_get "$g.right") left=$(fs_get "$g.left") ammo=00000000 voice=00000000 unnamed=0 bound=0 hp=100.0/100.0 | magicHooks character=1 player=1 | player 1 standin=FF000801 played=0 byKind=none refused=0 refusedKinds=none drawn=0" ;;
+				reactions) fs_load "$g"; echo "active=1 ours: sent=${FV[sent]} byKind=$( [ "${FV[sent]}" = 0 ] && echo none || echo "stagger:${FV[sent]}") judgedOurs=${FV[judged]} notOurs=0 notCopies=${FV[notCopies]} heardDropped=0 dropped=0 waiting=0 touching=1 playedHere=${FV[playedHere]} echoesSkipped=${FV[echoes]} | theirs: in=${FV[played]} played=$( [ "${FV[played]}" = 0 ] && echo none || echo "stagger:${FV[played]}") refused=0 tooSoon=0 notReactions=0 notRun=0 notHere=0 busy=0" ;;
+				actions) fs_load "$g"; echo "actions hooked=1 recording=1 heard=${FV[heard]} byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=${FV[last]} seen=none staminaSpent=0.0 magickaSpent=0.0 right=${FV[right]} left=${FV[left]} ammo=00000000 voice=00000000 unnamed=0 bound=0 hp=100.0/100.0 | magicHooks character=1 player=1 | player 1 standin=FF000801 played=0 byKind=none refused=0 refusedKinds=none drawn=0" ;;
 				"actions equip right "*) fs_set "$g.right" "$4"; echo equipped ;;
 				"actions equip left "*) fs_set "$g.left" "$4"; echo equipped ;;
 				"pad button x "*) fs_set "$g.drawn" 1; echo ok ;;

@@ -435,7 +435,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			echo 0 > "$FK/$w.walked"; echo "$SNEAK" > "$FK/$w.sneak"; echo 0 > "$FK/$w.aimed"; echo "$PICKS" > "$FK/$w.picks"
 		done
 	}
-	get() { field "$2" "$(cat "$FK/$1")"; }
+	get() { field "$2" "$(<"$FK/$1")"; }
 	put() { sed -i "s/\b$2=[^ ]*/$2=$3/" "$FK/$1"; }
 	inc() { put "$1" "$2" $(( $(get "$1" "$2") + ${3:-1} )); }
 	say() {  # say <talker> <hash>: the talker sends its NPC's line; the other hears it when the session passes it on
@@ -474,8 +474,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"lookat stop") echo stopped ;;
 			"pickinfo "*) echo "ref=${a[1]} loaded3D=1 player=150 rootOff=0 sit=0 furniture=none refusedBy40B1E0=0 dead=0 pick: target=none targetActor=none grab=none hit=(0,0,0)" ;;
 			"lookat "*" aim") [ "$AIM" = 1 ] && echo 1 > "$FK/$w.aimed"; echo "looking at ${a[1]}" ;;
-			lookat) if [ "$(cat "$FK/$w.aimed")" = 1 ]; then echo "looking off=1 pitchOff=0 on=0001A6A4"; else echo "looking off=40 pitchOff=20 on=none"; fi ;;
-			"pad button ls 150") [ "$STICK" = 1 ] && echo $((1 - $(cat "$FK/$w.sneak"))) > "$FK/$w.sneak"; echo "button ls" ;;
+			lookat) if [ "$(<"$FK/$w.aimed")" = 1 ]; then echo "looking off=1 pitchOff=0 on=0001A6A4"; else echo "looking off=40 pitchOff=20 on=none"; fi ;;
+			"pad button ls 150") [ "$STICK" = 1 ] && echo $((1 - $(<"$FK/$w.sneak"))) > "$FK/$w.sneak"; echo "button ls" ;;
 			"pathto stop") echo stopped ;;
 			"pathto "*) echo 1 > "$FK/$w.walked"; echo "pathing to ${a[1]}" ;;
 			pathto) echo "not walking; last: arrived to it" ;;
@@ -483,15 +483,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			walkto) echo "not walking" ;;
 			"pad off") echo off ;;
 			"pad button a")
-				if [ "$(get "$w" menu)" = 1 ] && [ "$(cat "$FK/$w.picks")" -gt 0 ]; then echo $(($(cat "$FK/$w.picks") - 1)) > "$FK/$w.picks"  # a press that picks nothing
+				if [ "$(get "$w" menu)" = 1 ] && [ "$(<"$FK/$w.picks")" -gt 0 ]; then echo $(($(<"$FK/$w.picks") - 1)) > "$FK/$w.picks"  # a press that picks nothing
 				elif [ "$(get "$w" menu)" = 1 ]; then if [ "$UNREAD" = 1 ]; then inc "$w" topicUnlisted; else pick "$w" 2222BBBB; fi; if [ "$ANSWER" = 1 ]; then say "$w" 3333CCCC; fi
-				elif [ "$(cat "$FK/$w.sneak")" = 1 ]; then :  # a sneak's activation opens pockets, never a talk
-				elif [ "$(cat "$FK/$w.walked")" = 1 ] && [ "$OPENS" = 1 ] && [ "$(cat "$FK/$w.aimed")" = 1 ]; then open "$w"; fi
+				elif [ "$(<"$FK/$w.sneak")" = 1 ]; then :  # a sneak's activation opens pockets, never a talk
+				elif [ "$(<"$FK/$w.walked")" = 1 ] && [ "$OPENS" = 1 ] && [ "$(<"$FK/$w.aimed")" = 1 ]; then open "$w"; fi
 				echo "button a" ;;
 			"pad button up" | "pad button down") echo "button ${a[2]}" ;;
 			"pad button b") put "$w" menu 0; put "$w" partner 00000000; put "$w" current 00000000; echo "button b" ;;
-			"use "*) [ "$(cat "$FK/$w.sneak")" = 1 ] || [ "$USE" = 0 ] || open "$w"; echo used ;;
-			where) echo "cell=0001605E world=00000000 flags=0x0$(cat "$FK/$w.sneak") graphSneak=$(cat "$FK/$w.sneak") menus=HUD_Menu modal=0" ;;
+			"use "*) [ "$(<"$FK/$w.sneak")" = 1 ] || [ "$USE" = 0 ] || open "$w"; echo used ;;
+			where) echo "cell=0001605E world=00000000 flags=0x0$(<"$FK/$w.sneak") graphSneak=$(<"$FK/$w.sneak") menus=HUD_Menu modal=0" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}
@@ -529,7 +529,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1 1 1 1 1 1 0 1; o=$(run 13 talk_way vm 0001A6A4)
 	t "way: a topic the plugin could not read fails (never an input fault)" "$(grep -c "^FAIL vm: sends the topic its player picked (a): the topic was not read" <<<"$o"),$(grep -c "^RIG " <<<"$o")" 1,0
 	fake 1 1 1 1 1 1 0 0 1; o=$(run 14 talk_way vm 0001A6A4)
-	t "way: a talker left sneaking stands up (left stick) first, then talks: passes" "$(verdicts "$o"),$(cat "$FK/vm.sneak")" "PASS=17 ,0"
+	t "way: a talker left sneaking stands up (left stick) first, then talks: passes" "$(verdicts "$o"),$(<"$FK/vm.sneak")" "PASS=17 ,0"
 	fake 1 1 1 1 1 1 0 0 1 0; o=$(run 15 talk_way vm 0001A6A4)
 	t "way: a talker that cannot stand up is RIG (its sneak said), never FAIL" "$(grep -c "^RIGFAULT vm: talks with" <<<"$o"),$(grep -c "^FAIL" <<<"$o")" 1,0
 	t "way: ... the reason names its flags" "$(grep -c "^RIG.*stands up before it talks.*flags=0x01" <<<"$o")" 1

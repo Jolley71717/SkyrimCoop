@@ -242,33 +242,33 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_probe() {
 		FP=$d/fp.$RANDOM; mkdir -p "$FP"; FP_MODE=$1
 		echo 0 > "$FP/clock"; echo bank > "$FP/where"; echo -1 > "$FP/in"; echo -1 > "$FP/out"; echo 0 > "$FP/placed"
-		sp_now() { local c; c=$(( $(cat "$FP/clock") + 1 )); echo "$c" > "$FP/clock"; echo "$c"; }
+		sp_now() { local c; c=$(( $(<"$FP/clock") + 1 )); echo "$c" > "$FP/clock"; echo "$c"; }
 		# fp_sw <delay readings> <from in>: 1 while in the swim that many readings after the swimmer's
 		fp_sw() {
-			local c i o; c=$(cat "$FP/clock"); i=$(cat "$FP/in"); o=$(cat "$FP/out")
+			local c i o; c=$(<"$FP/clock"); i=$(<"$FP/in"); o=$(<"$FP/out")
 			[ "$i" -ge 0 ] && [ "$c" -gt $((i + $1)) ] && { [ "$o" -lt 0 ] || [ "$c" -le $((o + $1)) ]; } && echo 1 || echo 0
 		}
 		dc() { local s; case "$1 $2" in
 			"host swim find"*) echo "spot=(2000,1000) depth=240 dist=2236 radius=4096 looked=310 from=(0,0)" ;;
 			"host walkto "[0-9-]*)
 				set -- "$1" ${2#walkto }
-				if [ "$2 $3" = "2000 1000" ]; then [ "$FP_MODE" = dry ] || { [ "$(cat "$FP/in")" -lt 0 ] && cat "$FP/clock" > "$FP/in"; }
-				elif [ "$2 $3" = "0 0" ]; then [ "$(cat "$FP/in")" -ge 0 ] && cat "$FP/clock" > "$FP/out"; fi
+				if [ "$2 $3" = "2000 1000" ]; then [ "$FP_MODE" = dry ] || { [ "$(<"$FP/in")" -lt 0 ] && cat "$FP/clock" > "$FP/in"; }
+				elif [ "$2 $3" = "0 0" ]; then [ "$(<"$FP/in")" -ge 0 ] && cat "$FP/clock" > "$FP/out"; fi
 				echo "walking to ($2,$3)" ;;
 			*" walkto") echo "not walking; last: arrived" ;;
 			"host where") echo "cell=00000000 world=0000003C pos=(0,0,-100) heading=1.000" ;;
 			"vm standins") s=0; [ "$FP_MODE" = far ] && s=900; echo "players=1 standins=1 | player 1 standin=FF0008AE placed=1 at=($s,0,-100) heading=1.000 dist=1150" ;;
 			"host swim") echo "ours swimming=$(fp_sw 0) under=0 submerged=0.8 | copies swimming=0" ;;
 			"vm swim")
-				s=$(fp_sw 1); [ "$FP_MODE" = late ] && s=$(fp_sw 5); [ "$FP_MODE" = stuck ] && [ "$(cat "$FP/in")" -ge 0 ] && [ "$(cat "$FP/clock")" -gt "$(( $(cat "$FP/in") + 1 ))" ] && s=1
+				s=$(fp_sw 1); [ "$FP_MODE" = late ] && s=$(fp_sw 5); [ "$FP_MODE" = stuck ] && [ "$(<"$FP/in")" -ge 0 ] && [ "$(<"$FP/clock")" -gt "$(( $(<"$FP/in") + 1 ))" ] && s=1
 				echo "ours swimming=0 | player 1 standin=FF0008AE friendSwims=$s shown=$([ "$s" = 1 ] && echo w || echo -) swimming=$s charState=0 waterRef=1 submerged=0.80 | copies swimming=0" ;;
 			"host console placeatme"*) [ "$FP_MODE" = nocompanion ] || echo 1 > "$FP/placed"; echo ran ;;
 			"host npcs list")
 				s=$(fp_sw 0); [ "$FP_MODE" = loner ] && s=0
-				echo "npcs=2 | 0001A67C local=0001A67C owner=1 role=run kind=human at=(1,2,3) dead=0 child=0$( [ "$(cat "$FP/placed")" = 1 ] && echo " | FF000801 spawner=1 local=FF000801 owner=1 role=run kind=follower at=(50,0,-100) dead=0 child=0 swimming=$s charState=0 submerged=0.8 waterRef=1")" ;;
+				echo "npcs=2 | 0001A67C local=0001A67C owner=1 role=run kind=human at=(1,2,3) dead=0 child=0$( [ "$(<"$FP/placed")" = 1 ] && echo " | FF000801 spawner=1 local=FF000801 owner=1 role=run kind=follower at=(50,0,-100) dead=0 child=0 swimming=$s charState=0 submerged=0.8 waterRef=1")" ;;
 			"vm npcs list")
 				s=$(fp_sw 1); [ "$FP_MODE" = copynoswim ] && s=0; [ "$FP_MODE" = loner ] && s=0
-				echo "npcs=2 | 0001A67C local=0001A67C owner=1 role=copy kind=human at=(1,2,3) dead=0 child=0$( [ "$(cat "$FP/placed")" = 1 ] && echo " | FF000801 spawner=1 local=FF000922 owner=1 role=copy kind=follower at=(60,0,-100) dead=0 child=0 swimming=$s charState=0 submerged=0.8 waterRef=1")" ;;
+				echo "npcs=2 | 0001A67C local=0001A67C owner=1 role=copy kind=human at=(1,2,3) dead=0 child=0$( [ "$(<"$FP/placed")" = 1 ] && echo " | FF000801 spawner=1 local=FF000922 owner=1 role=copy kind=follower at=(60,0,-100) dead=0 child=0 swimming=$s charState=0 submerged=0.8 waterRef=1")" ;;
 			*) echo ran ;; esac; }
 		doors_coc() { :; }
 		( A_OUT=$d/fp$RANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null; SWIM_FALLBACK=; swimprobe_way host vm >/dev/null 2>&1; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )

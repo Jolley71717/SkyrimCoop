@@ -400,7 +400,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		'describe '*) cat "$d/$1-${2#describe }" 2>/dev/null || echo "what=ref found=0" ;;
 		'npcs list') [ "$1" = host ] && echo "$L" || echo "$M" ;;
 		'use '*) echo used; [ "${BODY:-open}" = open ] && echo 1 >"$d/menu" ;;
-		where) [ "$(cat "$d/menu")" = 1 ] && echo "cell=00000000 world=0000003C pos=(1,2,3) menus=HUD_Menu,ContainerMenu modal=0" || echo "cell=00000000 world=0000003C pos=(1,2,3) menus=HUD_Menu modal=0" ;;
+		where) [ "$(<"$d/menu")" = 1 ] && echo "cell=00000000 world=0000003C pos=(1,2,3) menus=HUD_Menu,ContainerMenu modal=0" || echo "cell=00000000 world=0000003C pos=(1,2,3) menus=HUD_Menu modal=0" ;;
 		'pad button b') echo 0 >"$d/menu"; echo ok ;;
 		standins) echo "players=1 standins=1 | player 2 standin=FF000D05 placed=1 at=(1,2,3)" ;;
 		lookat*) echo "looking at FF000D05" ;;
@@ -468,7 +468,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		case "$2" in
 		'faces distinct undo') if [ -e "$d/apart-$1" ]; then rm -f "$d/apart-$1"; echo "put back set=0 $FD"; else echo "error: nothing made distinct"; fi ;;
 		'faces distinct '*) if [ -e "$d/apart-$1" ]; then echo "error: already distinct (faces distinct undo first)"; else echo "${2#faces distinct }" >"$d/apart-$1"; echo "distinct set=${2#faces distinct } face=$([ "$1" = vm ] && echo 5E700001 || echo 5E700002) hairColor=40301E tintColors=3:961E1E weight=10.0"; fi ;;
-		'describe player') if [ -e "$d/apart-$1" ]; then echo "$D face=$([ "$1" = vm ] && echo 5E700001 || echo 5E700002) headParts=Skyrim.esm:0E4BA9,Skyrim.esm:05162$(cat "$d/apart-$1") hairColor=40301E tintColors=3:961E1E morphs=4444444$(cat "$d/apart-$1") weight=10.0"; else echo "$D $FD"; fi ;;
+		'describe player') if [ -e "$d/apart-$1" ]; then echo "$D face=$([ "$1" = vm ] && echo 5E700001 || echo 5E700002) headParts=Skyrim.esm:0E4BA9,Skyrim.esm:05162$(<"$d/apart-$1") hairColor=40301E tintColors=3:961E1E morphs=4444444$(<"$d/apart-$1") weight=10.0"; else echo "$D $FD"; fi ;;
 		*) dc_old "$@" ;;
 		esac
 	}

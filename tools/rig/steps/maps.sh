@@ -337,7 +337,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"mapshare near"*" lacking") for l in 000D9531 000B6CDF 00016232; do grep -qx "$l" "$FK/$w.have" && continue; out+=" | $(line "$w" "$l")"; n=$((n + 1)); done; echo "near=$n$out" ;;
 			"mapshare ref "*) line "$w" "${c#mapshare ref }" ;;
 			"mapshare add "*) give "$w" "${c#mapshare add }"; echo "adding ${c#mapshare add } (AddToMap)" ;;
-			mapshare) echo "share=1 markers=300 visible=10 discovered=5 baselined=1 reported=1 heard=1 session=2 waiting=0 applied=$(cat "$FK/$w.applied") failed=0 notices=0" ;;
+			mapshare) echo "share=1 markers=300 visible=10 discovered=5 baselined=1 reported=1 heard=1 session=2 waiting=0 applied=$(<"$FK/$w.applied") failed=0 notices=0" ;;
 			"walkto 17800 -47300 "*) [ "$WALKFIND" = 1 ] && give "$w" 000D9531; echo "walking to (17800,-47300)" ;;
 			walkto) echo "not walking; arrived" ;;
 			"walkto stop"|"pad off") echo ok ;;
@@ -366,7 +366,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() {
 			case "$2" in
 				where) if [ "$1" = host ]; then echo "cell=00000000 world=0000003C pos=(0,0,0) heading=0 menus=HUD_Menu modal=0"; else echo "cell=00000000 world=0000003C pos=(900,0,0) heading=0 menus=HUD_Menu modal=0"; fi ;;
-				markers) echo $(($(cat "$CF") + 5)) > "$CF"; echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=$(cat "$CF") compass object width=600 yaw=90${CX:+ player 2 x=$CX} | engine hooked=1 frames=$(cat "$CF") added=1 refused=0 friends=${CE:-2} targets=1 | names frames=0 HUD | world frames=0 w | local frames=0 l" ;;
+				markers) echo $(($(<"$CF") + 5)) > "$CF"; echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=$(<"$CF") compass object width=600 yaw=90${CX:+ player 2 x=$CX} | engine hooked=1 frames=$(<"$CF") added=1 refused=0 friends=${CE:-2} targets=1 | names frames=0 HUD | world frames=0 w | local frames=0 l" ;;
 				"walkto "[0-9]*) echo "walking" ;;
 				walkto) echo "not walking; arrived" ;;
 				*) echo ok ;;
@@ -386,17 +386,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			case "$2" in
 				where) if [ -e "$MO" ]; then echo "cell=00000000 world=0000003C pos=(0,0,0) menus=HUD_Menu,MapMenu modal=0"; else echo "cell=00000000 world=0000003C pos=(0,0,0) menus=HUD_Menu modal=0"; fi ;;
 				"keys press m 100") if [ -e "$MO" ]; then rm -f "$MO" "$ML"; else touch "$MO"; fi; echo pressed ;;
-				"keys press l 100") echo $(($(cat "$MP") + 1)) > "$MP"; [ -e "$MO" ] && [ "$(cat "$MP")" -gt "$MD" ] && touch "$ML"; echo pressed ;;
+				"keys press l 100") echo $(($(<"$MP") + 1)) > "$MP"; [ -e "$MO" ] && [ "$(<"$MP")" -gt "$MD" ] && touch "$ML"; echo pressed ;;
 				markers) local s=""; [ -e "$MO" ] && [ "$MW" = 1 ] && s=" player 2 at=(10,20)"
-					if [ -e "$ML" ]; then echo $(($(cat "$MLF") + 1)) > "$MLF"; elif [ -e "$MO" ]; then echo $(($(cat "$MF") + 1)) > "$MF"; fi
-					echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=1 c | names frames=0 HUD | world frames=$(cat "$MF") world map$s | local frames=$(cat "$MLF") local map camera=yes$s" ;;
+					if [ -e "$ML" ]; then echo $(($(<"$MLF") + 1)) > "$MLF"; elif [ -e "$MO" ]; then echo $(($(<"$MF") + 1)) > "$MF"; fi
+					echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=1 c | names frames=0 HUD | world frames=$(<"$MF") world map$s | local frames=$(<"$MLF") local map camera=yes$s" ;;
 				*) echo ok ;;
 			esac
 		}
 	}
 	mfake 1; o=$(run m1 mp_map vm); t "map: opened, the friend on both maps, shut" "$(verdicts "$o")" "PASS=3 "
-	mfake 1 2; o=$(run m3 mp_map vm); t "map: l dropped while the map flies in is pressed again" "$(verdicts "$o"),$(cat "$MP")" "PASS=3 ,3"
-	mfake 1 9; o=$(run m4 mp_map vm); t "map: never local fails, l pressed MAPS_LOCAL_TRIES times" "$(grep -c '^FAIL vm: its local map draws the host (l).*not local after 3 presses' <<<"$o"),$(cat "$MP")" 1,3
+	mfake 1 2; o=$(run m3 mp_map vm); t "map: l dropped while the map flies in is pressed again" "$(verdicts "$o"),$(<"$MP")" "PASS=3 ,3"
+	mfake 1 9; o=$(run m4 mp_map vm); t "map: never local fails, l pressed MAPS_LOCAL_TRIES times" "$(grep -c '^FAIL vm: its local map draws the host (l).*not local after 3 presses' <<<"$o"),$(<"$MP")" 1,3
 	mfake 0; o=$(run m2 mp_map vm); t "map: the friend not drawn fails on both maps" "$(grep -c '^FAIL vm: its world map draws' <<<"$o"),$(grep -c '^FAIL vm: its local map draws' <<<"$o")" 1,1
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run

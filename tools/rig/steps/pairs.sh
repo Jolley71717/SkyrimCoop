@@ -523,7 +523,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		FP=$d/fp.$RANDOM; mkdir -p "$FP"; FP_MODE=$1
 		local f; for f in mstart msaid wsaid played took ended gaveup notake held mkill npa kept rdead wdead killer mcopy onours; do echo 0 > "$FP/$f"; done
 		echo 0 > "$FP/gap"; : > "$FP/undo"; echo none > "$FP/htheirs"; echo none > "$FP/hours"
-		fp_inc() { echo $(( $(cat "$FP/$1") + ${2:-1} )) > "$FP/$1"; }
+		fp_inc() { echo $(( $(<"$FP/$1") + ${2:-1} )) > "$FP/$1"; }
 		fp_set() { echo "$2" > "$FP/$1"; }
 		fp_play() {  # the VM plays the idle: $1 the attacker (empty: its player), $2 the victim
 			local sawv=1 apart=40 cross=0
@@ -568,11 +568,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			echo "${1:-player} $2" > "$FP/last"
 		}
 		fp_report() {  # $1: vm or host
-			local said; [ "$1" = vm ] && said=$(cat "$FP/msaid") || said=$(cat "$FP/wsaid")
+			local said; [ "$1" = vm ] && said=$(<"$FP/msaid") || said=$(<"$FP/wsaid")
 			if [ "$1" = vm ]; then
-				echo "pairs ours attackerEvents=$(( 1 + $(cat "$FP/mstart") )) victimEvents=0 endEvents=0 said=$said byEvent=$said byFlag=0 saidKinds=kill:$said coalesced=0 outboxDropped=0 ambiguous=0 notPaired=0 stale=0 heldNotSaid=0 noPartner=0 victimStandIn=0 unshared=0 gone=0 notedLost=0 eventsKept=$(cat "$FP/kept") copyHolds=$(cat "$FP/mcopy") copyHoldsEnded=$(cat "$FP/mcopy") holdFull=0 | theirs heard=0 played=0 playedKinds=none refused=none failed=0 took=0 ended=0 noTake=0 gaveUp=0 released=0 playedOnOurs=0 heldNow=0 waiting=0 late=0 dropped=0 | idles=40 events=38"
+				echo "pairs ours attackerEvents=$(( 1 + $(<"$FP/mstart") )) victimEvents=0 endEvents=0 said=$said byEvent=$said byFlag=0 saidKinds=kill:$said coalesced=0 outboxDropped=0 ambiguous=0 notPaired=0 stale=0 heldNotSaid=0 noPartner=0 victimStandIn=0 unshared=0 gone=0 notedLost=0 eventsKept=$(<"$FP/kept") copyHolds=$(<"$FP/mcopy") copyHoldsEnded=$(<"$FP/mcopy") holdFull=0 | theirs heard=0 played=0 playedKinds=none refused=none failed=0 took=0 ended=0 noTake=0 gaveUp=0 released=0 playedOnOurs=0 heldNow=0 waiting=0 late=0 dropped=0 | idles=40 events=38"
 			else
-				echo "pairs ours attackerEvents=0 victimEvents=0 endEvents=0 said=$said byEvent=0 byFlag=0 saidKinds=none coalesced=0 outboxDropped=0 ambiguous=0 notPaired=0 stale=0 heldNotSaid=0 noPartner=0 victimStandIn=0 unshared=0 gone=0 notedLost=0 eventsKept=0 copyHolds=0 copyHoldsEnded=0 holdFull=0 | theirs heard=$(cat "$FP/msaid") played=$(cat "$FP/played") playedKinds=kill:$(cat "$FP/played") refused=$([ "$FP_MODE" = noplay ] && echo far:1 || echo none) failed=0 took=$(cat "$FP/took") ended=$(cat "$FP/ended") noTake=$(cat "$FP/notake") gaveUp=$(cat "$FP/gaveup") released=0 playedOnOurs=$(cat "$FP/onours") heldNow=$(cat "$FP/held") waiting=0 late=0 dropped=0 | idles=40 events=38"
+				echo "pairs ours attackerEvents=0 victimEvents=0 endEvents=0 said=$said byEvent=0 byFlag=0 saidKinds=none coalesced=0 outboxDropped=0 ambiguous=0 notPaired=0 stale=0 heldNotSaid=0 noPartner=0 victimStandIn=0 unshared=0 gone=0 notedLost=0 eventsKept=0 copyHolds=0 copyHoldsEnded=0 holdFull=0 | theirs heard=$(<"$FP/msaid") played=$(<"$FP/played") playedKinds=kill:$(<"$FP/played") refused=$([ "$FP_MODE" = noplay ] && echo far:1 || echo none) failed=0 took=$(<"$FP/took") ended=$(<"$FP/ended") noTake=$(<"$FP/notake") gaveUp=$(<"$FP/gaveup") released=0 playedOnOurs=$(<"$FP/onours") heldNow=$(<"$FP/held") waiting=0 late=0 dropped=0 | idles=40 events=38"
 			fi
 		}
 		fp_last() {  # $1: vm or host
@@ -584,8 +584,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		fp_one() {  # $1: vm or host, $2: the NPC
 			local dd=0 k=0 role
 			if [ "$2" = "$(cut -d' ' -f2 "$FP/last" 2>/dev/null)" ]; then
-				[ "$1" = vm ] && dd=$(cat "$FP/rdead") || dd=$(cat "$FP/wdead")
-				[ "$dd" = 1 ] && k=$(cat "$FP/killer")
+				[ "$1" = vm ] && dd=$(<"$FP/rdead") || dd=$(<"$FP/wdead")
+				[ "$dd" = 1 ] && k=$(<"$FP/killer")
 			fi
 			if [ "$2" = 0001B111 ]; then [ "$1" = host ] && role=run || role=copy; else [ "$1" = vm ] && role=run || role=copy; fi
 			echo "npcs $2 | $2 local=$2 owner=2 role=$role kind=human at=(100,200,0) dead=$dd child=0 weapon=0 combat=0 hp=0.100 sessionDead=$dd killer=$k confidence=1 aggression=0 health=150 max=200 essential=0 protected=0"
@@ -602,18 +602,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				esac ;;
 			"host npcs list") echo 'npcs=3 | 0001A67C local=0001A67C owner=2 role=copy kind=human at=(101,200,0) dead=0 child=0 runner=2 mode=mirror | 0001A6A0 local=0001A6A0 owner=2 role=copy kind=human at=(301,200,0) dead=0 child=0 runner=2 mode=mirror | 0001B111 local=0001B111 owner=1 role=run kind=human at=(150,200,0) dead=0 child=0' ;;
 			"vm npcs 0001"*|"host npcs 0001"*) fp_one "$1" "${2#npcs }" ;;
-			"vm npcs") echo "npcs run=2 copies=1 pairActionsSent=$(cat "$FP/npa")" ;;
+			"vm npcs") echo "npcs run=2 copies=1 pairActionsSent=$(<"$FP/npa")" ;;
 			"host npcs") echo "npcs run=1 copies=2 pairActionsSent=0" ;;
 			"vm pairs find kill "*) [ "$FP_MODE" = noidle ] && { echo "none of=0 idles=0"; return; }; echo "idle id=000E1E6D event=pa_KillMove1HMDecap editor=KillMove1HMDecap of=12" ;;
 			"vm pairs play 000E1E6D "*) set -- $2; fp_play "${5:-}" "$4" ;;
 			"vm pairs"|"host pairs") fp_report "$1" ;;
 			"vm pairs last"|"host pairs last") fp_last "$1" ;;
-			"host pairs list") echo "held=$(cat "$FP/held")" ;;
+			"host pairs list") echo "held=$(<"$FP/held")" ;;
 			"vm pairs list") echo "held=0" ;;
-			"host pairs holds") echo "holds theirs $(cat "$FP/htheirs") | ours none" ;;
-			"vm pairs holds") echo "holds theirs none | ours $(cat "$FP/hours")" ;;
-			"vm actions") echo "actions hooked=1 recording=1 heard=9 byKind=attack:3,killmove:$(cat "$FP/mkill") sent=9 dropped=0" ;;
-			"host standins") echo "standins n=1 | player 2 standin=FF000AAA placed=1 dressed=1 at=(100,200,0) heading=1.500 target=($((100 + $(cat "$FP/gap"))),200,0) speed=0" ;;
+			"host pairs holds") echo "holds theirs $(<"$FP/htheirs") | ours none" ;;
+			"vm pairs holds") echo "holds theirs none | ours $(<"$FP/hours")" ;;
+			"vm actions") echo "actions hooked=1 recording=1 heard=9 byKind=attack:3,killmove:$(<"$FP/mkill") sent=9 dropped=0" ;;
+			"host standins") echo "standins n=1 | player 2 standin=FF000AAA placed=1 dressed=1 at=(100,200,0) heading=1.500 target=($((100 + $(<"$FP/gap"))),200,0) speed=0" ;;
 			*" console "*.moveto\ *) set -- "$1" "${2#console }"; echo "$1 ${2%%.*} ${2##* }" > "$FP/by"; echo ran ;;
 			"vm console"*) echo "${2#console }" >> "$FP/undo"
 				case "$2" in *resurrect*) fp_set rdead 0; fp_set wdead 0; fp_set killer 0 ;; esac; echo ran ;;

@@ -579,7 +579,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		put "$1" "$2" $(( $(get "$1" "$2") - $3 ))
 		if [ "$NAMED" != 1 ]; then put "$1" noref $(( $(get "$1" noref) + 1 )); return; fi
 		put "$1" reports $(( $(get "$1" reports) + 1 ))
-		id=$(cat "$FK/next"); echo $((id + 1)) > "$FK/next"
+		id=$(<"$FK/next"); echo $((id + 1)) > "$FK/next"
 		echo "id=$id owner=$(us "$1") base=$2 count=$3 copy=FF0000$id blocked=1 dist=50 who=$1" >> "$FK/list"
 		if [ "$SWAP" = 1 ]; then put "$1" swapped $(( $(get "$1" swapped) + 1 )); echo out > "$FK/ref.FF0009$id"; else echo in > "$FK/ref.FF0009$id"; fi
 	}
@@ -599,7 +599,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local w=$1 c=$2 a id line; read -ra a <<<"$c"
 		case "$c" in
 			"drops count "*) echo "count=$(get "$w" "${a[2]}")" ;;
-			"drops drop "*) id=$(cat "$FK/next"); fdrop "$w" "${a[2]}" "${a[3]}"; echo "dropped ref=FF0009$id" ;;
+			"drops drop "*) id=$(<"$FK/next"); fdrop "$w" "${a[2]}" "${a[3]}"; echo "dropped ref=FF0009$id" ;;
 			"drops menu open") put "$w" menu 1; put "$w" inlist 0; put "$w" sel 0; echo opening ;;
 			"drops menu close") put "$w" menu 0; echo closing ;;
 			"drops menu"*)
@@ -660,7 +660,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"session status") echo "welcomed=1 connection=up players=1" ;;
 			"console save "*) cp "$FK/$w.0000000F" "$FK/$w.saved"; cp "$FK/list" "$FK/list.saved"; echo ran ;;
 			"console load "*) cp "$FK/$w.saved" "$FK/$w.0000000F"; [ "${UNDO:-0}" = 1 ] && cp "$FK/list.saved" "$FK/list"; [ "$DUP" = 1 ] && cat "$FK/lasttaken" >> "$FK/list"; put "$w" world $(( $(get "$w" world) + 1 ));
-				[ "$STALE" = 1 ] && { put "$w" 0000000F $(( $(get "$w" 0000000F) + $(field count "$(cat "$FK/lasttaken")") )); put "$w" stale 1; }; echo ran ;;
+				[ "$STALE" = 1 ] && { put "$w" 0000000F $(( $(get "$w" 0000000F) + $(field count "$(<"$FK/lasttaken")") )); put "$w" stale 1; }; echo ran ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}

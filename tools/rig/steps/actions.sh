@@ -76,7 +76,7 @@ act_own() { echo "${1%% | *}"; }
 # act_friend <actions reply>: the friend's stand-in's part (the last "| player " section: one friend on the rig)
 act_friend() { [[ $1 == *"| player "* ]] && echo "player ${1##*| player }"; }
 # act_kind <byKind value> <kind>: how many of that kind ("attack:3,power:1" -> attack 3); 0 when none
-act_kind() { local n; n=$(tr ',' '\n' <<<"$1" | sed -n "s/^$2://p" | head -1); echo "${n:-0}"; }
+act_kind() { if [[ ",$1" =~ ,"$2:"([^,]+) ]]; then echo "${BASH_REMATCH[1]}"; else echo 0; fi; }
 # act_heard <who> <kind>: how many of that kind that game's player's graph heard
 act_heard() { act_kind "$(field byKind "$(act_own "$(dc "$1" actions)")")" "$2"; }
 # act_played <who> <kind>: how many of that kind that game's stand-in of its friend played
@@ -536,48 +536,48 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		echo 100 > "$FA/mana"
 		echo 120 > "$FA/hp"
 		for k in right left ammo voice; do echo 00000000 > "$FA/$k"; echo 00000000 > "$FA/o_$k"; done
-		fa_by() { local k out=""; for k in attack power block bash bow cast shout draw; do [ "$(cat "$FA/$1_$k")" -gt 0 ] && out+="${out:+,}$k:$(cat "$FA/$1_$k")"; done; echo "${out:-none}"; }
-		fa_inc() { echo $(( $(cat "$FA/$1") + ${2:-1} )) > "$FA/$1"; }
+		fa_by() { local k n out=""; for k in attack power block bash bow cast shout draw; do IFS= read -r n < "$FA/$1_$k"; [ "$n" -gt 0 ] && out+="${out:+,}$k:$n"; done; echo "${out:-none}"; }
+		fa_inc() { echo $(( $(<"$FA/$1") + ${2:-1} )) > "$FA/$1"; }
 		fa_add() {  # the game does it (seen), the hook hears it, the stand-in plays it
 			fa_inc "s_$1"
 			[ "$FA_MODE" = unheard ] && return
 			fa_inc "h_$1"; [ "$FA_MODE" = mute ] || fa_inc "p_$1"
 		}
-		fa_flames_at() { [ "$(cat "$FA/walked")" = 1 ] || return 0; fa_inc casts; if [ "$FA_MODE" = burn ]; then fa_inc hp -10; else fa_inc magicRefused; fi; }
-		fa_arrow_at() { [ "$(cat "$FA/walked")" = 1 ] || return 0; fa_inc blows; [ "$FA_MODE" = burn ] && { fa_inc hp -5; fa_inc damaged; }; return 0; }
+		fa_flames_at() { [ "$(<"$FA/walked")" = 1 ] || return 0; fa_inc casts; if [ "$FA_MODE" = burn ]; then fa_inc hp -10; else fa_inc magicRefused; fi; }
+		fa_arrow_at() { [ "$(<"$FA/walked")" = 1 ] || return 0; fa_inc blows; [ "$FA_MODE" = burn ] && { fa_inc hp -5; fa_inc damaged; }; return 0; }
 		# fa_hands: a cast trigger with the hands down raises them (no cast): true when they were up
-		fa_hands() { [ "$(cat "$FA/drawn")" = 1 ] && return 0; echo 1 > "$FA/drawn"; fa_add draw; return 1; }
+		fa_hands() { [ "$(<"$FA/drawn")" = 1 ] && return 0; echo 1 > "$FA/drawn"; fa_add draw; return 1; }
 		dc() { local v; case "$2" in
 			actions) if [ "$1" = vm ]; then
-					echo "actions hooked=$([ "$FA_MODE" = nohook ] && echo 0 || echo 1) recording=1 heard=1 byKind=$(fa_by h) sent=1 dropped=0 last=none seen=$(fa_by s) staminaSpent=$(cat "$FA/stamina").0 magickaSpent=$(cat "$FA/magicka").0 right=$(cat "$FA/o_right") left=$(cat "$FA/o_left") ammo=$(cat "$FA/o_ammo") voice=$(cat "$FA/o_voice") unnamed=0 bound=$(cat "$FA/bound") hp=100.0/100.0 | magicHooks character=1 player=1 | player 1 standin=FF000801 played=0 byKind=none refused=0 drawn=0 drawFixes=0 damaged=0 baseShouts=2/2"
+					echo "actions hooked=$([ "$FA_MODE" = nohook ] && echo 0 || echo 1) recording=1 heard=1 byKind=$(fa_by h) sent=1 dropped=0 last=none seen=$(fa_by s) staminaSpent=$(<"$FA/stamina").0 magickaSpent=$(<"$FA/magicka").0 right=$(<"$FA/o_right") left=$(<"$FA/o_left") ammo=$(<"$FA/o_ammo") voice=$(<"$FA/o_voice") unnamed=0 bound=$(<"$FA/bound") hp=100.0/100.0 | magicHooks character=1 player=1 | player 1 standin=FF000801 played=0 byKind=none refused=0 drawn=0 drawFixes=0 damaged=0 baseShouts=2/2"
 				else
-					v=$(cat "$FA/voice")
-					echo "actions hooked=1 recording=1 heard=0 byKind=none seen=none staminaSpent=0.0 magickaSpent=0.0 right=00000000 left=00000000 ammo=00000000 voice=00000000 bound=0 hp=$(cat "$FA/hp").0/120.0 | magicHooks character=1 player=1 | player 2 standin=FF0008AE played=1 byKind=$(fa_by p) refused=0 refusedKinds=none drawn=$(cat "$FA/drawn") wanted=$(cat "$FA/drawn") drawFixes=$(cat "$FA/fixes") aim=0.00 angleX=0.00 right=$(cat "$FA/right"):1 left=$(cat "$FA/left"):1 ammo=$(cat "$FA/ammo"):1 voice=$v/$v refusedForms=$(cat "$FA/refused") baseShouts=3/3 magicRefused=$(cat "$FA/magicRefused") magicKept=0 blows=$(cat "$FA/blows") casts=$(cat "$FA/casts") damaged=$(cat "$FA/damaged") dealt=0.0 undone=0.0"
+					v=$(<"$FA/voice")
+					echo "actions hooked=1 recording=1 heard=0 byKind=none seen=none staminaSpent=0.0 magickaSpent=0.0 right=00000000 left=00000000 ammo=00000000 voice=00000000 bound=0 hp=$(<"$FA/hp").0/120.0 | magicHooks character=1 player=1 | player 2 standin=FF0008AE played=1 byKind=$(fa_by p) refused=0 refusedKinds=none drawn=$(<"$FA/drawn") wanted=$(<"$FA/drawn") drawFixes=$(<"$FA/fixes") aim=0.00 angleX=0.00 right=$(<"$FA/right"):1 left=$(<"$FA/left"):1 ammo=$(<"$FA/ammo"):1 voice=$v/$v refusedForms=$(<"$FA/refused") baseShouts=3/3 magicRefused=$(<"$FA/magicRefused") magicKept=0 blows=$(<"$FA/blows") casts=$(<"$FA/casts") damaged=$(<"$FA/damaged") dealt=0.0 undone=0.0"
 				fi ;;
 			'actions equip '*) set -- $2
 				[ "$FA_MODE" = noequip ] && { echo "asked $3 $4 holds=00000000"; return; }
 				echo "$4" > "$FA/o_$3"; [ "$FA_MODE" = nohold ] || echo "$4" > "$FA/$3"; echo "equipped $3 $4 holds=$4" ;;
-			'pad button x 100') [ "$FA_MODE" = deaf ] && return; v=$(( 1 - $(cat "$FA/drawn") )); echo "$v" > "$FA/drawn"; fa_add draw
-				[ "$v" = 0 ] && [ "$(cat "$FA/bound")" = 1 ] && { echo 0 > "$FA/bound"; echo 00000000 > "$FA/o_right"; echo 00000000 > "$FA/right"; }
+			'pad button x 100') [ "$FA_MODE" = deaf ] && return; v=$(( 1 - $(<"$FA/drawn") )); echo "$v" > "$FA/drawn"; fa_add draw
+				[ "$v" = 0 ] && [ "$(<"$FA/bound")" = 1 ] && { echo 0 > "$FA/bound"; echo 00000000 > "$FA/o_right"; echo 00000000 > "$FA/right"; }
 				[ "$FA_MODE" = handdraw ] && fa_inc fixes; echo ok ;;
 			'pad trigger r 1 150') [ "$FA_MODE" = deaf ] && return
 				if [ -f "$FA/blocking" ]; then fa_add bash; fa_inc stamina 20; rm -f "$FA/blocking"; else fa_add attack; fi; echo ok ;;
 			'pad trigger r 1 1200') [ "$FA_MODE" = deaf ] || { fa_add power; fa_inc stamina 25; }; echo ok ;;
 			'pad trigger r 1 2000') [ "$FA_MODE" = deaf ] && return
-				[ "$(cat "$FA/o_right")" = "$ACTIONS_BOUND" ] && [ "$(cat "$FA/mana")" -lt 150 ] && { echo ok; return; }   # too dear: no cast at all
+				[ "$(<"$FA/o_right")" = "$ACTIONS_BOUND" ] && [ "$(<"$FA/mana")" -lt 150 ] && { echo ok; return; }   # too dear: no cast at all
 				fa_add cast; fa_inc magicka 30
-				if [ "$(cat "$FA/o_right")" = "$ACTIONS_BOUND" ]; then echo 1 > "$FA/bound"; echo 00058F60 > "$FA/o_right"; echo 0010B0A7 > "$FA/o_ammo"
+				if [ "$(<"$FA/o_right")" = "$ACTIONS_BOUND" ]; then echo 1 > "$FA/bound"; echo 00058F60 > "$FA/o_right"; echo 0010B0A7 > "$FA/o_ammo"
 					if [ "$FA_MODE" = unbound ]; then fa_inc refused 2; echo 00000000 > "$FA/right"; echo 00000000 > "$FA/ammo"; else echo 00058F60 > "$FA/right"; echo 0010B0A7 > "$FA/ammo"; fi
 				fi; echo ok ;;
 			'pad trigger l 1 1500') [ "$FA_MODE" = deaf ] && return
-				if [ "$(cat "$FA/o_left")" = "$ACTIONS_HEAL" ]; then fa_hands && { fa_add cast; fa_inc magicka 10; }; else fa_add block; fi; echo ok ;;
+				if [ "$(<"$FA/o_left")" = "$ACTIONS_HEAL" ]; then fa_hands && { fa_add cast; fa_inc magicka 10; }; else fa_add block; fi; echo ok ;;
 			'pad trigger l 1 2000') [ "$FA_MODE" = deaf ] || { touch "$FA/blocking"; fa_add block; }; echo ok ;;
 			'pad trigger r 1 1500') [ "$FA_MODE" = deaf ] && return
-				case $(cat "$FA/o_right") in "$ACTIONS_BOW"|00058F60) fa_add bow; fa_arrow_at ;; *) fa_hands && { fa_add cast; fa_inc magicka 15; } ;; esac; echo ok ;;
+				case $(<"$FA/o_right") in "$ACTIONS_BOW"|00058F60) fa_add bow; fa_arrow_at ;; *) fa_hands && { fa_add cast; fa_inc magicka 15; } ;; esac; echo ok ;;
 			'pad trigger r 1 2500') [ "$FA_MODE" = deaf ] && return; fa_add cast; fa_inc magicka 25; fa_flames_at; echo ok ;;
-			'pad button rb 300') [ "$FA_MODE" = deaf ] || { fa_add shout; [ "$(cat "$FA/walked")" = 1 ] && [ "$FA_MODE" != burn ] && fa_inc magicRefused; }; echo ok ;;
-			standins) echo "players=1 | player 2 standin=FF000801 placed=1 dressed=1 at=(100,$([ "$(cat "$FA/walked")" = 1 ] && echo 300 || echo 2000),0) heading=3.142" ;;
-			where) echo "cell=00000000 world=0000003C pos=(100,200,0) heading=0.000 flags=0x0$(( $(cat "$FA/drawn") * 4 )) modal=0" ;;
+			'pad button rb 300') [ "$FA_MODE" = deaf ] || { fa_add shout; [ "$(<"$FA/walked")" = 1 ] && [ "$FA_MODE" != burn ] && fa_inc magicRefused; }; echo ok ;;
+			standins) echo "players=1 | player 2 standin=FF000801 placed=1 dressed=1 at=(100,$([ "$(<"$FA/walked")" = 1 ] && echo 300 || echo 2000),0) heading=3.142" ;;
+			where) echo "cell=00000000 world=0000003C pos=(100,200,0) heading=0.000 flags=0x0$(( $(<"$FA/drawn") * 4 )) modal=0" ;;
 			walkto\ FF000801*) [ "$FA_MODE" = farwalk ] || echo 1 > "$FA/walked"; echo "walking to FF000801" ;;
 			walkto) echo 'not walking' ;;
 			'lookat FF000801 aim') echo 'looking off=30 pitchOff=10 on=none' ;;
@@ -619,10 +619,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_xdraw() {
 		X=$d/x.$RANDOM; echo 0 > "$X"; XD_TAKE=$1
 		dc() { case "$2" in
-			where) if [ "$(cat "$X")" -ge "$XD_TAKE" ]; then echo 'pos=(1,2,3) flags=0x04 modal=0'; else echo 'pos=(1,2,3) flags=0x00 menus=HUD_Menu modal=0'; fi ;;
-			'pad button x 100') echo $(($(cat "$X") + 1)) > "$X" ;;
+			where) if [ "$(<"$X")" -ge "$XD_TAKE" ]; then echo 'pos=(1,2,3) flags=0x04 modal=0'; else echo 'pos=(1,2,3) flags=0x00 menus=HUD_Menu modal=0'; fi ;;
+			'pad button x 100') echo $(($(<"$X") + 1)) > "$X" ;;
 			actions) echo "$A" ;; esac; }
-		( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_drawn() { true; }; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); echo "x=$(cat "$X")"
+		( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_drawn() { true; }; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); echo "x=$(<"$X")"
 	}
 	t "draw: a press not taken is pressed once more" "$(fake_xdraw 2)" "PASS x=2"
 	t "draw: one taken at once is pressed once" "$(fake_xdraw 1)" "PASS x=1"

@@ -44,5 +44,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	M='page=room focus=member:1 rows=member:0,member:1,start(off),back'
 	t "ids: the waiting room's members" "$(menu_ids "$M" | tr '\n' ' ')" "member:0 member:1 start back "
 	t "down: from a member" "$(menu_down back "$M")" 2
+	[ $bad -eq 0 ] && echo "menu-read.sh selftest: all ok"
 	exit $bad
 fi

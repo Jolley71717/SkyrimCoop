@@ -1173,10 +1173,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# wait_until: the count of tries bounds it (sleep does nothing here), and the clock too: a check that burns 40 s (a
 	# dead game's dev channel timing out) ends a 5-try wait after the first try that passes 2 * 5 + 30 s
 	WU=$d/wu; echo 0 > "$WU"
-	_wu_try() { echo $(($(cat "$WU") + 1)) > "$WU"; return 1; }
-	wait_until 5 _wu_try; t "wait_until: tries, then one last" "$(cat "$WU")" 6
+	_wu_try() { echo $(($(<"$WU") + 1)) > "$WU"; return 1; }
+	wait_until 5 _wu_try; t "wait_until: tries, then one last" "$(<"$WU")" 6
 	echo 0 > "$WU"; _wu_slow() { _wu_try; SECONDS=$((SECONDS + 40)); return 1; }
-	wait_until 5 _wu_slow; t "wait_until: a slow check ends it by the clock" "$(cat "$WU")" 1
+	wait_until 5 _wu_slow; t "wait_until: a slow check ends it by the clock" "$(<"$WU")" 1
 	t "wait_until: passes when the check does" "$(wait_until 5 true && echo yes)" yes
 	t "runtime_judge: AE on 1.7.104" "$(runtime_judge host 1.7.104.0 AE 0 | grep -c '^PASS')" 2
 	t "runtime_judge: SE on 1.7.104 fails" "$(runtime_judge host 1.7.104.0 SE 0 | grep -c '^FAIL')" 1
@@ -1207,7 +1207,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	su_fake() { mkdir -p "$SU"; echo "$1" > "$SU/sneak"; echo "${2:-}" > "$SU/menu"; : > "$SU/presses"; SU_STICK=${3:-1}; SU_STUCK=${4:-0}; }
 	su_run() {
 		( dc() {
-			local m s; m=$(cat "$SU/menu"); s=$(cat "$SU/sneak")
+			local m s; m=$(<"$SU/menu"); s=$(<"$SU/sneak")
 			case "$2" in
 				where) echo "${WHERE/flags=0x00/flags=0x0$s}" | sed "s/menus=HUD_Menu/menus=HUD_Menu${m:+,$m}/" ;;
 				'pad button b') echo b >> "$SU/presses"; if [ -z "$m" ]; then echo TweenMenu > "$SU/menu"; elif [ "$SU_STUCK" != 1 ]; then : > "$SU/menu"; fi; echo "button b" ;;
@@ -1215,7 +1215,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			esac
 		}; "$@" ) && echo ok || echo no
 	}
-	su_left() { echo "$(cat "$SU/sneak"),$(cat "$SU/menu"),$(tr '\n' ' ' < "$SU/presses")"; }
+	su_left() { echo "$(<"$SU/sneak"),$(<"$SU/menu"),$(tr '\n' ' ' < "$SU/presses")"; }
 	su_fake 1; t "stand_up: a sneaking player in the world: one click" "$(su_run stand_up host),$(su_left)" "ok,0,,ls "
 	su_fake 0; t "stand_up: one standing already: no press at all" "$(su_run stand_up host),$(su_left)" "ok,0,,"
 	su_fake 1 ContainerMenu; t "stand_up: the pockets still open: B shuts them, then the click" "$(su_run stand_up host),$(su_left)" "ok,0,,b ls "
@@ -1285,9 +1285,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# guard_rate: the frame rate from two reads of ticks 3 s apart (the clock faked: each read takes 0.75 s)
 	rate_case() {  # rate_case <host ticks per read> <vm ticks per read>: the guard's checks, one line
 		local rcd; rcd=$(mktemp -d); echo 0 > "$rcd/clock"; echo 0 > "$rcd/host"; echo 0 > "$rcd/vm"
-		_now_ns() { local c; c=$(cat "$rcd/clock"); echo $((c + 750000000)) > "$rcd/clock"; echo "$c"; }
+		_now_ns() { local c; c=$(<"$rcd/clock"); echo $((c + 750000000)) > "$rcd/clock"; echo "$c"; }
 		RATE_STEP_host=$1; RATE_STEP_vm=$2
-		dc() { local n v=RATE_STEP_$1; n=$(cat "$rcd/$1"); echo $((n + ${!v})) > "$rcd/$1"; echo "skyrimcoop protocol=3 game=1.7.104.0 ticks=$n steam=ready"; }
+		dc() { local n v=RATE_STEP_$1; n=$(<"$rcd/$1"); echo $((n + ${!v})) > "$rcd/$1"; echo "skyrimcoop protocol=3 game=1.7.104.0 ticks=$n steam=ready"; }
 		guard_rate x && echo "ran"; tick_rates; rm -rf "$rcd"
 	}
 	sd=$d/rate1; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init rate >/dev/null; rate_case 180 165 ) 2>&1 )
@@ -1333,7 +1333,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake() {  # fake <standins> <strays>: both games give these replies
 		FS_STANDINS=$1; FS_STRAYS=$2; FS_N=$(mktemp); echo 0 > "$FS_N"   # a file: each reply is read in a subshell
 		dc() { local n; case "$2" in where) echo "$WHERE";; standins) echo "$FS_STANDINS";; strays) echo "$FS_STRAYS";;
-			'session status') n=$(( $(cat "$FS_N") + 30 )); echo "$n" > "$FS_N"; echo "role=x connection=up welcomed=1 received=$n";; *) echo ok;; esac; }
+			'session status') n=$(( $(<"$FS_N") + 30 )); echo "$n" > "$FS_N"; echo "role=x connection=up welcomed=1 received=$n";; *) echo ok;; esac; }
 	}
 	sd=$d/see1; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "$STANDINS" 'strays=0 standins=1 presetActors=1'; step_see; a_summary ) 2>&1 ); r=$?
 	t "step_see: good replies pass" "$r" 0
@@ -1419,7 +1419,7 @@ given=10300 host=0 vm=0"
 	dw() {  # dw <phase after 2 reads>: what the watch did
 		echo 0 > "$DN/n"; rm -f "$DN/flag" "$DN/flag.off" "$DN/closed"
 		( DOWN_WATCH_EVERY=0; DW_PHASE=$1
-		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting" || echo "phase=up said=up"; }
+		  dc() { local n; n=$(($(<"$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting" || echo "phase=up said=up"; }
 		  down_close_host() { echo closed > "$DN/closed"; }
 		  command sleep 30 & pid=$!
 		  [ "$1" = up ] && ( command sleep 4; : > "$DN/flag.off" ) &
@@ -1450,7 +1450,7 @@ given=10300 host=0 vm=0"
 	dwp() {  # dwp <phase after 2 reads> <secondsLeft>: what the paused watch did
 		echo 0 > "$DN/n"; rm -f "$DN/flag" "$DN/flag.off" "$DN/closed"; echo "2000 downed" > "$DN/flag.pause"
 		( DOWN_WATCH_EVERY=0; DW_PHASE=$1; DW_LEFT=$2
-		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting secondsLeft=$DW_LEFT" || echo "phase=up said=up secondsLeft=0"; }
+		  dc() { local n; n=$(($(<"$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting secondsLeft=$DW_LEFT" || echo "phase=up said=up secondsLeft=0"; }
 		  down_close_host() { echo closed > "$DN/closed"; }
 		  command sleep 30 & pid=$!
 		  ( command sleep 4; : > "$DN/flag.off" ) &

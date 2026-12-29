@@ -132,9 +132,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	}
 	rc_free() { echo "freed $1" >> "$d/freed"; echo freed; }
 	vm_join() { echo in > "$d/s"; }
-	joined_both() { [ "$(cat "$d/s")" = in ]; }
+	joined_both() { [ "$(<"$d/s")" = in ]; }
 	dc() {
-		local s got; s=$(cat "$d/s"); got=$(cat "$d/got"); echo $((got + 30)) > "$d/got"
+		local s got; s=$(<"$d/s"); got=$(<"$d/got"); echo $((got + 30)) > "$d/got"
 		case "$2" in
 			"session leave") echo left > "$d/s"; [ "$MODE" = clingy ] && { echo trying > "$d/s"; echo "Session: another try to get back in" >> "$d/log"; } ;;
 			"session status")
@@ -164,8 +164,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	rm -f "$d/freed"; o=$(go cut leg_vm); t "one whose holder was killed is let go again, and is the rig's" "$(n RIG) $(n PASS) $(cat "$d/freed" 2>/dev/null)" "1 0 freed vm"
 	o=$(go unhosted leg_vm); t "a host that hosts no more is the rig's" "$(n RIG) $(n FAIL)" "1 0"
 	o=$(go fixed leg_host out); t "not in a session at first is the rig's" "$(n RIG) $(n PASS) $(n FAIL)" "1 0 0"
-	o=$(go fixed rc_left); t "left: stays out, and is in again after" "$(n PASS) $(n FAIL) $(n RIG) $(cat "$d/s")" "2 0 0 in"
+	o=$(go fixed rc_left); t "left: stays out, and is in again after" "$(n PASS) $(n FAIL) $(n RIG) $(<"$d/s")" "2 0 0 in"
 	o=$(go clingy rc_left); t "left: one that tries again fails" "$(n FAIL)" 2
 	o=$(go fixed rc_left out); t "left: not in at first is the rig's, no pass" "$(n RIG) $(n PASS)" "1 0"
+	[ $bad -eq 0 ] && echo "reconnect.sh selftest: all ok"
 	rm -rf "$d"; exit $bad
 fi

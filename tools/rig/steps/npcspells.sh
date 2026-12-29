@@ -439,20 +439,20 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		# the runner's NPC's hands (r_) and what the host's copy row shows (s_), one read behind
 		echo 0001AAAA > "$FN/r_right"; echo 0001BBBB > "$FN/r_left"; echo 0 > "$FN/r_voice"
 		for f in right left voice; do cp -f "$FN/r_$f" "$FN/s_$f"; done
-		fn_inc() { echo $(( $(cat "$FN/$1") + ${2:-1} )) > "$FN/$1"; }
+		fn_inc() { echo $(( $(<"$FN/$1") + ${2:-1} )) > "$FN/$1"; }
 		fn_spells() {  # the host's `npcs spells` reply
 			local left right voice h
-			case "$(cat "$FN/s_right")" in
+			case "$(<"$FN/s_right")" in
 				0001AAAA) right=0001AAAA/0001AAAA:shown ;; 0001C789) right=0001C789/0001C789:shown ;; *) right=00000000/00000000:empty ;;
 			esac
-			case "$(cat "$FN/s_left")" in
+			case "$(<"$FN/s_left")" in
 				0001BBBB) left=0001BBBB/0001BBBB:shown ;;
 				00012FCC) left=00012FCC/00012FCC:shown; [ "$FN_MODE" = hands ] && left=00012FCC/00000000:differs ;;
 				000640B6) case "$FN_MODE" in taught) left=000640B6/000640B6:shown ;; stuck) left=000640B6/00012FCC:differs ;; *) left=000640B6/00012FCC:lacks ;; esac ;;
 				*) left=00000000/00000000:empty ;;
 			esac
-			case "$(cat "$FN/s_voice")" in 00013E07) voice=00013E07/00013E07:shown ;; *) voice=00000000/00000000:empty ;; esac
-			echo "spells copies=1 holding=1 hands=shown:2,lacks:0,unnamed:0,differs:0 castsPlayed=$(cat "$FN/played") castsRefused=$(cat "$FN/turned") castsSent=0 voicesSet=1 voicesLacked=0 magickaTopUps=2 refuse=$(cat "$FN/refuse") refused=summon:$(cat "$FN/refused"),spawn:0,move:0,lock:0,time:0 madeEnded=$(cat "$FN/ended") madeDispelled=0 madeRemoved=0 madeRaised=0 madeNow=$(cat "$FN/now") | 0001A67C local=0001A67C role=copy runner=2 mirror=1 gear=1 right=$right left=$left voice=$voice magicka=90/120 magickaBack=$(cat "$FN/mback") castsPlayed=$(cat "$FN/played") castsRefused=$(cat "$FN/turned") lastCast=BeginCastRight"
+			case "$(<"$FN/s_voice")" in 00013E07) voice=00013E07/00013E07:shown ;; *) voice=00000000/00000000:empty ;; esac
+			echo "spells copies=1 holding=1 hands=shown:2,lacks:0,unnamed:0,differs:0 castsPlayed=$(<"$FN/played") castsRefused=$(<"$FN/turned") castsSent=0 voicesSet=1 voicesLacked=0 magickaTopUps=2 refuse=$(<"$FN/refuse") refused=summon:$(<"$FN/refused"),spawn:0,move:0,lock:0,time:0 madeEnded=$(<"$FN/ended") madeDispelled=0 madeRemoved=0 madeRaised=0 madeNow=$(<"$FN/now") | 0001A67C local=0001A67C role=copy runner=2 mirror=1 gear=1 right=$right left=$left voice=$voice magicka=90/120 magickaBack=$(<"$FN/mback") castsPlayed=$(<"$FN/played") castsRefused=$(<"$FN/turned") lastCast=BeginCastRight"
 			for h in right left voice; do cp -f "$FN/r_$h" "$FN/s_$h"; done  # the runner's gear reaches the copy by the next read
 		}
 		fn_cast() {  # the host's copy casts the summon
@@ -460,7 +460,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				nothing) ;;
 				made) echo 1 > "$FN/now" ;;
 				unrefused) fn_inc ended ;;
-				*) if [ "$(cat "$FN/refuse")" = 1 ]; then fn_inc refused; else fn_inc ended; fi ;;
+				*) if [ "$(<"$FN/refuse")" = 1 ]; then fn_inc refused; else fn_inc ended; fi ;;
 			esac
 		}
 		dc() { case "$1 $2" in
@@ -483,12 +483,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ "$6" = 0 ]; then echo "cleared $5 0" >> "$FN/undo"; echo 0 > "$FN/r_$5"; echo "cleared $5 holds=00000000 untaught=1"; return; fi
 				if [ "$FN_MODE" != nogear ] || [ "$6" != 000640B6 ]; then echo "$6" > "$FN/r_$5"; fi
 				echo "armed $5 $6 taught=1 holds=$6" ;;
-			"vm npcs spells 0001A67C") echo "spells copies=0 holding=0 hands=shown:0,lacks:0,unnamed:0,differs:0 castsPlayed=0 castsRefused=0 castsSent=$(cat "$FN/sent") | 0001A67C local=0001A67C role=run right=$(cat "$FN/r_right") left=$(cat "$FN/r_left") voice=$(cat "$FN/r_voice") castsSent=$(cat "$FN/sent")" ;;
+			"vm npcs spells 0001A67C") echo "spells copies=0 holding=0 hands=shown:0,lacks:0,unnamed:0,differs:0 castsPlayed=0 castsRefused=0 castsSent=$(<"$FN/sent") | 0001A67C local=0001A67C role=run right=$(<"$FN/r_right") left=$(<"$FN/r_left") voice=$(<"$FN/r_voice") castsSent=$(<"$FN/sent")" ;;
 			"host npcs spells"|"host npcs spells 0001A67C") fn_spells ;;
 			"host npcs spells knows 0001A67C "*) set -- $2; if [ "$FN_MODE" = known ] && [ "$5" = 00012FCC ]; then echo knows=1; else echo knows=0; fi ;;
 			"host npcs spells refuse off") echo 0 > "$FN/refuse"; echo "refuse=0" ;;
 			"host npcs spells refuse on") echo 1 > "$FN/refuse"; echo "refuse=1" ;;
-			"host shots") echo "shots active=1 hooked=7/7 | theirs launched=$(cat "$FN/launched") | from player=2 in=0 launched=0 npcIn=$(cat "$FN/launched") npcLaunched=$(cat "$FN/launched")" ;;
+			"host shots") echo "shots active=1 hooked=7/7 | theirs launched=$(<"$FN/launched") | from player=2 in=0 launched=0 npcIn=$(<"$FN/launched") npcLaunched=$(<"$FN/launched")" ;;
 			"host console 0001A67C.cast 000640B6 0001A67C instant") fn_cast; echo ran ;;
 			"host console 0001A67C.addspell "*) set -- $2; echo "addspell ${3#*addspell }" >> "$FN/undo"; echo ran ;;
 			"host console 0001A67C.removespell "*) set -- $2; echo "removespell ${3#*removespell }" >> "$FN/undo"; echo ran ;;
@@ -506,7 +506,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*" actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null
-			npcspells_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "refuse=$(cat "$FN/refuse")"
+			npcspells_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "refuse=$(<"$FN/refuse")"
 			[ -n "${FN_SHOW:-}" ] && echo -n " undo=$(paste -sd, "$FN/undo")" )
 	}
 	# hands (1), lacks (1), refused (1), ended (1), casts (1) and no more turned away than played (1)

@@ -89,10 +89,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	walk_wait() { WALK_END=arrived; }
 	dc() { case $2 in where) echo "pos=($WPOS,-47347,-140)";; walkto*) echo "$2" >>"$WALKS"; echo "walking to";; esac; }
 	WPOS=21300; to_course host "@18300,-47347,1.0 @17290,-47347,1.0" >/dev/null
-	t "to_course: 3000 u off, the watcher walks to the first leg's end" "$(cat "$WALKS")" "walkto 18300 -47347 1.0 90 60"
+	t "to_course: 3000 u off, the watcher walks to the first leg's end" "$(<"$WALKS")" "walkto 18300 -47347 1.0 90 60"
 	: >"$WALKS"; WPOS=18500; to_course host "@18300,-47347,1.0" >/dev/null
-	t "to_course: 200 u off, no walk" "$(cat "$WALKS")" ""
+	t "to_course: 200 u off, no walk" "$(<"$WALKS")" ""
 	: >"$WALKS"; WPOS=21300; to_course host "0,500,1.0" >/dev/null
-	t "to_course: legs from where the player stands, no walk" "$(cat "$WALKS")" ""
+	t "to_course: legs from where the player stands, no walk" "$(<"$WALKS")" ""
+	[ $bad -eq 0 ] && echo "engine.sh selftest: all ok"
 	rm -rf "$d"; exit $bad
 fi

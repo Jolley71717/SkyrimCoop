@@ -438,11 +438,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	dc() {
 		local w=$1 c=$2
 		case "$c" in
-			"ref 0001A6A5") echo "ref=0001A6A5 kind=door open=$(cat "$FK/$w.open") locked=$(cat "$FK/$w.locked") level=$(cat "$FK/$w.level") loaded=1 known=-/-/- dist=300 at=(40,50,60) name=Door" ;;
+			"ref 0001A6A5") echo "ref=0001A6A5 kind=door open=$(<"$FK/$w.open") locked=$(<"$FK/$w.locked") level=$(<"$FK/$w.level") loaded=1 known=-/-/- dist=300 at=(40,50,60) name=Door" ;;
 			"console 0001A6A5.lock 50") setf "$w" locked 1; setf "$w" level 2; echo ran ;;
 			"console 0001A6A5.unlock") setf "$w" locked 0; echo ran ;;
-			"use 0001A6A5") setf "$w" open $((1 - $(cat "$FK/$w.open"))); echo used ;;
-			refs) echo "installed=1 book=1 uses=$(cat "$FK/$w.sent")/$(cat "$FK/$w.made")/0 lastRefused=- asks=0" ;;
+			"use 0001A6A5") setf "$w" open $((1 - $(<"$FK/$w.open"))); echo used ;;
+			refs) echo "installed=1 book=1 uses=$(<"$FK/$w.sent")/$(<"$FK/$w.made")/0 lastRefused=- asks=0" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}
@@ -456,11 +456,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "lock: nothing shared fails on the host, then on the VM" "$(grep -c '^FAIL host: the door the VM locked is locked' <<<"$o"),$(grep -c '^FAIL vm: the door the host unlocked is unlocked' <<<"$o")" 1,1
 	fake 1; echo 1 > "$FK/host.locked"; echo 1 > "$FK/vm.locked"; o=$(run 3 doors_lock door 0001A6A5)
 	t "lock: one locked before is locked again at the end" "$(verdicts "$o")" "PASS=8 "
-	t "lock: ... and both read it locked" "$(cat "$FK/host.locked")$(cat "$FK/vm.locked")" 11
+	t "lock: ... and both read it locked" "$(<"$FK/host.locked")$(<"$FK/vm.locked")" 11
 
 	fake 1; o=$(run 4 doors_open 0001A6A5)
 	t "open: shared both ways passes" "$(verdicts "$o")" "PASS=5 "
-	t "open: the door ends as it began" "$(cat "$FK/host.open")$(cat "$FK/vm.open")" 00
+	t "open: the door ends as it began" "$(<"$FK/host.open")$(<"$FK/vm.open")" 00
 	fake 0; o=$(run 5 doors_open 0001A6A5)
 	t "open: nothing shared fails on the host, and the other half is not made" "$(grep -c '^FAIL host: the door the VM used reads open=1' <<<"$o"),$(grep -c 'host: uses the door' <<<"$o")" 1,0
 	# a use the game did not make (its own door unchanged) is the rig's input: RIG, never FAIL
@@ -545,9 +545,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			case "$2" in
 				"session leave") touch "$GF.away"; echo left ;;
 				"session status") echo "welcomed=1 connection=up" ;;
-				"use 000C3B27") [ "$GM" = 1 ] && echo $((1 - $(cat "$GF.$1"))) > "$GF.$1"; echo used ;;
-				"ref 0002AD21") if [ "$GO" = 1 ]; then echo "ref=0002AD21 kind=mechanism open=$(cat "$GF.$1") locked=0"; else echo "ref=0002AD21 kind=mechanism open=- locked=0"; fi ;;
-				"script 0002AD21") echo "ref=0002AD21 scripts=1 | default2StateActivator state=$( [ "$(cat "$GF.$1")" = 1 ] && echo done || echo waiting) isOpen=$(cat "$GF.$1")" ;;
+				"use 000C3B27") [ "$GM" = 1 ] && echo $((1 - $(<"$GF.$1"))) > "$GF.$1"; echo used ;;
+				"ref 0002AD21") if [ "$GO" = 1 ]; then echo "ref=0002AD21 kind=mechanism open=$(<"$GF.$1") locked=0"; else echo "ref=0002AD21 kind=mechanism open=- locked=0"; fi ;;
+				"script 0002AD21") echo "ref=0002AD21 scripts=1 | default2StateActivator state=$( [ "$(<"$GF.$1")" = 1 ] && echo done || echo waiting) isOpen=$(<"$GF.$1")" ;;
 				"script 000C3B27") echo "ref=000C3B27 scripts=0" ;;
 			esac
 		}

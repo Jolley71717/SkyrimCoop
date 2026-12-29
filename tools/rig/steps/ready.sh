@@ -372,7 +372,7 @@ stalled() { _unanswered "$1" && ! wait_until "$STALL_WAIT" _answers "$1"; }
 # stall_dump: the VM's dump, once a run; its last line, or why there is none
 stall_dump() {
 	if [ ! -f "$STALL_DUMP" ]; then echo "NO DUMP: no $STALL_DUMP on this machine"; return 1; fi
-	vmssh "$(cat "$STALL_DUMP")" | tail -1
+	vmssh "$(<"$STALL_DUMP")" | tail -1
 }
 # stall_check <where>: 0 when both games answer. A game stopped: FAIL with its log's last lines, the VM's dumped, and
 # the run stopped. Asked before each step, after a leg that failed on it, and by the restore before it closes the games.
@@ -413,10 +413,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		log_since_mark() { echo "[07:45:25.426] [1 ] [I] Talk: the line watch turns to 00039FB7: its subtitle now blank"; }
 		placed() { :; }; still() { :; }
 		dc() {
-			local m x=0 n; m=$(cat "$F/menu"); [ "$1" = vm ] && x=$(cat "$F/x") || m=""
+			local m x=0 n; m=$(<"$F/menu"); [ "$1" = vm ] && x=$(<"$F/x") || m=""
 			case "$2" in
 				where)
-					if [ -n "$m" ] && [ "$FM" = self ]; then n=$(($(cat "$F/reads") + 1)); echo $n > "$F/reads"; [ $n -gt 3 ] && { : > "$F/menu"; m=""; }; fi
+					if [ -n "$m" ] && [ "$FM" = self ]; then n=$(($(<"$F/reads") + 1)); echo $n > "$F/reads"; [ $n -gt 3 ] && { : > "$F/menu"; m=""; }; fi
 					echo "cell=00000001 world=0000003C pos=($((x + 18000)),-47000,0) heading=1.000 speed=0 flags=0x00 graphSneak=0 menus=HUD_Menu${m:+,$m} modal=0" ;;
 				talk) echo "installed=1 us=2 menu=1 partner=00039FB7 current=00039FB7 said=0 audio=0" ;;
 				'talk topics') [ "$FM" = row ] && echo "rows=2 shown=0:1:2 picked=none" || echo "rows=0 shown=- picked=none" ;;
@@ -450,7 +450,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		"${@:2}" >/dev/null; echo "$(res)| $(sort "$d/set" | uniq -c | awk '{print $4 "=" $6 "x" $1}' | tr '\n' ' ')" ); }
 	t "encounters: both switched off, none runs: nothing said" "$(enc "$E0" encounters_off vm x)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: off already: not set again" "$(E1ST=$E0 enc "$E0" encounters_off vm x)" "| "
-	t "encounters: one that runs is named, once" "$(enc "${E0/running=none/running=WERoad09}" eval 'encounters_off vm x; encounters_off vm y; grep -c "encounter WERoad09 runs" "$A_RESULTS" >> "$d/said"')$(cat "$d/said")" "RIGFAULT:1 | WEEnabled=0x2 WIEventsEnabled=0x2 1"
+	t "encounters: one that runs is named, once" "$(enc "${E0/running=none/running=WERoad09}" eval 'encounters_off vm x; encounters_off vm y; grep -c "encounter WERoad09 runs" "$A_RESULTS" >> "$d/said"')$(<"$d/said")" "RIGFAULT:1 | WEEnabled=0x2 WIEventsEnabled=0x2 1"
 	t "encounters: a game started afresh in a round, the inn's load too slow for an answer: off before its first road" "$(MAIN_MENU=1 COC_SAYS="error: timed out waiting for the game's main thread (x)" enc "$E0" encounters_inn vm)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: a switch that does not take" "$(enc "$E1" encounters_off vm x)" "RIGFAULT:1 | WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: a game that names none to look for, or does not answer" "$(enc "${E0/of=143/of=0}" encounters_off vm x | cut -d'|' -f1)$(enc "" encounters_off vm x | cut -d'|' -f1)" "RIGFAULT:1 RIGFAULT:1 "
@@ -563,7 +563,7 @@ console W2.stopcombat console R2.moveto player "
 	eval "real_$(declare -f stall_dump)"
 	st() { # st <answers after n reads>
 		echo 0 > "$F/reads"; : > "$F/did"; ST_N=$1; STALL_SEEN=""
-		dc() { local n; [ "$1" = vm ] || { echo "cell=1"; return; }; n=$(($(cat "$F/reads") + 1)); echo $n > "$F/reads"; [ $n -gt "$ST_N" ] && echo "cell=1" || echo "error: timed out waiting for the game's main thread (is the tick running?)"; }
+		dc() { local n; [ "$1" = vm ] || { echo "cell=1"; return; }; n=$(($(<"$F/reads") + 1)); echo $n > "$F/reads"; [ $n -gt "$ST_N" ] && echo "cell=1" || echo "error: timed out waiting for the game's main thread (is the tick running?)"; }
 		stall_dump() { echo dump >> "$F/did"; echo "dump written"; }
 		stall_check "before x" >/dev/null; echo "rc=$? $(res)"; stall_check again >/dev/null
 	}

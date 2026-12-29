@@ -340,32 +340,32 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_faces() {
 		FF=$d/ff.$RANDOM; mkdir -p "$FF"; FF_MODE=$1
 		echo 1A2B3C4D > "$FF/hash"; echo 0 > "$FF/nudged"; echo 1A2B3C4D > "$FF/shown"; echo 100 > "$FF/standin"; echo 0 > "$FF/remakes"; echo 0 > "$FF/pov"
-		ff_hex() { printf 'FF000%03X' "$(cat "$FF/standin")"; }
+		ff_hex() { printf 'FF000%03X' "$(<"$FF/standin")"; }
 		ff_session() { echo "5${1:1}"; }  # the session hash of a local one (another load order would number it otherwise)
 		dc() { local h n pov gu; case "$2" in
 			faces) if [ "$1" = vm ]; then
-					h=$(cat "$FF/hash")
+					h=$(<"$FF/hash")
 					[ "$FF_MODE" = noread ] && { echo "read=0 ourTintsLeft=0 sent=0 sentHash=00000000 nudged=0 repairs=0 | facesGivenUp=0 oursGivenUp=0 presetsPutBack=0 | player 1 face=none fit=noface"; return; }
-					echo "read=1 hash=$h sessionHash=$(ff_session "$h") race=00013746 female=0 parts=7 tints=$([ "$FF_MODE" = notints ] && echo 0 || echo 12) morphsSet=19 ourTintsLeft=0 sent=1 sentHash=$([ "$FF_MODE" = nosend ] && echo 00000000 || echo "$h") nudged=$(cat "$FF/nudged") copiesMade=1 rebuilds=0 repairs=0 firstPerson=0 savedCopies=0 | facesGivenUp=0 oursGivenUp=0 presetsPutBack=0 presetsNamed=0 putBackLoading=0 oursRepaired=0 | player 1 sessionFace=CAFEF00D fit=own standin=FF000700 ownBase=1 shown3d=1 agree=1 givenUp=0"
+					echo "read=1 hash=$h sessionHash=$(ff_session "$h") race=00013746 female=0 parts=7 tints=$([ "$FF_MODE" = notints ] && echo 0 || echo 12) morphsSet=19 ourTintsLeft=0 sent=1 sentHash=$([ "$FF_MODE" = nosend ] && echo 00000000 || echo "$h") nudged=$(<"$FF/nudged") copiesMade=1 rebuilds=0 repairs=0 firstPerson=0 savedCopies=0 | facesGivenUp=0 oursGivenUp=0 presetsPutBack=0 presetsNamed=0 putBackLoading=0 oursRepaired=0 | player 1 sessionFace=CAFEF00D fit=own standin=FF000700 ownBase=1 shown3d=1 agree=1 givenUp=0"
 				else
-					h=$(cat "$FF/shown"); pov=$(cat "$FF/pov"); gu=0
+					h=$(<"$FF/shown"); pov=$(<"$FF/pov"); gu=0
 					[ "$FF_MODE" = povgiveup ] && [ "$pov" = 1 ] && { gu=1; echo 1 > "$FF/gaveup"; }
 					[ -f "$FF/gaveup" ] && gu=1
 					[ "$FF_MODE" = nosend ] && h=none
-					echo "read=1 hash=CAFEF00D sessionHash=CAFEF00D sentHash=CAFEF00D tints=12 repairs=0 copiesMade=2 firstPerson=$pov | facesGivenUp=0 oursGivenUp=$gu presetsPutBack=1 presetsNamed=1 putBackLoading=0 oursRepaired=0 | player 2 face=$h sessionFace=$([ "$h" = none ] && echo 00000000 || ff_session "$h") in=2 fit=$([ "$h" = none ] && echo noface || ([ "$gu" = 1 ] && echo givenup) || echo own) standin=$(ff_hex) base=FF000901 preset=00013A2E copy=FF000901 shown=$h ownBase=$([ "$gu" = 1 ] && echo 0 || echo 1) head=1 watch=built givenUp=$gu remakes=$(cat "$FF/remakes") shown3d=$([ "$FF_MODE" = preset3d ] && echo 0 || echo 1) face3d=1 parts3d=$([ "$FF_MODE" = preset3d ] && echo 3/7 || echo 7/7) presetShown=$([ "$FF_MODE" = preset3d ] && echo 2/2 || echo 0/2) hairTint=1 others3d=0 tint=FF808080 tintShown=$([ "$FF_MODE" = dark ] && echo 0/1 || echo 1/1) tintOther=none agree=$([ "$FF_MODE" = partial ] && echo 0 || echo 1) parts=7/7 morphs=19 presets=4 tints=$([ "$FF_MODE" = partial ] && echo 9/12 || echo 12/12) hair=1 height=1 body=1 details=1 skin=1"
+					echo "read=1 hash=CAFEF00D sessionHash=CAFEF00D sentHash=CAFEF00D tints=12 repairs=0 copiesMade=2 firstPerson=$pov | facesGivenUp=0 oursGivenUp=$gu presetsPutBack=1 presetsNamed=1 putBackLoading=0 oursRepaired=0 | player 2 face=$h sessionFace=$([ "$h" = none ] && echo 00000000 || ff_session "$h") in=2 fit=$([ "$h" = none ] && echo noface || ([ "$gu" = 1 ] && echo givenup) || echo own) standin=$(ff_hex) base=FF000901 preset=00013A2E copy=FF000901 shown=$h ownBase=$([ "$gu" = 1 ] && echo 0 || echo 1) head=1 watch=built givenUp=$gu remakes=$(<"$FF/remakes") shown3d=$([ "$FF_MODE" = preset3d ] && echo 0 || echo 1) face3d=1 parts3d=$([ "$FF_MODE" = preset3d ] && echo 3/7 || echo 7/7) presetShown=$([ "$FF_MODE" = preset3d ] && echo 2/2 || echo 0/2) hairTint=1 others3d=0 tint=FF808080 tintShown=$([ "$FF_MODE" = dark ] && echo 0/1 || echo 1/1) tintOther=none agree=$([ "$FF_MODE" = partial ] && echo 0 || echo 1) parts=7/7 morphs=19 presets=4 tints=$([ "$FF_MODE" = partial ] && echo 9/12 || echo 12/12) hair=1 height=1 body=1 details=1 skin=1"
 				fi ;;
 			'pad button rs 100')
-				[ "$FF_MODE" = nopov ] || { [ "$(cat "$FF/pov")" = 1 ] && echo 0 > "$FF/pov" || echo 1 > "$FF/pov"; }
+				[ "$FF_MODE" = nopov ] || { [ "$(<"$FF/pov")" = 1 ] && echo 0 > "$FF/pov" || echo 1 > "$FF/pov"; }
 				echo "button rs 100" ;;
 			'faces nudge')
-				[ "$FF_MODE" = stuck ] && { echo "nudged hash=$(cat "$FF/hash")"; echo 1 > "$FF/nudged"; return; }
+				[ "$FF_MODE" = stuck ] && { echo "nudged hash=$(<"$FF/hash")"; echo 1 > "$FF/nudged"; return; }
 				echo 1E5E5E5E > "$FF/hash"; echo 1 > "$FF/nudged"
-				[ "$FF_MODE" = stale ] || { echo 1E5E5E5E > "$FF/shown"; n=$(cat "$FF/standin"); echo $((n + 1)) > "$FF/standin"; echo $(( $(cat "$FF/remakes") + 1 )) > "$FF/remakes"; }
+				[ "$FF_MODE" = stale ] || { echo 1E5E5E5E > "$FF/shown"; n=$(<"$FF/standin"); echo $((n + 1)) > "$FF/standin"; echo $(( $(<"$FF/remakes") + 1 )) > "$FF/remakes"; }
 				echo "nudged hash=1E5E5E5E" ;;
 			'faces nudge undo')
-				[ "$(cat "$FF/nudged")" = 1 ] || { echo "error: nothing nudged"; return; }
+				[ "$(<"$FF/nudged")" = 1 ] || { echo "error: nothing nudged"; return; }
 				echo 1A2B3C4D > "$FF/hash"; echo 0 > "$FF/nudged"
-				[ "$FF_MODE" = stale ] || { echo 1A2B3C4D > "$FF/shown"; n=$(cat "$FF/standin"); echo $((n + 1)) > "$FF/standin"; }
+				[ "$FF_MODE" = stale ] || { echo 1A2B3C4D > "$FF/shown"; n=$(<"$FF/standin"); echo $((n + 1)) > "$FF/standin"; }
 				echo "undone hash=1A2B3C4D" ;;
 			standins) echo "players=1 | player 2 standin=$(ff_hex) placed=1 dressed=1 at=(100,200,0) heading=0.000" ;;
 			*) echo ok ;; esac; }
@@ -395,7 +395,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_save() {
 		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1; echo 0 > "$FS/saved"; echo 1 > "$FS/in"
 		_rig_stop() { record FAIL "stopped" "$1"; }
-		log_since_mark() { [ "$(cat "$FS/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
+		log_since_mark() { [ "$(<"$FS/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
 		vm_join() { echo 1 > "$FS/in"; }
 		joined_both() { true; }
 		gone_from() { true; }
@@ -403,13 +403,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() { local s pp pn pl sc; case "$1 $2" in
 			"host faces") echo "read=1 hash=1A2B3C4D sessionHash=5A2B3C4D sentHash=1A2B3C4D | facesGivenUp=0 oursGivenUp=0 | player 2 sessionFace=CAFEF00D fit=own" ;;
 			"vm faces")
-				s=$(cat "$FS/saved"); pp=$s; pn=$s; pl=0; sc=0
+				s=$(<"$FS/saved"); pp=$s; pn=$s; pl=0; sc=0
 				[ "$FS_MODE" = loading ] && pl=$s
 				[ "$FS_MODE" = saved ] && sc=$s
 				echo "read=1 hash=CAFEF00D sessionHash=CAFEF00D sentHash=CAFEF00D repairs=0 firstPerson=0 runtimePresets=$((1 + sc)) savedCopies=$sc | facesGivenUp=0 oursGivenUp=0 presetsPutBack=$pp presetsNamed=$pn putBackLoading=$pl oursRepaired=0 | player 1 sessionFace=$([ "$FS_MODE" = nowear ] && echo 00000000 || echo 5A2B3C4D) fit=own standin=$([ "$FS_MODE" = taken ] && [ "$s" = 1 ] && echo FF000802 || echo FF000801) ownBase=1 shown3d=1 agree=1 givenUp=0" ;;
 			"vm console save"*) echo 1 > "$FS/saved"; echo ran ;;
 			"vm console load"*) echo ran ;;
-			"vm ping") [ "$FS_MODE" = crash ] && [ "$(cat "$FS/saved")" = 1 ] && echo "" || echo pong ;;
+			"vm ping") [ "$FS_MODE" = crash ] && [ "$(<"$FS/saved")" = 1 ] && echo "" || echo pong ;;
 			"vm session leave") echo 0 > "$FS/in"; echo "left role=none" ;;
 			"vm session status") echo "role=friend connection=up welcomed=1" ;;
 			"vm strays") echo "strays=0 standins=1 presetActors=1" ;;

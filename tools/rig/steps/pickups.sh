@@ -295,7 +295,7 @@ _pk_tie() {
 	is_num "$hb" && is_num "$vb" && is_num "$h0" && is_num "$v0" || { fail "both: say how many of $b they have" "count was '$hb' and '$vb', bothTook '$h0' and '$v0'"; return 1; }
 	d=$(mktemp -d)
 	dc host "pickups take $ref" >"$d/host" & dc vm "pickups take $ref" >"$d/vm" & wait
-	h=$(cat "$d/host"); v=$(cat "$d/vm"); rm -rf "$d"
+	h=$(<"$d/host"); v=$(<"$d/vm"); rm -rf "$d"
 	[ "$h" = activated ] && [ "$v" = activated ] || { warn "both: take $ref in the same moment" "host '$h', vm '$v': one was too late, nothing judged"; return 0; }
 	if wait_until 10 pk_gone host "$ref" && wait_until 10 pk_gone vm "$ref"; then pass "both: $ref both took is in neither world" ""
 	else fail "both: $ref both took is in neither world" "$(pk_ref host "$ref" | cut -c1-120) | $(pk_ref vm "$ref" | cut -c1-120)"; fi

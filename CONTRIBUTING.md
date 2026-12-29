@@ -53,6 +53,7 @@ build/linux/x86_64/releasedbg/SkyrimCoopTests
 ```
 build/windows/x64/releasedbg/SkyrimCoopTests.exe            # all of them; the exit code is the number that failed
 build/windows/x64/releasedbg/SkyrimCoopTests.exe Protocol   # only tests whose name contains "Protocol"
+build/windows/x64/releasedbg/SkyrimCoopTests.exe --shard 1/4   # every fourth test; tools/run-tests.sh <program> <log> runs all shares at once
 ```
 
 - A change to `common/` comes with a test. The tests are plain functions registered with `TEST(...)` in `tests/Test.h`; `tests/ServerFixture.h` runs a whole server and several clients in memory through `tests/FakeTransport.h`.

@@ -96,7 +96,7 @@ KNOCKS_QUIET_WAIT=${KNOCKS_QUIET_WAIT:-12}  # s: a hold let go is not taken agai
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
 # kn_part <knocks last reply> <said|played|asked>: what that part names ("actor=... phase=... ..."); nothing when none
-kn_part() { local s; s=$(tr '|' '\n' <<<"$1" | sed 's/^ *//; s/ *$//' | sed -n "s/^$2 //p" | head -1); [[ $s == actor=* ]] && echo "$s"; }
+kn_part() { [[ "| $1 |" =~ "| $2 "(actor=[^|]*) ]] || return 1; local s=${BASH_REMATCH[1]}; printf '%s\n' "${s%"${s##*[! ]}"}"; }
 # kn_names <part> <side> <kind>: that part names that actor and kind (its down or its up)
 kn_names() { [[ $1 == "actor=$2 phase="*" kind=$3 "* ]]; }
 # kn_names_actor <part> <side>: that part names that actor
@@ -106,7 +106,7 @@ kn_names_actor() { [[ $1 == "actor=$2 "* ]]; }
 kn_get() { field "$2" "$(dc "$1" knocks)"; }
 # kn_refused_n <who> <verdict>: how many of the friends' downs that game refused for that verdict (`knocks` refused=busy:1,far:2;
 # 0 when none)
-kn_refused_n() { local n; n=$(tr ',' '\n' <<<"$(kn_get "$1" refused)" | sed -n "s/^$2://p" | head -1); echo "${n:-0}"; }
+kn_refused_n() { act_kind "$(kn_get "$1" refused)" "$2"; }
 # kn_rose <who> <field> <before>: that count rose since
 kn_rose() { pr_rose_n "$3" "$(kn_get "$1" "$2")"; }
 # kn_said <who> <saidDown before> <side> <kind>: that game said a knock down since, the last said that actor and kind
@@ -849,10 +849,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			{ [ "$FK_MODE" = gaveup ] || [ "$FK_MODE" = regrab ]; } && fk_inc "$m.gaveUp"
 			return 0
 		}
-		fk_inc() 
-{ echo $(( $(cat "$FK/$1") + ${2:-1} )) > "$FK/$1"; }
+		fk_inc() { echo $(( $(<"$FK/$1") + ${2:-1} )) > "$FK/$1"; }
 		fk_set() { echo "$2" > "$FK/$1"; }
-		fk_get() { cat "$FK/$1"; }
+		fk_get() { local v; IFS= read -r v < "$FK/$1"; echo "$v"; }
+		# fk_load <game>: all its values into FV at once. A reply shows some 25 of them, and is asked for thousands of times: a
+		# $( ) for each (a process of its own) was most of the five minutes this selftest took.
+		declare -gA FV=()
+		fk_load() { local f; for f in "$FK/$1".*; do IFS= read -r "FV[${f##*.}]" < "$f"; done; }
 		fk_other() { [ "$1" = vm ] && echo host || echo vm; }
 		fk_copy() {  # $1 game, $2 local: a copy there
 			if [ "$(fk_get swapped)" = "$2" ]; then case "$1 $2" in "host 0001B111"|"vm 0001A67C"|"vm 0001A6A0") return 0 ;; esac; return 1; fi
@@ -898,8 +901,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			return 0
 		}
 		fk_report() {
-			local g=$1
-			echo "knocks ours watched=1 saidDown=$(fk_get "$g.saidDown") saidUp=$(fk_get "$g.saidUp") saidPush=0 saidParalysis=0 launchMax=500 | theirs heard=1 played=$(fk_get "$g.played") playedPush=0 playedParalysis=0 inPlace=0 refused=$(case "$FK_MODE" in noplay) echo far:1 ;; busy) echo "already:1,busy:$(fk_get "$g.busy")" ;; *) echo none ;; esac) failed=0 joined=$(fk_get "$g.joined") took=$(fk_get "$g.took") keptDown=$(fk_get "$g.keptDown") letUp=$(fk_get "$g.letUp") ended=$(fk_get "$g.ended") noTake=$(fk_get "$g.noTake") gaveUp=$(fk_get "$g.gaveUp") released=0 died=0 handedOver=0 holdFull=0 upHeard=$(fk_get "$g.upHeard") upUnknown=0 restGapLast=$(fk_get "$g.restGapLast") restGapMax=600 heldNow=$(fk_get "$g.heldNow") waiting=0 late=0 dropped=0 | native copies=$(fk_get "$g.copies") standIns=0 asked=$(fk_get "$g.asked") askedParalysis=$(fk_get "$g.askedParalysis") askUpSent=$(fk_get "$g.askUpSent") quiet=0 quietLetGo=0 quietSkipped=0 | asks askHeard=1 applied=$(fk_get "$g.applied") askRefused=$([ "$FK_MODE" = noapply ] && echo busy:1 || echo none) paraApplied=$(fk_get "$g.paraApplied") paraMore=0 askUpHeard=1 askLetUp=$(fk_get "$g.askLetUp") askGaveUp=0 askLeft=0 askByCall=0 askKeptNow=$(fk_get "$g.askKept") | scale perMagnitude=120 learnt=0 ignored=0 speedLast=none wantedLast=none | savedBack=$(fk_get "$g.savedBack") eventsKept=$(fk_get "$g.eventsKept")"
+			local g=$1; fk_load "$g"
+			echo "knocks ours watched=1 saidDown=${FV[saidDown]} saidUp=${FV[saidUp]} saidPush=0 saidParalysis=0 launchMax=500 | theirs heard=1 played=${FV[played]} playedPush=0 playedParalysis=0 inPlace=0 refused=$(case "$FK_MODE" in noplay) echo far:1 ;; busy) echo "already:1,busy:${FV[busy]}" ;; *) echo none ;; esac) failed=0 joined=${FV[joined]} took=${FV[took]} keptDown=${FV[keptDown]} letUp=${FV[letUp]} ended=${FV[ended]} noTake=${FV[noTake]} gaveUp=${FV[gaveUp]} released=0 died=0 handedOver=0 holdFull=0 upHeard=${FV[upHeard]} upUnknown=0 restGapLast=${FV[restGapLast]} restGapMax=600 heldNow=${FV[heldNow]} waiting=0 late=0 dropped=0 | native copies=${FV[copies]} standIns=0 asked=${FV[asked]} askedParalysis=${FV[askedParalysis]} askUpSent=${FV[askUpSent]} quiet=0 quietLetGo=0 quietSkipped=0 | asks askHeard=1 applied=${FV[applied]} askRefused=$([ "$FK_MODE" = noapply ] && echo busy:1 || echo none) paraApplied=${FV[paraApplied]} paraMore=0 askUpHeard=1 askLetUp=${FV[askLetUp]} askGaveUp=0 askLeft=0 askByCall=0 askKeptNow=${FV[askKept]} | scale perMagnitude=120 learnt=0 ignored=0 speedLast=none wantedLast=none | savedBack=${FV[savedBack]} eventsKept=${FV[eventsKept]}"
 		}
 		fk_one() {  # $1 game, $2 the NPC
 			local role kind=human
@@ -946,8 +949,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					if fk_copy "$g" "$3" || [ "$(fk_get swapped)" = "$3" ]; then fk_para_over ask; echo "off id=$3 raised=1 paralysis=0.0"; return; fi
 					if [ "$(fk_get "$g.paraon")" = 1 ]; then fk_set "$g.paraon" 0; fk_up "$g" "$3" paralysis; fi
 					echo "off id=$3 raised=1 paralysis=0.0" ;;
-				*" knocks state "*) echo "state id=$3 knock=0 phase=$([ "$(fk_get "$g.lies")" = 1 ] && echo down || echo standing) resting=0 paralysis=$(fk_get "$g.paralysis") dead=0 held=$(fk_get "$g.held") kept=$(fk_get "$g.kept") askKept=$(fk_get "$g.askKept") quiet=0 askUpOwed=0 busy=$([ "$FK_MODE" = busynow ] && echo furniture || echo none) at=(0,0,0)" ;;
-				*" knocks last") echo "said $(fk_get "$g.lsaid") | played $(fk_get "$g.lplayed") | asked $(fk_get "$g.lasked")" ;;
+				*" knocks state "*) fk_load "$g"; echo "state id=$3 knock=0 phase=$([ "${FV[lies]}" = 1 ] && echo down || echo standing) resting=0 paralysis=${FV[paralysis]} dead=0 held=${FV[held]} kept=${FV[kept]} askKept=${FV[askKept]} quiet=0 askUpOwed=0 busy=$([ "$FK_MODE" = busynow ] && echo furniture || echo none) at=(0,0,0)" ;;
+				*" knocks last") fk_load "$g"; echo "said ${FV[lsaid]} | played ${FV[lplayed]} | asked ${FV[lasked]}" ;;
 				*" knocks list") echo "held=$(fk_get "$g.heldNow")" ;;
 				*" knocks holds") echo "holds none" ;;
 				*" knocks") fk_report "$g" ;;
@@ -961,7 +964,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				*) echo ok ;;
 			esac
 		}
-		log_since_mark() { [ "$(cat "$FK/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; return 0; }
+		log_since_mark() { [ "$(<"$FK/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; return 0; }
 		( A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null
 			eval "${FK_LEGS:-knocks_ways vm host}" >/dev/null 2>&1
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' | sed 's/ $//' )

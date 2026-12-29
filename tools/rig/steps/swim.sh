@@ -586,14 +586,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		FW=$d/fw.$RANDOM; mkdir -p "$FW"; FW_MODE=$1
 		echo "0 0" > "$FW/vm"; echo "300 0" > "$FW/host"; echo 0 > "$FW/swim"; echo 0 > "$FW/under"; echo 0 > "$FW/view"; echo 0 > "$FW/taken"; : > "$FW/dives"
 		echo 3 > "$FW/refl"; echo 0 > "$FW/moved"; echo 0 > "$FW/looks"
-		fw_set() { local was; was=$(cat "$FW/swim"); [ "$was" != "$1" ] && echo $(( $(cat "$FW/taken") + 1 )) > "$FW/taken"; echo "$1" > "$FW/swim"; }
+		fw_set() { local was; was=$(<"$FW/swim"); [ "$was" != "$1" ] && echo $(( $(<"$FW/taken") + 1 )) > "$FW/taken"; echo "$1" > "$FW/swim"; }
 		# fw_z <under>: the mover's own height; a short dive is 38 u, as a player in a game was seen to make
 		fw_z() { if [ "$1" != 1 ]; then echo -130; elif [ "$FW_MODE" = shortdive ] || { [ "$FW_MODE" = shortonce ] && [ "$(wc -l < "$FW/dives")" -le 1 ]; }; then echo -168; else echo -300; fi; }
 		# fw_body <swimming> <under> <view> <tips 0|1>: a body's rise as drawn
 		fw_body() { if [ "$1" = 0 ]; then echo 85; elif [ "$2" = 1 ] && [ "$4" = 1 ]; then echo $((10 + $3)); else echo 10; fi; }
 		fw_copies() {
 			local s m out="" ct=5 tk=1 rf=0 sh=w ft=0 nn=0 hn=0
-			s=$(cat "$FW/swim"); m=$(cat "$FW/moved")
+			s=$(<"$FW/swim"); m=$(<"$FW/moved")
 			[ "$FW_MODE" = copyrefused ] && { sh=-; rf=1; }
 			[ "$FW_MODE" = fishtold ] && ft=1
 			[ "$FW_MODE" = cow ] && nn=1
@@ -616,10 +616,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				fi
 				echo "walking to ($2,$3) from (0,0), 10 away, speed 1.00, radius 150" ;;
 			*" walkto") echo "not walking; last: arrived" ;;
-			"vm pad stick r 0 "[-0-9]*) set -- ${2#pad stick r 0 }; v=$(($(cat "$FW/view") + $1 * $2 / ${FW_TURN:-10})); [ "$FW_MODE" = noview ] || echo $((v < -75 ? -75 : v > 75 ? 75 : v)) > "$FW/view"; echo "stick r for $2 ms" ;;
+			"vm pad stick r 0 "[-0-9]*) set -- ${2#pad stick r 0 }; v=$(($(<"$FW/view") + $1 * $2 / ${FW_TURN:-10})); [ "$FW_MODE" = noview ] || echo $((v < -75 ? -75 : v > 75 ? 75 : v)) > "$FW/view"; echo "stick r for $2 ms" ;;
 			"vm pad stick l 0 1 "*)
-				v=$(cat "$FW/view")
-				if [ "$(cat "$FW/swim")" = 1 ] && [ "$FW_MODE" != nodive ]; then [ "$v" -lt 0 ] && { echo 1 > "$FW/under"; echo x >> "$FW/dives"; }; [ "$v" -gt 0 ] && echo 0 > "$FW/under"; fi
+				v=$(<"$FW/view")
+				if [ "$(<"$FW/swim")" = 1 ] && [ "$FW_MODE" != nodive ]; then [ "$v" -lt 0 ] && { echo 1 > "$FW/under"; echo x >> "$FW/dives"; }; [ "$v" -gt 0 ] && echo 0 > "$FW/under"; fi
 				echo "stick l for 4000 ms" ;;
 			*" where") echo "cell=00000000 world=0000003C pos=($(sed 's/ /,/' "$FW/$1"),-100) heading=1.000 speed=0 modal=0" ;;
 			"host standins") read -r s u < "$FW/vm"; [ "$FW_MODE" = standoff ] && s=$((s + 900))
@@ -630,12 +630,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				else echo "npcs=3 | 0001A67C local=0001A67C owner=1 role=copy kind=human at=(1,2,3) dead=0 child=0 | 0001A692 local=0001A692 owner=2 role=run kind=human at=(12,22,32) dead=0 child=0 | 0001A693 local=0001A693 owner=2 role=run kind=horse at=(13,23,33) dead=0 child=0"; fi ;;
 			"vm console "*".moveto player") echo 1 > "$FW/moved"; echo ran ;;
 			"vm swim")
-				s=$(cat "$FW/swim"); u=$(cat "$FW/under"); v=$(cat "$FW/view")
+				s=$(<"$FW/swim"); u=$(<"$FW/under"); v=$(<"$FW/view")
 				tip=1; [ "$FW_MODE" = bothstiff ] && tip=0
 				ob=$(fw_body "$s" "$u" "$v" "$tip")
 				echo "ours swimming=$s engineSwimming=$s inWater=$s under=$u engineUnder=$u submerged=0.70 charState=$([ "$s" = 1 ] && echo 5 || echo 0) z=$(fw_z "$u") water=-20 depth=110 pitch=$v body=$ob entered=1 left=1 dived=1 surfaced=1 heardIn=SwimStart heardOut=SwimStop heardDive=none heardSurface=none | copies swimming=0 under=0 shownSwimming=0 swimTaken=0 swimRefused=0 refloats=0" ;;
 			"host swim")
-				s=$(cat "$FW/swim"); u=$(cat "$FW/under"); v=$(cat "$FW/view"); tk=$(cat "$FW/taken"); rr=0; sh=$s; sw=$s; cs=$([ "$s" = 1 ] && echo 5 || echo 0); es=$s
+				s=$(<"$FW/swim"); u=$(<"$FW/under"); v=$(<"$FW/view"); tk=$(<"$FW/taken"); rr=0; sh=$s; sw=$s; cs=$([ "$s" = 1 ] && echo 5 || echo 0); es=$s
 				fz=$(fw_z "$u"); z=$fz
 				[ "$FW_MODE" = float ] && z=-130
 				[ "$FW_MODE" = nodepth ] && { fz=-130; z=-130; }
@@ -647,9 +647,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				[ "$FW_MODE" = noshow ] && { sh=0; sw=0; }
 				[ "$FW_MODE" = nocontrol ] && { cs=0; es=0; }
 				[ "$FW_MODE" = refused ] && rr=$tk
-				[ "$FW_MODE" = stuck ] && [ "$(cat "$FW/taken")" -ge 2 ] && { sh=1; sw=1; }
-				[ "$(cat "$FW/looks")" = 1 ] || sb=unseen; [ "$FW_MODE" = lost ] && [ "$u" = 1 ] && sb=unseen
-				rf=$(cat "$FW/refl"); [ "$FW_MODE" = jitter ] && [ "$s" = 1 ] && echo $((rf + 300)) > "$FW/refl"
+				[ "$FW_MODE" = stuck ] && [ "$(<"$FW/taken")" -ge 2 ] && { sh=1; sw=1; }
+				[ "$(<"$FW/looks")" = 1 ] || sb=unseen; [ "$FW_MODE" = lost ] && [ "$u" = 1 ] && sb=unseen
+				rf=$(<"$FW/refl"); [ "$FW_MODE" = jitter ] && [ "$s" = 1 ] && echo $((rf + 300)) > "$FW/refl"
 				echo "ours swimming=0 under=0 body=85 | player 1 standin=FF0008AE friendSwims=$s friendUnder=$fu shown=$([ "$sh" = 1 ] && echo w || echo -) swimming=$sw engineSwimming=$es inWater=$s charState=$cs z=$z friendZ=$fz depthErr=$((z - fz)) water=-20 pitch=$pt friendPitch=$v body=$sb swimTaken=$tk swimRefused=$rr swimNone=$([ "$FW_MODE" = noswim ] && echo 1 || echo 0) refloats=$rf drift=2 | copies swimming=0 under=0 shownSwimming=0 swimTaken=0 swimRefused=0 refloats=0$(fw_copies)" ;;
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fw$RANDOM; mkdir -p "$A_OUT"; a_init fw >/dev/null; swim_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )

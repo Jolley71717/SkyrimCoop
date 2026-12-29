@@ -420,8 +420,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	LIST="error: no talk is open"; t "left: the talk over" "$(tv_left_dests vm 00017F01 000C41D3 && echo yes || echo no)" yes
 	# tv_choose waits for the menu to take a press before it presses (the f14/f15 skip)
 	PRESSES=$d/presses; : >"$PRESSES"; echo 0 >"$d/asks"
-	dc() { case "$2" in 'travel topics') N=$(($(cat "$d/asks") + 1)); echo $N >"$d/asks"; if [ $N -lt 3 ]; then echo "topics=1 speaker=0 state=2 shown=0 progress=0"; else echo "topics=1 speaker=0 state=1 shown=1 progress=1"; fi ;;
-		'pad button'*) echo "$(cat "$d/asks") $2" >>"$PRESSES" ;; esac; }
+	dc() { case "$2" in 'travel topics') N=$(($(<"$d/asks") + 1)); echo $N >"$d/asks"; if [ $N -lt 3 ]; then echo "topics=1 speaker=0 state=2 shown=0 progress=0"; else echo "topics=1 speaker=0 state=1 shown=1 progress=1"; fi ;;
+		'pad button'*) echo "$(<"$d/asks") $2" >>"$PRESSES" ;; esac; }
 	tv_choose vm 1; t "choose: pressed only once the list is shown" "$(tr '\n' ',' <"$PRESSES")" "3 pad button down,3 pad button a,"
 	unset -f dc
 	unset -f dc
@@ -440,19 +440,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local w=$1 c=$2 p o; o=$(other "$w")
 		case "$c" in
 			where) read -r p <"$FK/$w.pos"; set -- $p; echo "cell=00000000 world=0000003C pos=($1,$2,$3) heading=0 menus=HUD_Menu modal=0" ;;
-			standins) if [ "${STAY:-0}" = 1 ]; then p="17225 -47204 0"; else read -r p <"$FK/$o.pos"; fi; set -- $p; echo "players=1 standins=1 leaving=0 detachedKept=$(cat "$FK/$w.dk") detachedNow=0 | player 2 standin=FF0008AE placed=1 dressed=1 at=($1,$(($2 + 100)),$3) heading=0" ;;
+			standins) if [ "${STAY:-0}" = 1 ]; then p="17225 -47204 0"; else read -r p <"$FK/$o.pos"; fi; set -- $p; echo "players=1 standins=1 leaving=0 detachedKept=$(<"$FK/$w.dk") detachedNow=0 | player 2 standin=FF0008AE placed=1 dressed=1 at=($1,$(($2 + 100)),$3) heading=0" ;;
 			"mapshare near"*) echo "$TN" ;;
 			"mapshare ref "*) p=$(mpos "${c#mapshare ref }"); set -- $p; echo -n "ref=${c#mapshare ref } visible=1 travel=1 world=0000003C at=($1,$2,$3) dist=1 named=1"
 				if [ "${LANDS:-0}" = 1 ]; then set -- $(mland "${c#mapshare ref }"); echo " lands=($1,$2,$3)"; else echo; fi ;;
 			"travel go "*) [ "$LAND" = 1 ] && mland "${c#travel go }" > "$FK/$w.pos"
-				[ "$LAND" = 1 ] && [ "${NODETACH:-0}" != 1 ] && echo $(($(cat "$FK/$w.dk") + 1)) > "$FK/$w.dk"
-				echo $(($(cat "$FK/$w.sent") + 1)) > "$FK/$w.sent"
-				if [ "$SHARE" = 1 ]; then echo $(($(cat "$FK/$o.offers") + 1)) > "$FK/$o.offers"; echo "${c#travel go }" > "$FK/$o.offer"; fi
+				[ "$LAND" = 1 ] && [ "${NODETACH:-0}" != 1 ] && echo $(($(<"$FK/$w.dk") + 1)) > "$FK/$w.dk"
+				echo $(($(<"$FK/$w.sent") + 1)) > "$FK/$w.sent"
+				if [ "$SHARE" = 1 ]; then echo $(($(<"$FK/$o.offers") + 1)) > "$FK/$o.offers"; echo "${c#travel go }" > "$FK/$o.offer"; fi
 				echo "going to ${c#travel go } (Game.FastTravel)" ;;
-			travel) echo "key=F7 installed=1 sent=$(cat "$FK/$w.sent") last=none heard=0 offers=$(cat "$FK/$w.offers") offer=$(cat "$FK/$w.offer") follows=$(cat "$FK/$w.follows") goes=0 controlsOff=0 placeOff=0 here=on refused: none" ;;
+			travel) echo "key=F7 installed=1 sent=$(<"$FK/$w.sent") last=none heard=0 offers=$(<"$FK/$w.offers") offer=$(<"$FK/$w.offer") follows=$(<"$FK/$w.follows") goes=0 controlsOff=0 placeOff=0 here=on refused: none" ;;
 			"pad unplug"|"pad off"|"walkto stop") echo ok ;;
-			"keys press f7 100") p=$(cat "$FK/$w.offer")
-				if [ "$p" != none ] && [ "${NOKEY:-0}" != 1 ]; then echo $(($(cat "$FK/$w.follows") + 1)) > "$FK/$w.follows"; mland "$p" | awk '{print $1+300, $2, $3}' > "$FK/$w.pos"; echo none > "$FK/$w.offer"; fi
+			"keys press f7 100") p=$(<"$FK/$w.offer")
+				if [ "$p" != none ] && [ "${NOKEY:-0}" != 1 ]; then echo $(($(<"$FK/$w.follows") + 1)) > "$FK/$w.follows"; mland "$p" | awk '{print $1+300, $2, $3}' > "$FK/$w.pos"; echo none > "$FK/$w.offer"; fi
 				echo "pressed f7" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
@@ -462,13 +462,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	fake 1; o=$(run 1 tv_way vm host)
 	t "way: a trip offered, followed, both there passes" "$(verdicts "$o")" "PASS=11 "
-	t "way: the host followed to the marker" "$(cat "$FK/host.pos")" "1782 -41162 0"
+	t "way: the host followed to the marker" "$(<"$FK/host.pos")" "1782 -41162 0"
 	fake 0; o=$(run 2 tv_way vm host)
-	t "way: no offer fails on the friend, and no key is pressed" "$(grep -c '^FAIL host: offered the vm.s fast travel' <<<"$o"),$(cat "$FK/host.follows")" 1,0
+	t "way: no offer fails on the friend, and no key is pressed" "$(grep -c '^FAIL host: offered the vm.s fast travel' <<<"$o"),$(<"$FK/host.follows")" 1,0
 	fake 1 0; o=$(run 3 tv_way vm host)
 	t "way: a trip the game never made is RIG, not FAIL" "$(grep -c '^RIG .*vm: fast travels to' <<<"$o"),$(grep -c '^FAIL ' <<<"$o")" 1,0
 	fake 1; echo "30000 -47204 0" > "$FK/host.pos"; o=$(run 4 tv_way vm host)
-	t "way: players apart before is RIG, and nobody travels" "$(grep -c '^RIG .*both: near each other' <<<"$o"),$(cat "$FK/vm.sent")" 1,0
+	t "way: players apart before is RIG, and nobody travels" "$(grep -c '^RIG .*both: near each other' <<<"$o"),$(<"$FK/vm.sent")" 1,0
 	fake 1; TN="near=1 | $M1"; o=$(run 5 tv_way vm host)
 	t "way: no marker far enough is a set-up missing" "$(grep -c '^RIGFAULT .*a marker both can fast travel to' <<<"$o"),$(grep -c '^FAIL ' <<<"$o")" 1,0
 	TN="near=4 | $M1 | $M2 | $M3 | $M4"

@@ -392,7 +392,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# forms_gear with both games faked: the wearer's looks go out, the watcher's stand-in shows the armor, then not
 	gear() {  # gear <standins with it on> <standins with it off>: both games' replies; the results' verdicts
 		FG_ON=$1; FG_OFF=$2; FG=$(mktemp); echo 0 > "$FG"   # a file: each reply is read in a subshell
-		dc() { local n; n=$(cat "$FG"); case "$2" in
+		dc() { local n; n=$(<"$FG"); case "$2" in
 			"forms armor"*) echo "id=06000D62 plugin=$FORMS_B local=D62 session=05000D62 back=06000D62 armor=1" ;;
 			"forms find"*) echo "id=05000D62 plugin=$FORMS_B local=D62" ;;
 			'session status') echo "role=x connection=up welcomed=1 looksSent=$n" ;;

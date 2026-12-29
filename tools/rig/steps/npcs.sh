@@ -720,7 +720,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the fight, faked: the runner's console sets the NPC on its player; the watcher's copy plays (or not)
 	fight() {  # fight <watcher plays: yes|no> <runner sends: yes|no> [<runner's NPC draws: yes|no>]: the fight's verdicts
 		FT=$d/ft; echo 0 > "$FT"; FT_PLAYS=$1; FT_SENDS=$2; FT_DRAWS=${3:-yes}; FT_AV=$d/ft.av; : > "$FT_AV"; FT_HP=$d/ft.hp; : > "$FT_HP"
-		dc() { local n; n=$(cat "$FT"); case "$2" in
+		dc() { local n; n=$(<"$FT"); case "$2" in
 			'npcs list') if [ "$1" = host ]; then
 					if [ "$n" -ge 1 ] && [ "$FT_DRAWS" = yes ]; then echo "${HOST_LIST/dead=0 child=0 weapon=0 combat=0/dead=0 child=0 weapon=1 combat=1}"; else echo "$HOST_LIST"; fi
 				elif [ "$n" -ge 1 ] && [ "$FT_PLAYS" = yes ]; then echo "${NEAR_LIST/played=3 refused=1/played=9 refused=1}"; else echo "$NEAR_LIST"; fi ;;
@@ -751,7 +751,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the summon, faked: the pad's cast makes one (or only the console's does); the watcher shows it, then takes it away
 	spawn() {  # spawn <made by: pad|console|none|refused (the console refuses its cast)> <watcher shows: yes|no>: the summon's verdicts
 		SP=$d/sp; echo 0 > "$SP"; SP_BY=$1; SP_SHOWS=$2
-		dc() { local n; n=$(cat "$SP"); case "$2" in
+		dc() { local n; n=$(<"$SP"); case "$2" in
 			'npcs list') if [ "$1" = host ]; then [ "$n" -ge 1 ] && [ "$n" -lt 3 ] && echo "npcs=1 | FF000900 spawner=1 local=FF000900 owner=1 role=run kind=summon at=(150,250,0) dead=0" || echo 'npcs=0'
 				elif [ "$n" = 1 ] && [ "$SP_SHOWS" = yes ]; then echo "npcs=1 | FF000900 spawner=1 local=FF000B00 owner=1 role=copy kind=? at=(150,250,0) dead=0 runner=1 mode=mirror apart=0 played=0 refused=0 gear=0 geared=0"
 				else echo 'npcs=0'; fi ;;
@@ -792,7 +792,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the hand-over, faked: the walker walks the route, then the books say the stayer runs what it ran
 	ho() {  # ho <host list after the walk> <vm list after the walk>: the hand-over's verdicts
 		HO_N=$d/ho_n; echo 0 > "$HO_N"; HO_AFTER_H=$1; HO_AFTER_V=$2
-		dc() { local n; n=$(cat "$HO_N"); case "$2" in
+		dc() { local n; n=$(<"$HO_N"); case "$2" in
 			'npcs list') if [ "$n" -ge 1 ]; then if [ "$1" = host ]; then echo "$HO_AFTER_H"; else echo "$HO_AFTER_V"; fi
 				elif [ "$1" = host ]; then echo "$HOST_LIST"; else echo "$NEAR_LIST"; fi ;;
 			'session status') if [ "$1" = host ]; then echo 'player=1'; else echo 'player=2'; fi ;;
