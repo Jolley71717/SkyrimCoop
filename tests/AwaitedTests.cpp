@@ -66,16 +66,24 @@ TEST("awaited: they are put there once and given time, seldom after a few times,
 	const auto          start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
 	const Seen          there{ .from = true, .there = true, .away = 10.0f };
 	CHECK(watch.Look(row, there, start) == Do::kNothing);
+	CHECK(watch.Look(row, OFF, start - seconds{ 1 }) == Do::kNothing);  // a fragment may be about to switch them on
 	CHECK(watch.Look(row, OFF, start) == Do::kPlace);
 	CHECK(watch.Look(row, OFF, start + seconds{ 9 }) == Do::kNothing);
 	CHECK(watch.Look(row, OFF, start + seconds{ 10 }) == Do::kPlace);
 	CHECK(watch.Look(row, there, start + seconds{ 11 }) == Do::kNothing);  // there for a moment: the tries still count
+	CHECK(watch.Look(row, OFF, start + seconds{ 12 }) == Do::kNothing);
 	CHECK(watch.Look(row, OFF, start + seconds{ 20 }) == Do::kPlace);
 	CHECK(watch.Look(row, OFF, start + seconds{ 79 }) == Do::kNothing);  // not for ever so often
 	CHECK(watch.Look(row, OFF, start + seconds{ 80 }) == Do::kPlace);
 	CHECK(watch.Look(row, there, start + seconds{ 90 }) == Do::kNothing);
-	CHECK(watch.Look(row, OFF, start + seconds{ 91 }) == Do::kPlace);
+	CHECK(watch.Look(row, OFF, start + seconds{ 91 }) == Do::kNothing);
+	CHECK(watch.Look(row, OFF, start + seconds{ 92 }) == Do::kPlace);
 	CHECK(watch.Tries() == 1);
+
+	AwaitedRule::Watch brought;  // one look between a fragment's raise and its enable
+	CHECK(brought.Look(row, OFF, start) == Do::kNothing);
+	CHECK(brought.Look(row, there, start + seconds{ 1 }) == Do::kNothing);
+	CHECK(brought.Look(row, OFF, start + seconds{ 2 }) == Do::kNothing);
 }
 
 TEST("awaited: whoever had Odahviing in the trap is gone before the stage that says so: our game sets it, not while their scene may still")
@@ -109,7 +117,8 @@ TEST("awaited: whoever had Odahviing in the trap is gone before the stage that s
 	}
 	auto done = sprung;
 	done.from = true;
-	CHECK(watch.Look(row, done, start + seconds{ 60 }) == Do::kPlace);
+	CHECK(watch.Look(row, done, start + seconds{ 60 }) == Do::kNothing);
+	CHECK(watch.Look(row, done, start + seconds{ 61 }) == Do::kPlace);
 }
 
 TEST("awaited: his scene, still before the step that ends in the stage though the stage is done, is ended after a while")
@@ -227,6 +236,7 @@ TEST("awaited: Durnehviir, switched off after a friend's stage raised him, is pu
 	CHECK(row->from == 10 && row->until == 30 && row->plugin == "Dawnguard.esm");
 	const auto start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
 	AwaitedRule::Watch watch;
+	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .off = true, .away = 0.0f }, start - seconds{ 1 }) == Do::kNothing);
 	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .off = true, .away = 0.0f }, start) == Do::kPlace);
 	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .away = 0.0f }, start + seconds{ 1 }) == Do::kNothing);
 	AwaitedRule::Watch dead;

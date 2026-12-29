@@ -86,6 +86,7 @@ namespace AwaitedRule
 	inline constexpr std::chrono::seconds SETTLES{ 10 };   // for the script engine to have done it, and the game to have it stand there
 	inline constexpr int                  MOST_TRIES = 3;  // so soon after one another
 	inline constexpr std::chrono::seconds LATER{ 60 };     // after those: a script of the quest may take them away for as long as our player is elsewhere
+	inline constexpr int                  MISSING_LOOKS = 2;  // in a row: a fragment that brings them raises them first and switches them on a moment later
 	inline constexpr int                  STAGE_LOOKS = 60;  // looks in a row, one a second of play: the caller's scene has set it long before
 	inline constexpr int                  SCENE_LOOKS = 30;
 
@@ -100,7 +101,8 @@ namespace AwaitedRule
 				unended = 0;
 				return Do::kSetStage;
 			}
-			if (!Missing(a_row, a_seen)) {
+			missing = Missing(a_row, a_seen) ? missing + 1 : 0;
+			if (missing == 0) {
 				if (!placed || a_now - *placed >= SETTLES) {
 					placed.reset();
 					tries = 0;
@@ -111,7 +113,7 @@ namespace AwaitedRule
 				}
 				return Do::kNothing;
 			}
-			if (placed && a_now - *placed < (tries < MOST_TRIES ? SETTLES : LATER)) {
+			if (missing < MISSING_LOOKS || (placed && a_now - *placed < (tries < MOST_TRIES ? SETTLES : LATER))) {
 				return Do::kNothing;
 			}
 			++tries;
@@ -123,6 +125,7 @@ namespace AwaitedRule
 	private:
 		std::optional<Clock::time_point> placed;
 		int                              tries = 0;
+		int                              missing = 0;  // looks in a row
 		int                              unended = 0;  // looks in a row
 		int                              stands = 0;
 	};

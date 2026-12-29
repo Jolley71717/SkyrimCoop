@@ -174,8 +174,9 @@ namespace NpcSync
 	// For bodies (src/game/Bodies.h), main thread: the NPCs whose deaths this game said since the last call (every one:
 	// one it ran as it died, and one that died here while nobody ran it, said once its claim was granted).
 	[[nodiscard]] std::vector<Protocol::NpcKey>                                    TakeDeathsSaid();
-	// A quest stage's fragment asks the script engine to raise a_id, now (Keeps; any thread). a_friends: a friend's stage.
-	void                                                                           StageRaised(RE::FormID a_id, RE::FormID a_quest, bool a_friends);
+	// A quest stage's fragment asks the script engine to raise a_id, now (Keeps; any thread). a_friends: a friend's stage,
+	// whose word was heard at a_heard (none: now).
+	void                                                                           StageRaised(RE::FormID a_id, RE::FormID a_quest, bool a_friends, std::chrono::steady_clock::time_point a_heard);
 	// Whether the session has an NPC dead: its runner's word, until one that lives again is said (a raise, or its next life).
 	[[nodiscard]] bool                                                             DeadInSession(const Protocol::NpcKey& a_key);
 	// For projectiles (src/game/Shots.h): whether a_actor is a copy this game moves by its runner's states now (any

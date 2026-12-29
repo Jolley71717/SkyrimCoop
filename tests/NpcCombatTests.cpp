@@ -2583,35 +2583,59 @@ TEST("npc combat rules: a stage's word that it raises one is kept, loaded or not
 	}
 }
 
-TEST("npc combat rules: a stage's raise ends the session's death; a friend's stage made here late does not undo a death after a raise")
+TEST("npc combat rules: a stage's raise ends the session's death; a friend's stage made here late does not undo a death heard after it")
 {
 	using CopyHealth::DeadLooks;
 	using CopyHealth::Raises;
 	using CopyHealth::SessionDead;
-	const Raises::Word ours{ .quest = 1, .friends = false };
-	const Raises::Word friends{ .quest = 1, .friends = true };
-	SessionDead        dead;
-	CHECK(dead.Word({ .key = GUARD, .killer = 1 }, 1));
+	const auto     t = CopyHealth::Clock::time_point{} + 100s;
+	constexpr auto QUEST = 0x0200C73Au;
+	// The note as it is seen alive here: a friend's stage heard at a_heard and made at a_made; ours as it runs.
+	const auto word = [&](bool a_friends, CopyHealth::Clock::time_point a_heard, CopyHealth::Clock::time_point a_made) {
+		Raises raises;
+		raises.Asked(GUARD.id, QUEST, a_friends, a_made, a_heard);
+		const auto told = raises.Told(GUARD.id, false, false, a_made + 1s);
+		return told ? *told : Raises::Word{};
+	};
+	const auto friends = word(true, t, t + 2min);
+	CHECK(friends.friends && friends.heard == t && friends.at == t + 2min);
+	const auto ours = word(false, {}, t);
+	CHECK(!ours.friends && ours.heard == t);
+
+	SessionDead dead;
+	CHECK(dead.Word({ .key = GUARD, .killer = 1 }, 1, 0, t - 10s));
 	CHECK(dead.RaisedBy(GUARD, friends, true));
 	CHECK(dead.RaisedBy(GUARD, ours, true));
 	CHECK(!dead.RaisedBy(GUARD, ours, false));  // a quest each player has alone
 	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));  // everybody else the session has dead stays dead
-	dead.Rose(GUARD);
-	CHECK(!dead.dead.contains(GUARD) && !dead.ours.contains(GUARD));
-	CHECK(dead.Word({ .key = GUARD, .killer = 2 }, 1));  // the next, real death
-	CHECK(!dead.RaisedBy(GUARD, friends, true));
-	CHECK(dead.RaisedBy(GUARD, ours, true));  // our own stage is set as it runs
-	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));
-	dead.Clear();
+	CHECK(dead.Word({ .key = GUARD, .killer = 1 }, 1, 0, t + 1min));  // the same death, said again
 	CHECK(dead.RaisedBy(GUARD, friends, true));
 
-	SessionDead next;  // its cell's next life is one too
-	CHECK(next.Word({ .key = GUARD, .killer = 0 }, 1));
-	CHECK(next.NextLife(GUARD, 1));
+	// The stage raises one who lives, our player is in a talk, the friend kills them, and only then is it made here.
+	SessionDead boss;
+	CHECK(boss.Word({ .key = GUARD, .killer = 2 }, 1, 0, t + 1min));
+	CHECK(!boss.RaisedBy(GUARD, friends, true));
+	CHECK(boss.RaisedBy(GUARD, ours, true));
+	CHECK(boss.Kills(GUARD, DeadLooks::kRisen, false));
+	// ... or this game does, which runs them.
+	SessionDead own;
+	own.Said({ .key = GUARD, .killer = 1 }, t + 1min);
+	CHECK(own.dead.contains(GUARD) && own.ours.contains(GUARD));
+	CHECK(!own.RaisedBy(GUARD, friends, true));
+
+	// Had back by the session and dead anew since: the new death's time counts, and a stage heard after that one raises them.
+	dead.Rose(GUARD);
+	CHECK(!dead.dead.contains(GUARD) && !dead.ours.contains(GUARD) && dead.since.empty());
+	CHECK(dead.Word({ .key = GUARD, .killer = 2 }, 1, 0, t + 1min));
+	CHECK(!dead.RaisedBy(GUARD, friends, true));
+	CHECK(dead.RaisedBy(GUARD, word(true, t + 2min, t + 3min), true));
+	dead.Clear();
+	CHECK(dead.since.empty());
+
+	SessionDead next;  // a death of their cell's next life is another
+	CHECK(next.Word({ .key = GUARD, .killer = 0 }, 1, 0, t - 10s));
+	CHECK(next.Word({ .key = GUARD, .killer = 0, .life = 1 }, 1, 1, t + 1min));
 	CHECK(!next.RaisedBy(GUARD, friends, true));
-	SessionDead never;  // one never dead here is no risen one
-	never.Rose(GUARD);
-	CHECK(never.RaisedBy(GUARD, friends, true));
 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
@@ -2619,4 +2643,9 @@ TEST("npc combat rules: a stage's raise ends the session's death; a friend's sta
 	CHECK(code.contains("theDead.RaisedBy(key, *word, QuestSync::SharesQuest(word->quest))"));
 	CHECK(code.contains("raises.Died(death.key.id);"));
 	CHECK(code.contains("theDead.Rose(npc.key);"));
+	CHECK(code.contains("theDead.Said(death, a_now);"));
+	CHECK(code.contains("SharedRolls::SessionLife(death.key.id), Clock::now())"));
+	CHECK(code.contains("raises.Asked(a_id, a_quest, a_friends, Clock::now(), a_heard);"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp")).contains("whose != KeepRules::Whose::kOurs, whose.heard);"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp")).contains("step->want.nearAtStep, step->want.came);"));
 }

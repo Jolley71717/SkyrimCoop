@@ -1611,6 +1611,7 @@ TEST("quest maker: a word heard in a load is not moved on past now")
 	const auto step = maker.Next(T0 + 8s + QuestRules::FAR_WAIT, game.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
+	CHECK(step->want.came == T0 + 6s);  // when it was heard, for what else was heard since
 }
 
 TEST("quest maker: a quest's later stages wait for our player's own scene in it to end, as long as the scene's end would")

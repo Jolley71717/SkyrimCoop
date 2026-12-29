@@ -519,4 +519,8 @@ TEST("keep raises: a stage's fragment set now raises for the session, one caught
 	marks.Fragment(ELDER, "Fragment_7", marks.WhoseStage(ELDER, 25, false, T0 + 1s));
 	CHECK(marks.Runs(ELDER, "Fragment_7").before);
 	CHECK(!(By{ Whose::kOurs, true, true }.before));
+	// ... and a stage says when it was heard, to what its fragment raises (CopyHealth::Raises).
+	marks.Stage(ELDER, 30, T0 + 5min, By{ Whose::kSession, false, false, T0 });
+	marks.Fragment(ELDER, "Fragment_8", marks.WhoseStage(ELDER, 30, false, T0 + 5min + 1s));
+	CHECK(marks.Runs(ELDER, "Fragment_8").heard == T0);
 }

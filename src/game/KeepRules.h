@@ -374,10 +374,11 @@ namespace KeepRules
 		Whose whose = Whose::kOurs;
 		bool  away = false;
 		bool  before = false;  // done before now, nobody knows when: a stage caught up with
+		Clock::time_point heard{};  // when the session's word of it was heard, which may be long before it is made here; none: as it runs
 
 		constexpr By() = default;
-		constexpr By(Whose a_whose, bool a_away = false, bool a_before = false) :
-			whose(a_whose), away(a_away && a_whose != Whose::kOurs), before(a_before && a_whose != Whose::kOurs) {}
+		constexpr By(Whose a_whose, bool a_away = false, bool a_before = false, Clock::time_point a_heard = {}) :
+			whose(a_whose), away(a_away && a_whose != Whose::kOurs), before(a_before && a_whose != Whose::kOurs), heard(a_whose != Whose::kOurs ? a_heard : Clock::time_point{}) {}
 		constexpr operator Whose() const { return whose; }
 	};
 

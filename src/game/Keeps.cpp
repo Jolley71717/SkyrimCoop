@@ -623,7 +623,7 @@ namespace Keeps
 					whose = WhoseIs(origin);
 				}
 				if (who && !origin.object && KeepRules::StageRaises(origin.quest, origin.line, origin.scene, origin.function, whose)) {
-					NpcSync::StageRaised(who->GetFormID(), origin.quest, whose != KeepRules::Whose::kOurs);
+					NpcSync::StageRaised(who->GetFormID(), origin.quest, whose != KeepRules::Whose::kOurs, whose.heard);
 				}
 				return true;
 			}
@@ -1324,14 +1324,14 @@ namespace Keeps
 		}
 	}
 
-	bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near, bool a_now)
+	bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near, bool a_now, Clock::time_point a_heard)
 	{
 		if (!installed || !a_quest) {
 			return false;
 		}
 		AskAll();
 		const auto      now = Clock::now();
-		const KeepRules::By whose{ a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession, !a_near, !a_now };
+		const KeepRules::By whose{ a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession, !a_near, !a_now, a_heard };
 		const bool whole = Whole();
 		std::lock_guard guard{ lock };
 		marks.Stage(a_quest->GetFormID(), a_stage, now, whose);

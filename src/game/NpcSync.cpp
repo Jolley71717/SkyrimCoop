@@ -4614,8 +4614,7 @@ namespace NpcSync
 						if (!key.IsSpawn()) {
 							SharedRolls::Died(key.id, death.life, death.ago, true);
 						}
-						sessionDead[key] = death;
-						ourDeaths.insert(key);
+						theDead.Said(death, a_now);
 						if (deathsSaid.size() < 256) {
 							deathsSaid.push_back(key);
 						}
@@ -5739,7 +5738,7 @@ namespace NpcSync
 		for (const auto& death : a_msg.deaths) {
 			++counts.deathsIn;
 			const bool news = !sessionDead.contains(death.key);
-			if (!theDead.Word(death, ourId, death.key.IsSpawn() ? 0 : SharedRolls::SessionLife(death.key.id))) {
+			if (!theDead.Word(death, ourId, death.key.IsSpawn() ? 0 : SharedRolls::SessionLife(death.key.id), Clock::now())) {
 				continue;  // of a life that is over; or a spawn of our own: this game said it, and what lives here under its id by now is another one
 			}
 			if (news) {
@@ -5769,10 +5768,10 @@ namespace NpcSync
 		}
 	}
 
-	void StageRaised(RE::FormID a_id, RE::FormID a_quest, bool a_friends)
+	void StageRaised(RE::FormID a_id, RE::FormID a_quest, bool a_friends, Clock::time_point a_heard)
 	{
 		std::scoped_lock l{ raiseLock };
-		raises.Asked(a_id, a_quest, a_friends, Clock::now());
+		raises.Asked(a_id, a_quest, a_friends, Clock::now(), a_heard);
 	}
 
 	void NextLives()
