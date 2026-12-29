@@ -1,0 +1,151 @@
+# "Beyond Death" (DLC1VQ05) for two: the wall before Valerica, and Durnehviir after his death (docs/DESIGN.md, "The game's own quest
+# faults", "Who a quest has waiting", and the raises under "A body is the host's save's"). About 9 minutes.
+#   tools\fastlane\fastlane.ps1 beyond
+#
+# CLAIM    With the quest at 50 our player walks through where the wall stood, whoever set the stage. Durnehviir, dead in the session and
+#          raised by a stage where nobody is, lives on his perch and speaks with our player. One who is only dead stays dead.
+# COVERS   QuestMendRules::OpensBarrier, KeepRules::StageRaises, CopyHealth::Raises (Asked, Told), CopyHealth::SessionDead (RaisedBy),
+#          AwaitedRule::ROWS (Durnehviir).
+# ENGINE   The marker 020154B6 is what the wall's parts follow. DLC1VQDragon (0200C73A) 10 raises him, moves him to 02011580 and switches
+#          him on; it is set by the script of his death, some seconds after it.
+# SCENE    By the console: the quest at 29, later at 70, and his death at our player's hand. The friend is a bot. Our player walks by the pad.
+# BREAK    On 0.8.4 the first two were played: the marker stays on and our player stands at the wall; Durnehviir is killed again as he loads,
+#          and the activate key opens his body. The unit tests, red without each rule.
+# RUN      All four steps in one start of the game on 1.7.104, at a000885d. One check failed by the lane's own fault (it wanted the body of one
+#          who turns to ash) and was changed since, held against that log. 1.5.97 was not played.
+# BACK     It writes a save of its own (SkyrimCoopLaneBeyond). Load a save after it.
+# Not in the lane: a second real game; his death while a friend's game runs him and our player is by; the summons he teaches.
+title beyond death, for two
+
+step setup
+need game
+dev godmode on
+dev session leave
+wait 3
+dev quest DLC1VQ05
+need reply 'quest=DLC1VQ05 .*current=0 ' -- not begun
+dev console player.moveto 02003B92
+wait 10
+expect engine 14 3d == 1 60
+dev console startquest DLC1NPCMentalModel -- scene: Serana's own quest, which holds her for this one
+dev console startquest DLC1VQ05
+wait 5
+dev console setstage DLC1VQ05 10
+wait 3
+dev console setstage DLC1VQ05 29 -- scene: the keepers live
+wait 5
+dev quest DLC1VQ05
+need reply 'quest=DLC1VQ05 .*enabled=1 .*current=29 '
+dev refs is 020154B6
+need reply 'enabled=1 ' -- scene: the wall stands, and nothing of ours took it away yet
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+
+step barrier
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0 --worldspace 02001408 --x 7900 --y 11200 --z 1843 --radius 0 --seconds 600
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 3
+dev refs is 020154B6
+need reply 'enabled=1 '
+tell bot:friend queststage 2002850 50 -- the friend had the talk that skips 40
+wait until game 'Quests: made DLC1VQ05 stage 50 here' 20 -- happened
+wait until game 'Mends: the barrier before Valerica is taken away' 10 -- happened
+wait 2
+dev refs is 020154B6
+expect reply 'enabled=0 ' -- check: off
+place 14 7150 10590 1836 45
+wait 2
+dev walkto 7760 11200 0.7 60 15
+wait 16
+dev where
+expect reply 'pos=\(77[0-9]{2},11[0-9]{3},' -- check: our player walked through; before the mend they stood at (7459,10899)
+dev walkto stop
+tell bot:friend quit
+dev console save SkyrimCoopLaneBeyond
+wait until game 'Save: saving .SkyrimCoopLaneBeyond' 10
+wait 4
+
+step perch
+need game
+dev console player.moveto 0200541B -- scene: the Boneyard
+wait 10
+expect engine 14 3d == 1 60
+bot friend --live 1 --cell 0 --worldspace 02001408 --x 6541 --y 9629 --z 1848 --radius 0 --seconds 900
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+place 14 1700 1300 43 45
+tell bot:friend claim 2004C72 fight -- scene: one of the Soul Cairn's own, by the perch, dies in the friend's game
+wait until bot:friend 'owner 02004C72 player [0-9]+ \(ours\)' 25
+wait 2
+tell bot:friend died 2004C72
+wait 3
+dev console setstage DLC1VQ05 70
+wait until game 'NPCs: 02007A31 is run here now' 20 -- happened: he is here
+dev console 02007A31.kill -- scene: our player's kill, in the air: he falls once our player has left
+wait 5
+dev console player.moveto 020071EC -- scene: in the Soul Cairn, far from the perch
+wait until game 'NPCs: 02007A31 died here' 30 -- happened
+wait 8
+expect engine 14 3d == 1 60
+watch 60 'current=10' 'quest DLC1VQDragon' 'current=\S+'
+need reply 'current=10' -- scene: the script of his death has come to its end
+wait 3
+dev refs is 02007A31
+need reply 'enabled=1 ' -- scene: raised, on his perch, some 22000 units from our player
+dev console player.moveto 02011580
+wait 8
+expect engine 14 3d == 1 60
+wait until game 'NPCs: 02007A31 lives here by a stage of the quest 0200C73A .ours.' 30 -- happened
+wait until game 'NPCs: 02007A31 is dead in the session and was raised here' 5 -- happened
+wait 10
+expect engine 02007A31 life == 0 -- check: he lives
+dev use 02007A31 -- our player talks with him, as the activate key does
+wait 6
+dev talk
+expect reply 'partner=02007A31' -- check: and he answers
+dev console player.moveto 02004C72
+wait 8
+expect engine 14 3d == 1 60
+wait until game 'NPCs: 02004C72 is dead in the session .*: killed' 5 -- happened: alive here as he loaded; ash two seconds later, by the game's own script
+expect engine 02004C72 life != 0 15 -- check: one who only died is dead here
+wait 15
+expect engine 02004C72 life != 0 -- check: and stays so, our player beside them
+
+step friends
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneBeyond
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev quest DLC1VQDragon
+need reply 'current=0 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0 --worldspace 0200528D --x 2000 --y 1700 --z 43 --radius 0 --seconds 900
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 3
+tell bot:friend claim 2007A31 fight -- scene: he dies in the friend's game, our player far away
+wait until bot:friend 'owner 02007A31 player [0-9]+ \(ours\)' 25
+wait 2
+tell bot:friend died 2007A31
+wait 5
+tell bot:friend queststage 200C73A 10
+wait until game 'Quests: made DLC1VQDragon stage 10 here' 20 -- happened
+wait 3
+dev console player.moveto 02011580
+wait 8
+expect engine 14 3d == 1 60
+wait until game 'NPCs: 02007A31 lives here by a stage of the quest 0200C73A .a friend.s.' 30 -- happened
+wait 10
+expect engine 02007A31 life == 0 -- check: he lives here too
+dev talk
+expect reply 'partner=02007A31' -- check: he greets our player
+dev console 02007A31.disable -- scene: as the script of his death does it here when the friend's stage came first
+wait until game 'Quests: Durnehviir .02007A31. was off here though DLC1VQDragon 10 is done' 30 -- happened
+wait 5
+dev refs is 02007A31
+expect reply 'enabled=1 ' -- check: on again
+expect engine 02007A31 life == 0 -- check
