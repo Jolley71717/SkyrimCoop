@@ -1,3 +1,24 @@
+# The end of the Thieves Guild for two: the armour of the Nightingales, the walks of Karliah and Brynjolf, and the flooded hall
+# (docs/DESIGN.md, "The end of the Thieves Guild"). About 19 minutes.
+#   tools\fastlane\fastlane.ps1 guild
+#
+# CLAIM    A friend ahead of our player leaves them nowhere stuck in TG08A and TG08B: the walks are counted with Karliah run here and
+#          Brynjolf by the friend; the armour comes once to a player whose stone was shut by the friend's 45, and not to one who had it,
+#          also over a save and a load; the hall's water rises and its rocks go for one who dropped in late.
+# COVERS   GuildEndRules::FloodWatch, StoneWatch, WalkWatch, GateWatch, Shakes; SafeSpot::Drowned.
+# ENGINE   The four pieces are lists by level: the counts are of the pieces a character below level 19 gets. The water is 00052BCE, the
+#          rocks 00000EB1. 60 is set by a box behind the rocks; a friend's 60 can come while our own water is still low.
+# SCENE    By the console: both quests begun and set on, our player and Karliah put at their places: carried past the gate, she
+#          pulls no bar, as if a friend's game ran her.
+#          The friend is a bot that says stages and holds Brynjolf at a place.
+# BREAK    On the build before (fd3bfb93), three game starts: with the friend's 45 first the stone gave nothing; neither 42 nor 55 came
+#          with the two run by two games; the water lay at -7640 for as long as was looked, and 60 changed nothing. Before the
+#          gate had its rule (b931e8d1) our player and Brynjolf were stopped by it. The unit tests, red without each rule.
+# RUN      All steps in one start of the game on 1.7.104, at 66936424: 84 checks passed, one was red. In `circle` the oath began by the
+#          game's own count before ours was due; that wait now takes either, and was not played again. 1.5.97 was not played.
+# BACK     It writes saves of its own (SkyrimCoopLaneGuild*). Load a save after it.
+# Not in the lane: a second real game; the fight with Mercer, his body and what is taken from it; our player swimming up and through the
+# way out by themselves (the door is used by the tool); the oath's scene; the walk at 10; the sound of the shakes.
 title the end of the Thieves Guild, for two
 
 step setup
@@ -84,7 +105,7 @@ expect reply 'copy=1 ' -- still the friend's, at his circle
 dev console setstage TG08A 52
 dev script 000C698A
 expect reply '::isOpen_var=0 ' -- shut: nobody pulled its bar here
-wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 52' 40
+wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 52|Scenes: 00058EED plays here' 40 -- the oath's scene, by our count or by the game's own
 wait until game 'GuildEnd: the gate to the oath stood shut' 20
 wait 5
 dev quest TG08A

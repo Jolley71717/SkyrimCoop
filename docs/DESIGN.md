@@ -1458,7 +1458,7 @@ Some quests of the game can stop, or leave the player where they can't go on, wi
 
 Two things around them. A save made while the water rises goes on rising once loaded, and the water's script then opens the rocks by itself. And with the whole group down, a place that water has come over since our player stood there is not taken for the new start ("The whole group down").
 
-`downed` counts them (`guild: water= raised= opened= armour= walks= gates=`), and `keeps` the shakes left out (`farShakes=`).
+`downed` counts them (`guild: water= raised= opened= armour= walks= gates=`), and `keeps` the shakes left out (`farShakes=`). Seen in one real game on 1.7.104 with a bot as the friend, in the fast lane `guild`: the water, the rocks, the armour over a save and a load, the walks also after the friend left, the gate, and the shakes left out. Not seen: a second real game, the fight with Mercer itself, and our player swimming out by themselves.
 
 ## Scenes that move a quest
 
