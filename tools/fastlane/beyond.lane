@@ -19,7 +19,8 @@
 # FIGHT    Our player comes to the perch with an enemy of the Soul Cairn after them. Durnehviir joins their fight, and the game ends his talk for
 #          it (+6C93B0), alone and beside a friend alike.
 # BACK     It writes a save of its own (SkyrimCoopLaneBeyond). Load a save after it.
-# Not in the lane: a second real game; his death while a friend's game runs him and our player is by; the summons he teaches.
+# Not in the lane: a second real game; his death while a friend's game runs him and our player is by; a stage heard late, or a death just
+#          after its stage; his body lying near our player as he is raised; the summons he teaches.
 title beyond death, for two
 
 step setup
@@ -103,7 +104,7 @@ wait 8
 expect engine 14 3d == 1 60
 wait until game 'NPCs: 02007A31 lives here by a stage of the quest 0200C73A .ours.' 30 -- happened
 wait until game 'NPCs: 02007A31 is dead in the session and was raised here' 5 -- happened
-wait until game 'NPCs: 02004C72 is dead in the session .*: killed' 5 -- happened: alive here as he loaded; ash two seconds later, by the game's own script
+expect log game 'NPCs: 02004C72 is dead in the session .*: killed' -- happened: alive here as he loaded; ash two seconds later, by the game's own script
 wait 10
 expect engine 02007A31 life == 0 -- check: he lives
 dev use 02007A31 -- our player talks with him, as the activate key does

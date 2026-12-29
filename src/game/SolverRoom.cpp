@@ -114,5 +114,8 @@ namespace SolverRoom
 			const auto buffer = Read(*reinterpret_cast<const Keeper*>(system + KEEPER));
 			return (buffer.end - buffer.start) >> 20;
 		}());
+		if (const auto type = RE::GetINISetting("iSimType:HAVOK"); type && SolverRoomRules::OtherStep(type->GetInteger())) {
+			logs::warn("{}: this game's ini has iSimType {}, the physics' multithreaded step, which this does not cover: a heap of too many bodies can still stop the game", WHO, type->GetInteger());
+		}
 	}
 }
