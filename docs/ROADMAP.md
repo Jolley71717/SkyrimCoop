@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.8.4)
+## In the newest version (0.8.5)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -80,6 +80,8 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Quests that got stuck (mended in 0.8.3) | Telrav goes on to his camp at Nilheim with some of its guards dead, the way into the Soul Cairn stays open, and nobody stays locked in at Kilkreath or in Harkon's hall. Tried on 1.7.104 |
 | After your friend through a locked door (new in 0.8.4) | When a quest locks the Emperor's Tower in Solitude or the abandoned house in Markarth behind your friend, you get in by using the door. Tried on 1.7.104 with a scripted friend |
 | Bend Will near a friend (mended in 0.8.4) | The person you win over is on your side, also when a friend's game was moving them. Tried on 1.7.104 with a scripted friend |
+| No freeze over a pile of bodies (new in 0.8.5) | Skyrim itself can stop for good when many bodies lie in one spot. Now it goes on. Not on 1.5.97. Tried on 1.7.104 |
+| Beyond Death and The Gardener of Men (mended in 0.8.5) | The barrier to the Boneyard comes down for everyone and Durnehviir stays alive after he comes back. A friend who is far away is left out of the talk with Hermaeus Mora, and the village scene goes on after Storn's death. Tried on 1.7.104 with a scripted friend |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -112,7 +114,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.8.4) |
+| Version | Newest version (0.8.5) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |
