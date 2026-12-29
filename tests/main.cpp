@@ -2,12 +2,14 @@
 
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <string_view>
+#include <thread>
 
 #ifdef _WIN32
 #	ifndef WIN32_LEAN_AND_MEAN
@@ -24,6 +26,7 @@ namespace
 	// A run that ends early never ends silently: a crash, abort() or std::terminate prints "CRASHED in <test>" on
 	// stderr and exits with this code; an exit() from inside a test prints "EXITED in <test>" (its own code stands).
 	constexpr int kCrashExit = 99;
+	constexpr int kTimeUpExit = 124;  // as `timeout` ends
 
 	// The test running now, or null between tests and after the summary.
 	std::atomic<const char*> g_running{ nullptr };
@@ -37,11 +40,11 @@ namespace
 		return name ? name : "(no test: between tests)";
 	}
 
-	[[noreturn]] void Crashed(const char* a_what)
+	[[noreturn]] void Crashed(const char* a_what, int a_code = kCrashExit)
 	{
 		std::fprintf(stderr, "\nCRASHED in %s: %s\n%d tests after it were not run\n", RunningName(), a_what, g_left.load());
 		std::fflush(stderr);
-		std::_Exit(kCrashExit);
+		std::_Exit(a_code);
 	}
 
 	void OnSignal(int a_signal)
@@ -130,6 +133,23 @@ namespace
 		return of.ec == std::errc{} && of.ptr == end && a_shard.index >= 1 && a_shard.index <= a_shard.of;
 	}
 
+	// `--limit <seconds>`: a run that takes longer ends itself and names the test it is in. On Windows nothing from outside
+	// can ask for that: `timeout` ends the process there without a word.
+	bool StartLimit(const char* a_text)
+	{
+		const char* const end = a_text + std::strlen(a_text);
+		int               seconds = 0;
+		const auto        read = std::from_chars(a_text, end, seconds);
+		if (read.ec != std::errc{} || read.ptr != end || seconds < 1) {
+			return false;
+		}
+		std::thread([seconds] {
+			std::this_thread::sleep_for(std::chrono::seconds(seconds));
+			Crashed("its time was up", kTimeUpExit);
+		}).detach();
+		return true;
+	}
+
 	void InstallCrashHandlers()
 	{
 		// SIGABRT is process-wide everywhere. A test's own thread that ends in std::terminate reaches it too on
@@ -184,6 +204,11 @@ int main(int a_argc, char** a_argv)
 				return 2;
 			}
 			sharded = true;
+		} else if (std::string_view{ a_argv[i] } == "--limit") {
+			if (++i >= a_argc || !StartLimit(a_argv[i])) {
+				std::printf("--limit wants a number of seconds\n");
+				return 2;
+			}
 		} else if (!filter) {
 			filter = a_argv[i];
 		}
