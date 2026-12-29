@@ -130,6 +130,7 @@ menu.room.in_world = Czeka na ciebie nowa gra. Wróć do menu głównego, aby do
 menu.room.body = Każdy, kto tu dołączy, zaczyna z tobą nową grę. Host uruchamia ją, gdy wszyscy są gotowi.
 menu.room.started = Nowa gra się zaczęła. Każdy gra własny początek, a spotkacie się po wyjściu z Helgen.
 menu.room.intro = Podczas jazdy wozem znajomi siedzą w twoim wozie, jeśli jest miejsce. Potem nie widzicie się aż do wyjścia z Helgen.
+menu.room.sound = Przed rozpoczęciem sprawdź, czy działa dźwięk. Bez niego jazda wozem do Helgen nigdy się nie skończy.
 menu.room.member = Gracz w poczekalni.
 menu.ready = Jestem gotowy
 menu.ready.what = Zgłoś, że jesteś gotowy. Wybierz ponownie, aby to cofnąć.

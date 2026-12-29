@@ -3458,6 +3458,8 @@ namespace WorldObjects
 		return out;
 	}
 
+	void EndUse(std::uint32_t a_ref) { capture.End(a_ref, Clock::now()); }
+
 	bool LentToUs(std::uint32_t a_base)
 	{
 		return loans.Lends(UseRules::OUR_PLAYER, a_base);

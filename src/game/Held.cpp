@@ -33,6 +33,7 @@ namespace Held
 		constexpr RE::FormID  PLAYER_REF = 0x14;
 		constexpr auto        LOOK_EVERY = 1s;
 		constexpr auto        QUIET = 10s;      // no run of ours this long after our player's use: scripts wait for their animations
+		constexpr auto        BEGINS = 2s;      // ... nor one for a friend's use this soon, by the thing's state: our use's script may not have begun
 		constexpr auto        AGAIN = 15s;      // ... and after one of ours, until the next
 		constexpr auto        LISTENS = 2min;   // GetItemCount is looked up this long after a run of ours
 		constexpr auto        LEAST_RUN = 1s;   // a stack begun just now may not be on the engine's lists yet
@@ -59,7 +60,7 @@ namespace Held
 		HeldRules::Kept                                      kept;    // what our player's uses came to
 		HeldRules::Passes                                    passes;  // friends' that handed the item straight back
 		std::map<std::uint32_t, Place>                       known;  // by reference, as last read
-		std::unordered_map<std::uint32_t, Clock::time_point> quiet;
+		HeldRules::Quiet                                     quiet;
 		std::vector<Run>                                     runs;
 		Clock::time_point                                    nextLook{};
 		std::uint32_t                                        ourId = 0;
@@ -79,12 +80,6 @@ namespace Held
 
 		void Listen(Clock::time_point a_now) { listens.store((a_now + LISTENS).time_since_epoch().count(), std::memory_order_relaxed); }
 
-		// Under the lock.
-		void Hush(std::uint32_t a_ref, Clock::time_point a_until)
-		{
-			auto& until = quiet[a_ref];
-			until = (std::max)(until, a_until);
-		}
 		void Know(Place a_place)
 		{
 			if (known.size() < MAX_KNOWN || known.contains(a_place.ref)) {
@@ -266,7 +261,7 @@ namespace Held
 					return;
 				}
 				each.Tried(a_ref);
-				Hush(a_ref, a_now + AGAIN);
+				quiet.Hush(a_ref, a_now + AGAIN, a_now + AGAIN);
 				if (!place) {
 					return;  // not to be brought here, and not for ever
 				}
@@ -289,25 +284,27 @@ namespace Held
 				if (each.WordOf(a_ref) == true) {
 					return;
 				}
-				if (place->busy || std::ranges::any_of(place->bases, [](std::uint32_t a_base) { return WorldObjects::LentToUs(a_base); })) {
-					Hush(a_ref, a_now + LOOK_EVERY);  // it would hear nothing now; or as in Begin
+				// One lent to our player for that very use is no reason to wait, as it is in Begin: this run's script is told all it takes and
+				// gives (Answers), so it touches nothing in the bag, and the loan is taken back in its own time.
+				if (place->busy || !quiet.May(a_ref, place->full.has_value(), a_now)) {
+					quiet.Hush(a_ref, a_now + LOOK_EVERY, a_now + LOOK_EVERY);  // it would hear nothing now, or can't say that it is done
 					passes.Again(a_ref);
 					return;
 				}
 			}
+			WorldObjects::EndUse(a_ref);
 			Send(ref, *place, { place->bases.front(), 1 }, "for a friend's use that kept nothing", a_now, true);
 		}
 
 		// The things at rest: neither used nor run just now. Under the lock.
 		void EraseBusy(std::vector<std::uint32_t>& a_refs)
 		{
-			std::erase_if(a_refs, [&](std::uint32_t a_ref) { return quiet.contains(a_ref) || std::ranges::find(runs, a_ref, &Run::ref) != runs.end(); });
+			std::erase_if(a_refs, [&](std::uint32_t a_ref) { return quiet.Has(a_ref) || std::ranges::find(runs, a_ref, &Run::ref) != runs.end(); });
 		}
 
 		bool Rests(std::uint32_t a_ref, Clock::time_point a_now)
 		{
-			const auto until = quiet.find(a_ref);
-			return (until == quiet.end() || until->second <= a_now) && std::ranges::find(runs, a_ref, &Run::ref) == runs.end();
+			return quiet.Over(a_ref, a_now) && std::ranges::find(runs, a_ref, &Run::ref) == runs.end();
 		}
 
 		// Whether a thing's script is in the middle of a use. One that is not here says nothing. Not under the lock.
@@ -328,7 +325,7 @@ namespace Held
 					continue;
 				}
 				std::lock_guard guard{ lock };
-				if (!quiet.contains(id) && each.Full(id) != place->full) {
+				if (!quiet.Has(id) && each.Full(id) != place->full) {
 					logs::info("Held: {:08X} stands {} by its script's state", id, *place->full ? "full" : "empty");
 					each.Found(id, place->certain || place->bases.size() == 1 ? place->bases.front() : 0, *place->full);
 				}
@@ -343,11 +340,11 @@ namespace Held
 			{
 				std::lock_guard guard{ lock };
 				theirs = std::exchange(notOurs, {});
-				back = passes.Take([&](std::uint32_t a_ref) { return Rests(a_ref, a_now); });
+				back = passes.Take([&](std::uint32_t a_ref) { return quiet.Soon(a_ref, a_now) && std::ranges::find(runs, a_ref, &Run::ref) == runs.end(); });  // the rest is asked in Pass
 				if (a_now >= nextLook) {
 					look = true;
 					nextLook = a_now + LOOK_EVERY;
-					std::erase_if(quiet, [&](const auto& a_q) { return a_q.second <= a_now; });
+					quiet.Look(a_now);
 					rest = each.All();
 					EraseBusy(rest);
 				}
@@ -376,7 +373,7 @@ namespace Held
 		{
 			runs.clear();
 			known.clear();
-			quiet.clear();
+			quiet.Clear();
 			kept.Clear();
 			passes.Clear();
 			notOurs.clear();
@@ -434,7 +431,7 @@ namespace Held
 			}
 			const auto now = Clock::now();
 			const auto base = a_place.certain ? a_place.bases.front() : a_named.bases.front();
-			Hush(a_place.ref, now + QUIET);
+			quiet.Hush(a_place.ref, now + QUIET, now + BEGINS);
 			if (a_call.act == Act::kGive && each.GivesTold(a_place.ref)) {
 				logs::info("Held: {:08X} gives back what it was only told of before a load: not given", a_place.ref);
 				return Verdict{ .made = false };
@@ -461,7 +458,8 @@ namespace Held
 	void OurUse(Place a_place)
 	{
 		std::lock_guard guard{ lock };
-		Hush(a_place.ref, Clock::now() + QUIET);
+		const auto now = Clock::now();
+		quiet.Hush(a_place.ref, now + QUIET, now + BEGINS);
 		Know(std::move(a_place));
 	}
 

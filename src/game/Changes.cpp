@@ -6,13 +6,17 @@
 #include "game/NpcSync.h"
 #include "game/OutOfSight.h"
 #include "game/PeaceRules.h"
+#include "game/WorldObjects.h"
 
 #include <atomic>
 #include <format>
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #undef GetObject  // Windows' macro; a script variable's member is meant
 
@@ -45,11 +49,15 @@ namespace Changes
 
 		std::mutex                                     namesLock;
 		std::unordered_map<RE::FormID, bool>           names;    // effects looked at
+		std::unordered_map<std::string, std::vector<RE::FormID>> effectsOf;  // by script, in small letters: those that are its doing
+		std::unordered_set<RE::FormID>                 winning;  // ... that win their target over (WinsOver)
+		std::atomic<bool>                              anyWins{ false };
 		std::mutex                                     touchedLock;
 		std::unordered_map<RE::FormID, Clock::duration> touched;  // until when, in play
 		std::set<RE::FormID>                            jumping;  // Jumps, under touchedLock too
 		std::atomic<Clock::duration::rep>               played{ 0 };  // play in this session: no time while the game is stopped
 		Clock::time_point                               lastFrame{};
+		Clock::time_point                               nextWonLook{};
 
 		std::map<Key, ChangeRules::Taken>     held;    // ours, out of the world by a script here
 		std::set<Key>                         ended;   // to say
@@ -66,7 +74,7 @@ namespace Changes
 		PeaceRules::IdSet<MAX_CHANGED>   unseen;  // their ids, for the hooks
 		struct Counts
 		{
-			std::uint64_t said = 0, ended = 0, heard = 0, hidden = 0, shown = 0, unblocked = 0, struck = 0;
+			std::uint64_t said = 0, ended = 0, heard = 0, hidden = 0, shown = 0, unblocked = 0, struck = 0, wonEnded = 0;
 		};
 		Counts counts;
 
@@ -163,20 +171,21 @@ namespace Changes
 			(void)unseen.Assign({});
 		}
 
-		bool ReadNames(const RE::EffectSetting* a_base)
+		// The scripts an effect's record carries.
+		std::vector<RE::BSFixedString> ScriptsOf(const RE::EffectSetting* a_base)
 		{
 			using namespace RE::BSScript;
+			std::vector<RE::BSFixedString> scripts;
 			const auto vm = Internal::VirtualMachine::GetSingleton();
 			const auto handles = vm ? vm->GetObjectHandlePolicy() : nullptr;
 			const auto policy = vm ? vm->GetObjectBindPolicy() : nullptr;
 			if (!handles || !policy) {
-				return false;
+				return scripts;
 			}
 			const auto handle = handles->GetHandleForObject(a_base->GetFormType(), a_base);
 			if (handle == handles->EmptyHandle()) {
-				return false;
+				return scripts;
 			}
-			std::vector<RE::BSFixedString> scripts;
 			{
 				RE::BSSpinLockGuard guard{ policy->attachedScriptsLock };
 				const auto&         bound = reinterpret_cast<const BoundScripts&>(policy->attachedScripts);
@@ -188,8 +197,94 @@ namespace Changes
 					}
 				}
 			}
-			for (const auto& name : scripts) {
+			return scripts;
+		}
+
+		// The effects that are a script's doing and what each script does to its target, read once, on the reader's thread.
+		void ReadWins()
+		{
+			const auto               data = RE::TESDataHandler::GetSingleton();
+			std::vector<std::string> types;
+			if (!data) {
+				return;
+			}
+			{
+				std::scoped_lock l{ namesLock };
+				if (!effectsOf.empty()) {
+					return;
+				}
+				for (const auto base : data->GetFormArray<RE::EffectSetting>()) {
+					if (!base || base->GetArchetype() != RE::EffectSetting::Archetype::kScript) {
+						continue;
+					}
+					for (const auto& name : ScriptsOf(base)) {
+						auto& of = effectsOf[PexRead::Lowered(name.c_str())];
+						if (of.empty()) {
+							types.emplace_back(name.c_str());
+						}
+						of.push_back(base->GetFormID());
+					}
+				}
+			}
+			WorldObjects::ReadScripts(std::move(types), [](const std::string& a_type, const PexRead::Script* a_script, double) {
+				if (!a_script || !ChangeRules::WinsOver(*a_script)) {
+					return;
+				}
+				std::scoped_lock l{ namesLock };
+				for (const auto id : effectsOf[PexRead::Lowered(a_type)]) {
+					winning.insert(id);
+					logs::info("Changes: effect {:08X} wins its target over, by its script {}", id, a_type);
+				}
+				anyWins = true;
+			});
+		}
+
+		// One our player won over whom another game runs by now: our effect on them ends here, and its script takes back the rest.
+		void EndWon(Clock::time_point a_now)
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			if (!anyWins || a_now < nextWonLook || !lists) {
+				return;
+			}
+			nextWonLook = a_now + std::chrono::seconds(1);
+			std::vector<RE::NiPointer<RE::Actor>> theirs;
+			for (const auto handles : { &lists->highActorHandles, &lists->middleHighActorHandles, &lists->middleLowActorHandles, &lists->lowActorHandles }) {
+				for (const auto& handle : *handles) {
+					auto actor = handle.get();
+					if (actor && actor->IsPlayerTeammate() && !FormIds::IsRuntime(actor->GetFormID()) && ChangeRules::EndsWon(NpcSync::RunnerOf({ actor->GetFormID(), 0 }), ourId)) {
+						theirs.push_back(std::move(actor));
+					}
+				}
+			}
+			for (const auto& actor : theirs) {
+				RE::ActiveEffect* won = nullptr;
+				const auto        target = actor->AsMagicTarget();
+				if (const auto list = target ? target->GetActiveEffectList() : nullptr) {
+					for (const auto effect : *list) {
+						if (effect && effect->flags.none(RE::ActiveEffect::Flag::kDispelled) && WinsOver(effect->GetBaseObject())) {
+							won = effect;
+							break;  // one a look: its end may end others
+						}
+					}
+				}
+				if (won) {
+					won->Dispel(true);
+					++counts.wonEnded;
+					logs::info("Changes: {:08X} is our player's ally no more: another game runs them", actor->GetFormID());
+				}
+			}
+		}
+
+		bool ReadNames(const RE::EffectSetting* a_base)
+		{
+			using namespace RE::BSScript;
+			const auto vm = Internal::VirtualMachine::GetSingleton();
+			if (!vm) {
+				return false;
+			}
+			for (const auto& name : ScriptsOf(a_base)) {
 				RE::BSTSmartPointer<ObjectTypeInfo> type;
+
 				if (!vm->GetScriptObjectType1(name, type) || !type || !type->IsLinkedValid()) {
 					continue;
 				}
@@ -347,6 +442,7 @@ namespace Changes
 		Clear();
 		ourId = a_ourId;
 		active = true;
+		ReadWins();
 	}
 
 	void Clear()
@@ -382,6 +478,7 @@ namespace Changes
 		TendTouched(play);
 		TendJumps(play);
 		TendHeld(a_send, play);
+		EndWon(now);
 		for (const auto& key : std::exchange(ended, {})) {
 			a_send(Protocol::Encode(Protocol::NpcChanged{ .key = key }), true);
 			++counts.ended;
@@ -489,6 +586,15 @@ namespace Changes
 		return is;
 	}
 
+	bool WinsOver(const RE::EffectSetting* a_base)
+	{
+		if (!a_base || !anyWins.load(std::memory_order_relaxed)) {
+			return false;
+		}
+		std::scoped_lock l{ namesLock };
+		return winning.contains(a_base->GetFormID());
+	}
+
 	void Touched(RE::MagicTarget* a_target, const RE::MagicTarget::AddTargetData& a_data)
 	{
 		const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
@@ -538,10 +644,19 @@ namespace Changes
 		}
 	}
 
+	namespace
+	{
+		std::size_t WinsKnown()
+		{
+			std::scoped_lock l{ namesLock };
+			return winning.size();
+		}
+	}
+
 	std::string Describe(std::uint32_t a_npc)
 	{
-		std::string out = std::format("active={} said={} ended={} heard={} hidden={} shown={} saves={} struck={}", active ? 1 : 0, counts.said, counts.ended, counts.heard, counts.hidden,
-			counts.shown, counts.unblocked, counts.struck);
+		std::string out = std::format("active={} said={} ended={} heard={} hidden={} shown={} saves={} struck={} wonEnded={} wins={}", active ? 1 : 0, counts.said, counts.ended, counts.heard, counts.hidden,
+			counts.shown, counts.unblocked, counts.struck, counts.wonEnded, WinsKnown());
 		const auto one = [&](std::string_view a_whose, const Key& a_key) {
 			const auto actor = Find(a_key);
 			const auto body = actor ? actor->Get3D() : nullptr;

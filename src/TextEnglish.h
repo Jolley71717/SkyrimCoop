@@ -153,6 +153,7 @@ namespace Text
 		{ "menu.room.body", "Everyone who joins you here starts a new game with you. The host starts it once everyone is ready." },
 		{ "menu.room.started", "The new game has started. Each of you plays your own opening, and you meet once you are out of Helgen." },
 		{ "menu.room.intro", "During the wagon ride, friends sit in your wagon with you if there is room. After it you don't see each other until you are out of Helgen." },
+		{ "menu.room.sound", "Make sure your sound works before you start. Without it, the wagon ride to Helgen never ends." },
 		{ "menu.room.member", "A player in the waiting room." },
 		{ "menu.ready", "I'm ready" },
 		{ "menu.ready.what", "Say you are ready to start. Select it again to take it back." },

@@ -81,6 +81,8 @@ namespace WorldObjects
 	// Whether our player holds a_base on loan for a friend's use now (UseRules::Loans): a script's move of it is the friend's
 	// own move, which their game says, and getting it is no reward. Any thread.
 	[[nodiscard]] bool LentToUs(std::uint32_t a_base);
+	// Main thread: what that thing does from now on is no effect of our player's use of it (UseRules::Capture::End).
+	void EndUse(std::uint32_t a_ref);
 
 	// Whether a script's run that a friend's stand-in began may take a_form from our player: an item, a reference of one, or a
 	// list of them, none of it of a kind that is never lent (UseRules::MayTakeOurs). Any thread.

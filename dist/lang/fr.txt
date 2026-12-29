@@ -130,6 +130,7 @@ menu.room.in_world = Une nouvelle partie vous attend. Revenez au menu principal 
 menu.room.body = Tous ceux qui vous rejoignent ici commencent une nouvelle partie avec vous. L'hôte la lance dès que tout le monde est prêt.
 menu.room.started = La nouvelle partie a commencé. Chacun joue sa propre introduction, et vous vous retrouvez à la sortie de Helgen.
 menu.room.intro = Pendant le trajet en charrette, vos amis sont assis dans la vôtre s'il y a de la place. Ensuite, vous ne vous voyez plus avant la sortie de Helgen.
+menu.room.sound = Vérifiez que le son fonctionne avant de commencer. Sans lui, le trajet en charrette vers Helgen ne se termine jamais.
 menu.room.member = Un joueur dans la salle d'attente.
 menu.ready = Je suis prêt
 menu.ready.what = Indiquez que vous êtes prêt. Sélectionnez-le à nouveau pour l'annuler.
