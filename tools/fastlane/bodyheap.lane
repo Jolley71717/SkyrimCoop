@@ -1,0 +1,19 @@
+# Too many bodies in one heap: the game's physics stands still for good when the largest heap does not fit in its 4 MB
+# (src/game/SolverRoom.h). Forty skeletons are made on one spot with their minds off, and killed there at once: no friend
+# and no quest in it.
+title forty skeletons die on one spot, and the game goes on
+
+step heap
+need game
+dev session leave
+dev godmode on
+expect game count 'Physics room: a heap of bodies too large for the game.s 4 MB gets more' == 1
+dev console tai
+wait 1
+dev console player.placeatme 0200BFF0 40
+wait 6
+dev console killall
+wait until game 'Physics room: a heap of bodies does not fit' 60
+wait 20
+expect engine 14 3d == 1 30
+dev console tai
