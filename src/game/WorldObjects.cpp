@@ -3751,12 +3751,46 @@ namespace WorldObjects
 		return "error: the game refused it";
 	}
 
+	// The runs that wait now in a function that takes its time. One that waits is not run by the script machine meanwhile, so its
+	// frames stand still.
+	std::string ScriptsAsleep(std::string_view a_word)
+	{
+		const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm || a_word.empty()) {
+			return "error: usage: script asleep <word>";
+		}
+		std::size_t all = 0;
+		std::size_t found = 0;
+		std::string out;
+		RE::BSSpinLockGuard guard{ vm->runningStacksLock };
+		for (const auto& [id, stack] : vm->allRunningStacks) {
+			if (!stack || stack->state != RE::BSScript::Stack::State::kWaitingOnLatentFunction) {
+				continue;
+			}
+			++all;
+			for (auto frame = stack->top; frame; frame = frame->previousFrame) {
+				const auto function = frame->owningFunction.get();
+				const auto name = function ? std::format("{}.{}", function->GetObjectTypeName().c_str(), function->GetName().c_str()) : std::string{};
+				if (name.contains(a_word)) {
+					++found;
+					out += out.size() < 600 ? std::format(" {}:{}", id, name) : "";
+					break;
+				}
+			}
+		}
+		return std::format("asleep={} found={}{}", all, found, out);
+	}
+
 	std::string Scripts(std::string_view a_args)
 	{
+		if (const auto words = DevLine::Words(a_args); words.size() == 2 && words[0] == "asleep") {
+			return ScriptsAsleep(words[1]);
+		}
 		const auto id = FormsCommand::ParseHex(a_args);
 		const auto ref = id ? Find(*id) : nullptr;
-		if (!ref) {
-			return "error: usage: script <hex id of a reference loaded here>";
+		const auto quest = id && !ref ? RE::TESForm::LookupByID<RE::TESQuest>(*id) : nullptr;
+		if (!ref && !quest) {
+			return "error: usage: script <hex id of a quest or of a reference loaded here> | asleep <word>";
 		}
 		// Each Papyrus script bound to the reference: its name, its state, and its own whole-number and true/false
 		// variables (properties' too, as "::Name_var"), in the order the script declares them. What a mechanism's use
@@ -3767,10 +3801,23 @@ namespace WorldObjects
 		if (!policy) {
 			return "error: the script machine is not there";
 		}
-		const auto  handle = policy->GetHandleForObject(ref->GetFormType(), ref);
-		std::size_t count = 0;
-		std::string out;
-		{
+		std::size_t               count = 0;
+		std::string               out;
+		std::vector<RE::VMHandle> handles;
+		if (ref) {
+			handles.push_back(policy->GetHandleForObject(ref->GetFormType(), ref));
+		} else {
+			handles.push_back(policy->GetHandleForObject(quest->GetFormType(), quest));
+			RE::BSReadLockGuard reading{ quest->aliasAccessLock };
+			for (const auto alias : quest->aliases) {
+				if (alias && alias->GetVMTypeID() == RE::BGSRefAlias::VMTYPEID) {
+					handles.push_back(policy->GetHandleForObject(alias->GetVMTypeID(), alias));
+					const auto held = static_cast<RE::BGSRefAlias*>(alias)->GetReference();
+					out += std::format(" {}={:08X}", alias->aliasName.c_str(), held ? held->GetFormID() : 0);
+				}
+			}
+		}
+		for (const auto handle : handles) {
 			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
 			if (const auto it = vm->attachedScripts.find(handle); it != vm->attachedScripts.end()) {
 				for (const auto& script : it->second) {
@@ -3801,7 +3848,7 @@ namespace WorldObjects
 			}
 		}
 		std::ranges::replace_if(out, [](char a_c) { return static_cast<unsigned char>(a_c) < 0x20; }, '_');
-		return std::format("ref={:08X} scripts={}{}", ref->GetFormID(), count, out.size() > 900 ? out.substr(0, 900) : out);
+		return std::format("ref={:08X} scripts={}{}", *id, count, out.size() > (quest ? 3000u : 900u) ? out.substr(0, quest ? 3000 : 900) : out);
 	}
 
 	std::string Anims(std::string_view a_args)

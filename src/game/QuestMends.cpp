@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace QuestMends
@@ -31,6 +33,10 @@ namespace QuestMends
 		std::uint32_t     opened = 0;    // looks at which the way into the Soul Cairn was opened
 		bool              open = false;  // it was at the last one
 		std::uint32_t     barrier = 0;   // looks at which the barrier before Valerica was taken away
+		std::uint32_t     college = 0;   // ... the wall on the College's bridge
+		std::uint32_t     eyeReady = 0;  // ... the fight at the Eye was made ready
+		bool              eyeSaid = false;  // that it can't be
+		std::uint32_t     eyeAway = 0;   // things of the monks' scene switched off
 		QuestMendRules::FortWatch fort;
 
 		// Reads it as it is found now; a_why: what is not so.
@@ -183,6 +189,81 @@ namespace QuestMends
 			}
 		}
 
+		void LookAtCollege()
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto wall = data ? data->LookupForm<RE::TESObjectREFR>(QuestMendRules::COLLEGE_WALL, QuestMendRules::COLLEGE.plugin) : nullptr;
+			if (!wall || wall->IsDisabled()) {
+				return;  // most looks end here
+			}
+			const auto by = std::ranges::find_if(QuestMendRules::COLLEGE_OPEN, [](std::uint16_t a_stage) { return Done(QuestMendRules::EYE_QUEST, a_stage); });
+			if (!QuestMendRules::OpensCollege(by != QuestMendRules::COLLEGE_OPEN.end(), !wall->IsDisabled()) || Stands(QuestMendRules::COLLEGE) != Answer::kStands) {
+				return;
+			}
+			Keeps::Disable(wall);  // as the wall's own script does it
+			++college;
+			logs::info("Mends: the wall on the College's bridge is taken away ({} {} is done here)", QuestMendRules::EYE_QUEST, *by);
+		}
+
+		bool Plays(std::uint32_t a_scene)
+		{
+			const auto scene = RE::TESForm::LookupByID<RE::BGSScene>(a_scene);
+			return scene && scene->isPlaying;
+		}
+
+		// GoTime in the quest's own script: whether it is set (none: there is no such script or property), and set it.
+		std::optional<bool> EyeTime(bool a_set)
+		{
+			const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(QuestMendRules::EYE_QUEST);
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto handle = quest && policy ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
+			RE::BSTSmartPointer<RE::BSScript::Object> script;
+			if (!quest || !policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, QuestMendRules::EYE_SCRIPT, script) || !script) {
+				return std::nullopt;
+			}
+			if (a_set) {
+				RE::BSScript::Variable one;
+				one.SetSInt(1);
+				(void)vm->SetPropertyValue(script, QuestMendRules::EYE_TIME, one);  // as Apocrypha does it; the next look reads it back
+			}
+			const auto value = script->GetVariable(RE::BSFixedString{ std::format("::{}_var", QuestMendRules::EYE_TIME).c_str() });  // an auto property's own variable
+			return value && value->IsInt() ? std::optional{ value->GetSInt() != 0 } : std::nullopt;
+		}
+
+		void LookAtEye()
+		{
+			const auto stages = QuestSync::StagesHere(QuestMendRules::EYE_QUEST, QuestMendRules::EYE_FIGHT, QuestMendRules::EYE_WON);
+			if (!stages) {
+				return;
+			}
+			if (stages->running && stages->first && !stages->second && stages->current < QuestMendRules::EYE_WON) {
+				const auto set = EyeTime(false);
+				if (!set && !std::exchange(eyeSaid, true)) {
+					logs::info("Mends: the fight at the Eye of Magnus is left alone: {} has no {} here", QuestMendRules::EYE_SCRIPT, QuestMendRules::EYE_TIME);
+				}
+				if (set && QuestMendRules::ReadiesEye(stages->running, stages->first, stages->second, *set, Plays(QuestMendRules::EYE_TAUNT)) &&
+					Stands(QuestMendRules::EYE_READY) == Answer::kStands) {
+					(void)EyeTime(true);
+					++eyeReady;
+					logs::info("Mends: the staff works on the Eye of Magnus here too ({} {} is done here, and the scene before it did not play)", QuestMendRules::EYE_QUEST, QuestMendRules::EYE_FIGHT);
+				}
+			}
+			if (!Done(QuestMendRules::EYE_QUEST, QuestMendRules::EYE_GONE)) {
+				return;
+			}
+			const auto data = RE::TESDataHandler::GetSingleton();
+			for (const auto id : QuestMendRules::EYE_LEAVES) {
+				const auto form = data ? data->LookupForm(id, QuestMendRules::EYE_AWAY.plugin) : nullptr;  // three are actors: no lookup by the type of a reference finds them
+				const auto thing = form ? form->AsReference() : nullptr;
+				if (thing && QuestMendRules::TakesEyeAway(true, Plays(QuestMendRules::EYE_MONKS), !thing->IsDisabled()) && Stands(QuestMendRules::EYE_AWAY) == Answer::kStands) {
+					Keeps::Disable(thing);  // as the scene does it
+					++eyeAway;
+					logs::info("Mends: {:08X} is gone from the College's hall ({} {} is done here)", thing->GetFormID(), QuestMendRules::EYE_QUEST, QuestMendRules::EYE_GONE);
+				}
+			}
+		}
+
 		// In the game the battle runs in: in a session the host's.
 		void LookAtFort()
 		{
@@ -227,6 +308,8 @@ namespace QuestMends
 		looked = now;
 		LookAtWay();
 		LookAtBarrier();
+		LookAtCollege();
+		LookAtEye();
 		LookAtFort();
 	}
 
@@ -239,6 +322,6 @@ namespace QuestMends
 
 	std::string Describe()
 	{
-		return std::format("camp={} cairnOpened={} barrier={}", camp, opened, barrier);
+		return std::format("camp={} cairnOpened={} barrier={} college={} eyeReady={} eyeAway={}", camp, opened, barrier, college, eyeReady, eyeAway);
 	}
 }

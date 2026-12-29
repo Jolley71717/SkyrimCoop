@@ -1061,6 +1061,40 @@ namespace QuestRules
 		return nullptr;
 	}
 
+	// A stage whose script waits, looking ten times a second, for somebody's body in one room, whoever is there or not. Made for a
+	// player who is elsewhere it waits until they come, and for ever once the quest has ended, as it asks an alias that is empty by
+	// then; the save keeps it. So it waits here instead (Verdict::kHold), and is passed over once the session has the stage that ends
+	// what it began. Their own talk sets it as ever.
+	struct RoomWait
+	{
+		RoomStage     at;
+		std::uint16_t until = 0;
+	};
+	inline constexpr std::array ROOM_WAITS{
+		// "The Eye of Magnus": 50 brings Quaranir into the Hall of the Elements and waits until he is drawn; 200 ends the quest
+		RoomWait{ { "MG08", 50, "Skyrim.esm", 0x01380E }, 200 },
+	};
+
+	[[nodiscard]] constexpr const RoomWait* RoomWaitOf(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		for (const auto& row : ROOM_WAITS) {
+			if (row.at.stage == a_stage && CompareName(row.at.editorId, a_editorId) == 0) {
+				return &row;
+			}
+		}
+		return nullptr;
+	}
+
+	enum class WaitNow
+	{
+		kMake,
+		kWait,
+		kPass,
+	};
+
+	// a_over: the session has the stage that ends it (or it is done here).
+	[[nodiscard]] constexpr WaitNow WaitIn(bool a_inRoom, bool a_over) { return a_over ? WaitNow::kPass : a_inRoom ? WaitNow::kMake : WaitNow::kWait; }
+
 	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the
 	// player carries, or ENDINGS has it as a beginning. Such a stage is made as the friend does it, with them near, or not
 	// at all: made late, for a friend who comes up within FAR_WAIT, our player's scene would run behind the session's,
@@ -1093,6 +1127,7 @@ namespace QuestRules
 		bool                        notBegun = false;      // the stage ends what was never begun here (StageEnding::onlyBegun)
 		bool                        canMove = true;        // our player's movement controls are on
 		bool                        otherEnd = false;      // the stage ends the quest, which this game's world ended another way (EndsAnotherWay)
+		bool                        waitOver = false;      // what the stage would wait for has ended (ROOM_WAITS)
 		// The quest's run is heard and this game has not started the quest for it yet (QuestRunRules::Follower::Hold):
 		// everything of it waits, so its stages are made in the quest started with the host's references.
 		bool                        hold = false;
@@ -1216,7 +1251,7 @@ namespace QuestRules
 		if (a_here.has) {
 			return Verdict::kHas;
 		}
-		if (a_entry.kind == Entry::kStage && a_here.otherEnd) {
+		if (a_entry.kind == Entry::kStage && (a_here.otherEnd || a_here.waitOver)) {
 			return Verdict::kPassed;  // the Black Star is not for who has Azura's: made, it would give it, and start the quest again
 		}
 		// A quest the host's world finished that this game never started (the host played it before the session, or the
