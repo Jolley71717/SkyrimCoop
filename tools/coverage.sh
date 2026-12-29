@@ -5,7 +5,8 @@
 #
 # Builds the game-free targets (SkyrimCoopTests, the server and the bot) with --coverage -O0 into build/coverage (with
 # its own xmake configuration there, so the checkout's own `xmake f` is left alone), runs SkyrimCoopTests from scratch
-# (old .gcda files are deleted first) and writes, in
+# (old .gcda files are deleted first; one process per core shares the tests out, tools/run-tests.sh, and each adds its counts
+# to the .gcda files as it ends; $TESTS_JOBS sets another number, and with a filter there is one process) and writes, in
 # build/coverage/report (or $COVERAGE_OUT):
 #   tests.log      the tests' output
 #   summary.txt    gcovr's text report, one line per file
@@ -18,7 +19,7 @@
 # Linux, and are not measured. On Linux only the game-free targets build (the plugin needs MSVC), so of src/ only the
 # headers the tests use count.
 #
-# Exit code: SkyrimCoopTests's own, the number of failed tests (a known bug still failing is not one), with the reports
+# Exit code: the number of failed tests (a known bug still failing is not one; 99 for a crash), with the reports
 # written either way; a failed build or report exits non-zero with an error first.
 # Needs: g++ 14 or newer (C++23) and its gcov, xmake 3.1, gcovr 7 and python3. $CXX, $CC and $GCOV pick others;
 # by default g++-14, gcc-14 and gcov-14 when they are installed, else g++, gcc and gcov.
@@ -61,13 +62,20 @@ tests=$(find "$build" -type f -name SkyrimCoopTests -perm -u+x | head -n 1)
 [ -n "$tests" ] || die "no SkyrimCoopTests under $build"
 find "$build" -name '*.gcda' -delete
 
-echo "== run $tests ${filter:+(only tests matching \"$filter\")}"
+jobs=${TESTS_JOBS:-$(nproc)}
+[ -z "$filter" ] || jobs=1
+echo "== run $tests ${filter:+(only tests matching \"$filter\") }($jobs at once)"
 set +e
-# The tests take about five minutes in CI. Past 20 one hangs, or works far too long for a build that optimizes nothing: said
+# One process takes about seven minutes in CI. Past 20 one hangs, or works far too long for a build that optimizes nothing: said
 # here, as a job stopped at its own limit shows nothing of tests.log.
-timeout -k 10 20m "$tests" ${filter:+"$filter"} > "$out/tests.log" 2>&1
+if [ "$jobs" = 1 ]; then
+	timeout -k 10 20m "$tests" ${filter:+"$filter"} > "$out/tests.log" 2>&1
+else
+	bash "$root/tools/run-tests.sh" "$tests" "$out/tests.log" "$jobs"
+fi
 failed=$?
 set -e
+[ "$jobs" = 1 ] || [ "$failed" != 124 ] || die "the tests did not end"
 if [ "$failed" = 124 ] || [ "$failed" = 137 ]; then
 	echo "The tests were stopped after 20 minutes. The last lines; the test after the last one named was running:"
 	tail -n 15 "$out/tests.log"
