@@ -505,31 +505,47 @@ namespace TalkRules
 	// A Dialogue Menu open with no speaker: the engine ended the talk (MenuTopicManager's end, +5F0AD0, writes no
 	// speaker, +5EE910) before the menu was there to close (it closes it, +98E450, only once the menu exists), so the
 	// menu opens empty and stays: nothing in it can be said or picked. It is shut as the engine shuts it, at once, and
-	// again every SHUT_AGAIN while it is still open, MAX_SHUTS times a menu. Its NPC (the menu's last speaker, or the
-	// actor our player activated) is still claimed for CLAIM_FOR: the session's answer that another player talks with it
-	// is heard (busyClosed, and its notice) as for any talk of ours it ends.
+	// again every SHUT_AGAIN for as long as it is open: our player has no controls in it. Its NPC (the menu's last speaker,
+	// or the actor our player activated) is still claimed for CLAIM_FOR: the session's answer that another player talks with
+	// it is heard (busyClosed, and its notice) as for any talk of ours it ends.
+	//
+	// One such menu is no fault: our player talks again to the NPC spoken to last, whose voice is not done or whose talk a
+	// fight just ended. The activation (+3C05C0) then opens the menu first and marks the NPC as one whose talk is still to
+	// start (HighProcessData, +464); the NPC's own update (+704C70) starts it once the voice is done and a timer of up to
+	// five seconds has run out, and takes the mark away. So a menu whose NPC has the mark is given WAIT_FOR, the timer and
+	// a bit. It is still shut when that is over (an NPC that gets no update never starts), when the mark goes and no speaker
+	// came, and when our player loses health: better no talk than being hit in a menu that shows nothing.
 	class Speakerless
 	{
 	public:
 		static constexpr auto        SHUT_AGAIN = 1s;
-		static constexpr std::size_t MAX_SHUTS = 3;
+		static constexpr auto        WAIT_FOR = 7s;
 		static constexpr auto        CLAIM_FOR = 2s;
 
-		// Once a tick: whether to shut the menu now. a_npc: the NPC it was for (0: none known).
-		bool Frame(bool a_open, bool a_hasSpeaker, std::uint32_t a_npc, Clock::time_point a_now)
+		// Once a tick: whether to shut the menu now. a_npc: the NPC it was for (0: none known); a_coming: the game still has
+		// that NPC's talk to start, read before a_hasSpeaker (the start sets the speaker first, then takes the mark away);
+		// a_health: our player's.
+		bool Frame(bool a_open, bool a_hasSpeaker, std::uint32_t a_npc, bool a_coming, float a_health, Clock::time_point a_now)
 		{
 			if (!a_open || a_hasSpeaker) {
-				shuts = 0;
+				empty = false;
+				shut = false;
 				return false;
 			}
+			if (!std::exchange(empty, true)) {
+				emptyAt = a_now;
+				health = a_health;
+			}
+			const bool hurt = a_health < health;
+			health = a_health;
 			if (a_npc != 0) {
 				claimed = a_npc;
 				claimUntil = a_now + CLAIM_FOR;
 			}
-			if (shuts >= MAX_SHUTS || (shuts > 0 && a_now - shutAt < SHUT_AGAIN)) {
+			if (shut ? a_now - shutAt < SHUT_AGAIN : a_coming && !hurt && a_now - emptyAt < WAIT_FOR) {
 				return false;
 			}
-			++shuts;
+			shut = true;
 			shutAt = a_now;
 			return true;
 		}
@@ -539,13 +555,17 @@ namespace TalkRules
 
 		void Clear()
 		{
-			shuts = 0;
+			empty = false;
+			shut = false;
 			claimed = 0;
 			claimUntil = {};
 		}
 
 	private:
-		std::size_t       shuts = 0;
+		bool              empty = false;  // open with no speaker, since emptyAt
+		Clock::time_point emptyAt{};
+		float             health = 0.0f;  // our player's, the tick before
+		bool              shut = false;   // asked to go, last at shutAt
 		Clock::time_point shutAt{};
 		std::uint32_t     claimed = 0;
 		Clock::time_point claimUntil{};

@@ -166,6 +166,7 @@ namespace Conversations
 			std::uint64_t topicUnlisted = 0;  // a picked topic the engine holds with no info (+5ED830 built none): not read
 			std::uint64_t topicBusy = 0;      // the menu's lock held elsewhere: the topic read next tick
 			std::uint64_t menuNoSpeaker = 0;  // a Dialogue Menu open with no speaker (MenuTopicManager::speaker)
+			std::uint64_t noSpeakerWaited = 0;  // of them, those the game had still a speaker to give (StillToStart)
 			std::uint64_t noSpeakerShut = 0;  // such a menu shut as the engine shuts one (TalkRules::Speakerless)
 			// friends' lines
 			std::uint64_t heard = 0;        // an NPC's lines
@@ -758,14 +759,29 @@ namespace Conversations
 				a_topics->isGreetingPlayer ? "who greets our player" : "whom our player spoke to", quests.empty() ? "no quest" : quests);
 		}
 
+		// The menu's last speaker while the game still has a talk with our player to start with it, else null: the activation that
+		// opens the menu ahead of its speaker marks it (+3C05C0, through +702600), and its own update starts the talk and takes the
+		// mark away (+704C70). The mark is the high process' byte +464 in both editions (SE: +65CAE0, +65F040).
+		RE::HighProcessData* StillToStart(RE::MenuTopicManager* a_topics)
+		{
+			const auto last = a_topics ? a_topics->lastSpeaker.get() : nullptr;
+			const auto actor = last && !last->IsPlayerRef() ? last->As<RE::Actor>() : nullptr;
+			const auto process = actor ? actor->GetActorRuntimeData().currentProcess : nullptr;
+			return process && process->high && process->high->unk464 ? process->high : nullptr;
+		}
+
 		// The Dialogue Menu shut as the engine shuts it (+98E450): kHide with a BSUIMessageData whose flag (+0x20) is set,
 		// which the menu (DialogueMenu::ProcessMessage +92A5A0) plays out (StartHideMenu) before it asks to go (+92AC00,
 		// kHide with no data); its close event then has the MenuTopicManager end the talk with its speaker, if any
 		// (+5EE850, shutMenu). A kHide with no data is that last step alone: the menu goes without its own close.
+		// A talk the game still had to start with it (StillToStart) is called off, or it would open by itself later on.
 		void ShutMenu()
 		{
 			menuShutHere = true;
 			NoteThread();
+			if (const auto high = StillToStart(Topics())) {
+				high->unk464 = false;
+			}
 			RE::BSUIMessageData::SendUIBoolMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, true);
 		}
 
@@ -844,6 +860,7 @@ namespace Conversations
 		{
 			const auto topics = Topics();
 			const bool open = DialogueOpen();
+			const bool coming = open && StillToStart(topics);  // before the speaker: TalkRules::Speakerless
 			const auto partner = open ? Partner() : nullptr;
 			const auto partnerId = partner ? partner->GetFormID() : 0;
 			// The topic picked, read while the menu is open only (ReadTopic); none when its lock is held elsewhere.
@@ -864,15 +881,27 @@ namespace Conversations
 				if (counts.menuNoSpeaker++ == 0) {
 					logs::info("Talk: the Dialogue Menu is open with no speaker (its last {:08X}): no talk said (counted in `talk` as noSpeakerMenu)", last ? last->GetFormID() : 0);
 				}
+				if (coming) {
+					++counts.noSpeakerWaited;
+					logs::info("Talk: the Dialogue Menu is open ahead of its speaker {:08X}, whose talk the game has still to start: it is given a while", last ? last->GetFormID() : 0);
+				}
 			}
-			if (!open) {
+			if (partner && speakerless) {
+				logs::info("Talk: the speaker {:08X} has come to the Dialogue Menu, {} ms after it opened", partnerId,
+					std::chrono::duration_cast<std::chrono::milliseconds>(a_now - menuOpened).count());
+			}
+			if (!open || partner) {
 				speakerless = false;
 			}
-			// A menu with no speaker is shut at once: nothing in it can be said or picked (TalkRules::Speakerless). Its NPC
-			// is claimed meanwhile, so the session's answer that another player talks with it is heard as ever (Answered).
-			if (noSpeakerMenu.Frame(open, partner != nullptr, open && !partner ? SpeakerlessNpc(topics, a_now) : 0, a_now)) {
+			// A menu with no speaker is shut, at once unless one can still come: nothing in it can be said or picked
+			// (TalkRules::Speakerless). Its NPC is claimed meanwhile, so the session's answer that another player talks with it
+			// is heard as ever (Answered).
+			const auto player = open && !partner ? RE::PlayerCharacter::GetSingleton() : nullptr;
+			const auto health = player ? player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
+			if (noSpeakerMenu.Frame(open, partner != nullptr, open && !partner ? SpeakerlessNpc(topics, a_now) : 0, coming, health, a_now)) {
 				++counts.noSpeakerShut;
-				logs::info("Talk: the Dialogue Menu open with no speaker is shut (its NPC {:08X} claimed a while)", noSpeakerMenu.Claimed(a_now));
+				logs::info("Talk: the Dialogue Menu open with no speaker is shut (its NPC {:08X} claimed a while; its talk {})", noSpeakerMenu.Claimed(a_now),
+					coming ? "was still to start and is called off" : "is not to start");
 				ShutMenu();
 			}
 			const auto speakerlessClaim = partnerId == 0 ? noSpeakerMenu.Claimed(a_now) : 0;
@@ -1571,13 +1600,13 @@ namespace Conversations
 				"installed={} us={} menu={} partner={:08X} current={:08X} lingering={:08X} granted={} busy={} holder={} started={} said={} playerLines={} ends={} "
 				"talks={} lastSaid={:08X} heard={} subtitled={} noticed={} dropped={} voiced={} missing={} unplayed={} silent={} far={} noSpeaker={} repeats={} "
 				"tooMany={} busyRefused={} busyClosed={} sounds={} cutLong={} cutCrowded={} cutEnded={} subUp={} subsOff={} lastHeard={:08X} lastFrom={} audio={} "
-				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerShut={} selfSaid={} selfOther={} missedLines={} allSent={}",
+				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerWaited={} noSpeakerShut={} selfSaid={} selfOther={} missedLines={} allSent={}",
 				installed ? 1 : 0, ourId, DialogueOpen() ? 1 : 0, partner ? partner->GetFormID() : 0, claimer.Current(), claimer.Lingering(), claimer.Granted() ? 1 : 0,
 				claimer.Busy() ? 1 : 0, claimer.Holder(), startedByPlayer ? 1 : 0, counts.said, counts.playerLines, counts.ends, counts.talks, lastSaid, counts.heard,
 				counts.subtitled, counts.noticed, counts.dropped, counts.voiced, counts.missing, counts.unplayed, counts.silent, counts.farAway, counts.noSpeaker,
 				counts.repeats, counts.tooMany, counts.busyRefused, counts.busyClosed, sounds.Kept(), counts.cutLong, counts.cutCrowded, counts.cutEnded, up.size(),
 				subtitlesOff ? 1 : 0, lastHeard, lastFrom, AudioOn() ? 1 : 0, MainThread::OffThread(), eventsSeen.load(), dropped, lastPicked, counts.heardTalker, lastHeardTalker,
-				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut, lineCounts.selfSaid, counts.selfOther, menuWatch.Missed(),
+				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerWaited, counts.noSpeakerShut, lineCounts.selfSaid, counts.selfOther, menuWatch.Missed(),
 				menuLines > 0 && menuWatch.Missed() == 0 ? 1 : 0);
 		}
 	}
@@ -1817,6 +1846,32 @@ namespace Conversations
 		(void)TakeQueue();
 	}
 
+	namespace
+	{
+		// The Dialogue Menu opened ahead of its speaker, as the activation does it (+3C05C0): with the mark that the talk is still
+		// to start (a_waiting), or with none, as after a talk that ended before its menu was there.
+		std::string OpenEmpty(std::string_view a_id, bool a_waiting)
+		{
+			const auto id = DevLine::Hex(a_id);
+			const auto actor = id ? ActorOf(static_cast<std::uint32_t>(*id)) : nullptr;
+			const auto topics = Topics();
+			const auto process = actor ? actor->GetActorRuntimeData().currentProcess : nullptr;
+			if (!topics || !process || !process->high || !actor->Is3DLoaded()) {
+				return "error: usage: talk empty <hex id of an NPC loaded here> [waiting]";
+			}
+			if (DialogueOpen()) {
+				return "in a talk";
+			}
+			topics->lastSpeaker = actor->GetHandle();
+			process->high->unk464 = a_waiting;
+			topics->menuOpen = true;
+			using OpenFn = void (*)(const char*);
+			const REL::Relocation<OpenFn> show{ REL::RelocationID(51915, 52853) };  // +98E180; SE +8D5A80
+			show(actor->GetDisplayFullName());
+			return "opened";
+		}
+	}
+
 	std::string Command(std::string_view a_args)
 	{
 		const auto words = DevLine::Words(a_args);
@@ -1848,7 +1903,10 @@ namespace Conversations
 		if (words[0] == "with" && words.size() == 2) {
 			return DialogueOpen() ? "in a talk" : WorldObjects::Use(words[1]);
 		}
-		return "error: usage: talk [status] | talk pick [n] | talk subs | talk topics | talk shut | talk with <hex id>";
+		if (words[0] == "empty" && (words.size() == 2 || (words.size() == 3 && words[2] == "waiting"))) {
+			return OpenEmpty(words[1], words.size() == 3);
+		}
+		return "error: usage: talk [status] | talk pick [n] | talk subs | talk topics | talk shut | talk with <hex id> | talk empty <hex id> [waiting]";
 	}
 
 	std::string Lines(std::string_view a_args)

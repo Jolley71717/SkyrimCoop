@@ -95,4 +95,6 @@ TEST("physics room: put in at the start, and every step that finds no room asks 
 	const auto source = SourceTree::Read(*SourceTree::Root() / "src/game/SolverRoom.cpp");
 	CHECK(source.find("const auto answer = next(a_world, a_time);\n\t\t\tif (answer == SolverRoomRules::NO_ROOM) {\n\t\t\t\tEnlarge(answer);") != std::string::npos);
 	CHECK(SourceTree::Read(*SourceTree::Root() / "src/main.cpp").find("SolverRoom::Install();") != std::string::npos);
+	CHECK(!OtherStep(2));  // the game's default
+	CHECK(OtherStep(4));   // the multithreaded step, which this does not stand on: the log says so
 }

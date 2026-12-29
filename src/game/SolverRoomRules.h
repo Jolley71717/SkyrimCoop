@@ -29,6 +29,9 @@ namespace SolverRoomRules
 		       a_buffer.next >= a_buffer.start && a_buffer.next <= a_buffer.end && a_buffer.loans >= 0 && a_buffer.gaps >= 0;
 	}
 
+	// Whether the game's ini (iSimType) has the physics step by its multithreaded way, which src/game/SolverRoom does not stand on.
+	[[nodiscard]] constexpr bool OtherStep(int a_simType) { return a_simType == 4; }
+
 	// Nobody has any of it: only then can another take its place.
 	[[nodiscard]] constexpr bool Unused(const Buffer& a_buffer) { return a_buffer.loans == 0 && a_buffer.gaps == 0 && a_buffer.next == a_buffer.start; }
 
