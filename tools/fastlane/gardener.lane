@@ -12,6 +12,8 @@
 # BREAK    On 0.8.4: `voice` has the talk open, `late` leaves the scene in phase 9, `cut` leaves the quest at 750. The unit tests, red
 #          without each rule.
 # BACK     It writes a save of its own (SkyrimCoopLaneGardener). Load a save after it.
+# RUN      Each step has passed, over several starts of the game; the lane has not yet gone from start to end in one go. On 1.7.104 only:
+#          the older game version was not played.
 # Not in the lane: a second real game, so a friend's copy of Storn as he sits; the book's place itself and what it pays.
 title the gardener of men, for a player far away, late, or left alone
 
@@ -244,6 +246,9 @@ wait 5
 expect engine 14 3d == 1 60
 dev session join 127.0.0.1:$PORT
 wait until game 'Session: in the session as player [0-9]+' 30
+set PX 'where' 'pos=\((-?[0-9]+)'
+set PY 'where' 'pos=\(-?[0-9]+,(-?[0-9]+)'
+set PZ 'where' 'pos=\(-?[0-9]+,-?[0-9]+,(-?[0-9]+)'
 bot friend --live 1 --cell 0 --worldspace 04000800 --x ${PX-500} --y ${PY-300} --z $PZ --radius 0 --seconds 900
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait 8

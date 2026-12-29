@@ -719,3 +719,23 @@ TEST("scenes: a phase that waits to see a dead one seated goes on, and no other 
 	CHECK(!but([](auto& a) { a.state = 2.0f; }));     // Miraak's end has its own way out
 	CHECK(!NeverSits(SceneRules::Seat{}, 5min));      // a phase with no such condition
 }
+
+TEST("scenes: a list out of the way comes back, however the calls that must not see it lie over each other")
+{
+	int   list = 0;
+	int*  head = &list;
+	SceneRules::OutOfTheWay<int> away;
+	away.Take(head);
+	CHECK(head == nullptr);
+	CHECK(away.Kept() == &list);
+	CHECK(away.Back(head));
+	CHECK(head == &list);
+	// a second thread comes in while the first is there, and leaves last
+	away.Take(head);
+	away.Take(head);
+	CHECK(away.Kept() == &list);
+	CHECK(!away.Back(head));
+	CHECK(head == nullptr);  // the other is still in it
+	CHECK(away.Back(head));
+	CHECK(head == &list);
+}

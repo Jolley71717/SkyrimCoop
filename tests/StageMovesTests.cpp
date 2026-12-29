@@ -51,6 +51,15 @@ TEST("stage moves: what puts the player somewhere is asked about, on the player 
 	CHECK(!Asked("ObjectReference", "Activate", { 0, 0 }, { .speaks = true }));                     // a bard and his foe
 }
 
+TEST("stage moves: an object that speaks opens a talk, a person who is woken does not")
+{
+	CHECK(Speaks(0x19));   // the voice of a book (a talking activator)
+	CHECK(!Speaks(0x2B));  // the Pale Lady, a draugr: their script has the player activate them, and they rise
+	CHECK(!Speaks(0x18));  // a lever
+	CHECK(!Speaks(0x1D));  // a door
+	CHECK(!Speaks(0x28));  // a chair
+}
+
 TEST("stage moves: what holds the player is asked about, what lets them go is not")
 {
 	CHECK(Asked("Game", "DisablePlayerControls", { 1, 1, 0, 0, 1, 1, 1, 0 }));

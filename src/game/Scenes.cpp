@@ -16,7 +16,6 @@
 #include <mutex>
 #include <optional>
 #include <set>
-#include <utility>
 
 #undef GetObject  // Windows' macro; a script variable's member is meant
 
@@ -91,9 +90,11 @@ namespace Scenes
 		}
 		// Phases the rules let end without their own condition (SceneRules::NeverSits), a scene's one at a time. As the engine ends one that
 		// has none: once its steps are done (a_stepsDone), and its fragment is run, which sets the stage. Asked for each playing scene at each
-		// of its updates, so the scene's condition is out of the way for the length of that one call and put back.
+		// of its updates, so the scene's condition is out of the way for the length of that one call and put back. No lock is held over the
+		// call: it tells the phase's end to every listener at once (+3AE2B0), another plugin's too, and what those do isn't ours to know.
 		std::mutex                          letGoLock;
 		std::map<RE::FormID, std::uint32_t> letGo;  // under letGoLock
+		std::map<RE::BGSScenePhase*, SceneRules::OutOfTheWay<RE::TESConditionItem>> hidden;  // under letGoLock: who is in the call now
 		std::atomic<bool>                   anyLetGo{ false };
 		using PhaseEndFn = bool (*)(RE::BGSScenePhase*, RE::BGSScene*, std::uint32_t, bool);
 		PhaseEndFn phaseEnd = nullptr;
@@ -102,16 +103,23 @@ namespace Scenes
 			if (!anyLetGo || !a_phase || !a_scene) {
 				return phaseEnd(a_phase, a_scene, a_index, a_stepsDone);
 			}
+			bool theirs = false;  // the engine's to judge, as ever
 			{
 				std::scoped_lock l{ letGoLock };
 				const auto       it = letGo.find(a_scene->GetFormID());
 				if (it == letGo.end() || it->second != a_index) {
-					return phaseEnd(a_phase, a_scene, a_index, a_stepsDone);
+					theirs = true;
+				} else {
+					hidden[a_phase].Take(a_phase->completionConditions.head);
 				}
 			}
-			const auto asked = std::exchange(a_phase->completionConditions.head, nullptr);
 			const bool ends = phaseEnd(a_phase, a_scene, a_index, a_stepsDone);
-			a_phase->completionConditions.head = asked;
+			if (!theirs) {
+				std::scoped_lock l{ letGoLock };
+				if (const auto it = hidden.find(a_phase); it != hidden.end() && it->second.Back(a_phase->completionConditions.head)) {
+					hidden.erase(it);
+				}
+			}
 			return ends;
 		}
 
@@ -255,7 +263,14 @@ namespace Scenes
 		{
 			SceneRules::Seat out;
 			const auto       phase = a_phase < a_scene->phases.size() ? a_scene->phases[a_phase] : nullptr;
-			const auto       item = phase ? phase->completionConditions.head : nullptr;
+			const auto       item = [&]() -> const RE::TESConditionItem* {
+				if (!phase) {
+					return nullptr;
+				}
+				std::scoped_lock l{ letGoLock };  // it may be out of the way just now
+				const auto       it = hidden.find(phase);
+				return it != hidden.end() ? it->second.Kept() : phase->completionConditions.head;
+			}();
 			if (!item || item->data.functionData.function != RE::FUNCTION_DATA::FunctionID::kGetSitting) {
 				return out;
 			}
@@ -316,17 +331,16 @@ namespace Scenes
 	{
 		const auto update = REL::RelocationID(23669, 24126).address();  // +3A7970; SE +348490
 		const auto sites = CallHook::Find(update, CallHook::SizeOf(update), REL::RelocationID(23675, 24140).address(), 1, "Scenes", "the end of a scene past its last phase");  // +3A8060; SE +348820
-		if (sites.empty()) {
-			return false;
-		}
-		CallHook::Write(sites.front(), &RanOut, stop);
-		seesEnds = true;
+		// both looked for before either is written: a call of ours isn't the game's any more, and must not be taken for the other
 		const auto ends = CallHook::Find(update, CallHook::SizeOf(update), REL::RelocationID(23841, 24305).address(), 1, "Scenes", "the end of a scene's phase");  // +3ADE60; SE +34EC80
-		if (ends.empty()) {
-			return false;
+		if (!sites.empty()) {
+			CallHook::Write(sites.front(), &RanOut, stop);
+			seesEnds = true;
 		}
-		CallHook::Write(ends.front(), &PhaseEnds, phaseEnd);
-		return true;
+		if (!ends.empty()) {
+			CallHook::Write(ends.front(), &PhaseEnds, phaseEnd);
+		}
+		return !sites.empty() && !ends.empty();
 	}
 
 	void Started(std::uint32_t a_ourId)

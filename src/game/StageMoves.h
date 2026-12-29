@@ -57,7 +57,7 @@ namespace StageMoves
 		HoldCall{ "ObjectReference", "TranslateTo", Hold::kMove, true, "move them" },
 		HoldCall{ "ObjectReference", "SplineTranslateTo", Hold::kMove, true, "move them" },
 		HoldCall{ "ObjectReference", "SplineTranslateToRefNode", Hold::kMove, true, "move them" },
-		HoldCall{ "ObjectReference", "Activate", Hold::kDoor, false, "take them through a door or into a talk" },
+		HoldCall{ "ObjectReference", "Activate", Hold::kDoor, false, "take them through a door or into a talk with an object that speaks" },
 		HoldCall{ "Actor", "MoveToPackageLocation", Hold::kMove, true, "move them" },
 		HoldCall{ "Actor", "SetRestrained", Hold::kAlone, true, "restrain them" },
 		HoldCall{ "Actor", "SetDontMove", Hold::kAlone, true, "keep them from moving" },
@@ -84,13 +84,19 @@ namespace StageMoves
 	// A fade in holds the screen as it is for this long at most, and is let through (the scan's BRIEF).
 	inline constexpr float BRIEF = 10.0f;
 
+	// Whether what the player is made to activate opens a talk, by the kind of its base (the engine's form types). An object that speaks
+	// alone (a talking activator: the voice of a book, of a shrine). Not a person: scripts have the player "activate" one to wake them
+	// from an ambush too (masterAmbushScript), and they would sleep on.
+	inline constexpr std::uint8_t TALKING_ACTIVATOR = 0x19;
+	[[nodiscard]] constexpr bool Speaks(std::uint8_t a_baseKind) { return a_baseKind == TALKING_ACTIVATOR; }
+
 	// A call as the hook reads it: its arguments in order (a switch 0 or 1, a number, 0 for anything else).
 	struct Call
 	{
 		bool                   onPlayer = false;     // it is called on the player
 		bool                   playerActs = false;   // Activate: the player is who activates
 		bool                   door = false;         // ... and what they activate leads somewhere
-		bool                   speaks = false;       // ... or talks with whoever activates it: a person, or an object that speaks (a talking activator)
+		bool                   speaks = false;       // ... or is an object that speaks (Speaks)
 		std::span<const float> args{};
 	};
 

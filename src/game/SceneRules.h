@@ -251,6 +251,37 @@ namespace SceneRules
 		return a_seat.only && a_seat.ofCast && a_seat.atLeast && a_seat.state >= SEATED && a_seat.dead && a_stood >= SEAT_WAITS;
 	}
 
+	// A list's head kept out of the way while anybody is in the engine's call that must not see it. Two threads may be in it at once: the
+	// first keeps the list, the last puts it back, so none can put back the nothing another left. The caller holds a lock for each of
+	// these, not over the call.
+	template <class T>
+	class OutOfTheWay
+	{
+	public:
+		void Take(T*& a_head)
+		{
+			if (users++ == 0) {
+				kept = a_head;
+				a_head = nullptr;
+			}
+		}
+		// Whether nobody is in the call any more: the list is back.
+		bool Back(T*& a_head)
+		{
+			if (--users != 0) {
+				return false;
+			}
+			a_head = kept;
+			kept = nullptr;
+			return true;
+		}
+		[[nodiscard]] T* Kept() const { return kept; }
+
+	private:
+		T*          kept = nullptr;
+		std::size_t users = 0;
+	};
+
 	// ---- whose steps are done ----
 
 	// A step whose actor could not be had holds a scene of ours no longer than this in one phase.
