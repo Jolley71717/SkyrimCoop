@@ -26,23 +26,34 @@ HEADER='\.(h|hpp|hxx|inl|ipp)$'
 
 files() { git -c core.quotePath=false ls-tree -r HEAD; }  # "<mode> <type> <hash><tab><path>"; a submodule is its commit
 
-# The precompiled headers' own includes from this repository, and theirs, by name: one path a line.
+# The precompiled headers' own includes from this repository, and theirs, by name: one path a line. Fails when that can't be told
+# for certain: a file that can't be read, or an #include line in one that names no file here (a macro, a comment before the name).
+# Every step says so itself: set -e is off in a function whose result is tested.
+INCLUDE='^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]([^>"]+)[>"].*'
 through_pch() {
-	local tree todo=(src/pch.h tests/pch.h) seen=$'\n' file name
-	tree=$(git -c core.quotePath=false ls-files)
+	local tree todo=(src/pch.h tests/pch.h) seen=$'\n' file text odd names name found
+	tree=$(git -c core.quotePath=false ls-files) || return 1
 	while [ ${#todo[@]} -gt 0 ]; do
 		file=${todo[0]}
 		todo=("${todo[@]:1}")
-		[ -f "$file" ] || continue
+		[ -e "$file" ] || continue  # no such precompiled header here (what is included was found in the checkout's list)
+		text=$(cat -- "$file") || return 1
+		odd=$(awk -v readable="$INCLUDE" '
+			/^[[:space:]]*\/\// || $0 ~ readable { next }
+			/(#|%:).*include/ || /^[[:space:]]*include[[:space:]]*[<"]/' <<< "$text") || return 1
+		[ -z "$odd" ] || { echo "$file has an #include line that can't be read" >&2; return 1; }
+		names=$(sed -nE "s/$INCLUDE/\1/p" <<< "$text") || return 1
 		while IFS= read -r name; do
 			[ -n "$name" ] || continue
+			found=$(name=${name##*/} awk -F/ '$NF == ENVIRON["name"]' <<< "$tree") || return 1
 			while IFS= read -r file; do
+				[ -n "$file" ] || continue
 				case "$seen" in *$'\n'"$file"$'\n'*) continue ;; esac
 				seen+=$file$'\n'
 				todo+=("$file")
 				echo "$file"
-			done < <(name=${name##*/} awk -F/ '$NF == ENVIRON["name"]' <<< "$tree")
-		done < <(sed -nE 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]([^>"]+)[>"].*/\1/p' "$file")
+			done <<< "$found"
+		done <<< "$names"
 	done
 }
 
@@ -53,7 +64,7 @@ keep() {
 }
 
 take() {
-	local folder=$1 from=$1/.built-from changes why kind path n=0
+	local folder=$1 from=$1/.built-from changes why kind path pch n=0
 	drop() { echo "full build: $*"; rm -rf "$folder"; }
 	[ -s "$from" ] || { drop "no earlier build"; return; }
 	[ "$(tail -n 1 "$from")" = end ] || { drop "the earlier build's list of files is cut short"; return; }
@@ -63,7 +74,8 @@ take() {
 		FNR == NR { if (FNR > 1 && $0 != "end") was[$2] = $1; next }
 		{ if (!($2 in was)) print "added\t" $2; else if (was[$2] != $1) print "changed\t" $2; delete was[$2] }
 		END { for (p in was) print "gone\t" p }' "$from" -) || { drop "the lists of files could not be compared"; return; }
-	why=$(pch=$(through_pch) full=$FULL source=$SOURCE header=$HEADER awk -F'\t' '
+	pch=$(through_pch) || { drop "the precompiled headers' includes could not be told"; return; }
+	why=$(pch=$pch full=$FULL source=$SOURCE header=$HEADER awk -F'\t' '
 		BEGIN { full = ENVIRON["full"]; source = ENVIRON["source"]; header = ENVIRON["header"]; split(ENVIRON["pch"], p, "\n"); for (i in p) in_pch[p[i]] = 1 }
 		$2 ~ full || $2 in in_pch || ($1 == "gone" && $2 ~ source) || ($1 == "added" && $2 ~ header) { print $2 " " $1; exit }' <<< "$changes")
 	[ -z "$why" ] || { drop "$why"; return; }
@@ -126,6 +138,19 @@ selftest() {
 	t "a precompiled header changed" full "" "echo x >> src/pch.h"
 	t "a header the precompiled one includes changed" full "" "echo x >> tests/Test.h"
 	t "a header it includes through another changed" full "" "echo x >> src/Deep.h"
+	# the list kept is of the folder's own commit; a.h changes, which nothing precompiled is seen to include
+	pch() { git checkout -q base && printf '%s\n' "$1" >> "${2:-tests/pch.h}" && commit && rm -rf build && mkdir build && echo object > build/a.o && bash "$me" keep build "gcc 14" > /dev/null; }
+	change="echo x >> src/a.h"
+	t "(precompiled: a comment about an include)" reused src/a.h "$change" "" "pch '// #include MACRO'"
+	t "precompiled: an include by a macro" full "" "$change" "" "pch '#include MACRO'"
+	t "precompiled: a comment before the name" full "" "$change" "" "pch '#include /* a */ \"a.h\"'"
+	t "precompiled: a comment before the include" full "" "$change" "" "pch '/* a */ #include \"a.h\"'"
+	t "precompiled: an include by a macro, one header further" full "" "$change" "" "pch '#include MACRO' src/Deep.h"
+	# a program that fails while the headers are read: Test.h did change, and only that reading tells it matters
+	sed() { [ "$1" != -nE ] || return 1; command sed "$@"; }
+	export -f sed
+	t "precompiled: reading the headers fails" full "" "echo x >> tests/Test.h"
+	unset -f sed
 	t "a library added" full "" "mkdir -p lib && echo x > lib/x"
 	t "the workflow added" full "" "mkdir -p .github/workflows && echo x > .github/workflows/tests.yml"
 	t "another toolchain" full "" ":" "gcc 15"

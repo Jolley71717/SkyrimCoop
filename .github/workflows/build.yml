@@ -10,10 +10,14 @@
 # A push builds on its branch's last build (job `build`): the build folder is kept in GitHub's cache, and only what changed
 # since is compiled (.github/scripts/reuse-build.sh, which says when it builds everything instead). It is saved before the
 # tests run, so a failed test never costs the next push its head start, and no test writes into what is kept.
-# Who can write what such a build trusts: a cache is read only by its own branch and by what branches off it, and only the
-# repository owner's pushes run here. main's scope, which every branch reads, stays empty: nothing here runs for main, and
-# vet.yml fails a vet if it holds any entry. A build by hand (job `clean`) starts from nothing and has no access to caches
-# (cache-mode: none, as in every other job and workflow but tests.yml's `tests`), and so does every package (package.yml).
+# Who can write what such a build trusts: a run can read the caches of its own branch and of the default branch, and a pull
+# request's run also those of its base branch. Only runs that the repository owner pushed and started get a cache here.
+# main's scope, which every branch reads, stays empty: nothing here runs for main, and vet.yml fails a vet if it holds any
+# entry. The check is in this file, so it does not bind anyone who is given write access: they could change it on a branch
+# and leave a cache there, which the owner's next push to that branch would trust. Nobody else has write access today;
+# before anyone gets it, think this through again.
+# A build by hand (job `clean`) starts from nothing and has no access to caches (cache-mode: none, as in every other job and
+# workflow but tests.yml's `tests`), and so does every package (package.yml).
 # A Windows minute costs twice a Linux one while the repository is private: this is the only workflow that builds on
 # Windows for a push, and a new push to the same branch cancels the build before it.
 name: Build
