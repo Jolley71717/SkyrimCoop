@@ -16,9 +16,9 @@ New and fixed in 0.8.4:
 
 - **The abandoned house in Markarth (The House of Horrors).** If a friend went in with the priest and the door locked before you got there, you were left outside. Now you can use the door and you are inside.
 - **The Emperor's Tower in Solitude (To Kill an Empire).** It is the same here. If the door locked behind your friend, use it and you are inside.
-- **Out again.** If your friend leaves the game and the quest can't go on in there with you alone, the same door lets you out. When a door can't let you through, a line on the screen tells you why.
-- **Bend Will.** The person you win over now follows you, also when they are near a friend and the friend's game was moving them. Before, they could end up on your friend's side. A friend's follower stays with the friend.
-- **Doors in Nchardak.** If you had just pressed a pedestal without a cube and a friend then put theirs in, you had to wait about 10 seconds before you could walk through the open door. Now it is about 2 seconds.
+- **Out again.** If your friend leaves the game and the quest can't go on in there with you alone, the same door lets you out. When you can't get in, a line on the screen tells you why.
+- **Bend Will.** The person you win over is now on your side, also when a friend's game was moving them. Before, they could end up on your friend's side. A friend's follower stays with the friend.
+- **Doors in Nchardak.** If you had just pressed a pedestal without a cube and a friend then put theirs in, you had to wait about 10 seconds before you could walk through the open door. Now it is a few seconds.
 - **Sound before Helgen.** The waiting room for a new game reminds you to check that your sound works. With the sound switched off, the wagon ride at the start of Skyrim never ended when we tried it.
 
 Known issues:
@@ -29,7 +29,7 @@ Known issues:
 - **Fort battles in the civil war.** A battle for a fort can fail to begin. We don't know why yet, and this version doesn't fix it. It does write down who is missing from the battle, so a bug report from you would help us a lot.
 - **Controls and saves.** If a quest ends while it still holds you, it is best to wait until you can move before you save. A save made in 0.8.0 or later remembers which quest holds you, and the wait goes on after a load. We saw that with the ride to Miraak. A save from an older version may not know it. If your controls don't come back, load an earlier save.
 - **The ride to Miraak.** Only one player can ride the dragon. The others can follow after the landing, without their followers, who come back to them once they are out. Whoever closes the game between the fight and Miraak's death gets no dragon souls. The light that runs from him to the player at his end shows in one game only.
-- **Nchardak.** After a friend has opened a sealed door, it can look open for about 2 seconds before you can walk through, if you had just used the pedestal yourself. A bridge may go out and back once when somebody joins late. The bridges, and the stairs and the grate in the workshop, haven't been played with a friend. The water moves in each game by itself, so a friend sees it move a few seconds later.
+- **Nchardak.** After a friend has opened a sealed door, it can look open for a few seconds before you can walk through, if you had just used the pedestal yourself. A bridge may go out and back once when somebody joins late. The bridges, and the stairs and the grate in the workshop, haven't been played with a friend. The water moves in each game by itself, so a friend sees it move a few seconds later.
 - **Karstaag.** If the player whose game leads him stays out of his yard for about 20 seconds, his fight begins anew, though a friend fights on.
 - **Other bosses.** All three Gauldur brothers were played with a scripted friend. The other bosses who jump or make doubles should follow the same rule, but we haven't seen them.
 - **Puzzles with pillars and levers.** What one player turns is seen by the others. A friend who joins later can find pillars that look right while the lever still does nothing in their game. We know that from reading the game's scripts only.
@@ -94,14 +94,14 @@ Known issues:
 
 How it was tested: the automatic tests all pass. The changes were then played on 1.7.104, in one real game with a scripted friend. We set each quest to the right step for that and didn't play it from its beginning:
 
-- *The Emperor's Tower:* our player used the locked door and got in, with a friend inside and with nobody there. A minute later nobody in the tower was fighting them. When the cook was gone, the door let our player out again.
-- *The abandoned house:* our player used the locked door and got in, and the priest was there.
+- *The Emperor's Tower:* our player used the locked door and got in, with a friend inside, and with only the cook there. A minute later nobody in the tower was fighting them. When we took the cook away, the door let our player out again.
+- *The abandoned house:* our player used the locked door and got in, with the priest inside and no friend.
 - *Bend Will:* a man in the inn in Riverwood, moved by the friend's game, was won over for his 30 seconds and was nobody's ally after that. A copy of a friend's follower was left alone.
 - *Nchardak:* our player pressed the pedestal without a cube, the friend used it right after, and the way was open for our player a few seconds later.
 
 The 30-minute run of this candidate is in the notes of 0.8.4. How the earlier features were tested is in the notes of [0.8.3](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.3), [0.8.2](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.2), [0.8.1](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.1), [0.8.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.8.0) and the versions before them.
 
-Not seen in a game yet: all of this with two people; the rest of the two quests after you have come in; the way out of the abandoned house when a friend has left; Bend Will on somebody in a scene; the new lines on the screen; anything new on older versions of the game; and what the lists above name. No native speaker has read the translations.
+Not seen in a game yet: all of this with two people; the rest of the two quests after you have come in; going into the abandoned house while a friend is inside; the way out of the abandoned house when a friend has left; Bend Will on somebody in a scene; the new lines on the screen; anything new on older versions of the game; and what the lists above name. No native speaker has read the translations.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
