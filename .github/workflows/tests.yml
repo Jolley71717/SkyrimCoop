@@ -10,9 +10,15 @@
 # One run at a time per pull request or branch: a new push cancels the run before it, so pushes don't pile up.
 # Jobs:
 #   gate      for a push to a branch other than main: does it have an open PR? Reads the API only.
-#   tests     untrusted: builds and runs the PR's or branch's code. contents: read, no secrets, no credentials kept.
-#             The reports go to the job summary and to the artifact "coverage" (Cobertura XML, gcovr's JSON and text
-#             reports, the test log; kept 90 days for main, 14 otherwise).
+#   tests, rig, checks   side by side, each on a machine of its own; untrusted: they run the PR's or branch's code.
+#             contents: read, no secrets, no credentials kept.
+#     tests   builds, runs the unit tests and measures the coverage. The reports go to the job summary and to the artifact
+#             "coverage" (Cobertura XML, gcovr's JSON and text reports, the test log; kept 90 days for main, 14 otherwise).
+#     rig     the rig harness's own tests.
+#     checks  the lints, the lanes read by their runner, the game archives check. Nothing is built.
+#   verdict   checks out and runs nothing of the PR's. It has the name a pull request is judged by ("Unit tests and coverage
+#             ...") and passes only when all three passed: one that failed, was cancelled or was skipped fails it. A job that
+#             is skipped counts as passed on GitHub, so this one runs whatever became of them.
 #   comment   trusted, PRs from this repository only: checks out and runs nothing. It reads coverage.json from this
 #             run's artifact and from main's latest run's as data (unzip -p of that one file; only numbers and folder
 #             names that pass a strict pattern are used) and writes the PR's coverage comment with pull-requests: write.
@@ -65,7 +71,7 @@ jobs:
           fi
 
   tests:
-    name: Unit tests and coverage (Linux, game-free targets)
+    name: Build, unit tests and coverage
     needs: gate
     if: >-
       !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
@@ -118,17 +124,71 @@ jobs:
         timeout-minutes: 40
         run: bash tools/coverage.sh
 
+      - name: Summary
+        if: always()
+        run: |
+          report=build/coverage/report
+          {
+            if [ -f "$report/coverage.md" ]; then cat "$report/coverage.md"; else echo "No coverage report: the build or gcovr failed (see the log)."; fi
+            if [ -f "$report/tests.log" ] && grep -qE '^(FAILED|FIXED\?)' "$report/tests.log"; then
+              echo
+              echo '```'
+              grep -E '^(FAILED|FIXED\?)|^ +FAILED ' "$report/tests.log" | sed -n 1,100p
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage
+          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 90 || 14 }}
+          if-no-files-found: warn
+          path: build/coverage/report/
+
+  rig:
+    name: Rig harness self-test
+    needs: gate
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
       # The rig harness's own tests (tools/rig/selftest.sh): its checks, verdicts, crash-log reading and its steps'
-      # reading of the games' replies, with both games faked. Seconds; no game, no rig, nothing downloaded. After the
-      # unit tests, and run whether they passed or not, so a failure of one never hides the other.
+      # reading of the games' replies, with both games faked. Minutes, a part per core; no game, no rig, nothing downloaded.
       - name: Rig harness self-test
-        if: success() || failure()
         run: bash tools/rig/selftest.sh
+
+  checks:
+    name: Lints and lanes
+    needs: gate
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Each runs whether the one before it passed or not, so a failure of one never hides another.
 
       # .gitattributes: every text file is LF, in the repository and in every working folder. Fails when one is stored
       # with a carriage return or the rule is lost; and the lint's own tests. Seconds; bash and git.
       - name: Line endings
-        if: success() || failure()
         run: |
           bash tools/lint-line-endings.sh --selftest
           bash tools/lint-line-endings.sh
@@ -157,37 +217,39 @@ jobs:
         if: success() || failure()
         run: pwsh -NoProfile -File tools/archives.ps1 selftest
 
-      - name: Summary
-        if: always()
+  verdict:
+    name: Unit tests and coverage (Linux, game-free targets)
+    needs: [gate, tests, rig, checks]
+    # always(), where the three have !cancelled(): with one of them cancelled or skipped this still runs, and fails.
+    if: >-
+      always() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: All three passed
+        env:
+          TESTS: ${{ needs.tests.result }}
+          RIG: ${{ needs.rig.result }}
+          CHECKS: ${{ needs.checks.result }}
         run: |
-          report=build/coverage/report
-          {
-            if [ -f "$report/coverage.md" ]; then cat "$report/coverage.md"; else echo "No coverage report: the build or gcovr failed (see the log)."; fi
-            if [ -f "$report/tests.log" ] && grep -qE '^(FAILED|FIXED\?)' "$report/tests.log"; then
-              echo
-              echo '```'
-              grep -E '^(FAILED|FIXED\?)|^ +FAILED ' "$report/tests.log" | sed -n 1,100p
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Keep the reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: coverage
-          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 90 || 14 }}
-          if-no-files-found: warn
-          path: build/coverage/report/
+          bad=0
+          for job in TESTS RIG CHECKS; do
+            result=${!job:-unknown}
+            echo "$job: $result"
+            [ "$result" = success ] || { echo "::error::$job did not pass: $result"; bad=1; }
+          done
+          exit $bad
 
   comment:
     name: Coverage comment
-    needs: tests
+    needs: verdict
     # Only a PR from this repository's own branches: a fork's token is read-only, and its artifact could say anything.
     if: >-
       !cancelled() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (needs.tests.result == 'success' || needs.tests.result == 'failure')
+      (needs.verdict.result == 'success' || needs.verdict.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -198,7 +260,7 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD: ${{ github.event.pull_request.head.sha }}
-      RESULT: ${{ needs.tests.result }}
+      RESULT: ${{ needs.verdict.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Write or update the PR's coverage comment
