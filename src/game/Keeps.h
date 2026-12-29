@@ -66,6 +66,13 @@ namespace Keeps
 	bool Hand(RE::TESForm* a_thing, std::uint32_t a_count, RE::TESForm* a_instead);
 	bool Enable(RE::TESObjectREFR* a_thing);
 	bool Disable(RE::TESObjectREFR* a_thing);
+	// Moved straight up or down to that height, at so many units a second, as a script does it (ObjectReference.TranslateTo). It must be loaded.
+	bool Rise(RE::TESObjectREFR* a_thing, float a_height, float a_speed);
+	// Used by a_by as a script uses it: its own scripts run, nothing else of it.
+	bool Activate(RE::TESObjectREFR* a_thing, RE::TESObjectREFR* a_by);
+	// A function of a script, with nothing told.
+	bool Call(RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_function);
+	bool Call(RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_function, bool a_value);
 	bool EndScene(RE::BGSScene* a_scene);  // Scene.Stop, so too
 	bool BeginScene(RE::BGSScene* a_scene);  // Scene.ForceStart
 	// For BeastBlood, by the script engine as the story's own scripts do: a race for an actor; all a container holds and an outfit;

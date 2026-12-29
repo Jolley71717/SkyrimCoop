@@ -6,6 +6,7 @@
 #include "game/Bosses.h"
 #include "game/Crossings.h"
 #include "game/BeastBloodRules.h"
+#include "game/GuildEndRules.h"
 #include "game/Held.h"
 #include "game/CharacterCalls.h"
 #include "game/ControlsBack.h"
@@ -217,6 +218,7 @@ namespace Keeps
 		using AwardFn = void (*)(void*, std::uint32_t);
 		AwardFn                    originalAward = nullptr;  // never called again
 		std::atomic<std::uint64_t> awardsStopped{ 0 };
+		std::atomic<std::uint64_t> farShakes{ 0 };  // GuildEndRules::Shakes
 
 		void NoAward(void*, std::uint32_t a_award)
 		{
@@ -309,6 +311,8 @@ namespace Keeps
 			kTravel,      // Game.EnableFastTravel
 			kSetGlobal,   // GlobalVariable.SetValue, which SetValueInt, Mod and the Value property come to
 			kRumble,      // Game.ShakeController, which ObjectReference.RampRumble, a script, calls too
+			kShake,       // Game.ShakeCamera
+			kSound,       // Sound.Play
 			kGhost,       // Actor.SetGhost
 			kPlace,       // ObjectReference.PlaceActorAtMe
 			kWait,        // Utility.Wait
@@ -365,6 +369,8 @@ namespace Keeps
 				// the native: +A39EC0, ID 55923 (SE +988450, ID 55352), put there by +A39F10 (SE +9884A0)
 				add("GlobalVariable", "SetValue", Act::kSetGlobal);
 				add("Game", "ShakeController", Act::kRumble);
+				add("Game", "ShakeCamera", Act::kShake);
+				add("Sound", "Play", Act::kSound);
 				// natives of a boss's jump and doubles (Bosses): SetGhost made by +A0B9E0 (SE +955590), PlaceActorAtMe put there by +A4A610 (SE +998840)
 				add("Actor", "SetGhost", Act::kGhost);
 				add("ObjectReference", "PlaceActorAtMe", Act::kPlace);
@@ -688,7 +694,27 @@ namespace Keeps
 			if (a_asked.act == Act::kCountItem && !Altars::Answers() && !Held::Answers()) {  // many scripts count: only a friend's run is told otherwise
 				return true;
 			}
+			if (a_asked.act == Act::kSound) {  // the game plays many: one alone is asked about
+				const auto sound = frame->self.IsObject() ? frame->self.Unpack<RE::TESForm*>() : nullptr;
+				if (!sound || sound->GetFormID() != GuildEndRules::QUAKE_SOUND) {
+					return true;
+				}
+			}
 			const auto origin = OriginOf(a_stack);
+			if (a_asked.act == Act::kRumble || a_asked.act == Act::kShake || a_asked.act == Act::kSound) {
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const auto cell = player ? player->GetParentCell() : nullptr;
+				if (cell && !GuildEndRules::Shakes(origin.giver, cell->GetFormID())) {
+					++farShakes;
+					if (a_asked.act == Act::kSound) {
+						a_answer = 0;  // no sound
+					}
+					return false;
+				}
+				if (a_asked.act != Act::kRumble) {
+					return true;
+				}
+			}
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
 			if (a_asked.act == Act::kRumble) {  // in our own run for the session's word: our player used nothing
@@ -1420,6 +1446,45 @@ namespace Keeps
 		return vm && thing && vm->DispatchMethodCall1(thing, "Disable", RE::MakeFunctionArguments(false), none);
 	}
 
+	bool Rise(RE::TESObjectREFR* a_thing, float a_height, float a_speed)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       thing = ObjectOf(a_thing, "ObjectReference");
+		if (!vm || !thing || !a_thing->Is3DLoaded()) {
+			return false;
+		}
+		const auto degrees = [](float a_angle) { return RE::rad_to_deg(a_angle); };
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		ActionLog::Did("move", a_thing);
+		return vm->DispatchMethodCall1(thing, "TranslateTo",
+			RE::MakeFunctionArguments(a_thing->GetPositionX(), a_thing->GetPositionY(), static_cast<float>(a_height), degrees(a_thing->GetAngleX()), degrees(a_thing->GetAngleY()), degrees(a_thing->GetAngleZ()),
+				static_cast<float>(a_speed), 0.0f),
+			none);
+	}
+
+	bool Activate(RE::TESObjectREFR* a_thing, RE::TESObjectREFR* a_by)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       thing = ObjectOf(a_thing, "ObjectReference");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		ActionLog::Did("use", a_thing);
+		return vm && thing && vm->DispatchMethodCall1(thing, "Activate", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_by), false), none);
+	}
+
+	bool Call(RE::BSTSmartPointer<Object>& a_script, const char* a_function)
+	{
+		const auto vm = VM::GetSingleton();
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && a_script && vm->DispatchMethodCall1(a_script, a_function, RE::MakeFunctionArguments(), none);
+	}
+
+	bool Call(RE::BSTSmartPointer<Object>& a_script, const char* a_function, bool a_value)
+	{
+		const auto vm = VM::GetSingleton();
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && a_script && vm->DispatchMethodCall1(a_script, a_function, RE::MakeFunctionArguments(static_cast<bool>(a_value)), none);
+	}
+
 	bool EndScene(RE::BGSScene* a_scene)
 	{
 		const auto vm = VM::GetSingleton();
@@ -1599,8 +1664,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} notLeft={} notBegun={} friendsUse={} friendsBoxes={} friendsChanges={} leftOpen={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} notLeft={} notBegun={} friendsUse={} friendsBoxes={} friendsChanges={} leftOpen={} moves={} farShakes={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.notLeft, counts.notBegun, counts.friendsUse, counts.friendsBoxes, counts.friendsChanges, counts.leftOpen, counts.moves, lastMove, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.notLeft, counts.notBegun, counts.friendsUse, counts.friendsBoxes, counts.friendsChanges, counts.leftOpen, counts.moves, farShakes.load(), lastMove, ledger.Size(), last);
 	}
 }

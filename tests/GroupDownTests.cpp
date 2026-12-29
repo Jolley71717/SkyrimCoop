@@ -359,7 +359,7 @@ namespace
 	{
 		return a_way.Find(
 			a_place, { a_lies, 0.0f, 0.0f }, BODY, Looks(a_world), [&](const Point& a_at) { return a_world.Ground(a_at); },
-			[&](const Point& a_at) { return a_world.Safe(a_at); });
+			[&](const SafeSpot::Sample& a_sample) { return a_world.Safe(a_sample.at); });
 	}
 
 	int PlaceNumber(const SafeSpot::Found& a_found) { return a_found.spot ? static_cast<int>(a_found.spot->at.x / SafeSpot::STEP + 0.5f) : -1; }
@@ -451,7 +451,7 @@ namespace
 	template <class Sweep>
 	SafeSpot::Found Back(const SafeSpot::Way& a_way, const Sweep& a_look, const Point& a_lies)
 	{
-		return a_way.Find(HERE, a_lies, BODY, a_look, [](const Point&) { return true; }, [](const Point&) { return true; });
+		return a_way.Find(HERE, a_lies, BODY, a_look, [](const Point&) { return true; }, [](const SafeSpot::Sample&) { return true; });
 	}
 }
 
@@ -618,7 +618,7 @@ namespace
 				way.Passed(HERE, at, BODY, Corner);
 			}
 		}
-		return way.Find(HERE, at, BODY, Corner, [](const Point&) { return true; }, [](const Point&) { return true; });
+		return way.Find(HERE, at, BODY, Corner, [](const Point&) { return true; }, [](const SafeSpot::Sample&) { return true; });
 	}
 }
 
@@ -702,7 +702,7 @@ TEST("safe spot: one thrown over a rail as they fell still has a way back, by th
 		}
 		return a_from.z + (a_to.z - a_from.z) * (50.0f - a_from.x) / (a_to.x - a_from.x) < 90.0f ? Met{ Met::kThing, 0x3 } : Met{};
 	};
-	const auto    yes = [](const Point&) { return true; };
+	const auto    yes = [](const auto&) { return true; };
 	SafeSpot::Way way;
 	for (float x = -960.0f; x <= 0.0f; x += 96.0f) {
 		way.Keep(HERE, { .at = { x, 0.0f, 0.0f }, .calm = true }, BODY, rail);

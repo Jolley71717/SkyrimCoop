@@ -35,6 +35,17 @@ namespace SafeSpot
 	inline constexpr float       BY_SHUT = 64.0f;       // no spot this near the place behind which the way is shut: it may be in the gate
 	inline constexpr float       HOSTILE_NEAR = 1500.0f;  // somebody hostile within this: not a safe spot
 	inline constexpr float       TRAP_NEAR = 250.0f;
+	inline constexpr float       HEAD = 100.0f;         // water this high over a place is over whoever gets up there
+
+	// Water that has come over a place since our player stood there: they would get up in it with little health and no breath of air.
+	// a_then, a_now: the height the engine names for that point (TES::GetWaterHeight). It goes by the outline of the water planes
+	// alone and takes the highest (1.7.104 +1A6130, +2BEE50 ID 19002; 1.5.97 +157360, +265990), whatever floor is in between. So water that was over
+	// the place while our player stood there in peace, not swimming, says nothing of it: a dry room under a pool.
+	[[nodiscard]] constexpr bool Drowned(float a_place, std::optional<float> a_then, std::optional<float> a_now)
+	{
+		const auto over = [&](const std::optional<float>& a_water) { return a_water && *a_water > a_place + HEAD; };
+		return over(a_now) && !over(a_then);
+	}
 	inline constexpr auto        AGAIN = 120s;          // a new start this soon after the last one is one more in a row
 	inline constexpr int         IN_A_ROW = 3;          // ... and after this many there is none: the game's own death
 
@@ -132,6 +143,7 @@ namespace SafeSpot
 		float              wide = BODY;    // of the piece that ends here
 		std::vector<Look>  round;          // the looks in between, where the straight line was not clear
 		bool               ground = true;  // there was something to stand on
+		std::optional<float> water;        // the height of the water there, as the engine names it, as the place was kept
 	};
 
 	struct Found
@@ -214,7 +226,7 @@ namespace SafeSpot
 		}
 
 		// The spot to start again from, for one who lies at a_lies. a_look: as above.
-		// a_ground(at): whether there is something to stand on. a_safe(at): nobody hostile near, no trap, a loaded cell.
+		// a_ground(at): whether there is something to stand on. a_safe(sample): nobody hostile near, no trap, no water come over it, a loaded cell.
 		// The newest calm place AWAY from where they lie; none so far: the furthest of them. None at all: they get up
 		// where they lie.
 		template <class Sweep, class Ground, class Safe>
@@ -281,7 +293,7 @@ namespace SafeSpot
 				if (enough) {
 					break;  // the step before the spot is looked at too: it may lie in the gate that shut
 				}
-				if (sample.calm && sample.ground && (i + 1 < samples.size() || a_ground(sample.at)) && a_safe(sample.at)) {
+				if (sample.calm && sample.ground && (i + 1 < samples.size() || a_ground(sample.at)) && a_safe(sample)) {
 					good.push_back(&sample);
 					enough = Between(sample.at, a_lies) >= AWAY;
 				}

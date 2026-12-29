@@ -5,6 +5,7 @@
 #include "game/MetBody.h"
 #include "game/RemotePlayers.h"
 #include "game/Traps.h"
+#include "game/Water.h"
 
 #include <algorithm>
 #include <array>
@@ -328,12 +329,12 @@ namespace SafeSpots
 			return false;
 		}
 
-		bool Safe(RE::PlayerCharacter* a_player, const Point& a_at)
+		bool Safe(RE::PlayerCharacter* a_player, const SafeSpot::Sample& a_sample)
 		{
-			const RE::NiPoint3 at{ a_at.x, a_at.y, a_at.z };
-			const auto         cell = CellAt(a_player, a_at);
+			const RE::NiPoint3 at{ a_sample.at.x, a_sample.at.y, a_sample.at.z };
+			const auto         cell = CellAt(a_player, a_sample.at);
 			const auto         lists = RE::ProcessLists::GetSingleton();
-			if (!cell || !cell->IsAttached() || !lists) {
+			if (!cell || !cell->IsAttached() || !lists || SafeSpot::Drowned(at.z, a_sample.water, Water::HeightAt(at, cell))) {
 				return false;
 			}
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
@@ -402,6 +403,7 @@ namespace SafeSpots
 		changed();
 		SafeSpot::Sample sample{ .at = at, .heading = a_player->GetAngleZ(), .calm = calm };
 		sample.ground = Down(a_player, at).what == Met::kThing;
+		sample.water = Water::HeightAt(a_player->GetPosition(), a_player->GetParentCell());
 		if (const auto stands = way.Keep(*place, sample, body, sweep)) {
 			logs::info("SafeSpots: {:08X} stands in the step our player just took to ({:.0f},{:.0f},{:.0f})", stands->ref, at.x, at.y, at.z);
 		}
@@ -449,7 +451,7 @@ namespace SafeSpots
 				// Not known (kLater, kFar) is no ground gone: the search ends as open, or at the next step.
 				return cast([&] { return Down(a_player, a_at); }).what != Met::kNothing;
 			},
-			[&](const Point& a_at) { return ask([&]() -> Answer { return { .yes = Safe(a_player, a_at) }; }).yes; });
+			[&](const SafeSpot::Sample& a_sample) { return ask([&]() -> Answer { return { .yes = Safe(a_player, a_sample) }; }).yes; });
 		longest = (std::max)(longest, std::chrono::duration<double, std::milli>(SafeSpot::Clock::now() - began));
 		++frames;
 		if (open || found.later) {

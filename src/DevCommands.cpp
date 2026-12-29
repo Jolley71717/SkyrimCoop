@@ -28,6 +28,7 @@
 #include "game/FriendMarkers.h"
 #include "game/Beasts.h"
 #include "game/Guards.h"
+#include "game/GuildEnd.h"
 #include "game/Scenes.h"
 #include "game/Altars.h"
 #include "game/Held.h"
@@ -711,7 +712,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe() + " | awaited: " + Awaited::Describe() + " | mends: " + QuestMends::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe() + " | awaited: " + Awaited::Describe() + " | mends: " + QuestMends::Describe() + " | guild: " + GuildEnd::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run

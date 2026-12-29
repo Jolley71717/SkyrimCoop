@@ -1,0 +1,172 @@
+# The walks to the Nightingales' oath in TG08A with the walkers run by friends, and the stone after a friend used theirs
+# (docs/DESIGN.md, "The end of the Thieves Guild"). About 5 minutes.
+#   tools\fastlane\fastlane.ps1 guildwalks
+#
+# CLAIM    A copy that a friend holds on its marker ends its walk here. With both held beside their markers none ends here: at 40 both are
+#          counted after half a minute, at 52 after four seconds, and the oath begins. A friend's take from the safe the quest makes the
+#          armour in leaves ours full: our stone gives its pieces, and our own use of it is said to nobody.
+# COVERS   GuildEndRules::WalkWatch; LootRules::SCRIPT_STASHES.
+# ENGINE   A walk ends by its package (1.7.104 +9DDD80 hands the word on): 0005A143 and 00058EEC are Brynjolf's at 40 and 52.
+# SCENE    By the console: the quest begun and set on, everybody put at their places. Bots are the friends; what they keep stands 90 beside them.
+# BREAK    The unit tests, red without each rule. At 66936424 a use of the stone was said to the session as four takes from the safe.
+# RUN      One start of the game on 1.7.104, at c1cdcb42: 35 checks passed. In `copy` the walks' ends were read from that log afterwards; its two
+#          waits for them were written then and not played. 1.5.97 was not played.
+# BACK     It writes a save of its own (SkyrimCoopLaneWalksClean). Load a save after it.
+# Not in the lane: real friends' games, and friends who counted a walk and then left; the walk at 10.
+title the walks to the Nightingales' oath, with the walkers run by friends
+
+step setup
+need game
+dev godmode on
+dev session leave
+wait 3
+dev quest TG08A
+need reply 'quest=TG08A .*current=0 ' -- not begun
+dev console save SkyrimCoopLaneWalksClean
+wait until game 'Save: saving .SkyrimCoopLaneWalksClean' 10
+wait 4
+
+# A friend's Brynjolf stands right on his marker, and our Karliah is shut in behind the gate: what is counted is his copy's walk or nothing.
+step copy
+need game
+dev session leave
+wait 2
+restart server
+dev console load SkyrimCoopLaneWalksClean
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 3
+dev console startquest TG08A
+wait 5
+dev console coc NightingaleHall01
+wait 8
+expect engine 14 3d == 1 60
+dev console 00058F1A.enable
+wait 1
+dev console 00058F1A.moveto 000FA719
+dev console 00020545.moveto 0005A0DA
+dev console player.moveto 000B11D0
+wait 5
+expect engine 00020545 3d == 1 20
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 1534 --y 7538 --z -514 --radius 0 --seconds 1500
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 15
+tell bot:friend claim 20545 fight
+wait until bot:friend 'owner 00020545 player [0-9]+ .ours.' 10
+tell bot:friend keep 20545 1B07D
+wait 3
+dev crime 00020545
+expect reply 'copy=1 '
+dev console setstage TG08A 40
+wait until game 'GuildEnd: the walk of 00020545 ended here .package 0005A143., a friend' 45 -- on his marker a copy's walk counts here
+dev script 57F99
+dev crime 00020545
+tell bot:friend place 39850 0 5550 12003 -241
+wait 10
+tell bot:friend claim 20545 fight
+wait 2
+tell bot:friend keep 20545 1B07D
+wait 4
+dev console 00058F1A.moveto 0005A140
+dev console setstage TG08A 50
+wait 3
+dev console setstage TG08A 52
+wait until game 'GuildEnd: the walk of 00020545 ended here .package 00058EEC., a friend' 25
+dev script 57F99
+dev crime 00020545
+
+# Two friends hold them, each 110 beside the marker: near enough to stand there, too far for a copy's walk to end here.
+step none
+need game
+tell bot:friend quit
+wait 2
+dev session leave
+wait 2
+restart server
+dev console load SkyrimCoopLaneWalksClean
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 3
+dev console startquest TG08A
+wait 5
+dev console coc NightingaleHall01
+wait 8
+expect engine 14 3d == 1 60
+dev console 00058F1A.enable
+wait 1
+dev console 00058F1A.moveto 0005A140
+dev console 00020545.moveto 0005A0DA
+dev console player.moveto 000B11D0
+wait 5
+expect engine 00020545 3d == 1 20
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot left --live 1 --cell 00039850 --worldspace 0 --x 1325 --y 7366 --z -514 --radius 0 --seconds 1500
+wait until bot:left 'welcomed as player ([0-9]+)' 15
+wait 15
+tell bot:left claim 58F1A fight
+wait until bot:left 'owner 00058F1A player [0-9]+ .ours.' 10
+tell bot:left keep 58F1A 1B07F
+wait 3
+dev crime 00058F1A
+expect reply 'copy=1 '
+bot right --live 1 --cell 00039850 --worldspace 0 --x 1424 --y 7538 --z -514 --radius 0 --seconds 1500
+wait until bot:right 'welcomed as player ([0-9]+)' 15
+wait 15
+tell bot:right claim 20545 fight
+wait until bot:right 'owner 00020545 player [0-9]+ .ours.' 10
+tell bot:right keep 20545 1B07D
+wait 3
+dev crime 00020545
+expect reply 'copy=1 '
+dev console setstage TG08A 40
+wait until game 'GuildEnd: 0 walk.s. counted here at TG08A 40' 10
+wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 40 .* 0 walk' 45 -- nobody else goes on: after half a minute
+wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 40 .* 1 walk' 15 -- and the other
+wait 3
+dev quest TG08A
+expect reply 'current=42 ' -- the armour can be put on
+
+step stone
+need game
+dev drops count 5DB86
+expect reply 'count=0'
+tell bot:left take 000C0BDA 5DB86 1 -- a friend used the stone
+wait until bot:right 'loot 000C0BDA take 0005DB86' 10 -- the session passes it on, as an older game says it
+wait 5
+dev use 000B11D0
+wait 4
+dev script 57F99
+expect reply 'pTG08AStoneDone_var=1 '
+dev drops count 5DB86
+expect reply 'count=1$' -- ours is still there for us
+dev drops count FCC0C
+expect reply 'count=1$'
+wait 5
+expect bot:right count 'loot 000C0BDA' == 1 -- and our own use is said to nobody
+
+step circle
+need game
+dev console setstage TG08A 50
+wait 2
+tell bot:left place 39850 0 5035 12427 -234
+tell bot:right place 39850 0 5440 12003 -241
+dev console player.moveto 00047CD7
+wait 10
+tell bot:left claim 58F1A fight
+tell bot:right claim 20545 fight
+wait 2
+tell bot:left keep 58F1A 1B07F
+tell bot:right keep 20545 1B07D
+wait 5
+dev crime 00058F1A
+expect reply 'copy=1 '
+dev crime 00020545
+expect reply 'copy=1 '
+dev console setstage TG08A 52
+wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 52 .* 0 walk' 20
+wait until game 'Scenes: 00058EED plays here' 15 -- our player stands in the circle: the oath begins
+dev quest TG08A
+expect reply 'current=5[57] '

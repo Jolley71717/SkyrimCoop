@@ -1,0 +1,354 @@
+# The end of the Thieves Guild for two: the armour of the Nightingales, the walks of Karliah and Brynjolf, and the flooded hall
+# (docs/DESIGN.md, "The end of the Thieves Guild"). About 19 minutes.
+#   tools\fastlane\fastlane.ps1 guild
+#
+# CLAIM    A friend ahead of our player leaves them nowhere stuck in TG08A and TG08B: the walks are counted with Karliah run here and
+#          Brynjolf held by the friend; the armour comes once to a player whose stone was shut by the friend's 45, and not to one who had it,
+#          also over a save and a load; the hall's water rises and its rocks go for one who dropped in late.
+# COVERS   GuildEndRules::FloodWatch, StoneWatch, WalkWatch, GateWatch, Shakes; SafeSpot::Drowned.
+# ENGINE   The four pieces are lists by level: the counts are of the pieces a character below level 19 gets. The water is 00052BCE, the
+#          rocks 00000EB1. 60 is set by a box behind the rocks; a friend's 60 can come while our own water is still low.
+# SCENE    By the console: both quests begun and set on, our player and Karliah put at their places: carried past the gate, she
+#          pulls no bar, as if a friend's game ran her.
+#          The friend is a bot that says stages and holds Brynjolf at a place.
+# BREAK    On the build before (fd3bfb93), three game starts: with the friend's 45 first the stone gave nothing; neither 42 nor 55 came
+#          with Brynjolf held by the friend 232 beside his marker (at 40) and far from it (at 52); the water lay at -7640 for as long as was looked, and 60 changed nothing. Before the
+#          gate had its rule (b931e8d1) our player and Brynjolf were stopped by it. The unit tests, red without each rule.
+# RUN      One start of the game on 1.7.104, at 66936424: 84 checks passed, one was red, in `circle`. The oath began there by the game's own
+#          count, as Brynjolf's copy stood on his marker, and the rest of that step did not run: the gate was judged in `leaves` alone. Since then
+#          the friend holds him beside the marker there, and `suit` takes the game's own count too; both were not played again here. The
+#          walks are judged in the lane guildwalks. 1.5.97 was not played.
+# BACK     It writes saves of its own (SkyrimCoopLaneGuild*). Load a save after it.
+# Not in the lane: a second real game; the fight with Mercer, his body and what is taken from it; our player swimming up and through the
+# way out by themselves (the door is used by the tool); the oath's scene; the walk at 10; the sound of the shakes.
+title the end of the Thieves Guild, for two
+
+step setup
+need game
+dev godmode on
+dev session leave
+wait 3
+dev quest TG08A
+need reply 'quest=TG08A .*current=0 ' -- not begun
+dev console save SkyrimCoopLaneGuildClean
+wait until game 'Save: saving .SkyrimCoopLaneGuildClean' 10
+wait 4
+dev console startquest TG08A
+wait 5
+dev console coc NightingaleHall01
+wait 8
+expect engine 14 3d == 1 60
+dev console 00058F1A.enable
+wait 1
+dev console 00058F1A.moveto 0005A140
+dev console 00020545.moveto 0005A0DA
+dev console player.moveto 000B11D0
+wait 5
+expect engine 00020545 3d == 1 20
+expect engine 00058F1A 3d == 1 20
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 00039850 --worldspace 0 --x 1530 --y 7540 --z -514 --radius 0 --seconds 2400
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 15
+tell bot:friend claim 20545 fight
+wait until bot:friend 'owner 00020545 player [0-9]+ .ours.' 10 -- he is the friend's
+tell bot:friend keep 20545 1B07D
+wait 3
+dev crime 00020545
+expect reply 'copy=1 ' -- Brynjolf is the friend's to run
+dev crime 00058F1A
+expect reply 'copy=0 ' -- Karliah is ours
+
+step suit
+need game
+dev console setstage TG08A 40
+wait until game 'GuildEnd: (Karliah and Brynjolf both stand where TG08A 40|2 walk.s. counted here at TG08A 40)' 60 -- by our rule, or both ended here
+wait 3
+dev quest TG08A
+expect reply 'current=42 ' -- the armour can be put on
+dev console save SkyrimCoopLaneGuildSuit
+wait until game 'Save: saving .SkyrimCoopLaneGuildSuit' 10
+wait 4
+
+step armour
+need game
+dev drops count 5DB86
+expect reply 'count=0'
+tell bot:friend queststage 57F99 45
+wait until game 'Quests: made TG08A stage 45 here' 40
+wait until game 'GuildEnd: the Nightingales. armour is given to our player, 4 piece' 20 -- the stone gives it no more
+wait 3
+dev script 57F99
+expect reply 'pTG08AStoneDone_var=1 ' -- written in the save's own words
+dev drops count FCC0C
+expect reply 'count=1$'
+dev drops count 5DB87
+expect reply 'count=1$'
+dev drops count 5DB88
+expect reply 'count=1$'
+dev drops count 5DB86
+expect reply 'count=1$'
+
+step circle
+need game
+dev console setstage TG08A 50
+wait 3
+dev console player.moveto 00047CD7
+dev console 00058F1A.moveto 000FA719
+tell bot:friend place 39850 0 5440 12003 -241
+wait 10
+tell bot:friend claim 20545 fight
+wait 2
+tell bot:friend keep 20545 1B07D
+wait 4
+dev crime 00020545
+expect reply 'copy=1 ' -- still the friend's, at his circle
+dev console setstage TG08A 52
+dev script 000C698A
+expect reply '::isOpen_var=0 ' -- shut: nobody pulled its bar here
+wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 52' 40 -- by our rule alone: beside his marker his copy's walk does not end here
+wait until game 'Scenes: 00058EED plays here' 15
+wait until game 'GuildEnd: the gate to the oath stood shut' 20
+wait 5
+dev quest TG08A
+expect reply 'current=5[57] ' -- our player stands in the circle: the oath begins
+
+step kept
+need game
+dev session leave
+wait 2
+dev console player.removeitem 5DB86 1
+wait 2
+dev console save SkyrimCoopLaneGuildSold
+wait until game 'Save: saving .SkyrimCoopLaneGuildSold' 10
+wait 4
+dev console load SkyrimCoopLaneGuildSold
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 15
+dev drops count 5DB86
+expect reply 'count=0' -- parted with: not given again
+dev drops count FCC0C
+expect reply 'count=1$' -- nor a second of the others
+dev downed
+expect reply 'guild: .*armour=1 '
+
+step leaves
+need game
+dev session leave
+wait 2
+tell bot:friend quit
+wait 2
+restart server
+dev console load SkyrimCoopLaneGuildSuit
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 3
+dev use 000B11D0
+wait 4
+dev script 57F99
+expect reply 'pTG08AStoneDone_var=1 ' -- the stone gave it, as it does
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot second --live 1 --cell 00039850 --worldspace 0 --x 1700 --y 7700 --z -514 --radius 0 --seconds 1500
+wait until bot:second 'welcomed as player ([0-9]+)' 15
+wait 15
+tell bot:second claim 20545 fight
+wait until bot:second 'owner 00020545 player [0-9]+ .ours.' 10 -- he is the friend's
+tell bot:second keep 20545 1B07D
+wait 2
+dev console setstage TG08A 50
+wait 3
+dev console player.moveto 00047CD7
+dev console 00058F1A.moveto 000FA719
+wait 3
+dev console setstage TG08A 52
+wait 15
+dev drops count 5DB86
+expect reply 'count=1$' -- and nothing came to it past 45
+dev quest TG08A
+expect reply 'current=52 ' -- the friend's Brynjolf is not at his place yet
+dev script 000C698A
+expect reply '::isOpen_var=1 ' -- Karliah, carried past it, pulled no bar here: opened by our rule
+tell bot:second leave
+wait until game 'Players: player [0-9]+ left' 15
+
+step late
+need game
+wait 170
+dev crime 00020545
+expect reply 'copy=0 ' -- ours to run now
+dev quest TG08A
+expect reply 'current=(5[57]|60) ' -- he walked to his place, both are counted, and the oath goes on
+dev session leave
+wait 2
+restart server
+dev console load SkyrimCoopLaneGuildClean
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot third --live 1 --cell 000466CB --worldspace 0 --x 10958 --y 15606 --z -7300 --radius 0 --seconds 2400
+wait until bot:third 'welcomed as player ([0-9]+)' 15
+wait 4
+tell bot:third queststage 57F99 200
+wait until game 'GuildEnd: the Nightingales. armour is given to our player, 4 piece' 60 -- the quest is over: one of each kind
+wait 3
+dev loot inv 14
+
+step dry
+need game
+dev session leave
+wait 2
+tell bot:third quit
+wait 2
+restart server
+dev console load SkyrimCoopLaneGuildClean
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev console startquest TG08B
+wait 6
+dev console setstage TG08B 20
+wait 2
+dev console setstage TG08B 30
+wait 2
+dev console player.moveto 0010DE05
+wait 10
+expect engine 14 3d == 1 60
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot ahead --live 1 --cell 000466CB --worldspace 0 --x 10958 --y 15606 --z -7300 --radius 0 --seconds 2400
+wait until bot:ahead 'welcomed as player ([0-9]+)' 15
+wait 5
+tell bot:ahead queststage 21554 35
+wait 5
+tell bot:ahead queststage 21554 37
+wait 5
+tell bot:ahead queststage 21554 40
+wait until game 'Quests: made TG08B stage 40 here' 60
+wait 30
+dev keeps
+expect reply 'farShakes=[1-9]' -- the friend's fight shakes nothing here
+tell bot:ahead queststage 21554 45
+wait until game 'Quests: made TG08B stage 45 here' 60
+wait 10
+tell bot:ahead queststage 21554 47
+wait 5
+tell bot:ahead queststage 21554 50
+wait until game 'Quests: made TG08B stage 50 here' 60
+wait 3
+dev use 0010DE05
+wait 8
+dev where
+expect reply 'cell=000466CB ' -- our player drops into the hall
+dev refs is 00000EB1
+expect reply 'enabled=1 ' -- shut
+wait until game 'GuildEnd: the water in the hall stood at' 60 -- it lay on the floor
+tell bot:ahead queststage 21554 60
+wait until game 'Quests: made TG08B stage 60 here' 60 -- the friend is out, long before our water is up
+wait until game 'GuildEnd: the rocks are off the way out of the hall' 260
+wait 3
+dev refs is 00000EB1
+expect reply 'enabled=0 '
+dev downed
+expect reply 'guild: .*raised=1 opened=1 '
+
+step out
+need game
+tell bot:ahead queststage 21554 200
+wait 15
+dev quest TG09
+expect reply 'current=10 ' -- the next quest is there
+dev console player.moveto 00054239
+wait 2
+dev use 00054239
+wait 8
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=00054226 ' -- in the cave behind
+dev console player.moveto 00054257
+wait 2
+dev use 00054257
+wait 10
+expect engine 14 3d == 1 60
+dev where
+expect reply 'world=0000003C ' -- and out into the open
+
+step flood
+need game
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneGuildClean
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev console startquest TG08B
+wait 6
+dev console player.moveto 000B647C
+wait 10
+expect engine 14 3d == 1 60
+dev console setstage TG08B 37
+wait 14
+dev console setstage TG08B 40
+wait 5
+dev console setstage TG08B 45
+wait 40
+dev downed
+expect reply 'guild: .*raised=1 opened=1 ' -- the game's own water rises: left to itself
+dev console save SkyrimCoopLaneGuildFlood
+wait until game 'Save: saving .SkyrimCoopLaneGuildFlood' 10
+wait 4
+dev console setstage TG08B 50
+wait 2
+dev console setstage TG08B 60
+wait until game 'GuildEnd: the rocks are off the way out of the hall' 240 -- set too early for the water's own script
+wait 3
+dev refs is 00000EB1
+expect reply 'enabled=0 '
+
+step loaded
+need game
+dev console load SkyrimCoopLaneGuildFlood
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 3
+dev console setstage TG08B 50
+wait 140
+dev script 00052BD2
+expect reply 'ExitRocksFinished_var=1 ' -- the script goes on after the load, and opens them itself
+dev refs is 00000EB1
+expect reply 'enabled=0 '
+dev downed
+expect reply 'guild: .*raised=1 opened=2 '
+
+step drown
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+tell bot:ahead helpall on
+wait 8
+dev godmode off
+dev console player.moveto 000B647C
+wait 1
+dev swim
+wait until game 'Downed: our player is down; waiting' 150
+wait until game 'Downed: our player is up again' 40
+dev swim
+dev where
+wait 12
+dev downed
+expect reply '^phase=up '
+tell bot:ahead helpall off
+wait 1
+tell bot:ahead down waiting
+wait until game 'Downed: everybody is down: our player gets up where they lie' 150 -- not at one of the places the water came over
+wait 6
+dev where
+dev swim
+expect reply ' under=1 ' -- in the water they lay in: no dry place is known here, and they swim on
+dev downed
+tell bot:ahead down up
+dev godmode on

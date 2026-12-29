@@ -180,9 +180,12 @@ namespace LootRules
 		std::set<std::uint32_t> kept;
 	};
 
-	// A container a script fills with what a person of the story carries, to be given back in each game by itself.
-	inline constexpr std::array<std::uint32_t, 1> SCRIPT_STASHES{
+	// A container a script fills with what a person of the story carries, to be given back in each game by itself; or one a quest makes
+	// its pieces in, out of every player's reach, which a script gives to the player of its own game. Shared, such a gift was said as a
+	// take. No game made it, as that place is never loaded: the move waited there for good. Made, it would leave the script nothing to give.
+	inline constexpr std::array<std::uint32_t, 2> SCRIPT_STASHES{
 		0x000A6F8C,  // C03 15: Aela's gear, while she is a werewolf (BeastBloodRules.h)
+		0x000C0BDA,  // the Thieves Guild's quests: the Nightingales' armour of TG08A among others
 	};
 
 	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES) or of the list above, one a faction's crime data
