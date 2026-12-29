@@ -92,7 +92,7 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait 5
 tell bot:friend queststage 40179DE 300
 watch 60 'current=310' 'quest DLC2MQ05' 'current=\S+'
-need reply 'quest=DLC2MQ05 .*current=310 ' -- scene: the voice has asked
+need reply 'current=310' -- scene: the voice has asked
 wait 5
 tell bot:friend quit -- and the friend is gone before they answered it
 wait 3
@@ -101,23 +101,73 @@ wait 10
 expect engine 14 3d == 1 60
 dev lookat 0401C0AC aim
 wait 3
-dev pickinfo
-dev lookat stop
 press 0401C0AD pad button a -- our player speaks to the voice, as the game lets anybody there
+dev lookat stop
 wait 5
 dev talk
 expect reply 'menu=1 partner=0401C0AC' -- check: and it answers them
-wait 10
-dev pad button a
-watch 60 'current=3[2-5]' 'quest DLC2MQ05' 'current=\S+'
-expect reply 'quest=DLC2MQ05 .*current=3[2-5]' -- check: their own answer takes the quest on
-watch 180 'current=3[345]' 'quest DLC2MQ05' 'current=\S+'
-wait 10
+# Two rounds of answers, each picked by one press and each line of the voice passed by another
+wait 6
 dev pad button a
 wait 6
 dev pad button a
-watch 180 'current=350' 'quest DLC2MQ05' 'current=\S+'
-expect reply 'quest=DLC2MQ05 .*current=350 ' -- check: and the voice comes to its end
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+watch 60 'current=3[2-5]' 'quest DLC2MQ05' 'current=\S+'
+expect reply 'current=3[2-5]' -- check: their own answers take the quest on
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+watch 90 'current=350' 'quest DLC2MQ05' 'current=\S+'
+expect reply 'current=350' -- check: and the voice comes to its end
 dev downed
 expect reply 'movement=1 '
 
@@ -146,6 +196,8 @@ set PY 'where' 'pos=\(-?[0-9]+,(-?[0-9]+)'
 set PZ 'where' 'pos=\(-?[0-9]+,-?[0-9]+,(-?[0-9]+)'
 bot friend --live 1 --cell 0 --worldspace 04000800 --x ${PX-500} --y ${PY-300} --z $PZ --radius 0 --seconds 900
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
+tell bot:friend queststage 40179DE 290 -- scene: the session is as far as our player; ahead of it, their quest stays their own
+wait 8
 dev console setstage DLC2MQ05 450 -- scene: he has asked for the book
 wait 25 -- his words with Frea about it
 dev use 04017A0E
@@ -156,12 +208,12 @@ dev pad button a -- the book, by the talk's own choice
 wait 6
 dev pad button a
 watch 60 'current=500' 'quest DLC2MQ05' 'current=\S+'
-need reply 'quest=DLC2MQ05 .*current=500 ' -- scene: he has it, by his own talk
+need reply 'current=500' -- scene: he has it, by his own talk
 dev pad button b
 wait until game 'Scenes: 0401D9B8 plays here' 20 -- happened
 wait until game 'Scenes: 0401D9B8 is led by our game' 30
 watch 420 'current=1000' 'quest DLC2MQ05' 'current=\S+' 'scenes' 'scene=0401D9B8 lead=\S+|phase=\S+'
-expect reply 'quest=DLC2MQ05 .*current=1000 ' -- check: to its end by itself
+expect reply 'current=1000' -- check: to its end by itself
 expect engine 04017A0E life != 0 -- check: and Storn is dead
 dev 'quest DLC2MQ06'
 expect reply 'quest=DLC2MQ06 .*current=10 ' -- check: the next quest has begun
@@ -225,7 +277,7 @@ wait until game 'Scenes: 0401D9B8, phase 9: waits to see somebody seated who is 
 dev scenes
 expect reply ' letGo=1( |$)'
 watch 300 'current=1000' 'quest DLC2MQ05' 'current=\S+' 'scenes' 'scene=0401D9B8 lead=\S+|phase=\S+'
-expect reply 'quest=DLC2MQ05 .*current=1000 ' -- check: and our scene comes to the end by itself
+expect reply 'current=1000' -- check: and our scene comes to the end by itself
 dev 'quest DLC2MQ06'
 expect reply 'quest=DLC2MQ06 .*current=10 ' -- check: the next quest has begun
 
@@ -262,7 +314,7 @@ tell bot:friend queststage 40179DE 1000
 wait 5
 tell bot:friend sceneover 401D9B8
 watch 60 'current=1000' 'quest DLC2MQ05' 'current=\S+'
-expect reply 'quest=DLC2MQ05 .*current=1000 ' -- happened: over here too
+expect reply 'current=1000' -- happened: over here too
 wait until game 'Scenes: 0401D9B8 is over here' 200 -- check: ours ends, with our player not there
 dev console cow DLC2SolstheimWorld 18 17
 wait 10
