@@ -443,6 +443,11 @@ namespace Keeps
 				if (a_row.hold == StageMoves::Hold::kDoor && self && count != 0 && a_arg(0).IsObject()) {
 					call.playerActs = isPlayer(a_arg(0).Unpack<RE::TESObjectREFR*>());
 					call.door = self->extraList.HasType(RE::ExtraDataType::kTeleport);
+					// a talking activator opens the talk wherever its player is: neither its own activation (+267360) nor the start of a
+					// talk (+5EF4C0) asks how far off or whether it is there
+					const auto base = self->GetBaseObject();
+					static_assert(static_cast<std::uint8_t>(RE::FormType::TalkingActivator) == StageMoves::TALKING_ACTIVATOR);
+					call.speaks = base && StageMoves::Speaks(static_cast<std::uint8_t>(base->GetFormType()));
 				}
 			}
 			if (!StageMoves::Takes(a_row, call)) {

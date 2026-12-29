@@ -697,3 +697,45 @@ TEST("scene server: a friend's follower and a dead one are not given")
 	CHECK(s.scenes[1][0].what == What::kLeads);
 	CHECK(s.scenes[1][0].cast.empty());
 }
+
+TEST("scenes: a phase that waits to see a dead one seated goes on, and no other phase does")
+{
+	using SceneRules::NeverSits;
+	using SceneRules::SEAT_WAITS;
+	// DLC2MQ05's scene in the village, phase 9: Storn sits, that or further
+	constexpr SceneRules::Seat storn{ .only = true, .ofCast = true, .atLeast = true, .state = 3.0f, .dead = true };
+	CHECK(NeverSits(storn, SEAT_WAITS));
+	CHECK(NeverSits(storn, 5min));
+	CHECK(!NeverSits(storn, SEAT_WAITS - 1ms));
+	const auto but = [&](auto a_change) {
+		auto seat = storn;
+		a_change(seat);
+		return NeverSits(seat, 5min);
+	};
+	CHECK(!but([](auto& a) { a.dead = false; }));     // he is on his way to it
+	CHECK(!but([](auto& a) { a.only = false; }));     // the phase asks for more
+	CHECK(!but([](auto& a) { a.ofCast = false; }));   // our player's seat
+	CHECK(!but([](auto& a) { a.atLeast = false; }));  // until he rides no more
+	CHECK(!but([](auto& a) { a.state = 2.0f; }));     // Miraak's end has its own way out
+	CHECK(!NeverSits(SceneRules::Seat{}, 5min));      // a phase with no such condition
+}
+
+TEST("scenes: a list out of the way comes back, however the calls that must not see it lie over each other")
+{
+	int   list = 0;
+	int*  head = &list;
+	SceneRules::OutOfTheWay<int> away;
+	away.Take(head);
+	CHECK(head == nullptr);
+	CHECK(away.Kept() == &list);
+	CHECK(away.Back(head));
+	CHECK(head == &list);
+	// a second thread comes in while the first is there, and leaves last
+	away.Take(head);
+	away.Take(head);
+	CHECK(away.Kept() == &list);
+	CHECK(!away.Back(head));
+	CHECK(head == nullptr);  // the other is still in it
+	CHECK(away.Back(head));
+	CHECK(head == &list);
+}

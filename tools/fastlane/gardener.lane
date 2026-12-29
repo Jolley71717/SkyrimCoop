@@ -1,0 +1,334 @@
+# "The Gardener of Men" (DLC2MQ05) for two: what a friend's part in it does to a player far away, late, or left alone
+# (docs/DESIGN.md, "Stages that move the player" and "Scenes that move a quest"). About 22 minutes.
+#   tools\fastlane\fastlane.ps1 gardener
+#
+# CLAIM    The book's voice talks only with who stands before it. A scene that waits to see somebody seated who is dead goes on. Played as
+#          the game has it, with everybody alive, the scene in the village goes to its end by itself.
+# COVERS   StageMoves::Takes (Activate), SceneRules::NeverSits, Scenes (PhaseEnds).
+# ENGINE   Stages 310 and 330 have the player activate the voice (0401C0AC), whose talk opens wherever they are. Phase 9 of the village's
+#          scene (0401D9B8) ends only once Storn sits; 600 to 1000 are set by phases after it.
+# SCENE    By the console: the quest at 290, later at 450, and Storn where the story has him. The friend is a bot. Our player gives him the
+#          book by the pad.
+# BREAK    On 0.8.4: `voice` has the talk open, `late` leaves the scene in phase 9, `cut` leaves the quest at 750. The unit tests, red
+#          without each rule.
+# BACK     It writes a save of its own (SkyrimCoopLaneGardener). Load a save after it.
+# RUN      Each step has passed, over several starts of the game; the lane has not yet gone from start to end in one go. On 1.7.104 only:
+#          the older game version was not played.
+# Not in the lane: a second real game, so a friend's copy of Storn as he sits; the book's place itself and what it pays.
+title the gardener of men, for a player far away, late, or left alone
+
+step setup
+need game
+dev godmode on
+dev session leave
+wait 3
+dev quest DLC2MQ05
+need reply 'quest=DLC2MQ05 .*current=0 ' -- not begun
+dev quests start DLC2MQ05
+wait 5
+dev console setstage DLC2MQ05 290 -- scene: a stage with nothing in it, before the voice
+wait 3
+dev quest DLC2MQ05
+need reply 'quest=DLC2MQ05 .*enabled=1 .*current=290 '
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+dev console save SkyrimCoopLaneGardener
+wait until game 'Save: saving .SkyrimCoopLaneGardener' 10
+wait 4
+
+step voice
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0401EDE2 --worldspace 0 --x 6700 --y 15100 --z 967 --radius 0 --seconds 600 -- scene: the friend before the voice, our player in another place
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+tell bot:friend queststage 40179DE 300
+wait until game 'Quests: made DLC2MQ05 stage 300 here' 20 -- happened: heard here
+wait until game 'Keeps: DLC2MQ05 .a stage set by a player who was not near ours. would take them through a door or into a talk' 60 -- happened: the voice's scene has come to its call
+wait 5
+dev where
+expect reply ' menus=(?!\S*Dialogue)' -- check: no talk with the voice opens here
+dev downed
+expect reply 'movement=1 '
+
+step rest
+need game
+tell bot:friend queststage 40179DE 310
+tell bot:friend queststage 40179DE 320
+wait 4
+tell bot:friend queststage 40179DE 325
+wait until game 'Quests: made DLC2MQ05 stage 325 here' 20 -- happened
+wait 3
+tell bot:friend queststage 40179DE 330
+wait 5
+dev where
+expect reply ' menus=(?!\S*Dialogue)' -- check: nor its second one
+dev downed
+expect reply 'movement=1 ' -- check: and our player is free to go
+dev quests word 040179DA
+expect reply 'known=1 ' -- check: the second word is known here
+wait 40
+dev quest DLC2MQ05
+wait 1
+tell bot:friend queststage 40179DE 340
+tell bot:friend queststage 40179DE 350
+wait 8
+dev quest DLC2MQ05
+expect reply 'quest=DLC2MQ05 .*current=350 ' -- check: the friend's way through is ours
+stop bot:friend
+
+step alone
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneGardener
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev quest DLC2MQ05
+need reply 'quest=DLC2MQ05 .*enabled=1 .*current=290 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0401EDE2 --worldspace 0 --x 6700 --y 15100 --z 967 --radius 0 --seconds 600
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+tell bot:friend queststage 40179DE 300
+watch 60 'current=310' 'quest DLC2MQ05' 'current=\S+'
+need reply 'current=310' -- scene: the voice has asked
+wait 5
+tell bot:friend quit -- and the friend is gone before they answered it
+wait 3
+dev console player.moveto 0401EE14 -- scene: our player reads their way there
+wait 10
+expect engine 14 3d == 1 60
+dev lookat 0401C0AC aim
+wait 3
+press 0401C0AD pad button a -- our player speaks to the voice, as the game lets anybody there
+dev lookat stop
+wait 5
+dev talk
+expect reply 'menu=1 partner=0401C0AC' -- check: and it answers them
+# Two rounds of answers, each picked by one press and each line of the voice passed by another
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+watch 60 'current=3[2-5]' 'quest DLC2MQ05' 'current=\S+'
+expect reply 'current=3[2-5]' -- check: their own answers take the quest on
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+dev pad button a
+wait 6
+watch 90 'current=350' 'quest DLC2MQ05' 'current=\S+'
+expect reply 'current=350' -- check: and the voice comes to its end
+dev downed
+expect reply 'movement=1 '
+
+step village
+need game
+dev session leave
+wait 2
+restart server -- a session with none of the run before in it
+dev console load SkyrimCoopLaneGardener
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev quest DLC2MQ05
+need reply 'quest=DLC2MQ05 .*enabled=1 .*current=290 '
+dev console cow DLC2SolstheimWorld 18 17
+wait 10
+expect engine 14 3d == 1 60
+dev console 04017A0E.moveto 0403A63B -- scene: Storn where the story has him
+expect engine 04017A0E 3d == 1 30
+dev console player.moveto 0403A63B
+wait 5
+expect engine 14 3d == 1 60
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+set PX 'where' 'pos=\((-?[0-9]+)'
+set PY 'where' 'pos=\(-?[0-9]+,(-?[0-9]+)'
+set PZ 'where' 'pos=\(-?[0-9]+,-?[0-9]+,(-?[0-9]+)'
+bot friend --live 1 --cell 0 --worldspace 04000800 --x ${PX-500} --y ${PY-300} --z $PZ --radius 0 --seconds 900
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+tell bot:friend queststage 40179DE 290 -- scene: the session is as far as our player; ahead of it, their quest stays their own
+wait 8
+dev console setstage DLC2MQ05 450 -- scene: he has asked for the book
+wait 25 -- his words with Frea about it
+dev use 04017A0E
+wait 6
+dev talk
+need reply 'menu=1 partner=04017A0E' -- scene: our player talks with him
+dev pad button a -- the book, by the talk's own choice
+wait 6
+dev pad button a
+watch 60 'current=500' 'quest DLC2MQ05' 'current=\S+'
+need reply 'current=500' -- scene: he has it, by his own talk
+dev pad button b
+wait until game 'Scenes: 0401D9B8 plays here' 20 -- happened
+wait until game 'Scenes: 0401D9B8 is led by our game' 30
+watch 420 'current=1000' 'quest DLC2MQ05' 'current=\S+' 'scenes' 'scene=0401D9B8 lead=\S+|phase=\S+'
+expect reply 'current=1000' -- check: to its end by itself
+expect engine 04017A0E life != 0 -- check: and Storn is dead
+dev 'quest DLC2MQ06'
+expect reply 'quest=DLC2MQ06 .*current=10 ' -- check: the next quest has begun
+dev quests word 040179DB
+expect reply 'known=1 ' -- check: the third word is known
+dev scenes
+expect reply ' letGo=0( |$)' -- check: with nothing of ours in it
+wait until bot:friend 'heard quest 040179DE stage 1000' 10 -- check: the friend hears of it
+stop bot:friend
+
+step cut
+need game
+dev session leave
+wait 2
+restart server
+dev console load SkyrimCoopLaneGardener
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev quest DLC2MQ05
+need reply 'quest=DLC2MQ05 .*enabled=1 .*current=290 '
+dev console cow DLC2SolstheimWorld 18 17
+wait 10
+expect engine 14 3d == 1 60
+dev console 04017A0E.moveto 0403A63B
+expect engine 04017A0E 3d == 1 30
+dev console player.moveto 0403A63B
+wait 5
+expect engine 14 3d == 1 60
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+set PX 'where' 'pos=\((-?[0-9]+)'
+set PY 'where' 'pos=\(-?[0-9]+,(-?[0-9]+)'
+set PZ 'where' 'pos=\(-?[0-9]+,-?[0-9]+,(-?[0-9]+)'
+bot friend --live 1 --cell 0 --worldspace 04000800 --x ${PX-500} --y ${PY-300} --z $PZ --radius 0 --seconds 900
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 8
+tell bot:friend claim 4017A0E fight
+tell bot:friend keep 4017A0E 4017935 -- he never sits here
+wait 5
+dev 'crime 04017A0E'
+need reply 'copy=1 ' -- scene: the friend runs him
+tell bot:friend scene 401D9B8 40179DE 1 0 4017A0E
+wait until bot:friend 'scene 0401D9B8 is ours to lead' 10
+tell bot:friend queststage 40179DE 500
+wait until game 'Scenes: 0401D9B8 is led by player [0-9]+.s' 30
+wait 20
+tell bot:friend scene 401D9B8 40179DE 1 17 4017A0E
+watch 240 'scene=0401D9B8 .*phase=9 ' 'scenes' 'scene=0401D9B8 lead=\S+|phase=\S+|stood=\S+'
+need reply 'scene=0401D9B8 .*phase=9 '
+tell bot:friend queststage 40179DE 600
+tell bot:friend queststage 40179DE 610
+tell bot:friend queststage 40179DE 620
+tell bot:friend queststage 40179DE 630
+tell bot:friend queststage 40179DE 700
+wait 8
+dev scenes
+expect reply 'scene=0401D9B8 .*phase=9 ' -- check: while he lives ours waits for him
+tell bot:friend queststage 40179DE 750
+wait 2
+tell bot:friend died 4017A0E
+tell bot:friend quit -- the friend is gone before the quest is over
+expect engine 04017A0E life != 0 15 -- happened: he is dead here
+wait until game 'Scenes: 0401D9B8, phase 9: waits to see somebody seated who is dead here' 20 -- happened
+dev scenes
+expect reply ' letGo=1( |$)'
+watch 300 'current=1000' 'quest DLC2MQ05' 'current=\S+' 'scenes' 'scene=0401D9B8 lead=\S+|phase=\S+'
+expect reply 'current=1000' -- check: and our scene comes to the end by itself
+dev 'quest DLC2MQ06'
+expect reply 'quest=DLC2MQ06 .*current=10 ' -- check: the next quest has begun
+
+step late
+need game
+dev session leave
+wait 2
+restart server
+dev console load SkyrimCoopLaneGardener
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev quest DLC2MQ05
+need reply 'quest=DLC2MQ05 .*enabled=1 .*current=290 '
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+bot friend --live 1 --cell 0 --worldspace 04000800 --x 74300 --y 70300 --z 2760 --radius 0 --seconds 600 -- scene: the friend in the village, our player far from it
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 5
+tell bot:friend scene 401D9B8 40179DE 1 0
+tell bot:friend queststage 40179DE 500
+wait until game 'Scenes: 0401D9B8 plays here' 20 -- happened: ours has begun too
+wait 10
+tell bot:friend scene 401D9B8 40179DE 1 17
+tell bot:friend queststage 40179DE 600
+tell bot:friend queststage 40179DE 610
+tell bot:friend queststage 40179DE 620
+tell bot:friend queststage 40179DE 630
+tell bot:friend queststage 40179DE 700
+tell bot:friend queststage 40179DE 750
+tell bot:friend died 4017A0E
+wait 3
+tell bot:friend queststage 40179DE 800
+tell bot:friend queststage 40179DE 1000
+wait 5
+tell bot:friend sceneover 401D9B8
+watch 60 'current=1000' 'quest DLC2MQ05' 'current=\S+'
+expect reply 'current=1000' -- happened: over here too
+wait until game 'Scenes: 0401D9B8 is over here' 200 -- check: ours ends, with our player not there
+dev console cow DLC2SolstheimWorld 18 17
+wait 10
+expect engine 14 3d == 1 60
+wait 10
+dev scenes
+expect reply '^playing=((?!0401D9B8).)*$' -- check: and none is left to play before them
+dev downed
+expect reply 'movement=1 '
+stop bot:friend
+dev session leave
+dev godmode off
