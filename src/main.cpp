@@ -102,6 +102,7 @@
 #include "game/Crime.h"
 #include "game/Pickups.h"
 #include "game/QuestGifts.h"
+#include "game/GuildEnd.h"
 #include "game/QuestMends.h"
 #include "game/QuestRewards.h"
 #include "game/Traps.h"
@@ -237,6 +238,7 @@ namespace
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
 		QuestMends::ForgetWorld();
+		GuildEnd::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -320,6 +322,7 @@ namespace
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
 		QuestMends::ForgetWorld();
+		GuildEnd::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
@@ -468,6 +471,8 @@ namespace
 		ShutIn::Frame();  // so too
 		GameThread::Stage("QuestMends::Frame");
 		QuestMends::Frame();  // so too
+		GameThread::Stage("GuildEnd::Frame");
+		GuildEnd::Frame();  // so too
 		GameThread::Stage("Keeps::BalconyFrame");
 		Keeps::BalconyFrame();
 		GameThread::Stage("Bosses::Tend");
@@ -838,6 +843,7 @@ namespace
 		PutBy::ForgetWorld();
 		ShutIn::ForgetWorld();
 		QuestMends::ForgetWorld();
+		GuildEnd::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();

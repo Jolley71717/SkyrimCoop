@@ -5,6 +5,7 @@
 #include "game/MetBody.h"
 #include "game/RemotePlayers.h"
 #include "game/Traps.h"
+#include "game/Water.h"
 
 #include <algorithm>
 #include <array>
@@ -333,7 +334,7 @@ namespace SafeSpots
 			const RE::NiPoint3 at{ a_at.x, a_at.y, a_at.z };
 			const auto         cell = CellAt(a_player, a_at);
 			const auto         lists = RE::ProcessLists::GetSingleton();
-			if (!cell || !cell->IsAttached() || !lists) {
+			if (!cell || !cell->IsAttached() || !lists || SafeSpot::Drowned(a_at.z, Water::HeightAt(at, cell))) {
 				return false;
 			}
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {

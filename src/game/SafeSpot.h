@@ -35,6 +35,10 @@ namespace SafeSpot
 	inline constexpr float       BY_SHUT = 64.0f;       // no spot this near the place behind which the way is shut: it may be in the gate
 	inline constexpr float       HOSTILE_NEAR = 1500.0f;  // somebody hostile within this: not a safe spot
 	inline constexpr float       TRAP_NEAR = 250.0f;
+	inline constexpr float       HEAD = 100.0f;         // water this high over a place is over whoever gets up there
+
+	// Water that has come over a place since our player stood there: they would get up in it with little health and no breath of air.
+	[[nodiscard]] constexpr bool Drowned(float a_place, std::optional<float> a_water) { return a_water && *a_water > a_place + HEAD; }
 	inline constexpr auto        AGAIN = 120s;          // a new start this soon after the last one is one more in a row
 	inline constexpr int         IN_A_ROW = 3;          // ... and after this many there is none: the game's own death
 
