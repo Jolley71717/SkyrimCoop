@@ -380,27 +380,27 @@ TEST("password: one connection is asked a few times, not as often as it likes")
 TEST("password: the time for the hello begins again with the first challenge, and with no later one")
 {
 	auto options = With("sweetroll");
-	options.helloTimeout = std::chrono::milliseconds(2000);
+	options.helloTimeout = std::chrono::milliseconds(3000);
 	Fixture    f{ options };
 	const auto bob = Fixture::MakeHello("Bob", 0xB0B);
 	f.fake->Connect(1);
-	std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+	std::this_thread::sleep_for(std::chrono::milliseconds(1800));
 	f.fake->Deliver(1, Protocol::Encode(bob));
 	const auto challenge = f.Challenged(1);
 	REQUIRE(challenge);
-	std::this_thread::sleep_for(std::chrono::milliseconds(1200));  // a loading screen: 2.4 s since the connect
+	std::this_thread::sleep_for(std::chrono::milliseconds(1800));  // a loading screen: 3.6 s since the connect
 	f.fake->Deliver(1, Fixture::Proved(bob, *challenge, "sweetroll"));
 	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kWelcome), std::chrono::seconds(5)));
 
 	f.fake->Connect(2);
 	f.fake->Deliver(2, Protocol::Encode(bob));
 	REQUIRE(f.Challenged(2));
-	std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+	std::this_thread::sleep_for(std::chrono::milliseconds(1500));
 	const auto again = std::chrono::steady_clock::now();
 	f.fake->Deliver(2, Protocol::Encode(bob));  // asks for another
 	REQUIRE(f.Challenged(2));
 	CHECK(f.fake->WaitDisconnected(2));
-	CHECK(std::chrono::steady_clock::now() - again < options.helloTimeout);  // 0.3 s: well over a second to spare
+	CHECK(std::chrono::steady_clock::now() - again < options.helloTimeout);  // 1.5 s: as long again to spare, and before it
 }
 
 TEST("password: of the answers from a place that guesses, a few wait; the rest are told to come later")

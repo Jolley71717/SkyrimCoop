@@ -9,6 +9,7 @@
 # then shown whole under its heading, so the parts come in the order they end.
 # A part passes when it exits 0 and its last line is its own "all ok" (LAST_WORD): one that stops early without a word
 # failed, whatever it exited with.
+# A part still running after 15 minutes is ended and failed by name (SELFTEST_LIMIT says another time, as timeout reads it).
 # Exit code: the number of parts that failed.
 export VM_SSH=selftest-no-vm
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -32,14 +33,18 @@ LAST_WORD=': all ok$|^lint-checks: [1-9][0-9]* file\(s\), no check that passes w
 jobs=${SELFTEST_JOBS:-$(nproc 2>/dev/null || echo 2)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "selftest.sh: SELFTEST_JOBS=$jobs is not a number of parts to run at once"; exit 1; }
 [ -n "${SELFTEST_JOBS:-}" ] || [ "$jobs" -le 8 ] || jobs=8
+limit=${SELFTEST_LIMIT:-15m}
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
-trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
+# Stopped itself, it ends what it started: each run_part passes it on to its part, and timeout to all that part runs.
+trap 'kill $(jobs -p) 2>/dev/null; wait; exit 130' INT TERM
 
 run_part() {  # run_part <number>: that part, into its own folder; its exit code and seconds are written last
 	local w=$work/$1 t0=$SECONDS r; mkdir -p "$w/stage" "$w/tmp"
+	trap 'kill $(jobs -p) 2>/dev/null; wait; exit 143' TERM
 	# shellcheck disable=SC2086
-	SKYRIMCOOP_STAGE=$w/stage TMPDIR=$w/tmp bash "$here"/${PARTS[$1]} > "$w/out" 2>&1 < /dev/null; r=$?
+	SKYRIMCOOP_STAGE=$w/stage TMPDIR=$w/tmp timeout -k 10 "$limit" bash "$here"/${PARTS[$1]} > "$w/out" 2>&1 < /dev/null &
+	wait $!; r=$?
 	echo "$r $((SECONDS - t0))" > "$w/end"
 }
 failed=0 names=()
@@ -50,6 +55,8 @@ show_part() {  # show_part <number>: what it said, and its verdict
 	cat "$w/out" 2>/dev/null
 	last=$(tail -n 1 "$w/out" 2>/dev/null)
 	if [ -z "$r" ]; then why="it never ended"
+	elif [ "$r" = 124 ]; then why="still running after $limit: stopped"
+	elif [ "$r" = 137 ]; then why="exit 137: killed, by the limit of $limit when it took that long"
 	elif [ "$r" != 0 ]; then why="exit $r"
 	elif ! [[ $last =~ $LAST_WORD ]]; then why="exit 0, but it stopped before its last word"; fi
 	[ -z "$why" ] || { failed=$((failed + 1)); names+=("${PARTS[$1]}"); echo "### ${PARTS[$1]}: FAILED ($why)"; }

@@ -29,21 +29,25 @@ for ((i = 1; i <= n; i++)); do
 	wait "${pids[i]}"
 	code=$?
 	{ echo "== shard $i/$n"; cat "$parts/$i"; echo; } >> "$log"
-	if [ "$code" = 124 ] || [ "$code" = 137 ]; then
+	last=$(tr -d '\r' < "$parts/$i" | grep -aE "^shard $i/$n of [0-9]+: " | tail -n 1)
+	of="" r=0 f=0 k=0
+	if [[ $last =~ \ of\ ([0-9]+):\ ([0-9]+)\ tests,\ ([0-9]+)\ failed(,\ ([0-9]+)\ known)? ]]; then
+		of=${BASH_REMATCH[1]} r=${BASH_REMATCH[2]} f=${BASH_REMATCH[3]} k=${BASH_REMATCH[5]:-0}
+	fi
+	# timeout's own codes, unless the shard ended by itself with that many failures: then its summary says the same number
+	if { [ "$code" = 124 ] || [ "$code" = 137 ]; } && { [ -z "$of" ] || [ "$code" != $((f % 256)) ]; }; then
 		# Told to stop, it names the test it was in ("CRASHED in ...: SIGTERM"); one that did not hear that shows its last lines.
 		echo "shard $i/$n was stopped after $limit. Its last lines:"
 		tail -n 15 "$parts/$i"
 		stopped=1
 		continue
 	fi
-	last=$(tr -d '\r' < "$parts/$i" | grep -aE "^shard $i/$n of [0-9]+: " | tail -n 1)
-	if ! [[ $last =~ \ of\ ([0-9]+):\ ([0-9]+)\ tests,\ ([0-9]+)\ failed(,\ ([0-9]+)\ known)? ]]; then
+	if [ -z "$of" ]; then
 		echo "shard $i/$n ended with no summary (exit code $code): not all of its tests were run. Its last lines:"
 		tail -n 5 "$parts/$i"
 		broken=1
 		continue
 	fi
-	of=${BASH_REMATCH[1]} r=${BASH_REMATCH[2]} f=${BASH_REMATCH[3]} k=${BASH_REMATCH[5]:-0}
 	if [ "$r" = 0 ]; then
 		echo "shard $i/$n ran no test"
 		broken=1

@@ -12,7 +12,7 @@ Scripts that drive two games of Skyrim on the rig: a host PC and a virtual machi
 | `smoke.sh` | **the functional test**: named steps with asserting checks, both directions, a verdict, and the restore |
 | `fetchlogs.sh` | copies both machines' logs (the plugin's, SKSE's, Crash Logger's) into one folder |
 | `assert.sh`, `crashlib.sh`, `steps.sh` | the checks, the crash logs and the steps `smoke.sh` is made of |
-| `selftest.sh` | the harness's own tests, with no game, a part per core side by side (`SELFTEST_JOBS=<n>`; the Linux tests run it on every push). A new step's selftest goes into its list and ends with the line "... selftest: all ok": a part that stops before that line failed |
+| `selftest.sh` | the harness's own tests, with no game, a part per core side by side (`SELFTEST_JOBS=<n>`; the Linux tests run it on every push). A new step's selftest goes into its list and ends with the line "... selftest: all ok": a part that stops before that line failed. On a Windows PC run it in WSL: Git Bash starts programs many times slower. Only `selftest-sound.sh` and `selftest-undo.sh` need PowerShell; run those two by themselves there |
 
 ## Running the functional test
 

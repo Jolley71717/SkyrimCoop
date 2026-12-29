@@ -75,14 +75,15 @@ else
 fi
 failed=$?
 set -e
-[ "$jobs" = 1 ] || [ "$failed" != 124 ] || die "the tests did not end"
-if [ "$failed" = 124 ] || [ "$failed" = 137 ]; then
+if [ "$jobs" = 1 ] && { [ "$failed" = 124 ] || [ "$failed" = 137 ]; }; then
 	echo "The tests were stopped after 20 minutes. The last lines; the test after the last one named was running:"
 	tail -n 15 "$out/tests.log"
 	die "the tests did not end"
 fi
 # Each failed test's name (or the one it crashed in), with the checks that failed in it on the lines before: a job's log holds nothing else of tests.log.
 grep -E '^(  )?FAILED |^(CRASHED|EXITED) in |^FIXED[?] ' "$out/tests.log" | head -n 200 || true
+# run-tests.sh said which share was stopped; what failed in all of them is said just above
+[ "$jobs" = 1 ] || [ "$failed" != 124 ] || die "the tests did not end"
 tail -n 3 "$out/tests.log"
 
 echo "== gcovr"
