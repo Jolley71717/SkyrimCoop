@@ -28,10 +28,12 @@ namespace GuildEnd
 		GuildEndRules::FloodWatch flood;
 		GuildEndRules::StoneWatch stone;
 		GuildEndRules::WalkWatch  walks;
+		GuildEndRules::GateWatch  gate;
 		std::uint32_t             raised = 0;
 		std::uint32_t             opened = 0;
 		std::uint32_t             given = 0;
 		std::uint32_t             counted = 0;
+		std::uint32_t             gates = 0;
 		std::string               water = "none";  // as last seen
 
 		bool Done(std::string_view a_quest, std::uint16_t a_stage)
@@ -202,6 +204,24 @@ namespace GuildEnd
 				logs::info("GuildEnd: Karliah and Brynjolf both stand where {} {} waits for them, and {} walk(s) ended in our game: both are counted", GuildEndRules::OATH, walk->at, *count);
 			}
 		}
+
+		void LookAtGate(const RE::PlayerCharacter* a_player)
+		{
+			const auto stages = QuestSync::StagesHere(GuildEndRules::OATH, GuildEndRules::GATE_OPENS, 0);
+			const auto cell = a_player ? a_player->GetParentCell() : nullptr;
+			const bool here = cell && cell->GetFormID() == GuildEndRules::OATH_HALL;
+			const auto thing = here ? Ref(GuildEndRules::GATE) : nullptr;
+			auto       script = thing && thing->Is3DLoaded() ? ScriptOf(thing, GuildEndRules::GATE_SCRIPT) : nullptr;
+			const auto open = script ? script->GetVariable(RE::BSFixedString{ std::format("::{}_var", GuildEndRules::GATE_OPEN).c_str() }) : nullptr;
+			if (!gate.Opens(stages && stages->running && stages->first, here, open && open->IsBool() ? std::optional{ open->GetBool() } : std::nullopt) ||
+				QuestMends::Stands(GuildEndRules::GATE_OWN) != Answer::kStands) {
+				return;
+			}
+			if (Keeps::Call(script, GuildEndRules::GATE_CALL, true)) {
+				++gates;
+				logs::info("GuildEnd: the gate to the oath stood shut with {} {} done, as Karliah pulled its bar in a friend's game: it opens", GuildEndRules::OATH, GuildEndRules::GATE_OPENS);
+			}
+		}
 	}
 
 	void Frame()
@@ -218,6 +238,7 @@ namespace GuildEnd
 			LookAtStone(player, quest);
 			LookAtWalks(quest);
 		}
+		LookAtGate(player);
 	}
 
 	void ForgetWorld()
@@ -226,11 +247,12 @@ namespace GuildEnd
 		flood = {};
 		stone = {};
 		walks = {};
+		gate = {};
 		water = "none";
 	}
 
 	std::string Describe()
 	{
-		return std::format("water={} raised={} opened={} armour={} walks={}", water, raised, opened, given, counted);
+		return std::format("water={} raised={} opened={} armour={} walks={} gates={}", water, raised, opened, given, counted, gates);
 	}
 }

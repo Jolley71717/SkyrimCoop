@@ -82,7 +82,10 @@ wait 4
 dev crime 00020545
 expect reply 'copy=1 ' -- still the friend's, at his circle
 dev console setstage TG08A 52
+dev script 000C698A
+expect reply '::isOpen_var=0 ' -- shut: nobody pulled its bar here
 wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 52' 40
+wait until game 'GuildEnd: the gate to the oath stood shut' 20
 wait 5
 dev quest TG08A
 expect reply 'current=5[57] ' -- our player stands in the circle: the oath begins
@@ -142,12 +145,10 @@ dev drops count 5DB86
 expect reply 'count=1$' -- and nothing came to it past 45
 dev quest TG08A
 expect reply 'current=52 ' -- the friend's Brynjolf is not at his place yet
-dev refs is 000C698A
+dev script 000C698A
+expect reply '::isOpen_var=1 ' -- Karliah, carried past it, pulled no bar here: opened by our rule
 tell bot:second leave
 wait until game 'Players: player [0-9]+ left' 15
-dev console 000C698A.activate player -- Karliah opens this gate on her walk, and she was carried past it
-wait 5
-dev refs is 000C698A
 
 step late
 need game

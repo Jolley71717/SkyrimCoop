@@ -1478,6 +1478,13 @@ namespace Keeps
 		return vm && a_script && vm->DispatchMethodCall1(a_script, a_function, RE::MakeFunctionArguments(), none);
 	}
 
+	bool Call(RE::BSTSmartPointer<Object>& a_script, const char* a_function, bool a_value)
+	{
+		const auto vm = VM::GetSingleton();
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && a_script && vm->DispatchMethodCall1(a_script, a_function, RE::MakeFunctionArguments(static_cast<bool>(a_value)), none);
+	}
+
 	bool EndScene(RE::BGSScene* a_scene)
 	{
 		const auto vm = VM::GetSingleton();

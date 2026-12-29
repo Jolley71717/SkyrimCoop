@@ -72,6 +72,7 @@ namespace Keeps
 	bool Activate(RE::TESObjectREFR* a_thing, RE::TESObjectREFR* a_by);
 	// A function of a script, with nothing told.
 	bool Call(RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_function);
+	bool Call(RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_function, bool a_value);
 	bool EndScene(RE::BGSScene* a_scene);  // Scene.Stop, so too
 	bool BeginScene(RE::BGSScene* a_scene);  // Scene.ForceStart
 	// For BeastBlood, by the script engine as the story's own scripts do: a race for an actor; all a container holds and an outfit;

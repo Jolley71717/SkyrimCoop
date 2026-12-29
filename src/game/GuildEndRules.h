@@ -192,6 +192,39 @@ namespace GuildEndRules
 		std::uint32_t looks = 0;
 	};
 
+	// ---- the gate on the way to the oath ----
+	//
+	// Karliah opens it on her walk, by a bar that answers nobody else, and then sets 52. The bar is pulled in the game that runs her
+	// alone, and the gate's state is its script's own, so in every other game it stayed shut, before our player and before a Brynjolf run
+	// there. The gate's script is asked to open: that call never shuts one.
+	inline constexpr std::uint32_t                OATH_HALL = 0x00039850;
+	inline constexpr std::uint32_t                GATE = 0x000C698A;
+	inline constexpr std::uint16_t                GATE_OPENS = 52;
+	inline constexpr const char*                  GATE_SCRIPT = "default2StateActivator";
+	inline constexpr const char*                  GATE_OPEN = "isOpen";
+	inline constexpr const char*                  GATE_CALL = "SetOpen";
+	inline constexpr Own                          GATE_OWN{ "the gate to the Nightingales' oath", "Skyrim.esm", { GATE, 0x000C6996, 0x000DCAE5 },
+        { Shape{ "TG08ACustomPullBarScript", "onActivate", 4, { "setStage", "Activate", "GetPlayer", "Show" } } } };
+	inline constexpr std::uint32_t                GATE_SHUT = 8;  // looks: it takes a few seconds to rise
+
+	class GateWatch
+	{
+	public:
+		// a_due: 52 is done and the quest runs. a_here: our player is in that hall. a_open: what the gate's script says; none: it can't be asked.
+		[[nodiscard]] constexpr bool Opens(bool a_due, bool a_here, std::optional<bool> a_open)
+		{
+			looks = a_due && a_here && a_open && !*a_open ? looks + 1 : 0;
+			if (looks < GATE_SHUT) {
+				return false;
+			}
+			looks = 0;
+			return true;
+		}
+
+	private:
+		std::uint32_t looks = 0;
+	};
+
 	// ---- the shakes of the hall ----
 	//
 	// The fight with Mercer shakes the ground at random, and the water again: by scripts that run in every game, at whoever plays there,

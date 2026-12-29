@@ -132,6 +132,24 @@ TEST("guild end: Karliah and Brynjolf are both counted where both stand, whichev
 	CHECK(counts(next, circle, true, 1, STOOD) == 0);  // another walk begins anew
 }
 
+TEST("guild end: the gate Karliah opens is opened where it stayed shut, and only then")
+{
+	const auto opens = [](bool a_due, bool a_here, std::optional<bool> a_open, std::uint32_t a_looks) {
+		GateWatch watch;
+		int       out = 0;
+		for (std::uint32_t i = 0; i < a_looks; ++i) {
+			out += watch.Opens(a_due, a_here, a_open) ? 1 : 0;
+		}
+		return out;
+	};
+	CHECK(opens(true, true, false, GATE_SHUT - 1) == 0);  // it may be rising
+	CHECK(opens(true, true, false, GATE_SHUT) == 1);
+	CHECK(opens(true, true, true, 100) == 0);
+	CHECK(opens(false, true, false, 100) == 0);  // she has not pulled the bar yet
+	CHECK(opens(true, false, false, 100) == 0);
+	CHECK(opens(true, true, std::nullopt, 100) == 0);
+}
+
 TEST("guild end: the hall's shakes reach nobody outside it, and all others are the game's")
 {
 	CHECK(Shakes(FIGHT_MAKER, HALL) && Shakes(WATER_MAKER, HALL));
