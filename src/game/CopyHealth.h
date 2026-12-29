@@ -742,6 +742,10 @@ namespace CopyHealth
 	// - seen dead here and then alive while it stayed loaded: a cell's respawn only happens across an unload (its
 	//   respawn timer runs while nobody is there), so a body that rises in front of us was raised.
 	// A body a spell has up as a thrall or a zombie is still a body, never a raise.
+	// Neither tells of one a quest raises where nobody is: a stage that puts them somewhere else and raises them there. So a
+	// stage's own word of it is kept too (Asked, KeepRules::StageRaises), loaded or not and whether it lay dead here or not, until it
+	// is next seen here: alive, it was raised; dead, for longer than the raise takes, it was not. A death of it heard after
+	// that word ends it (Died).
 	class Raises
 	{
 	public:
@@ -755,6 +759,36 @@ namespace CopyHealth
 				s->hookedAt = a_now;
 			}
 		}
+
+		struct Word
+		{
+			std::uint32_t     quest = 0;
+			bool              friends = false;  // a friend's stage, made here for the session
+			Clock::time_point at{};
+		};
+
+		// A stage's fragment asks for its raise (any thread: the caller locks).
+		void Asked(std::uint32_t a_id, std::uint32_t a_quest, bool a_friends, Clock::time_point a_now)
+		{
+			if (words.size() < MOST || words.contains(a_id)) {
+				words[a_id] = { a_quest, a_friends, a_now };
+			}
+		}
+
+		// The same look: that word, once, as it is seen alive.
+		std::optional<Word> Told(std::uint32_t a_id, bool a_dead, bool a_reanimated, Clock::time_point a_now)
+		{
+			const auto it = words.find(a_id);
+			if (it == words.end() || ((a_dead || a_reanimated) && a_now - it->second.at < RAISE_FRESH)) {
+				return std::nullopt;
+			}
+			const auto word = it->second;
+			words.erase(it);
+			return a_dead || a_reanimated ? std::nullopt : std::optional{ word };
+		}
+
+		// The session says that it died, and had it alive before.
+		void Died(std::uint32_t a_id) { words.erase(a_id); }
 
 		// Each scan's look at one loaded here: true once, as it is seen alive after a raise.
 		bool Look(std::uint32_t a_id, bool a_dead, bool a_reanimated, Clock::time_point a_now)
@@ -787,7 +821,11 @@ namespace CopyHealth
 			std::erase_if(states, [&](const auto& a_s) { return !a_s.second.seenDead && (!a_s.second.hookedAt || a_now - *a_s.second.hookedAt >= RAISE_FRESH); });
 		}
 
-		void Clear() { states.clear(); }
+		void Clear()
+		{
+			states.clear();
+			words.clear();
+		}
 		[[nodiscard]] std::size_t Size() const { return states.size(); }
 
 	private:
@@ -806,6 +844,7 @@ namespace CopyHealth
 		}
 
 		std::map<std::uint32_t, Seen> states;
+		std::map<std::uint32_t, Word> words;
 	};
 
 	// The session's dead that live here (KillsOnLoad), each looked at as it is loaded here: killed; a kill the game did not
@@ -906,6 +945,7 @@ namespace CopyHealth
 		std::map<Key, Protocol::NpcDeath> dead;  // and how each died
 		std::set<Key>                     ours;  // of those, the ones this game said
 		DeadHere                          here;  // those killed here, since the world loaded
+		std::set<Key>                     rose;  // those whose death was over once, by a raise or their cell's next life
 
 		void Forget(const Key& a_key)
 		{
@@ -913,6 +953,21 @@ namespace CopyHealth
 			ours.erase(a_key);
 			here.Forget(a_key.id);
 		}
+
+		// The session has it alive again: raised, here or in another game.
+		void Rose(const Key& a_key)
+		{
+			if (dead.contains(a_key) && rose.size() < Protocol::MAX_NPCS) {
+				rose.insert(a_key);
+			}
+			dead.erase(a_key);
+			ours.erase(a_key);
+		}
+
+		// Whether a stage's word of a raise (Raises::Asked) ends the death the session has now. A friend's stage may be made here long
+		// after they set it (our player was in a talk): one the session had back since may have died anew, and that death stands.
+		// a_shared: every game of the session runs that quest's stages.
+		[[nodiscard]] bool RaisedBy(const Key& a_key, const Raises::Word& a_word, bool a_shared) const { return a_shared && !(a_word.friends && rose.contains(a_key)); }
 
 		// It is in the life a_life now, brought back by its cell here or in another game: a death of a life before is over, and with it
 		// this game's hand in it. False: none such is held (one of that life itself stays, whichever was heard first).
@@ -922,7 +977,8 @@ namespace CopyHealth
 			if (was == dead.end() || was->second.life >= a_life) {
 				return false;
 			}
-			Forget(a_key);
+			Rose(a_key);
+			here.Forget(a_key.id);
 			return true;
 		}
 
@@ -964,6 +1020,7 @@ namespace CopyHealth
 		{
 			dead.clear();
 			ours.clear();
+			rose.clear();
 			here.Clear();
 		}
 	};

@@ -31,6 +31,13 @@ namespace Awaited
 		Clock::time_point                           nextLook{};
 		std::uint32_t                               placed = 0;
 
+		template <class T>
+		T* FormOf(const AwaitedRule::Row& a_row, std::uint32_t a_id)
+		{
+			const auto data = a_id != 0 ? RE::TESDataHandler::GetSingleton() : nullptr;
+			return data ? data->LookupForm<T>(a_id, a_row.plugin) : nullptr;
+		}
+
 		AwaitedRule::Seen Look(const AwaitedRule::Row& a_row, RE::Actor* a_who, RE::TESObjectREFR* a_marker)
 		{
 			AwaitedRule::Seen out;
@@ -41,7 +48,7 @@ namespace Awaited
 			}
 			out.from = quest->first;
 			out.brought = quest->running && quest->second;
-			const auto scene = RE::TESForm::LookupByID<RE::BGSScene>(a_row.scene);
+			const auto scene = FormOf<RE::BGSScene>(a_row, a_row.scene);
 			out.behind = scene && scene->isPlaying && scene->currentPhaseIndex < a_row.ends && !Scenes::LedElsewhere(a_who);
 			out.past = later->first || later->current >= a_row.until;
 			out.there = !a_who->IsDeleted() && !a_who->IsDead();
@@ -91,8 +98,8 @@ namespace Awaited
 		}
 		for (std::size_t k = 0; k < ROWS.size(); ++k) {
 			const auto& row = ROWS[k];
-			const auto  who = RE::TESForm::LookupByID<RE::Actor>(row.ref);
-			const auto  marker = RE::TESForm::LookupByID<RE::TESObjectREFR>(row.marker);
+			const auto  who = FormOf<RE::Actor>(row, row.ref);
+			const auto  marker = FormOf<RE::TESObjectREFR>(row, row.marker);
 			const auto  seen = Look(row, who, marker);
 			switch (watches[k].Look(row, seen, now)) {
 			case AwaitedRule::Do::kNothing:
@@ -105,7 +112,7 @@ namespace Awaited
 				if (watches[k].Tries() > AwaitedRule::MOST_TRIES) {
 					break;  // once a minute from now on: said already
 				}
-				logs::info("Quests: {} ({:08X}) was {} here though {} {} is done: a friend's game brought them, so ours is put where they wait{}", row.what, row.ref,
+				logs::info("Quests: {} ({:08X}) was {} here though {} {} is done: a friend's game brought them, so ours is put where they wait{}", row.what, who->GetFormID(),
 					seen.off ? "off" : "somewhere else", row.quest, row.from, on ? "" : " (the script engine took no call to switch them on)");
 				break;
 			}
@@ -116,7 +123,7 @@ namespace Awaited
 				break;
 			}
 			case AwaitedRule::Do::kEndScene: {
-				const bool asked = Keeps::EndScene(RE::TESForm::LookupByID<RE::BGSScene>(row.scene));
+				const bool asked = Keeps::EndScene(FormOf<RE::BGSScene>(row, row.scene));
 				logs::info("Quests: the scene {:08X} of {} stood still here though its {} is done: ended, so that {} can be talked to{}", row.scene, row.quest, row.from, row.what,
 					asked ? "" : " (the script engine took no call)");
 				break;

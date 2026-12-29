@@ -2049,7 +2049,8 @@ namespace QuestSync
 			case Entry::kStage:
 				if (!MayTouch(quest, Keeps::BeforeStage(quest, a_entry.index, Withholds(quest->GetFormID(), a_reporter),
 										 !QuestRules::HoldsItsDoerOnly(name, a_entry.index) &&
-											 (a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0))))) {  // what its fragment would take from our player stays theirs
+											 (a_nearAtStep || Near(a_reporter) || TakesHome(quest, a_entry.index) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0)),
+										 a_reporter != 0))) {  // what its fragment would take from our player stays theirs
 					return;  // each player's own from the next frame (LookAtGuard)
 				}
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());

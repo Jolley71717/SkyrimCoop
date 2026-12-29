@@ -30,6 +30,7 @@ namespace QuestMends
 		Clock::time_point looked{};
 		std::uint32_t     opened = 0;    // looks at which the way into the Soul Cairn was opened
 		bool              open = false;  // it was at the last one
+		std::uint32_t     barrier = 0;   // looks at which the barrier before Valerica was taken away
 		QuestMendRules::FortWatch fort;
 
 		// Reads it as it is found now; a_why: what is not so.
@@ -165,6 +166,23 @@ namespace QuestMends
 			}
 		}
 
+		void LookAtBarrier()
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto marker = data ? data->LookupForm<RE::TESObjectREFR>(QuestMendRules::BARRIER_MARKER, QuestMendRules::BARRIER.plugin) : nullptr;
+			if (!marker || marker->IsDisabled()) {
+				return;
+			}
+			const auto dead = std::ranges::find_if(QuestMendRules::KEEPERS_DEAD, [](std::uint16_t a_stage) { return Done(QuestMendRules::KEEPERS, a_stage); });
+			if (!QuestMendRules::OpensBarrier(dead != QuestMendRules::KEEPERS_DEAD.end(), !marker->IsDisabled()) || Stands(QuestMendRules::BARRIER) != Answer::kStands) {
+				return;
+			}
+			Keeps::Disable(marker);  // as the quest's own script does it
+			if (++barrier == 1) {
+				logs::info("Mends: the barrier before Valerica is taken away ({} {} is done here)", QuestMendRules::KEEPERS, *dead);
+			}
+		}
+
 		// In the game the battle runs in: in a session the host's.
 		void LookAtFort()
 		{
@@ -208,6 +226,7 @@ namespace QuestMends
 		}
 		looked = now;
 		LookAtWay();
+		LookAtBarrier();
 		LookAtFort();
 	}
 
@@ -220,6 +239,6 @@ namespace QuestMends
 
 	std::string Describe()
 	{
-		return std::format("camp={} cairnOpened={}", camp, opened);
+		return std::format("camp={} cairnOpened={} barrier={}", camp, opened, barrier);
 	}
 }

@@ -4,6 +4,7 @@
 #include "game/AwaitedRule.h"
 #include "game/QuestRules.h"
 
+#include <algorithm>
 #include <utility>
 
 // Who a quest has waiting for our player though a friend's game brought them (src/game/AwaitedRule.h). That he is really in the
@@ -217,4 +218,27 @@ TEST("awaited: Harkon's lesson is each player's own, and its end no stage that w
 {
 	CHECK(QuestRules::OnlyItsPlayerBegins({ .type = 6, .editorId = std::string{ AwaitedRule::LESSON } }));
 	CHECK(!QuestRules::StageRuleOf(QuestRules::STAGE_RULES, AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_OVER));
+}
+
+TEST("awaited: Durnehviir, switched off after a friend's stage raised him, is put on his perch until he has spoken, and the row sets no stage")
+{
+	const auto row = std::ranges::find(ROWS, std::string_view{ "DLC1VQDragon" }, &AwaitedRule::Row::quest);
+	REQUIRE(row != ROWS.end());
+	CHECK(row->from == 10 && row->until == 30 && row->plugin == "Dawnguard.esm");
+	const auto start = AwaitedRule::Clock::time_point{} + seconds{ 100 };
+	AwaitedRule::Watch watch;
+	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .off = true, .away = 0.0f }, start) == Do::kPlace);
+	CHECK(watch.Look(*row, Seen{ .from = true, .there = true, .away = 0.0f }, start + seconds{ 1 }) == Do::kNothing);
+	AwaitedRule::Watch dead;
+	CHECK(dead.Look(*row, Seen{ .from = true, .off = true }, start) == Do::kNothing);  // his script takes a dead one away
+	// Before the fight, off as the game has him: the stage before `from` is none, and must not bring 10. Nor is there a scene to end.
+	AwaitedRule::Watch before;
+	AwaitedRule::Watch after;
+	for (int i = 1; i < 200; ++i) {
+		CHECK(before.Look(*row, Seen{ .there = true, .off = true, .brought = true }, start + seconds{ i }) == Do::kNothing);
+		CHECK(after.Look(*row, Seen{ .from = true, .there = true, .away = 0.0f, .behind = true }, start + seconds{ i }) == Do::kNothing);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Awaited.cpp")).contains("LookupForm<T>(a_id, a_row.plugin)"));
 }

@@ -2535,3 +2535,88 @@ TEST("npc death: a hold on a death is ended where a script began it, and no othe
 	CHECK(!CopyHealth::HeldByScript(1, 0));  // the engine's own, for a kill move
 	CHECK(!CopyHealth::HeldByScript(0, 1));  // nothing is held
 }
+
+TEST("npc combat rules: a stage's word that it raises one is kept, loaded or not, until they are next seen here; a death heard after it ends it")
+{
+	using CopyHealth::Raises;
+	const auto        t = CopyHealth::Clock::time_point{} + 100s;
+	constexpr auto    ID = 0x02007A31u;
+	constexpr auto    QUEST = 0x0200C73Au;
+	{
+		Raises raises;  // raised out of sight, seen on his perch an hour later
+		raises.Asked(ID, QUEST, true, t);
+		raises.Unloaded(ID);
+		raises.Forget(t + 1h);
+		CHECK(!raises.Look(ID, false, false, t + 1h));  // the other signs say nothing
+		const auto word = raises.Told(ID, false, false, t + 1h);
+		REQUIRE(word);
+		CHECK(word->quest == QUEST && word->friends);
+		CHECK(!raises.Told(ID, false, false, t + 1h));  // once
+		CHECK(!raises.Told(ID + 1, false, false, t + 1h));
+	}
+	{
+		Raises raises;  // the look comes before the raise is done
+		raises.Asked(ID, QUEST, false, t);
+		CHECK(!raises.Told(ID, true, false, t + 1s));
+		CHECK(raises.Told(ID, false, false, t + 2s));
+	}
+	{
+		Raises raises;  // the raise did not take, or they died again: a later life is no raise
+		raises.Asked(ID, QUEST, false, t);
+		CHECK(!raises.Told(ID, true, false, t + Raises::RAISE_FRESH));
+		CHECK(!raises.Told(ID, false, false, t + 1min));
+	}
+	{
+		Raises raises;  // a spell has the body up
+		raises.Asked(ID, QUEST, false, t);
+		CHECK(!raises.Told(ID, false, true, t + 1min));
+		CHECK(!raises.Told(ID, false, false, t + 2min));
+	}
+	{
+		Raises raises;  // a real death after it
+		raises.Asked(ID, QUEST, false, t);
+		raises.Died(ID);
+		CHECK(!raises.Told(ID, false, false, t + 1min));
+		raises.Asked(ID, QUEST, false, t);
+		raises.Clear();
+		CHECK(!raises.Told(ID, false, false, t + 1min));
+	}
+}
+
+TEST("npc combat rules: a stage's raise ends the session's death; a friend's stage made here late does not undo a death after a raise")
+{
+	using CopyHealth::DeadLooks;
+	using CopyHealth::Raises;
+	using CopyHealth::SessionDead;
+	const Raises::Word ours{ .quest = 1, .friends = false };
+	const Raises::Word friends{ .quest = 1, .friends = true };
+	SessionDead        dead;
+	CHECK(dead.Word({ .key = GUARD, .killer = 1 }, 1));
+	CHECK(dead.RaisedBy(GUARD, friends, true));
+	CHECK(dead.RaisedBy(GUARD, ours, true));
+	CHECK(!dead.RaisedBy(GUARD, ours, false));  // a quest each player has alone
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));  // everybody else the session has dead stays dead
+	dead.Rose(GUARD);
+	CHECK(!dead.dead.contains(GUARD) && !dead.ours.contains(GUARD));
+	CHECK(dead.Word({ .key = GUARD, .killer = 2 }, 1));  // the next, real death
+	CHECK(!dead.RaisedBy(GUARD, friends, true));
+	CHECK(dead.RaisedBy(GUARD, ours, true));  // our own stage is set as it runs
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));
+	dead.Clear();
+	CHECK(dead.RaisedBy(GUARD, friends, true));
+
+	SessionDead next;  // its cell's next life is one too
+	CHECK(next.Word({ .key = GUARD, .killer = 0 }, 1));
+	CHECK(next.NextLife(GUARD, 1));
+	CHECK(!next.RaisedBy(GUARD, friends, true));
+	SessionDead never;  // one never dead here is no risen one
+	never.Rose(GUARD);
+	CHECK(never.RaisedBy(GUARD, friends, true));
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	CHECK(code.contains("theDead.RaisedBy(key, *word, QuestSync::SharesQuest(word->quest))"));
+	CHECK(code.contains("raises.Died(death.key.id);"));
+	CHECK(code.contains("theDead.Rose(npc.key);"));
+}
