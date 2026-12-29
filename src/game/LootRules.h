@@ -181,8 +181,8 @@ namespace LootRules
 	};
 
 	// A container a script fills with what a person of the story carries, to be given back in each game by itself; or one a quest makes
-	// its pieces in, out of every player's reach, which a script gives to the player of its own game. One player's take would empty it
-	// in the others, where the script then gives nothing and still counts it as given.
+	// its pieces in, out of every player's reach, which a script gives to the player of its own game. Shared, such a gift was said as a
+	// take. No game made it, as that place is never loaded: the move waited there for good. Made, it would leave the script nothing to give.
 	inline constexpr std::array<std::uint32_t, 2> SCRIPT_STASHES{
 		0x000A6F8C,  // C03 15: Aela's gear, while she is a werewolf (BeastBloodRules.h)
 		0x000C0BDA,  // the Thieves Guild's quests: the Nightingales' armour of TG08A among others

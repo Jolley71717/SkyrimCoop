@@ -700,7 +700,7 @@ TEST("loot stash: the scan's containers and the jails' are each player's own, ta
 	for (const std::uint32_t ref : { 0x000D0754u, 0x000539EFu, 0x00039CF1u, 0x0002AC73u }) {  // the Augur's, Delphine's, the embassy's, Sheogorath's
 		CHECK(LootRules::IsStash(ref, none, none));
 	}
-	CHECK(LootRules::IsStash(0x000C0BDA, none, none));  // the Thieves Guild's, with the Nightingales' armour: a friend's take empties nobody else's
+	CHECK(LootRules::IsStash(0x000C0BDA, none, none));  // the Thieves Guild's, with the Nightingales' armour: a friend's gift is no take of the session's
 	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS, none));
 	CHECK(!LootRules::IsStash(JAIL_CHEST, none, none));  // known only by the crime data
 	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS, none));

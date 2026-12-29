@@ -9,8 +9,8 @@
 #include <string_view>
 
 // The end of the Thieves Guild's story (TG08A, TG08B) in a game that hears of its stages alone (docs/DESIGN.md, "The end of the
-// Thieves Guild"): the flooded hall that does not open, the armour of a stone used too late, and the two walks that are counted
-// in the game that runs the walker. No game here: tests/GuildEndTests.cpp.
+// Thieves Guild"): the flooded hall that does not open, the armour of a stone used too late, the two walks that are counted
+// only where they end, and the gate that opens only where Karliah pulls its bar. No game here: tests/GuildEndTests.cpp.
 namespace GuildEndRules
 {
 	using QuestMendRules::Own;
@@ -133,10 +133,10 @@ namespace GuildEndRules
 
 	// ---- the walks of Karliah and Brynjolf ----
 	//
-	// Three times the quest waits until both have walked to their places. Each walk's end is counted by a package's fragment, in the game
-	// that runs the walker alone: with one of them run here and the other in a friend's game each counts one, and neither goes on.
-	// So whoever sees both stand at their places counts both, whoever runs them: nobody has to be handed over, and a player who leaves
-	// takes nothing along.
+	// Three times the quest waits until both have walked to their places. Each walk's end is counted by a package's fragment, in every game
+	// in which that package ends. A friend's copy that its runner has right on the marker ends it here too (seen), but one held 110 or
+	// more beside it does not, and then the count stops short. So whoever sees both stand at their places counts both, whoever
+	// runs them: nobody has to be handed over, and a player who leaves takes nothing along.
 	struct Walk
 	{
 		std::uint16_t    at;        // the quest's stage they walk at
