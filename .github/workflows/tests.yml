@@ -13,13 +13,15 @@
 #   tests, rig, checks   side by side, each on a machine of its own; untrusted: they run the PR's or branch's code.
 #             contents: read, no secrets, no credentials kept.
 #     tests   for the owner's own branches and pull requests, on their last build; `tests-clean` for all else (main, forks),
-#             from nothing. The same steps, and exactly one of the two runs: builds, runs the unit tests and measures the coverage. The reports go to the job summary and to the artifact
-#             "coverage" (Cobertura XML, gcovr's JSON and text reports, the test log; kept 90 days for main, 14 otherwise).
+#             from nothing. The same steps, and exactly one of the two runs. It builds, runs the unit tests and measures
+#             the coverage. The reports go to the job summary and to the artifact "coverage" (Cobertura XML, gcovr's
+#             JSON and text reports, the test log; kept 90 days for main, 14 otherwise).
 #     rig     the rig harness's own tests.
 #     checks  the lints, the lanes read by their runner, the game archives check. Nothing is built.
 #   verdict   checks out and runs nothing of the PR's. It has the name a pull request is judged by ("Unit tests and coverage
-#             ...") and passes only when tests (or tests-clean), rig and checks passed: one that failed, was cancelled or was skipped fails it. A job that
-#             is skipped counts as passed on GitHub, so this one runs whatever became of them.
+#             ...") and passes only when tests (or tests-clean), rig and checks passed: one that failed, was cancelled
+#             or was skipped fails it. A job that is skipped counts as passed on GitHub, so this one runs whatever
+#             became of them.
 #   comment   trusted, PRs from this repository only: checks out and runs nothing. It reads coverage.json from this
 #             run's artifact and from main's latest run's as data (unzip -p of that one file; only numbers and folder
 #             names that pass a strict pattern are used) and writes the PR's coverage comment with pull-requests: write.
@@ -80,7 +82,8 @@ jobs:
     name: Build, unit tests and coverage
     needs: gate
     if: >-
-      !cancelled() && github.actor == github.repository_owner && ((github.event_name == 'pull_request' &&
+      !cancelled() && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && ((github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' &&
       github.ref != 'refs/heads/main' && needs.gate.outputs.open_pr != 'true'))
     cache-mode: write
@@ -202,11 +205,13 @@ jobs:
   tests-clean:
     name: Build, unit tests and coverage (from nothing)
     needs: gate
-    # Whatever `tests` does not take: pushes to main, and pull requests from a fork or by anyone else.
+    # Whatever `tests` does not take: pushes to main, pull requests from a fork or by anyone else, and a run that someone
+    # else started again (the triggering actor; the actor stays the one who pushed).
     if: >-
       !cancelled() && ((github.event_name == 'pull_request' && (github.actor != github.repository_owner ||
-      github.event.pull_request.head.repo.full_name != github.repository)) || (github.event_name == 'push' &&
-      github.actor == github.repository_owner && github.ref == 'refs/heads/main'))
+      github.triggering_actor != github.repository_owner || github.event.pull_request.head.repo.full_name != github.repository)) || (github.event_name == 'push' &&
+      github.actor == github.repository_owner && (github.ref == 'refs/heads/main' ||
+      (github.triggering_actor != github.repository_owner && needs.gate.outputs.open_pr != 'true'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

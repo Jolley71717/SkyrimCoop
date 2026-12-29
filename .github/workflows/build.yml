@@ -12,7 +12,7 @@
 # tests run, so a failed test never costs the next push its head start, and no test writes into what is kept.
 # Who can write what such a build trusts: a cache is read only by its own branch and by what branches off it, and only the
 # repository owner's pushes run here. main's scope, which every branch reads, stays empty: nothing here runs for main, and
-# vet.yml fails a vet if it holds any entry. A build by hand (job `by-hand`) starts from nothing and has no access to caches
+# vet.yml fails a vet if it holds any entry. A build by hand (job `clean`) starts from nothing and has no access to caches
 # (cache-mode: none, as in every other job and workflow but tests.yml's `tests`), and so does every package (package.yml).
 # A Windows minute costs twice a Linux one while the repository is private: this is the only workflow that builds on
 # Windows for a push, and a new push to the same branch cancels the build before it.
@@ -51,11 +51,13 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'push' && github.actor == github.repository_owner
+    # the actor pushed it, the triggering actor started this run: someone else's rerun is not given the cache
+    if: github.event_name == 'push' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     cache-mode: write
     runs-on: windows-2022
     timeout-minutes: 60
-    env: &env
+    env:
+      REUSE: 'true'
       REF: ${{ inputs.ref || github.sha }}
       XMAKE_VERSION: '3.1.1'
       # xmake's packages (ENet) are kept with the build: installed anew, their headers would be newer than every object
@@ -105,7 +107,7 @@ jobs:
         run: echo "TOOLCHAIN=${ImageOS:?}-${ImageVersion:?}-xmake-${XMAKE_VERSION:?}" >> "$GITHUB_ENV"
 
       - name: Take the branch's last build
-        if: github.event_name == 'push'
+        if: env.REUSE == 'true'
         id: last
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
@@ -114,7 +116,7 @@ jobs:
           restore-keys: build-${{ env.TOOLCHAIN }}-
 
       - name: Keep of it what did not change
-        if: github.event_name == 'push'
+        if: env.REUSE == 'true'
         shell: bash
         run: bash .github/scripts/reuse-build.sh take build "$TOOLCHAIN"
 
@@ -135,12 +137,12 @@ jobs:
           tools/check-entry.ps1 -Dll build/windows/x64/releasedbg/SkyrimCoop.dll
 
       - name: Note what the build folder was built from
-        if: github.event_name == 'push'
+        if: env.REUSE == 'true'
         shell: bash
         run: bash .github/scripts/reuse-build.sh keep build "$TOOLCHAIN"
 
       - name: Keep the build for the branch's next push
-        if: github.event_name == 'push' && steps.last.outputs.cache-hit != 'true'
+        if: env.REUSE == 'true' && steps.last.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: build
@@ -213,10 +215,17 @@ jobs:
           done < old.txt
           echo "deleted $(wc -l < old.txt) older builds of $GITHUB_REF"
 
-  by-hand:
-    name: build by hand
-    if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner
+  # Builds by hand, and a push's build that someone else ran again.
+  clean:
+    name: build from nothing
+    if: >-
+      github.actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' || github.triggering_actor != github.repository_owner)
     runs-on: windows-2022
     timeout-minutes: 60
-    env: *env
+    env:
+      REUSE: 'false'
+      REF: ${{ inputs.ref || github.sha }}
+      XMAKE_VERSION: '3.1.1'
+      XMAKE_PKG_INSTALLDIR: ${{ github.workspace }}/build/.packages
     steps: *steps
