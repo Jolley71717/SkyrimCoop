@@ -142,7 +142,9 @@ namespace WorldObjects
 	[[nodiscard]] std::string Command(std::string_view a_args);
 	[[nodiscard]] std::string One(std::string_view a_args);
 	[[nodiscard]] std::string Use(std::string_view a_args);
-	// `script <hex id>`: the Papyrus scripts bound to it, each one's state and whole-number and true/false variables.
+	// `script <hex id>`: the Papyrus scripts bound to it, each one's state and whole-number and true/false variables. A quest's own
+	// too, those on its aliases, and what each of its aliases holds. `script asleep <word>`: the runs of the script engine that
+	// wait (a Wait, a move) in a function whose name, or its script's, has that word in it.
 	[[nodiscard]] std::string Scripts(std::string_view a_args);
 	// `anims <hex id>`: the animation events read on it lately (a friend's use's made here marked *), the last one.
 	[[nodiscard]] std::string Anims(std::string_view a_args);
