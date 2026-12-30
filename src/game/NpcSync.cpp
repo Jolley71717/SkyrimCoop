@@ -3577,6 +3577,71 @@ namespace NpcSync
 			return keepBody;
 		}
 
+		// A friend's made NPC that nobody runs now: ours again, or kept as ours. False: neither, its copy goes as any other's. True: this
+		// copy is to be forgotten. Under copyLock.
+		bool LetMadeGo(const Key& key, Copy& copy)
+		{
+			const auto held = copy.handle.get();
+			const bool there = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->Is3DLoaded();
+			const auto their = theirMade.find(key);
+			const auto letGo = MadeRules::OnLetGo({ .placed = copy.spawned,
+				.twin = copy.twin,
+				.known = !Horses::Friends(key) && their != theirMade.end() && !their->second.source.Gone() && !copy.OldBody(),
+				.there = there,
+				.body = copy.bodyBack || (held && held->IsDead()),
+				.doubled = there && Bosses::IsDouble(copy.placedBase) });
+			if (letGo != MadeRules::LetGo::kTakeAway) {
+				if (held) {
+					copyByActor.erase(held.get());
+					LetCopyGo(held.get());
+				}
+				health.erase(key);
+				if (letGo == MadeRules::LetGo::kUnpair) {
+					if (const auto m = ourMade.find(copy.actorId); m != ourMade.end()) {
+						MadeRules::Again(m->second.rules);
+					}
+					++madeCounts.unpaired;
+					logs::info("NPCs: player {}'s made NPC {:08X} is nobody's now: our own {:08X} that showed it is ours again", key.spawner, key.id, copy.actorId);
+				} else {
+					OurMade adoptee{ .handle = held->GetHandle() };
+					adoptee.rules.source = their->second.source;
+					adoptee.rules.adopted = true;
+					ourMade[copy.actorId] = adoptee;
+					adopted[copy.actorId] = { held->GetHandle(), copy.placedBase };
+					++madeCounts.adopted;
+					logs::info("NPCs: player {}'s made NPC {:08X} is nobody's now and stands here: our copy {:08X} of it is kept as ours{}", key.spawner, key.id,
+						copy.actorId, held->IsDead() ? " (a body)" : "");
+				}
+				return true;
+			}
+			return false;
+		}
+
+		// One no other game runs: whether its copy is to be forgotten; what is to be done with its actor is done. Under copyLock.
+		bool UnrunGoes(const Key& key, Copy& copy, bool nobody, bool keepBody, Clock::time_point a_now, std::size_t& unrunBodies)
+		{
+			// A friend's made NPC nobody runs now (its maker's game let it go, or the maker left): our own NPC
+			// that showed it is ours again (said as our made NPC), and a copy we placed of it that stands here
+			// is kept as ours (docs/DESIGN.md, "Run-time NPCs"; MadeRules::OnLetGo).
+			if (key.IsSpawn() && nobody && (copy.twin || copy.spawned)) {
+				if (LetMadeGo(key, copy)) {
+					return true;
+				}
+			}
+			const bool fresh = !copy.buffer.snapshots.empty() && a_now - copy.buffer.snapshots.back().stamp < FORGET_COPY;
+			const bool owed = nobody && key.IsSpawn() && NpcRules::KeepsUnrunBody(copy.OldBody(), copy.bodyAt.has_value(), copy.bodyBack, a_now - copy.placedAt, unrunBodies);
+			unrunBodies += owed ? 1 : 0;
+			if (NpcRules::CopyGoes(nobody, fresh, copy.gone, keepBody || owed)) {
+				const auto held = copy.handle.get();
+				TakeAwaySpawn(key, copy, copy.gone ? "deleted in its runner's game" : nobody ? "nobody runs it" : "run here now");
+				if (held) {
+					RemotePlayers::StopLegs(held.get());
+				}
+				return true;
+			}
+			return false;
+		}
+
 		// The copies: each one's actor here found (a load-order NPC's own reference, or a spawn's copy placed), whether
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
@@ -3625,58 +3690,9 @@ namespace NpcSync
 					}
 					// Ours now, or nobody's for a while: forgotten (a spawn's copy goes with it). Nobody's a short while:
 					// kept (its own AI shows it) until another game takes it.
-					if (!othersRun) {
-						// A friend's made NPC nobody runs now (its maker's game let it go, or the maker left): our own NPC
-						// that showed it is ours again (said as our made NPC), and a copy we placed of it that stands here
-						// is kept as ours (docs/DESIGN.md, "Run-time NPCs"; MadeRules::OnLetGo).
-						if (key.IsSpawn() && nobody && (copy.twin || copy.spawned)) {
-							const auto held = copy.handle.get();
-							const bool there = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->Is3DLoaded();
-							const auto their = theirMade.find(key);
-							const auto letGo = MadeRules::OnLetGo({ .placed = copy.spawned,
-								.twin = copy.twin,
-								.known = !Horses::Friends(key) && their != theirMade.end() && !their->second.source.Gone() && !copy.OldBody(),
-								.there = there,
-								.body = copy.bodyBack || (held && held->IsDead()),
-								.doubled = there && Bosses::IsDouble(copy.placedBase) });
-							if (letGo != MadeRules::LetGo::kTakeAway) {
-								if (held) {
-									copyByActor.erase(held.get());
-									LetCopyGo(held.get());
-								}
-								health.erase(key);
-								if (letGo == MadeRules::LetGo::kUnpair) {
-									if (const auto m = ourMade.find(copy.actorId); m != ourMade.end()) {
-										MadeRules::Again(m->second.rules);
-									}
-									++madeCounts.unpaired;
-									logs::info("NPCs: player {}'s made NPC {:08X} is nobody's now: our own {:08X} that showed it is ours again", key.spawner, key.id, copy.actorId);
-								} else {
-									OurMade adoptee{ .handle = held->GetHandle() };
-									adoptee.rules.source = their->second.source;
-									adoptee.rules.adopted = true;
-									ourMade[copy.actorId] = adoptee;
-									adopted[copy.actorId] = { held->GetHandle(), copy.placedBase };
-									++madeCounts.adopted;
-									logs::info("NPCs: player {}'s made NPC {:08X} is nobody's now and stands here: our copy {:08X} of it is kept as ours{}", key.spawner, key.id,
-										copy.actorId, held->IsDead() ? " (a body)" : "");
-								}
-								it = copies.erase(it);
-								continue;
-							}
-						}
-						const bool fresh = !copy.buffer.snapshots.empty() && a_now - copy.buffer.snapshots.back().stamp < FORGET_COPY;
-						const bool owed = nobody && key.IsSpawn() && NpcRules::KeepsUnrunBody(copy.OldBody(), copy.bodyAt.has_value(), copy.bodyBack, a_now - copy.placedAt, unrunBodies);
-						unrunBodies += owed ? 1 : 0;
-						if (NpcRules::CopyGoes(nobody, fresh, copy.gone, keepBody || owed)) {
-							const auto held = copy.handle.get();
-							TakeAwaySpawn(key, copy, copy.gone ? "deleted in its runner's game" : nobody ? "nobody runs it" : "run here now");
-							if (held) {
-								RemotePlayers::StopLegs(held.get());
-							}
-							it = copies.erase(it);
-							continue;
-						}
+					if (!othersRun && UnrunGoes(key, copy, nobody, keepBody, a_now, unrunBodies)) {
+						it = copies.erase(it);
+						continue;
 					}
 					// Nobody runs it, and our own is here again (put where its last runner had it): never both.
 					if (nobody && copy.spawned && !key.IsSpawn() && !keepBody && NpcRules::OursHere(ReadOurs(RE::TESForm::LookupByID<RE::Actor>(key.id))).drawn) {

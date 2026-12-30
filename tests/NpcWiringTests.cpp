@@ -131,7 +131,7 @@ namespace
 		{ "void Scan(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
 		{ "void TendCopies(", "constautohorseIs=key.IsSpawn()?HorseRules::CopyWhile(Horses::LentTo(key),ourId):HorseRules::CopyIs::kShown;" },
 		{ "void TendCopies(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
-		{ "void TendCopies(", ".known=!Horses::Friends(key)&&" },
+		{ "bool LetMadeGo(", ".known=!Horses::Friends(key)&&" },
 		{ "void TendCopyHealth(", "if(!one.key.IsSpawn()){copy.ShownBy(one.id);}" },
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
 		{ "void KillPlaced(", "NpcRules::DeadCountKept(before[i],*count)" },
