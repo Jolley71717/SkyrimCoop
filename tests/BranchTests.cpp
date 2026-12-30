@@ -188,7 +188,7 @@ TEST("branches: the game's side asks before the stage and the scene, and tells w
 	CHECK(quests.contains("branches.Did(EditorId(quest), a_entry.index);"));
 	CHECK(quests.contains("branches.Said(EditorId(quest), entry.index);"));
 	CHECK(quests.contains("StepBranches(now);"));
-	CHECK(quests.contains("BranchRules::OtherAnswer(EditorId(quest), a_entry.index, DidStage)"));
+	CHECK(quests.contains("BranchRules::OtherAnswer(EditorId(quest), a_entry.index, Done)"));
 	std::size_t parted = 0;
 	for (auto at = quests.find("PartBranches();"); at != std::string::npos; at = quests.find("PartBranches();", at + 1)) {
 		++parted;

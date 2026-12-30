@@ -9,6 +9,7 @@
 #include "game/QuestMends.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Scripts.h"
 #include "game/ShutInRules.h"
 
 #include <algorithm>
@@ -94,12 +95,6 @@ namespace ShutIn
 			return a_at;
 		}
 
-		bool Done(const char* a_quest, std::uint16_t a_stage)
-		{
-			const auto stages = a_stage != 0 ? QuestSync::StagesHere(a_quest, a_stage, a_stage) : std::nullopt;
-			return stages && stages->first;
-		}
-
 		// Whether what the row's stage takes away is (Row::gone).
 		bool Gone(const Row& a_row)
 		{
@@ -125,11 +120,11 @@ namespace ShutIn
 		{
 			ShutInRules::Facts out{ .inside = a_row.inside(For(a_row, a_at)) };
 			if (out.inside) {
-				out.shut = Done(a_row.quest, a_row.shuts) || Gone(a_row);
-				out.over = Done(a_row.quest, a_row.over);
+				out.shut = QuestSync::Done(a_row.quest, a_row.shuts) || Gone(a_row);
+				out.over = QuestSync::Done(a_row.quest, a_row.over);
 				out.locked = std::ranges::all_of(a_row.locks, [&](std::uint32_t a_door) { return a_door == 0 || Locked(IdOf(a_row, a_door)); });
 				out.keyHere = a_row.keyOnBody && out.shut && out.locked && KeyHere(IdOf(a_row, a_row.locks[0]));
-				out.proven = a_row.proof[0] == 0 || std::ranges::any_of(a_row.proof, [&](std::uint16_t a_stage) { return Done(a_row.quest, a_stage); });
+				out.proven = a_row.proof[0] == 0 || std::ranges::any_of(a_row.proof, [&](std::uint16_t a_stage) { return QuestSync::Done(a_row.quest, a_stage); });
 				out.changed = a_row.own && out.shut && out.locked && QuestMends::Stands(*a_row.own) != QuestMendRules::Answer::kStands;  // its trigger and the crystal's stand are forms only while the cell is loaded: asked again until they are
 			}
 			return out;
@@ -291,21 +286,6 @@ namespace ShutIn
 			return cell && cell->GetFormID() == a_room;
 		}
 
-		// Whether our player had a row's talk themselves (OwnTalk): the number their own talk sets in the quest's script.
-		std::optional<bool> Talked(const RE::TESQuest* a_quest, const ShutInRules::OwnTalk& a_talk)
-		{
-			using namespace RE::BSScript;
-			const auto                  vm = a_talk.script ? Internal::VirtualMachine::GetSingleton() : nullptr;
-			const auto                  policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto                  handle = policy ? policy->GetHandleForObject(a_quest->GetFormType(), a_quest) : 0;
-			RE::BSTSmartPointer<Object> object;
-			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_talk.script, object) || !object) {
-				return std::nullopt;
-			}
-			const auto value = object->GetVariable(RE::BSFixedString{ std::format("::{}_var", a_talk.property).c_str() });  // an auto property's own variable
-			return value && value->IsInt() ? std::optional{ value->GetSInt() != 0 } : std::nullopt;
-		}
-
 		void LookAtDoor(const ShutInRules::Door& a_door, RE::FormID a_used)
 		{
 			const bool out = a_used == a_door.inner;
@@ -322,9 +302,9 @@ namespace ShutIn
 			const auto there = PlaceOf(other.get());
 			const auto room = (out ? here : there).cell;
 			const auto world = (out ? there : here).world;
-			const auto done = [&](std::uint16_t a_stage) { return Done(a_door.quest, a_stage); };
+			const auto done = [&](std::uint16_t a_stage) { return QuestSync::Done(a_door.quest, a_stage); };
 
-			ShutInRules::DoorFacts facts{ .running = stages->running, .shut = stages->first || stages->current >= a_door.shuts, .over = stages->second, .locked = room != 0 && Locked(a_used), .uproar = done(a_door.uproar) };
+			ShutInRules::DoorFacts facts{ .running = stages->running, .shut = QuestSync::AtOrPast(a_door.quest, a_door.shuts), .over = stages->second, .locked = room != 0 && Locked(a_used), .uproar = done(a_door.uproar) };
 			for (const auto& one : RemotePlayers::Friends()) {
 				if (!one.state) {
 					facts.friendNear = facts.friendLost = true;
@@ -335,7 +315,9 @@ namespace ShutIn
 			}
 			facts.needed = ShutInRules::Needed(a_door, done, [&](std::uint32_t a_alias) { return ThereAlive(quest, a_alias, room); });
 			facts.wantsTalk = ShutInRules::WantsTalk(a_door, done);
-			facts.talked = Talked(quest, a_door.talk);
+			if (const auto talked = a_door.talk.script ? Scripts::Number(Scripts::Of(quest, a_door.talk.script), a_door.talk.property) : std::nullopt) {
+				facts.talked = *talked != 0;  // the number our player's own talk sets in the quest's script (OwnTalk)
+			}
 
 			const auto through = out ? (ShutInRules::JudgeOut(facts) ? ShutInRules::Through::kYes : ShutInRules::Through::kNotOurs) : ShutInRules::JudgeIn(facts);
 			switch (through) {

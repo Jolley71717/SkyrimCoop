@@ -6,6 +6,7 @@
 #include "game/NpcSync.h"
 #include "game/QuestMends.h"
 #include "game/QuestSync.h"
+#include "game/Scripts.h"
 
 #include <algorithm>
 #include <chrono>
@@ -62,54 +63,7 @@ namespace GuildEnd
 		};
 		PackageSink packages;
 
-		bool Done(std::string_view a_quest, std::uint16_t a_stage)
-		{
-			const auto stages = QuestSync::StagesHere(a_quest, a_stage, 0);
-			return stages && stages->first;
-		}
-
-		bool AnyDone(std::string_view a_quest, const auto& a_stages)
-		{
-			return std::ranges::any_of(a_stages, [&](std::uint16_t a_stage) { return Done(a_quest, a_stage); });
-		}
-
 		RE::TESObjectREFR* Ref(std::uint32_t a_id) { return RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id); }
-
-		// A script bound to a form, and its own variables: an auto property's is "::Name_var".
-		RE::BSTSmartPointer<RE::BSScript::Object> ScriptOf(const RE::TESForm* a_form, const char* a_script)
-		{
-			const auto                                vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-			const auto                                policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto                                handle = a_form && policy ? policy->GetHandleForObject(a_form->GetFormType(), a_form) : 0;
-			RE::BSTSmartPointer<RE::BSScript::Object> out;
-			if (!a_form || !policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_script, out)) {
-				out.reset();
-			}
-			return out;
-		}
-
-		const RE::BSScript::Variable* ValueOf(const RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_name)
-		{
-			return a_script ? a_script->GetVariable(RE::BSFixedString{ std::format("::{}_var", a_name).c_str() }) : nullptr;
-		}
-
-		std::optional<std::int32_t> NumberOf(const RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_name)
-		{
-			const auto value = ValueOf(a_script, a_name);
-			return value && value->IsInt() ? std::optional{ value->GetSInt() } : std::nullopt;
-		}
-
-		// Set at once, in the variable itself: a property set through the script engine reads so at a later look only, and a save made
-		// before that would hold the pieces without the word that they were given. True: it reads so now.
-		bool SetNumber(const RE::BSTSmartPointer<RE::BSScript::Object>& a_script, const char* a_name, std::int32_t a_value)
-		{
-			const auto value = a_script ? a_script->GetVariable(RE::BSFixedString{ std::format("::{}_var", a_name).c_str() }) : nullptr;
-			if (!value || !value->IsInt()) {
-				return false;
-			}
-			value->SetSInt(a_value);
-			return NumberOf(a_script, a_name) == a_value;
-		}
 
 		void LookAtFlood(const RE::PlayerCharacter* a_player)
 		{
@@ -120,7 +74,7 @@ namespace GuildEnd
 			const auto           out = plane ? Ref(GuildEndRules::WATER_OUT) : nullptr;
 			const auto           rocks = plane ? Ref(GuildEndRules::ROCKS) : nullptr;
 			if (top && out && rocks) {
-				seen = { .here = true, .due = AnyDone(GuildEndRules::BLIND, GuildEndRules::FLOODS), .taken = AnyDone(GuildEndRules::BLIND, GuildEndRules::OPENS), .shut = !rocks->IsDisabled(),
+				seen = { .here = true, .due = QuestSync::AnyDone(GuildEndRules::BLIND, GuildEndRules::FLOODS), .taken = QuestSync::AnyDone(GuildEndRules::BLIND, GuildEndRules::OPENS), .shut = !rocks->IsDisabled(),
 					.at = plane->GetPositionZ(), .out = out->GetPositionZ(), .top = top->GetPositionZ() };
 				water = std::format("{:.0f}", seen.at);
 			}
@@ -128,9 +82,9 @@ namespace GuildEnd
 			if (does == Does::kNothing || QuestMends::Stands(GuildEndRules::FLOOD) != Answer::kStands) {
 				return;
 			}
-			auto script = ScriptOf(Ref(GuildEndRules::WATER_MAKER), GuildEndRules::WATER_SCRIPT);
+			auto script = Scripts::Of(Ref(GuildEndRules::WATER_MAKER), GuildEndRules::WATER_SCRIPT);
 			if (does == Does::kRaise) {
-				const auto speed = ValueOf(script, GuildEndRules::WATER_SPEED);
+				const auto speed = Scripts::Value(script, GuildEndRules::WATER_SPEED);
 				if (!speed || !speed->IsFloat() || !(speed->GetFloat() > 0.0f)) {
 					return;
 				}
@@ -156,9 +110,7 @@ namespace GuildEnd
 				Keeps::Disable(barrier);
 			}
 			if (script) {
-				RE::BSScript::Variable yes;
-				yes.SetBool(true);
-				(void)RE::BSScript::Internal::VirtualMachine::GetSingleton()->SetPropertyValue(script, GuildEndRules::ROCKS_DONE, yes);  // else it looks for this for ever
+				(void)Scripts::Set(script, GuildEndRules::ROCKS_DONE, true);  // else it looks for this for ever
 			}
 			++opened;
 			logs::info("GuildEnd: the rocks are off the way out of the hall: the water stands at {:.0f}, and the quest went on without them", seen.at);
@@ -180,16 +132,16 @@ namespace GuildEnd
 
 		void LookAtStone(RE::PlayerCharacter* a_player, RE::TESQuest* a_quest)
 		{
-			const bool past = AnyDone(GuildEndRules::OATH, GuildEndRules::STONE_SHUT);
-			auto       script = past ? ScriptOf(a_quest, GuildEndRules::OATH_SCRIPT) : nullptr;
-			const auto done = NumberOf(script, GuildEndRules::STONE_DONE);
+			const bool past = QuestSync::AnyDone(GuildEndRules::OATH, GuildEndRules::STONE_SHUT);
+			auto       script = past ? Scripts::Of(a_quest, GuildEndRules::OATH_SCRIPT) : nullptr;
+			const auto done = Scripts::Number(script, GuildEndRules::STONE_DONE);
 			const auto ui = RE::UI::GetSingleton();
 			const bool free = ui && !ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) && !a_player->IsInCombat() && !a_player->IsDead();
 			if (!stone.Gives(past, done ? std::optional{ *done != 0 } : std::nullopt, free) || QuestMends::Stands(GuildEndRules::STONE) != Answer::kStands) {
 				return;
 			}
 			// First that they had it, in the save's own words, then the pieces: a call the script engine has taken is saved with it
-			if (!SetNumber(script, GuildEndRules::STONE_DONE, 1)) {
+			if (!Scripts::SetAtOnce(script, GuildEndRules::STONE_DONE, 1, "a save made before a later look would hold the pieces without the word that they were given")) {
 				return;
 			}
 			int pieces = 0;
@@ -220,8 +172,8 @@ namespace GuildEnd
 			const auto stages = QuestSync::StagesHere(GuildEndRules::OATH, 0, 0);
 			const auto walk = stages && stages->running ? GuildEndRules::WalkAt(stages->current) : nullptr;
 			const bool there = walk && StandsAt(a_quest, GuildEndRules::KARLIAH, walk->karliah) && StandsAt(a_quest, GuildEndRules::BRYNJOLF, walk->brynjolf);
-			auto       script = walk ? ScriptOf(a_quest, GuildEndRules::OATH_SCRIPT) : nullptr;
-			const auto count = walk ? NumberOf(script, walk->counts) : std::nullopt;
+			auto       script = walk ? Scripts::Of(a_quest, GuildEndRules::OATH_SCRIPT) : nullptr;
+			const auto count = walk ? Scripts::Number(script, walk->counts) : std::nullopt;
 			if (count != walked) {
 				walked = count;
 				if (count) {
@@ -231,7 +183,7 @@ namespace GuildEnd
 			if (!walks.Counts(walk, there, count) || QuestMends::Stands(GuildEndRules::OATH_OWN) != Answer::kStands) {
 				return;
 			}
-			if (walk->calls ? Keeps::Call(script, walk->calls) : SetNumber(script, walk->counts, 2)) {
+			if (walk->calls ? Keeps::Call(script, walk->calls) : Scripts::Set(script, walk->counts, 2)) {
 				++counted;
 				logs::info("GuildEnd: Karliah and Brynjolf both stand where {} {} waits for them, and {} walk(s) ended in our game: both are counted", GuildEndRules::OATH, walk->at, *count);
 			}
@@ -243,9 +195,8 @@ namespace GuildEnd
 			const auto cell = a_player ? a_player->GetParentCell() : nullptr;
 			const bool here = cell && cell->GetFormID() == GuildEndRules::OATH_HALL;
 			const auto thing = here ? Ref(GuildEndRules::GATE) : nullptr;
-			auto       script = thing && thing->Is3DLoaded() ? ScriptOf(thing, GuildEndRules::GATE_SCRIPT) : nullptr;
-			const auto open = script ? script->GetVariable(RE::BSFixedString{ std::format("::{}_var", GuildEndRules::GATE_OPEN).c_str() }) : nullptr;
-			if (!gate.Opens(stages && stages->running && stages->first, here, open && open->IsBool() ? std::optional{ open->GetBool() } : std::nullopt) ||
+			auto       script = thing && thing->Is3DLoaded() ? Scripts::Of(thing, GuildEndRules::GATE_SCRIPT) : nullptr;
+			if (!gate.Opens(stages && stages->running && stages->first, here, Scripts::Flag(script, GuildEndRules::GATE_OPEN)) ||
 				QuestMends::Stands(GuildEndRules::GATE_OWN) != Answer::kStands) {
 				return;
 			}

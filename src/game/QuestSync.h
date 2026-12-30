@@ -116,8 +116,12 @@ namespace QuestSync
 	// Any thread.
 	[[nodiscard]] bool MayBranch(std::string_view a_editorId, std::uint16_t a_stage);
 	[[nodiscard]] bool MayBranchScene(std::uint32_t a_scene);
-	// Whether a quest, by its editor ID, has done a stage here, by the quest's own stages: any thread asks, as above.
-	[[nodiscard]] bool DidStage(std::string_view a_editorId, std::uint16_t a_stage);
+	// Whether a quest, by its editor ID, has done a stage here, or any of some, or has it done or is at a later one. No such quest, or
+	// stage 0: no. In a session or not, and any thread asks. By the quest's own stages, as GetStageDone reads them; where their done
+	// bit was judged not to say so (QuestRules::JudgeBit), by the current stage and, on the main thread, those this game saw set.
+	[[nodiscard]] bool Done(std::string_view a_editorId, std::uint16_t a_stage);
+	[[nodiscard]] bool AnyDone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages);
+	[[nodiscard]] bool AtOrPast(std::string_view a_editorId, std::uint16_t a_stage);
 	// The tick: a word of power a friend was taught in a talk (QuestGifts), taught our player too, and unlocked if theirs was.
 	// True: they have it so. Else it is under way, to be asked again.
 	bool TeachWord(RE::TESWordOfPower* a_word, bool a_unlock, std::uint32_t a_quest, std::uint16_t a_stage);
@@ -126,11 +130,10 @@ namespace QuestSync
 	// that its rules file, or what its scripts do, makes each player's own is not told here: that list is the main thread's.
 	[[nodiscard]] bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest);
 
-	// Whether a quest, by its editor ID, runs here, which of two stages it has done and its current one, in a session or not
-	// (ControlsBack).
-	// None: this game has no such quest.
 	// Whether a quest, by its editor ID, runs in this game or ever did; none: this game has no such quest.
 	[[nodiscard]] std::optional<bool> RanHere(std::string_view a_editorId);
+	// Whether a quest, by its editor ID, runs here, which of two stages it has done (as Done) and its current one: for who needs
+	// more than one of these at a look. None: this game has no such quest.
 	struct TwoStages
 	{
 		bool running = false;

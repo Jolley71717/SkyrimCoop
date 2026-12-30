@@ -1,6 +1,7 @@
 #include "game/SideQuests.h"
 
 #include "game/PexRead.h"
+#include "game/Scripts.h"
 #include "game/WorldObjects.h"
 
 #include <map>
@@ -92,12 +93,8 @@ namespace SideQuests
 		if (!policy) {
 			return 0;
 		}
-		const auto                  handle = policy->GetHandleForObject(a_quest.GetFormType(), &a_quest);
-		RE::BSTSmartPointer<Object> object;
-		if (handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_script.c_str(), object) || !object) {
-			return 0;
-		}
-		const auto held = object->GetVariable(RE::BSFixedString{ std::format("::{}_var", a_property).c_str() });
+		const auto script = Scripts::Of(&a_quest, a_script.c_str());
+		const auto held = Scripts::Value(script, a_property);
 		const auto holds = held && held->IsObject() ? held->GetObject() : nullptr;
 		if (!holds) {
 			return 0;

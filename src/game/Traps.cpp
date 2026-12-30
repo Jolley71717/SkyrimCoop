@@ -9,6 +9,7 @@
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
+#include "game/Scripts.h"
 #include "game/TrapRules.h"
 #include "game/WorldRecord.h"
 #include "game/WorldRecordRules.h"
@@ -360,9 +361,9 @@ namespace Traps
 		}
 
 		// One whole-number or true/false property of a script object (none: it has no such property).
-		std::optional<int> NumberOf(const RE::BSScript::Object& a_object, const char* a_name)
+		std::optional<int> NumberOf(const Scripts::Bound& a_object, const char* a_name)
 		{
-			const auto value = a_object.GetVariable(RE::BSFixedString{ std::format("::{}_var", a_name).c_str() });  // an auto property's own variable
+			const auto value = Scripts::Value(a_object, a_name);
 			if (value && value->IsInt()) {
 				return value->GetSInt();
 			}
@@ -380,8 +381,8 @@ namespace Traps
 			const auto vm = Internal::VirtualMachine::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
 			const auto handle = policy ? policy->GetHandleForObject(a_ref->GetFormType(), a_ref) : 0;
-			RE::BSTSmartPointer<Object> object;
-			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_script.c_str(), object) || !object) {
+			auto object = policy ? Scripts::Of(handle, a_script.c_str()) : Scripts::Bound{};
+			if (!object) {
 				return true;
 			}
 			PuzzleRules::DoorFacts facts;
@@ -392,14 +393,12 @@ namespace Traps
 					facts.hasCheck = functions[i].func && PuzzleRules::Same(functions[i].func->GetName().c_str(), "checkSuccess");
 				}
 			}
-			facts.alwaysSucceeds = NumberOf(*object, "activationAlwaysSucceeds").value_or(0) != 0;
-			facts.solved = NumberOf(*object, "numRingsSolved");
-			facts.wanted = NumberOf(*object, "ringCount");
+			facts.alwaysSucceeds = NumberOf(object, "activationAlwaysSucceeds").value_or(0) != 0;
+			facts.solved = NumberOf(object, "numRingsSolved");
+			facts.wanted = NumberOf(object, "ringCount");
 			const auto how = PuzzleRules::HowToOpen(facts);
 			if (how == PuzzleRules::Opening::kSolveFirst) {
-				Variable value;
-				value.SetSInt(*facts.wanted);
-				a_dispatched = vm->SetPropertyValue(object, "numRingsSolved", value);
+				a_dispatched = Scripts::Set(object, "numRingsSolved", *facts.wanted);
 				return false;
 			}
 			RE::BSTSmartPointer<IStackCallbackFunctor> none;

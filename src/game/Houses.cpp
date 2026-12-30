@@ -6,6 +6,7 @@
 #include "game/LocalPlayer.h"
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
+#include "game/Scripts.h"
 
 #include <array>
 #include <format>
@@ -148,11 +149,8 @@ namespace Houses
 			if (!data || !quest) {
 				return data ? std::optional{ out } : std::nullopt;
 			}
-			const auto vm = Internal::VirtualMachine::GetSingleton();
-			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto handle = policy ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
-			RE::BSTSmartPointer<Object> object;
-			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, CC_SCRIPT, object) || !object) {
+			const auto object = Scripts::Of(quest, CC_SCRIPT);
+			if (!object) {
 				return std::nullopt;
 			}
 			const Object& script = *object;

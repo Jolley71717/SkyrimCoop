@@ -39,7 +39,7 @@ namespace Awaited
 		{
 			AwaitedRule::Seen out;
 			const auto quest = QuestSync::StagesHere(a_row.quest, a_row.from, a_row.brought);
-			const auto later = QuestSync::StagesHere(a_row.later, a_row.until, 0);
+			const bool later = QuestSync::RanHere(a_row.later).has_value();
 			if (!quest || !(quest->first || quest->second) || !later || !a_who || !a_marker) {
 				return out;
 			}
@@ -47,7 +47,7 @@ namespace Awaited
 			out.brought = quest->running && quest->second;
 			const auto scene = FormOf<RE::BGSScene>(a_row, a_row.scene);
 			out.behind = scene && scene->isPlaying && scene->currentPhaseIndex < a_row.ends && !Scenes::LedElsewhere(a_who);
-			out.past = later->first || later->current >= a_row.until;
+			out.past = QuestSync::AtOrPast(a_row.later, a_row.until);
 			out.there = !a_who->IsDeleted() && !a_who->IsDead();
 			out.off = a_who->IsDisabled();
 			out.friends = NpcSync::OthersCopy(a_who);

@@ -7,6 +7,7 @@
 #include "game/NpcSync.h"
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
+#include "game/Scripts.h"
 
 #include <algorithm>
 #include <format>
@@ -103,33 +104,32 @@ namespace Apocrypha
 					continue;
 				}
 				const auto handle = policy->GetHandleForObject(alias->GetVMTypeID(), alias);
-				if (handle != policy->EmptyHandle() && vm->FindBoundObject(handle, a_script, out.script) && out.script) {
+				if (out.script = Scripts::Of(handle, a_script); out.script) {
 					out.handle = handle;
 					out.alias = static_cast<RE::BGSRefAlias*>(alias);
 					return out;
 				}
 			}
-			out.script.reset();
 			return out;
 		}
 
 		Bound FightOf(RE::TESQuest* a_quest) { return BoundOf(a_quest, FIGHT_SCRIPT); }
 
 		// The dragon a property of his script names.
-		RE::Actor* DragonOf(const Object& a_script, std::size_t a_n)
+		RE::Actor* DragonOf(const Scripts::Bound& a_script, std::size_t a_n)
 		{
-			const auto value = a_script.GetVariable(RE::BSFixedString{ std::format("::Dragon{}_var", a_n + 1).c_str() });  // an auto property's own variable
+			const auto value = Scripts::Value(a_script, std::format("Dragon{}", a_n + 1));
 			const auto alias = value && value->IsObject() && value->GetObject() ? value->Unpack<RE::BGSRefAlias*>() : nullptr;
 			return alias ? alias->GetActorReference() : nullptr;
 		}
 
-		std::optional<std::uint32_t> CountedOf(const Object& a_script)
+		std::optional<std::uint32_t> CountedOf(const Scripts::Bound& a_script)
 		{
-			const auto value = a_script.GetVariable("::totalDragonsKilled_var");
-			return value && value->IsInt() ? std::optional{ static_cast<std::uint32_t>(std::max(value->GetSInt(), 0)) } : std::nullopt;
+			const auto count = Scripts::Number(a_script, "totalDragonsKilled");
+			return count ? std::optional{ static_cast<std::uint32_t>(std::max(*count, 0)) } : std::nullopt;
 		}
 
-		std::array<bool, DRAGONS> DeadOf(const Object& a_script)
+		std::array<bool, DRAGONS> DeadOf(const Scripts::Bound& a_script)
 		{
 			std::array<bool, DRAGONS> out{};
 			for (std::size_t i = 0; i < DRAGONS; ++i) {
@@ -141,24 +141,19 @@ namespace Apocrypha
 
 		void LookCount(Bound& a_fight)
 		{
-			const auto counted = CountedOf(*a_fight.script);
+			const auto counted = CountedOf(a_fight.script);
 			if (!counted) {
 				return;
 			}
-			const auto dead = DeadOf(*a_fight.script);
+			const auto dead = DeadOf(a_fight.script);
 			const auto to = count.Look(*counted, static_cast<std::uint32_t>(std::ranges::count(dead, true)), looks.Played());
 			if (!to) {
 				return;
 			}
-			const auto vm = Internal::VirtualMachine::GetSingleton();
-			Variable   number;
-			number.SetSInt(static_cast<std::int32_t>(*to));
-			bool did = vm->SetPropertyValue(a_fight.script, "totalDragonsKilled", number);  // as Traps does it
+			bool did = Scripts::Set(a_fight.script, "totalDragonsKilled", static_cast<std::int32_t>(*to));
 			for (std::size_t i = 0; i < DRAGONS; ++i) {
 				if (dead[i]) {  // else his script would look for the dead one to drink from
-					Variable yes;
-					yes.SetBool(true);
-					did = vm->SetPropertyValue(a_fight.script, std::format("Dragon{}isDead", i + 1).c_str(), yes) && did;
+					did = Scripts::Set(a_fight.script, std::format("Dragon{}isDead", i + 1).c_str(), true) && did;
 				}
 			}
 			++mended;
@@ -169,9 +164,7 @@ namespace Apocrypha
 		void EndScript(Bound& a_fight)
 		{
 			const auto vm = Internal::VirtualMachine::GetSingleton();
-			Variable   yes;
-			yes.SetBool(true);
-			(void)vm->SetPropertyValue(a_fight.script, "runningMiraakDeathEvent", yes);
+			(void)Scripts::Set(a_fight.script, "runningMiraakDeathEvent", true);
 			RE::BSTSmartPointer<IStackCallbackFunctor> none;
 			(void)vm->DispatchMethodCall2(a_fight.handle, FIGHT_SCRIPT, "GotoState", RE::MakeFunctionArguments(RE::BSFixedString{ "done" }), none);
 		}
@@ -187,24 +180,6 @@ namespace Apocrypha
 			logs::info("Apocrypha: Miraak died by a friend's game's script, and our player was in the fight: they get their {} dragon souls", due);
 		}
 
-		RE::BSTSmartPointer<Object> BookOf()
-		{
-			RE::BSTSmartPointer<Object> script;
-			const auto                  book = FormOf<RE::TESObjectREFR>(HIS_BOOK);
-			const auto                  vm = Internal::VirtualMachine::GetSingleton();
-			const auto                  policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto                  handle = book && policy ? policy->GetHandleForObject(book->GetFormType(), book) : 0;
-			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, BOOK_SCRIPT, script)) {
-				script.reset();
-			}
-			return script;
-		}
-		std::optional<bool> GivesBack(const RE::BSTSmartPointer<Object>& a_book)
-		{
-			const auto value = a_book ? a_book->GetVariable(RE::BSFixedString{ std::format("::{}_var", GIVES_BACK).c_str() }) : nullptr;
-			return value && value->IsBool() ? std::optional{ value->GetBool() } : std::nullopt;
-		}
-
 		// In a session or not: the way home may be taken after it.
 		void LookBook(RE::PlayerCharacter* a_player)
 		{
@@ -212,13 +187,11 @@ namespace Apocrypha
 			if (!stages || !stages->first || !There(a_player)) {
 				return;
 			}
-			auto book = BookOf();  // (the script machine takes it by plain reference)
-			if (!TellsBook(true, stages->first, GivesBack(book).value_or(true))) {
+			auto book = Scripts::Of(FormOf<RE::TESObjectREFR>(HIS_BOOK), BOOK_SCRIPT);
+			if (!TellsBook(true, stages->first, Scripts::Flag(book, GIVES_BACK).value_or(true))) {
 				return;
 			}
-			Variable yes;
-			yes.SetBool(true);
-			const bool did = Internal::VirtualMachine::GetSingleton()->SetPropertyValue(book, GIVES_BACK, yes);
+			const bool did = Scripts::Set(book, GIVES_BACK, true);
 			logs::info("Apocrypha: the book on Miraak's summit was never told to give its reader's controls back: told now{}", did ? "" : " (the script machine refused)");
 		}
 
@@ -369,9 +342,9 @@ namespace Apocrypha
 		const auto world = marker ? marker->GetWorldspace() : nullptr;
 		const auto fight = FightOf(FormOf<RE::TESQuest>(FIGHT_QUEST));
 		const auto books = BoundOf(FormOf<RE::TESQuest>(BOOKS_QUEST), READER_SCRIPT);
-		const auto dead = fight.script ? DeadOf(*fight.script) : std::array<bool, DRAGONS>{};
-		const auto counted = fight.script ? CountedOf(*fight.script) : std::nullopt;
-		const auto frees = GivesBack(BookOf());
+		const auto dead = fight.script ? DeadOf(fight.script) : std::array<bool, DRAGONS>{};
+		const auto counted = fight.script ? CountedOf(fight.script) : std::nullopt;
+		const auto frees = Scripts::Flag(Scripts::Of(FormOf<RE::TESObjectREFR>(HIS_BOOK), BOOK_SCRIPT), GIVES_BACK);
 		return std::format("there={} home={:08X}/{:08X} reader={} dead={} counted={} state={} fought={} paid={} mended={} frees={} souls={} held={}", There(player) ? 1 : 0, cell ? cell->GetFormID() : 0,
 			world ? world->GetFormID() : 0, books.alias && books.alias->GetReference() ? 1 : 0, std::ranges::count(dead, true), counted ? static_cast<int>(*counted) : -1,
 			!fight.script ? "none" : fight.script->currentState.empty() ? "-" : fight.script->currentState.c_str(), souls.Fought() ? 1 : 0, souls.Paid() ? 1 : 0, mended, frees ? static_cast<int>(*frees) : -1, given, held);

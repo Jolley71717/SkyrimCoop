@@ -20,6 +20,7 @@
 #include "game/RewardRules.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Scripts.h"
 #include "game/StageMoves.h"
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
@@ -250,7 +251,7 @@ namespace Keeps
 			return name && *name ? name : std::format("{:08X}", a_quest);
 		}
 
-		bool BalconyOver() { return QuestSync::DidStage(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER); }
+		bool BalconyOver() { return QuestSync::Done(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER); }
 
 		bool OfDawnguard(std::uint32_t a_ref)
 		{
@@ -1173,12 +1174,12 @@ namespace Keeps
 		{
 			const auto vm = VM::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			RE::BSTSmartPointer<Object> object;
+			auto       object = Scripts::Of(a_ref, a_class);
 			if (!a_ref || !policy) {
 				return object;
 			}
-			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
-			if (!vm->FindBoundObject(handle, a_class, object) || !object) {
+			if (!object) {
+				const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
 				if (!vm->CreateObject2(a_class, object) || !object) {
 					object.reset();
 					return object;

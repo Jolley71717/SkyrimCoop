@@ -389,7 +389,7 @@ TEST("shut in: moved by the rule that brings a friend, which no talk, menu or fi
 	CHECK(code.contains("a_row.inside(For(a_row, a_at))"));
 	CHECK(code.contains("a_row.friendOut(For(a_row, at), "));
 	CHECK(code.contains(".cell = IdOf(a_row, a_row.spot.cell)"));
-	CHECK(code.contains("out.shut = Done(a_row.quest, a_row.shuts) || Gone(a_row);"));
+	CHECK(code.contains("out.shut = QuestSync::Done(a_row.quest, a_row.shuts) || Gone(a_row);"));
 	CHECK(code.contains("return thing && thing->IsDisabled();"));
 	CHECK(code.contains("&& QuestMends::Stands(*a_row.own) != QuestMendRules::Answer::kStands;"));
 	CHECK(code.contains("(body && body->IsDead())"));  // Astrid alive, a friend's talk with her done, gives nobody her key

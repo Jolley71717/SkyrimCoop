@@ -4,6 +4,7 @@
 #include "game/Keeps.h"
 #include "game/Looks.h"
 #include "game/QuestSync.h"
+#include "game/Scripts.h"
 
 #include <atomic>
 #include <chrono>
@@ -13,8 +14,6 @@ namespace BeastBlood
 {
 	namespace
 	{
-		using namespace RE::BSScript;
-
 		inline constexpr std::string_view NIGHT = "C03Rampage";
 		inline constexpr const char*      HOUSEKEEPING = "CompanionsHousekeepingScript";
 		inline constexpr const char*      C03_SCRIPT = "C03QuestScript";
@@ -32,33 +31,7 @@ namespace BeastBlood
 		std::uint64_t             mended = 0;
 		bool                      saidGaveUp = false;
 
-		RE::BSTSmartPointer<Object> ScriptOf(std::uint32_t a_quest, const char* a_script)
-		{
-			RE::BSTSmartPointer<Object> object;
-			const auto                  vm = Internal::VirtualMachine::GetSingleton();
-			const auto                  policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto                  quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
-			const auto                  handle = quest && policy ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
-			if (!quest || !policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_script, object)) {
-				object.reset();
-			}
-			return object;
-		}
-
-		bool Says(const RE::BSTSmartPointer<Object>& a_object, const char* a_name)
-		{
-			const auto value = a_object ? a_object->GetVariable(RE::BSFixedString{ std::format("::{}_var", a_name).c_str() }) : nullptr;  // an auto property's own variable
-			return value && value->IsBool() && value->GetBool();
-		}
-
-		void SayNo(RE::BSTSmartPointer<Object>& a_object, const char* a_name)
-		{
-			if (const auto vm = Internal::VirtualMachine::GetSingleton(); vm && a_object) {
-				Variable no;
-				no.SetBool(false);
-				(void)vm->SetPropertyValue(a_object, a_name, no);  // as Traps does it; the next look reads it back
-			}
-		}
+		bool Says(const Scripts::Bound& a_script, const char* a_name) { return Scripts::Flag(a_script, a_name).value_or(false); }
 	}
 
 	void Tick()
@@ -88,7 +61,7 @@ namespace BeastBlood
 		const auto gear = RE::TESForm::LookupByID<RE::TESObjectREFR>(BeastBloodRules::AELAS_GEAR);
 		const auto race = player->GetRace();
 		const auto aelas = aela ? aela->GetRace() : nullptr;
-		auto       companions = ScriptOf(BeastBloodRules::COMPANIONS, HOUSEKEEPING);
+		auto       companions = Scripts::Of(RE::TESForm::LookupByID<RE::TESQuest>(BeastBloodRules::COMPANIONS), HOUSEKEEPING);
 		if (!power) {
 			return;  // nothing to tell by who has it
 		}
@@ -96,7 +69,7 @@ namespace BeastBlood
 			.night = night->running,
 			.drank = QuestSync::RanHere(NIGHT).value_or(true),
 			.left = left,
-			.drunk = Says(ScriptOf(BeastBloodRules::BLOODS_HONOR, C03_SCRIPT), DRUNK),
+			.drunk = Says(Scripts::Of(RE::TESForm::LookupByID<RE::TESQuest>(BeastBloodRules::BLOODS_HONOR), C03_SCRIPT), DRUNK),
 			.past = story->first || story->second,
 			.blood = BeastBloodRules::HasBlood(player->HasSpell(power), race ? race->GetFormID() : 0),
 			.saysBlood = Says(companions, HAS_BLOOD),
@@ -114,10 +87,10 @@ namespace BeastBlood
 		}
 		++mended;
 		if (mend.noBlood) {
-			SayNo(companions, HAS_BLOOD);
+			(void)Scripts::Set(companions, HAS_BLOOD, false);
 		}
 		if (mend.noFirstChange) {
-			SayNo(companions, FIRST_CHANGE);
+			(void)Scripts::Set(companions, FIRST_CHANGE, false);
 		}
 		if (mend.noWerewolf) {
 			(void)Keeps::SetGlobal(global, 0.0f);

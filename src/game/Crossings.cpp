@@ -15,6 +15,7 @@
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Scripts.h"
 #include "game/WorldObjects.h"
 #include "net/Session.h"
 
@@ -159,8 +160,6 @@ namespace Crossings
 			return name ? name : "";
 		}
 
-		bool Done(const RE::TESQuest* a_quest, std::uint16_t a_stage) { return QuestSync::DidStage(EditorId(a_quest), a_stage); }
-
 		// ---- what a quest's scripts hold ----
 
 		// Its own scripts that may hold such a function; its fragments' file holds none.
@@ -219,9 +218,8 @@ namespace Crossings
 		{
 			const auto vm = VM::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto handle = policy ? policy->GetHandleForObject(a_quest->GetFormType(), a_quest) : 0;
-			RE::BSTSmartPointer<RE::BSScript::Object> object;
-			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_script.c_str(), object) || !object) {
+			const auto object = Scripts::Of(a_quest, a_script.c_str());
+			if (!policy || !object) {
 				return nullptr;
 			}
 			const auto held = object->GetVariable(RE::BSFixedString{ a_variable.c_str() });
@@ -263,7 +261,7 @@ namespace Crossings
 					const auto ref = left ? Held(a_quest, one.script, what) : nullptr;
 					left = ref && !ref->IsDisabled();
 				}
-				state[one.shape.stage] = { Done(a_quest, one.shape.stage), left };
+				state[one.shape.stage] = { QuestSync::Done(EditorId(a_quest), one.shape.stage), left };
 			}
 			std::lock_guard guard{ lock };
 			book.Learned(id, legs);
@@ -717,14 +715,14 @@ namespace Crossings
 				const LandNow landed{ .there = there(here),
 					.groupThere = who != friends.end(),
 					.offered = offers.contains(id),
-					.reached = stages && (stages->first || stages->current >= landing->stage),
+					.reached = stages && QuestSync::AtOrPast(landing->quest, landing->stage),
 					.runs = runs,
 					.over = stages && stages->second,
 					.brought = one.back.Known() };
 				const CrossingRules::Now now{ .there = there(here),
 					.groupThere = who != friends.end(),
 					.runs = runs,
-					.homeDone = home && (home->part != Part::kNone || (quest && Done(quest, home->stage))),
+					.homeDone = home && (home->part != Part::kNone || (quest && QuestSync::Done(EditorId(quest), home->stage))),
 					.carried = carried };
 				if (landing ? MayLeave(*landing, landed) : MayLeave(one, now)) {
 					next = { .leave = true, .place = PlaceName(out->at.place) };
