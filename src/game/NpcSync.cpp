@@ -6930,47 +6930,35 @@ namespace NpcSync
 			}
 			return out;
 		}
-	}
 
-	std::string Describe(std::string_view a_args)
-	{
-		const auto words = DevLine::Words(a_args);
-		if (!words.empty() && words[0] == "spells") {
-			return Spells(words);
-		}
-		if (!words.empty() && words[0] == "made") {
-			return Made(words);
-		}
-		if (!words.empty() && words[0] == "deaths") {
-			const auto id = words.size() == 2 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
-			return id ? std::format("deaths={}", deathSink.Take(*id)) : "error: usage: npcs deaths <form id>";
-		}
-		std::array<std::size_t, static_cast<std::size_t>(NpcRules::Kind::kCount)> kinds{};
-		std::size_t run = 0;
-		for (const auto& [key, npc] : loaded) {
-			++kinds[static_cast<std::size_t>(npc.kind)];
-			run += Runs(key) ? 1 : 0;
-		}
-		std::string kindList;
-		for (std::size_t i = 0; i < kinds.size(); ++i) {
-			kindList += std::format("{}{}:{}", kindList.empty() ? "" : ",", NpcRules::KindName(static_cast<NpcRules::Kind>(i)), kinds[i]);
-		}
-		std::scoped_lock l{ copyLock };
-		std::size_t      mirrored = 0;
-		std::size_t      shown = 0;
-		std::size_t      spawnCopies = 0;
-		std::uint64_t    played = 0;
-		std::uint64_t    refused = 0;
-		std::uint64_t    walkRefused = 0;
-		for (const auto& [key, copy] : copies) {
-			mirrored += copy.mirror ? 1 : 0;
-			shown += copy.actorId != 0 ? 1 : 0;
-			spawnCopies += copy.spawned && copy.actorId != 0 ? 1 : 0;
-			played += copy.played;
-			refused += copy.refused;
-			walkRefused += copy.walkRefused;
-		}
-		if (words.empty()) {
+		// `npcs`: all there is to count.
+		std::string DescribeAll()
+		{
+			std::array<std::size_t, static_cast<std::size_t>(NpcRules::Kind::kCount)> kinds{};
+			std::size_t run = 0;
+			for (const auto& [key, npc] : loaded) {
+				++kinds[static_cast<std::size_t>(npc.kind)];
+				run += Runs(key) ? 1 : 0;
+			}
+			std::string kindList;
+			for (std::size_t i = 0; i < kinds.size(); ++i) {
+				kindList += std::format("{}{}:{}", kindList.empty() ? "" : ",", NpcRules::KindName(static_cast<NpcRules::Kind>(i)), kinds[i]);
+			}
+			std::scoped_lock l{ copyLock };
+			std::size_t      mirrored = 0;
+			std::size_t      shown = 0;
+			std::size_t      spawnCopies = 0;
+			std::uint64_t    played = 0;
+			std::uint64_t    refused = 0;
+			std::uint64_t    walkRefused = 0;
+			for (const auto& [key, copy] : copies) {
+				mirrored += copy.mirror ? 1 : 0;
+				shown += copy.actorId != 0 ? 1 : 0;
+				spawnCopies += copy.spawned && copy.actorId != 0 ? 1 : 0;
+				played += copy.played;
+				refused += copy.refused;
+				walkRefused += copy.walkRefused;
+			}
 			return std::format(
 				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} handedInMenu={} letGo={} graphsReset={} landingsTold={} landingsForced={} takeOffsTold={} takeOffsForced={} landingsEnded={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
@@ -6990,6 +6978,95 @@ namespace NpcSync
 				scriptKillsRefused.load(), scriptsKept.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside, ourUps.size(),
 				theirUps.size(), stood.size(), counts.placesTaken, counts.wentAway, away.size());
 		}
+
+		// Of one actor: how it is in the water, and hp=, its health here as a share of its most. Under copyLock.
+		void DescribeBody(std::string& out, RE::Actor* actor, std::map<Key, Copy>::const_iterator copy)
+		{
+			// In water, as this game's engine has it: its actor state's swimming, its character controller's state (5:
+			// swimming), its share under water, and whether the water holds it (Water::HeldByWater); for a copy, whether
+			// its runner has it swimming.
+			const auto  state = actor->AsActorState();
+			const auto  controller = actor->GetCharController();
+			const auto  cell = actor->GetParentCell();
+			const float submerged = cell ? actor->GetSubmergedLevel(actor->GetPositionZ(), cell) : -1.0f;
+			out += std::format(" swimming={} charState={} submerged={:.2f} waterRef={}", state && state->IsSwimming() ? 1 : 0,
+				controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1, std::isfinite(submerged) ? submerged : -1.0f,
+				Water::HeldByWater(actor) ? 1 : 0);
+			if (copy != copies.end() && copy->second.hasDrawn) {
+				out += std::format(" runnerSwims={}", (copy->second.lastDrawn.flags & Protocol::kSwimming) != 0 ? 1 : 0);
+			}
+			out += std::format(" hp={:.3f}", CopyHealth::ShareOf(HealthOf(actor), actor->GetActorValueMax(RE::ActorValue::kHealth)));
+		}
+
+		// Of the one asked for alone: its values.
+		void DescribeValues(std::string& out, RE::Actor* actor)
+		{
+			// One NPC asked for: its base confidence and aggression too (the rig sets them for a fight and puts them back).
+			if (const auto values = actor->AsActorValueOwner()) {
+				out += std::format(" confidence={:.0f} aggression={:.0f}", values->GetBaseActorValue(RE::ActorValue::kConfidence), values->GetBaseActorValue(RE::ActorValue::kAggression));
+				// and its health (the rig's combat step brings it low with the console before it is killed), essential or not
+				out += std::format(" health={:.0f} max={:.0f} essential={} protected={}", values->GetActorValue(RE::ActorValue::kHealth), actor->GetActorValueMax(RE::ActorValue::kHealth),
+					actor->IsEssential() ? 1 : 0, actor->IsProtected() ? 1 : 0);
+			}
+			// how many of its base died in this game, as it counts them (GetDeadCount): a copy's death adds none (KillPlaced)
+			const auto dead = DeadCountOf(actor->GetObjectReference());
+			out += std::format(" baseDead={}", dead ? *dead : 0);
+			// whom it fights here: targetsUs, our player is its combat target; fought, this game's fight with it counts
+			// (FIGHT_HOLD: what keeps this game's fight claim of it going; the rig's damage step holds its runner's)
+			const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			out += std::format(" targetsUs={} fought={}", target && target.get() == player ? 1 : 0, FoughtLately(actor->GetFormID(), Clock::now()) ? 1 : 0);
+		}
+
+		// Of a copy: its runner's states and events, and what it wears. Under copyLock.
+		void DescribeCopy(std::string& out, RE::Actor* actor, std::map<Key, Copy>::const_iterator copy)
+		{
+			const auto& c = copy->second;
+			std::string target = "none";
+			std::string apart = "?";
+			if (c.hasDrawn) {
+				target = std::format("({:.0f},{:.0f},{:.0f})", c.lastDrawn.x, c.lastDrawn.y, c.lastDrawn.z);
+				if (actor) {
+					const auto p = actor->GetPosition();
+					apart = std::format("{:.0f}", std::hypot(p.x - c.lastDrawn.x, p.y - c.lastDrawn.y, p.z - c.lastDrawn.z));
+				}
+			}
+			float graphSpeed = 0.0f;
+			const bool hasSpeed = actor && actor->GetGraphVariableFloat(Name("Speed"), graphSpeed);
+			// played/refused: the runner's events; refusedLast: the last few of those turned away (NpcRules::RecentNames);
+			// drawAsks/drawFixes: told to draw or put away as its runner has it (DrawAsRunner); walkRefused: the walk's own (Gait.h); gear: its runner's gear came,
+			// geared: it was dressed; wears/left/hands/ammo/lacks: what it wears and holds, read back after (NpcRules::CheckGear),
+			// and dressed=1 when that is all of it apart from what it lacks (?: not read back yet).
+			std::string wears = " wears=? dressed=?";
+			if (c.gear && c.geared && c.wears) {
+				const auto& w = *c.wears;
+				wears = std::format(" wears={}/{} leftOn={} hands={} ammo={} lacks={} dressed={}", w.matched, w.named, w.extra,
+					w.right && w.left ? std::string{ "ok" } : std::format("{}/{}", w.right ? "ok" : "differs", w.left ? "ok" : "differs"), w.ammo ? "ok" : "differs", c.gearLacks,
+					w.Complete(c.gearLacks) ? 1 : 0);
+			}
+			out += std::format(" runner={} mode={} target={} apart={} base={:08X} states={} drawn={} played={} refused={} walkRefused={}{} refusedLast={} drawAsks={} drawFixes={} gear={} geared={}{} graphSpeed={} twin={} adopted={} waitPlaced={}",
+				c.feed.runner, NpcRules::ModeName(c.mode), target, apart, c.base, c.buffer.snapshots.size(), c.drawn, c.played, c.refused, c.walkRefused,
+				c.lastRefused.empty() ? "" : " last=" + c.lastRefused, c.refusedRecent.Line(), c.drawFix.asks, c.drawFix.fixes, c.gear ? 1 : 0, c.geared ? 1 : 0, wears, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none", c.twin ? 1 : 0, adopted.contains(c.actorId) ? 1 : 0, c.waitPlaced);
+		}
+	}
+
+	std::string Describe(std::string_view a_args)
+	{
+		const auto words = DevLine::Words(a_args);
+		if (!words.empty() && words[0] == "spells") {
+			return Spells(words);
+		}
+		if (!words.empty() && words[0] == "made") {
+			return Made(words);
+		}
+		if (!words.empty() && words[0] == "deaths") {
+			const auto id = words.size() == 2 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
+			return id ? std::format("deaths={}", deathSink.Take(*id)) : "error: usage: npcs deaths <form id>";
+		}
+		if (words.empty()) {
+			return DescribeAll();
+		}
+		std::scoped_lock l{ copyLock };
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.
 		const auto only = words[0] == "list" ? std::nullopt : FormId(words[0]);
@@ -7046,20 +7123,7 @@ namespace NpcSync
 			// hp: its health here, as a share of its most; for a copy, its runner's word and our hits on it not answered yet;
 			// sessionDead: its runner said it died.
 			if (actor) {
-				// In water, as this game's engine has it: its actor state's swimming, its character controller's state (5:
-				// swimming), its share under water, and whether the water holds it (Water::HeldByWater); for a copy, whether
-				// its runner has it swimming.
-				const auto  state = actor->AsActorState();
-				const auto  controller = actor->GetCharController();
-				const auto  cell = actor->GetParentCell();
-				const float submerged = cell ? actor->GetSubmergedLevel(actor->GetPositionZ(), cell) : -1.0f;
-				out += std::format(" swimming={} charState={} submerged={:.2f} waterRef={}", state && state->IsSwimming() ? 1 : 0,
-					controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1, std::isfinite(submerged) ? submerged : -1.0f,
-					Water::HeldByWater(actor) ? 1 : 0);
-				if (copy != copies.end() && copy->second.hasDrawn) {
-					out += std::format(" runnerSwims={}", (copy->second.lastDrawn.flags & Protocol::kSwimming) != 0 ? 1 : 0);
-				}
-				out += std::format(" hp={:.3f}", CopyHealth::ShareOf(HealthOf(actor), actor->GetActorValueMax(RE::ActorValue::kHealth)));
+				DescribeBody(out, actor, copy);
 			}
 			if (const auto h = health.find(key); h != health.end()) {
 				const auto word = h->second.RunnersWord();
@@ -7072,49 +7136,10 @@ namespace NpcSync
 			}
 			out += storyLeft.Has(key.id) && !key.IsSpawn() ? " storyLeft=1" : " storyLeft=0";
 			if (only && actor) {
-				// One NPC asked for: its base confidence and aggression too (the rig sets them for a fight and puts them back).
-				if (const auto values = actor->AsActorValueOwner()) {
-					out += std::format(" confidence={:.0f} aggression={:.0f}", values->GetBaseActorValue(RE::ActorValue::kConfidence), values->GetBaseActorValue(RE::ActorValue::kAggression));
-					// and its health (the rig's combat step brings it low with the console before it is killed), essential or not
-					out += std::format(" health={:.0f} max={:.0f} essential={} protected={}", values->GetActorValue(RE::ActorValue::kHealth), actor->GetActorValueMax(RE::ActorValue::kHealth),
-						actor->IsEssential() ? 1 : 0, actor->IsProtected() ? 1 : 0);
-				}
-				// how many of its base died in this game, as it counts them (GetDeadCount): a copy's death adds none (KillPlaced)
-				const auto dead = DeadCountOf(actor->GetObjectReference());
-				out += std::format(" baseDead={}", dead ? *dead : 0);
-				// whom it fights here: targetsUs, our player is its combat target; fought, this game's fight with it counts
-				// (FIGHT_HOLD: what keeps this game's fight claim of it going; the rig's damage step holds its runner's)
-				const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
-				const auto player = RE::PlayerCharacter::GetSingleton();
-				out += std::format(" targetsUs={} fought={}", target && target.get() == player ? 1 : 0, FoughtLately(actor->GetFormID(), Clock::now()) ? 1 : 0);
+				DescribeValues(out, actor);
 			}
 			if (copy != copies.end()) {
-				const auto& c = copy->second;
-				std::string target = "none";
-				std::string apart = "?";
-				if (c.hasDrawn) {
-					target = std::format("({:.0f},{:.0f},{:.0f})", c.lastDrawn.x, c.lastDrawn.y, c.lastDrawn.z);
-					if (actor) {
-						const auto p = actor->GetPosition();
-						apart = std::format("{:.0f}", std::hypot(p.x - c.lastDrawn.x, p.y - c.lastDrawn.y, p.z - c.lastDrawn.z));
-					}
-				}
-				float graphSpeed = 0.0f;
-				const bool hasSpeed = actor && actor->GetGraphVariableFloat(Name("Speed"), graphSpeed);
-				// played/refused: the runner's events; refusedLast: the last few of those turned away (NpcRules::RecentNames);
-				// drawAsks/drawFixes: told to draw or put away as its runner has it (DrawAsRunner); walkRefused: the walk's own (Gait.h); gear: its runner's gear came,
-				// geared: it was dressed; wears/left/hands/ammo/lacks: what it wears and holds, read back after (NpcRules::CheckGear),
-				// and dressed=1 when that is all of it apart from what it lacks (?: not read back yet).
-				std::string wears = " wears=? dressed=?";
-				if (c.gear && c.geared && c.wears) {
-					const auto& w = *c.wears;
-					wears = std::format(" wears={}/{} leftOn={} hands={} ammo={} lacks={} dressed={}", w.matched, w.named, w.extra,
-						w.right && w.left ? std::string{ "ok" } : std::format("{}/{}", w.right ? "ok" : "differs", w.left ? "ok" : "differs"), w.ammo ? "ok" : "differs", c.gearLacks,
-						w.Complete(c.gearLacks) ? 1 : 0);
-				}
-				out += std::format(" runner={} mode={} target={} apart={} base={:08X} states={} drawn={} played={} refused={} walkRefused={}{} refusedLast={} drawAsks={} drawFixes={} gear={} geared={}{} graphSpeed={} twin={} adopted={} waitPlaced={}",
-					c.feed.runner, NpcRules::ModeName(c.mode), target, apart, c.base, c.buffer.snapshots.size(), c.drawn, c.played, c.refused, c.walkRefused,
-					c.lastRefused.empty() ? "" : " last=" + c.lastRefused, c.refusedRecent.Line(), c.drawFix.asks, c.drawFix.fixes, c.gear ? 1 : 0, c.geared ? 1 : 0, wears, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none", c.twin ? 1 : 0, adopted.contains(c.actorId) ? 1 : 0, c.waitPlaced);
+				DescribeCopy(out, actor, copy);
 			}
 		}
 		return out;
