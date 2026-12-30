@@ -707,6 +707,21 @@ namespace SessionServer
 		void sendSits(const PeerKey* a_to, const PeerKey* a_except, std::vector<Protocol::Sit> a_sits, bool a_full, std::uint32_t a_sender = 0);
 		void owedSits(const PeerKey& key, Peer& peer, Clock::time_point now);
 
+		// Clock.cpp
+		std::uint32_t clockOwner();
+		void onClock(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedClock(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onWeatherAsk(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+
+		// PassedOn.cpp
+		void onTrip(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onBring(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onOpening(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onSkillShare(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onSlowTime(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onCrimeNews(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onBlowDamage(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
 		Server::Options&                               options;
