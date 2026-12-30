@@ -3753,15 +3753,99 @@ namespace NpcSync
 			}
 		}
 
+		// What the round over the copies finds to do, done after copyLock.
+		struct DueWork
+		{
+			std::vector<Work> work;
+			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
+		};
+
+		// One of the load order that a copy of ours has to show: placed if it can be, and why nothing shows it, said once. Under copyLock.
+		void PlaceOfLoadOrder(const Key& key, Copy& copy, std::map<Key, std::uint32_t>::const_iterator owner, const std::optional<StateBuffer::Sampled>& sample, bool want,
+			NpcRules::Mode mode, const std::optional<float>& fromUs, Clock::time_point a_now, const Showing& showing, DueWork& due)
+		{
+			const auto& [actor, ours, changed] = showing;
+			auto& [work, placing] = due;
+			// One of the load order, ours not drawn here (NpcRules::WhoShows).
+			const bool made = want && !FormIds::IsRuntime(copy.base) && RE::TESForm::LookupByID<RE::TESNPC>(copy.base);
+			if (want && !actor && made && !changed && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && scriptsHooked &&
+				OverLoadedCell(sample->state)) {
+				++placing;
+				work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
+			}
+			// Why nothing shows it, said once for each reason.
+			std::string why;
+			if (mode == NpcRules::Mode::kMirror && !actor) {
+				why = !made       ? std::format("its base {:08X} is no NPC of this game's", copy.base) :
+				      Horses::IsUnseen(key.id) ? "a friend's own of the same is seen here" :
+				      changed     ? "it is something else in its runner's game" :
+				      ours.coming ? "our own is being drawn" :
+				      !scriptsHooked ? "the game would run its story's scripts on a copy (their hook is not set)" :
+				      !OverLoadedCell(sample->state) ? "the cell it is in is not loaded" :
+				                                       "";
+			}
+			if (!why.empty() && why != copy.saidWhyNone) {
+				logs::info("NPCs: {:08X}, run by player {} {:.0f} u from us, is not shown here: {}", key.id, owner->second, fromUs.value_or(0.0f), why);
+			}
+			copy.saidWhyNone = std::move(why);
+		}
+
+		// A copy only we can show it by: to be placed, alive or as the body it left, or taken away. Under copyLock.
+		void PlaceOrTakeAway(const Key& key, Copy& copy, std::map<Key, std::uint32_t>::const_iterator owner, const std::optional<StateBuffer::Sampled>& sample, HorseRules::CopyIs horseIs,
+			NpcRules::Mode mode, bool keepBody, const std::optional<float>& fromUs, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here,
+			const LootRules::SpawnBook::Cut& cutShort, Showing& showing, DueWork& due)
+		{
+			auto& [actor, ours, changed] = showing;
+			auto& [work, placing] = due;
+			// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon
+			// would be nobody's here. A made NPC's body stays (its runner sends no states of a body).
+			const auto told = health.find(key);
+			const bool want = horseIs == HorseRules::CopyIs::kShown && NpcRules::PlacesLiving(mode == NpcRules::Mode::kMirror && copy.base != 0, copy.bodyAt.has_value(), told != health.end() && told->second.RunnerDead());
+			const bool body = actor && actor->IsDead() && theirMade.contains(key);
+			if (copy.leftId == 0 || !RemotePlayers::IsPutBy(copy.leftId) || !RE::TESForm::LookupByID(copy.leftId)) {
+				copy.comesSince.reset();
+			} else if (!copy.comesSince) {
+				copy.comesSince = a_now;
+			}
+			const bool comes = CopyBack::Awaited(copy.comesSince ? std::optional{ a_now - *copy.comesSince } : std::nullopt);
+			if (want) {
+				copy.bodyAt.reset();
+			}
+			if (!key.IsSpawn()) {
+				PlaceOfLoadOrder(key, copy, owner, sample, want, mode, fromUs, a_now, showing, due);
+			} else if (want && !actor && !comes && a_now >= copy.placeAfter && (!NpcRules::OfLoadOrder(key) || (scriptsHooked && OverLoadedCell(sample->state)))) {
+				work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
+			}
+			const bool placed = !work.empty() && work.back().place && work.back().key == key;
+			const bool waits = !copy.buffer.snapshots.empty() && NpcRules::PlacedWaits(key.IsSpawn(), mode, a_now - copy.buffer.snapshots.back().stamp);
+			if (placed) {
+				// placed below
+			} else if (copy.bodyAt && key.IsSpawn() && cutShort.Has({ key.id, key.spawner })) {
+				copy.bodyAt.reset();
+				logs::info("NPCs: the body of {} does not come back: more was taken from it, or put into it, than is remembered for a new one", KeyText(key));
+			} else if (!actor && !changed && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter && scriptsHooked && placing < NpcRules::PLACED_A_TICK &&
+					   NpcRules::PlacesBody(FromUs(copy.bodyAt, a_here), OverLoadedCell(*copy.bodyAt))) {
+				// its body back: placed alive, with no scripts, killed at once by its runner's word (TendCopyHealth's kKill)
+				++placing;
+				work.push_back({ .key = key, .place = true, .body = true, .base = copy.base, .at = *copy.bodyAt });
+			} else if (!want && actor && !keepBody && !body && !waits && horseIs != HorseRules::CopyIs::kHeld && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack, copy.takenUp)) {
+				TakeAwaySpawn(key, copy,
+					sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
+										   sample->state.worldspace, a_here->cell, a_here->worldspace) :
+									   std::string{ NpcRules::ModeName(mode) });
+				actor = nullptr;
+			}
+		}
+
 		// The copies: each one's actor here found (a load-order NPC's own reference, or a spawn's copy placed), whether
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
 		{
-			std::vector<Work> work;
+			DueWork due;
+			auto&   work = due.work;
 			std::vector<std::uint32_t> openHorses;  // copies of friends' horses open to our player's press (Horses::KeepOpen)
 			std::set<std::uint32_t> horsesNear;  // horses of the load order whose copy, a friend's own, stands here (Horses::KeepUnseen)
 			std::set<std::uint32_t> apartNear;  // friends' followers a copy near our player shows, ours loaded too (Followers::KeepUnseen)
-			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
 			// The speaker of our player's conversation (its Dialogue Menu open), or the actor our player just activated (its
 			// greeting begins on the activation, before the menu opens: Conversations::TalkTarget): a copy of it runs its own
 			// AI for the talk, so it says its lines here (NpcRules::CopyMode, kTalking).
@@ -3816,7 +3900,7 @@ namespace NpcSync
 					} else {
 						ShowsOfLoadOrder(key, copy, othersRun, keepBody, sample, a_now, a_here, apartNear, showing);
 					}
-					auto& [actor, ours, changed] = showing;
+					auto*& actor = showing.actor;
 					const bool sameSpace = sample && a_here && SameSpace(sample->state, *a_here);
 					const bool inTheAir = sample && ((sample->state.flags & Protocol::kFlying) != 0 || NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now));
 					const auto fromUs = sameSpace ? std::optional{ Distance(sample->state, *a_here) } : std::nullopt;
@@ -3832,65 +3916,7 @@ namespace NpcSync
 					}
 					copy.mode = mode;
 					if (key.IsSpawn() ? !copy.twin : copy.spawned || !actor) {
-						// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon
-						// would be nobody's here. A made NPC's body stays (its runner sends no states of a body).
-						const auto told = health.find(key);
-						const bool want = horseIs == HorseRules::CopyIs::kShown && NpcRules::PlacesLiving(mode == NpcRules::Mode::kMirror && copy.base != 0, copy.bodyAt.has_value(), told != health.end() && told->second.RunnerDead());
-						const bool body = actor && actor->IsDead() && theirMade.contains(key);
-						if (copy.leftId == 0 || !RemotePlayers::IsPutBy(copy.leftId) || !RE::TESForm::LookupByID(copy.leftId)) {
-							copy.comesSince.reset();
-						} else if (!copy.comesSince) {
-							copy.comesSince = a_now;
-						}
-						const bool comes = CopyBack::Awaited(copy.comesSince ? std::optional{ a_now - *copy.comesSince } : std::nullopt);
-						if (want) {
-							copy.bodyAt.reset();
-						}
-						if (!key.IsSpawn()) {
-							// One of the load order, ours not drawn here (NpcRules::WhoShows).
-							const bool made = want && !FormIds::IsRuntime(copy.base) && RE::TESForm::LookupByID<RE::TESNPC>(copy.base);
-							if (want && !actor && made && !changed && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && scriptsHooked &&
-								OverLoadedCell(sample->state)) {
-								++placing;
-								work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
-							}
-							// Why nothing shows it, said once for each reason.
-							std::string why;
-							if (mode == NpcRules::Mode::kMirror && !actor) {
-								why = !made       ? std::format("its base {:08X} is no NPC of this game's", copy.base) :
-								      Horses::IsUnseen(key.id) ? "a friend's own of the same is seen here" :
-								      changed     ? "it is something else in its runner's game" :
-								      ours.coming ? "our own is being drawn" :
-								      !scriptsHooked ? "the game would run its story's scripts on a copy (their hook is not set)" :
-								      !OverLoadedCell(sample->state) ? "the cell it is in is not loaded" :
-								                                       "";
-							}
-							if (!why.empty() && why != copy.saidWhyNone) {
-								logs::info("NPCs: {:08X}, run by player {} {:.0f} u from us, is not shown here: {}", key.id, owner->second, fromUs.value_or(0.0f), why);
-							}
-							copy.saidWhyNone = std::move(why);
-						} else if (want && !actor && !comes && a_now >= copy.placeAfter && (!NpcRules::OfLoadOrder(key) || (scriptsHooked && OverLoadedCell(sample->state)))) {
-							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
-						}
-						const bool placed = !work.empty() && work.back().place && work.back().key == key;
-						const bool waits = !copy.buffer.snapshots.empty() && NpcRules::PlacedWaits(key.IsSpawn(), mode, a_now - copy.buffer.snapshots.back().stamp);
-						if (placed) {
-							// placed below
-						} else if (copy.bodyAt && key.IsSpawn() && cutShort.Has({ key.id, key.spawner })) {
-							copy.bodyAt.reset();
-							logs::info("NPCs: the body of {} does not come back: more was taken from it, or put into it, than is remembered for a new one", KeyText(key));
-						} else if (!actor && !changed && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter && scriptsHooked && placing < NpcRules::PLACED_A_TICK &&
-								   NpcRules::PlacesBody(FromUs(copy.bodyAt, a_here), OverLoadedCell(*copy.bodyAt))) {
-							// its body back: placed alive, with no scripts, killed at once by its runner's word (TendCopyHealth's kKill)
-							++placing;
-							work.push_back({ .key = key, .place = true, .body = true, .base = copy.base, .at = *copy.bodyAt });
-						} else if (!want && actor && !keepBody && !body && !waits && horseIs != HorseRules::CopyIs::kHeld && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack, copy.takenUp)) {
-							TakeAwaySpawn(key, copy,
-								sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
-													   sample->state.worldspace, a_here->cell, a_here->worldspace) :
-												   std::string{ NpcRules::ModeName(mode) });
-							actor = nullptr;
-						}
+						PlaceOrTakeAway(key, copy, owner, sample, horseIs, mode, keepBody, fromUs, a_now, a_here, cutShort, showing, due);
 					}
 					// A body is never moved: it lies where its death left it (ragdolled by its own game).
 					const bool keptOurs = actor && KeptOurs(key, actor, copy.spawned);

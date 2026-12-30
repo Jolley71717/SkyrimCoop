@@ -130,7 +130,7 @@ namespace
 		{ "void Scan(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
 		{ "void Scan(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
 		{ "void TendCopies(", "constautohorseIs=key.IsSpawn()?HorseRules::CopyWhile(Horses::LentTo(key),ourId):HorseRules::CopyIs::kShown;" },
-		{ "void TendCopies(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
+		{ "void PlaceOrTakeAway(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
 		{ "bool LetMadeGo(", ".known=!Horses::Friends(key)&&" },
 		{ "void TendCopyHealth(", "if(!one.key.IsSpawn()){copy.ShownBy(one.id);}" },
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
