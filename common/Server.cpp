@@ -424,18 +424,6 @@ void SessionServer::World::Serve()
 			broadcast(Protocol::Encode(msg), true, &a_key);
 		}
 	};
-	const auto tellDuels = [&](const DuelBook::Said& a_said) {
-		for (const auto& [to, news] : a_said) {
-			if (news.what >= Protocol::DuelWhat::kBegan) {
-				log(std::format("server: duel of players {} and {}: {}", news.first, news.second, Protocol::Name(news.what)));
-			}
-			if (to == 0) {
-				broadcast(Protocol::Encode(news), true, nullptr);
-			} else if (const auto key = peerOf(to)) {
-				send(*key, Protocol::Encode(news), true);
-			}
-		}
-	};
 	// The session's enemy level after who is here now (but a_except, on their way out) and what they said, to everyone when
 	// it changed. It counts for rolls from here on: what the books hold stays.
 	const auto updateLevel = [&](std::uint32_t a_except = 0) {
@@ -458,44 +446,6 @@ void SessionServer::World::Serve()
 	const auto partFollowers = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye) {
 		if (followers.Left(a_peer.playerId, timeNow(), a_goodbye)) {
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, &a_key);
-		}
-	};
-	// Their horses go with them at once, and one they had borrowed goes back.
-	const auto partHorses = [&](const PeerKey& a_key, const Peer& a_peer) {
-		if (horses.Left(a_peer.playerId)) {
-			broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, &a_key);
-		}
-	};
-	// To each whose loan of a horse ended from outside that it did.
-	const auto tellLoansEnded = [&] {
-		// Said once: one who can't be told does not take it from the others.
-		std::exception_ptr failed;
-		for (const auto& [horse, by] : horses.TakeEnded()) {
-			for (const auto& [key, peer] : peers) {
-				if (peer.joined && peer.playerId == by) {
-					try {
-						send(key, Protocol::Encode(Protocol::HorseAnswer{ horse.owner, horse.id, Protocol::HorseWord::kEnded }), true);
-					} catch (...) {
-						failed = std::current_exception();
-					}
-				}
-			}
-		}
-		if (failed) {
-			std::rethrow_exception(failed);
-		}
-	};
-	// The book of horses to everyone, then those: also when somebody could not be told of the book, as they sit on a horse that is no more.
-	const auto tellHorses = [&] {
-		std::exception_ptr failed;
-		try {
-			broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
-		} catch (...) {
-			failed = std::current_exception();
-		}
-		tellLoansEnded();
-		if (failed) {
-			std::rethrow_exception(failed);
 		}
 	};
 	// The game that led these scenes leads them no more: whoever still plays one asks for it.
@@ -644,55 +594,6 @@ void SessionServer::World::Serve()
 			}
 		}
 		return longest ? longest->playerId : 0;
-	};
-
-	// Everybody down, and nobody left to help (common/GroupBook.h): each one's own game is told where they start again.
-	const auto startGroupAgain = [&](Clock::time_point a_now) {
-		if (!rules.groupUp || std::ranges::none_of(peers, [](const auto& a_entry) { return a_entry.second.downed.has_value(); })) {
-			return;
-		}
-		std::vector<GroupBook::Seen> seen;
-		for (const auto& [key, peer] : peers) {
-			if (!peer.joined || peer.apart) {
-				continue;  // not of this world: no help from there
-			}
-			constexpr auto  AWAY = Protocol::kStatusTravelling | Protocol::kStatusInMenu;
-			GroupBook::Seen one{ .player = peer.playerId, .inWorld = peer.status.has_value() };
-			one.waiting = peer.downed && peer.downed->state == 1;
-			one.away = !peer.downed && (!peer.status || (peer.status->flags & AWAY) != 0);
-			one.dead = !peer.downed && peer.status && peer.status->health == 0 && (peer.status->flags & Protocol::kStatusTravelling) == 0;
-			if (one.waiting) {
-				one.left = std::chrono::seconds{ peer.downed->secondsLeft } - std::chrono::duration_cast<std::chrono::seconds>(a_now - peer.downedAt);
-			}
-			seen.push_back(one);
-		}
-		for (const auto& start : groupDown.Tick(seen, a_now)) {
-			if (const auto key = peerOf(start.player)) {
-				log(std::format("server: everybody is down: player {} starts again {}", start.player, start.word.spot ? "at a safe spot" : "where they lie"));
-				send(*key, Protocol::Encode(start.word), true);
-			}
-		}
-	};
-
-	// What the rest book has to say: to one player, or to everyone (the asker too). An ask's turns are in the log by number.
-	const auto sendRests = [&](Clock::time_point a_now) {
-		using State = Protocol::RestState;
-		for (const auto& [to, state] : rests.Take(a_now)) {
-			const auto packet = Protocol::Encode(state);
-			if (to != 0) {
-				if (const auto key = peerOf(to)) {
-					send(*key, packet, true);
-				}
-			} else {
-				broadcast(packet, true, nullptr);
-			}
-			if (state.phase == State::kPassed) {
-				log(std::format("server: rest {}: {:.2f} hours passed, player {}'s of {} agreed; player {} moves the session's clock", state.ask, state.passed, state.asker,
-					state.hours, state.by));
-			} else if (state.phase == State::kEnded && state.end != State::kTooSoon) {
-				log(std::format("server: rest {}: player {}'s ask for {} hours ended with none passed (why {}, by player {})", state.ask, state.asker, state.hours, state.end, state.by));
-			}
-		}
 	};
 
 	// The group's sides are others now: every game hears them, and how it stands (common/SideBook.h).
@@ -2995,39 +2896,8 @@ void SessionServer::World::Serve()
 				broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
 			}
 			break;
-		case MT::kHorses:
-			if (const auto msg = Protocol::DecodeHorses(a_data)) {
-				a_peer.horsesAnew = a_peer.horsesAnew || msg->anew;
-				if (!a_peer.horseBudget.Take(timeNow()) || !horses.Say(a_peer.playerId, msg->ids, std::exchange(a_peer.horsesAnew, false), msg->keeps)) {
-					break;
-				}
-				tellHorses();
-			}
-			break;
-		// The book first, then the answer: a borrower who hears yes knows it as theirs. Giving back waits for no budget.
-		case MT::kHorseAsk:
-			if (const auto msg = Protocol::DecodeHorseAsk(a_data); msg && (msg->GivesBack() || a_peer.horseBudget.Take(timeNow()))) {
-				if (msg->GivesBack()) {
-					if (horses.Back(a_peer.playerId)) {
-						broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
-					}
-					break;
-				}
-				if (msg->owner == a_peer.playerId && horses.CallBack({ msg->owner, msg->id }, timeNow() + options.horseCalledWait)) {
-					tellHorses();
-				}
-				const auto all = rides.All();
-				const bool ownerOn = std::ranges::any_of(all, [&](const Protocol::Ride& a_ride) {
-					return a_ride.player == msg->owner && a_ride.mount == Protocol::NpcKey{ .id = msg->id, .spawner = msg->owner };
-				});
-				const auto before = horses.Entries();
-				const auto word = horses.Ask(a_peer.playerId, { msg->owner, msg->id }, ownerOn, timeNow());
-				if (auto now = horses.Entries(); now != before) {
-					broadcast(Protocol::Encode(Protocol::HorseOwners{ std::move(now) }), true, nullptr);
-				}
-				send(a_key, Protocol::Encode(Protocol::HorseAnswer{ msg->owner, msg->id, word }), true);
-			}
-			break;
+		case MT::kHorses: onHorses(a_key, a_peer, a_data); break;
+		case MT::kHorseAsk: onHorseAsk(a_key, a_peer, a_data); break;
 		case MT::kPlayerHits:
 			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book) or by
 			// the sender itself (a heal: the friend's game takes only what helps), on another player who is here. Each within the sender's budget (past it dropped, said once).
@@ -3129,63 +2999,9 @@ void SessionServer::World::Serve()
 				}
 			}
 			break;
-		case MT::kDowned:
-			// Its own player's down, the sender named, to the others; kept while it is on the ground, for a joiner. An up that
-			// ends a kept down always goes (a friend's stand-in must not be left kneeling), and one that ends nothing is
-			// dropped (the others have it up), so ups are bounded by downs; a down past the budget is dropped (said again).
-			if (auto msg = Protocol::DecodeDowned(a_data)) {
-				msg->player = a_peer.playerId;
-				const bool up = msg->state == static_cast<std::uint8_t>(0);
-				if (msg->state != 1) {
-					groupDown.Up(a_peer.playerId);  // whatever becomes of the word below
-				}
-				if (up && !a_peer.downed) {
-					break;
-				}
-				if (!up && !a_peer.downBudget.Take(timeNow())) {
-					if (!a_peer.toldDownsDropped) {
-						a_peer.toldDownsDropped = true;
-						log(std::format("server: player {} says its down faster than it is passed on: the rest are dropped (said once)", a_peer.playerId));
-					}
-					break;
-				}
-				const bool was = a_peer.downed.has_value();
-				a_peer.downed = up ? std::nullopt : std::optional{ *msg };
-				a_peer.downedAt = timeNow();
-				if (was != a_peer.downed.has_value()) {
-					log(std::format("server: player {} is {}", a_peer.playerId, up ? "up again" : msg->state == 1 ? "down, waiting for help" : "down, getting up"));
-				}
-				rests.Down(a_peer.playerId, !up, timeNow());
-				broadcast(Protocol::Encode(*msg), true, &a_key);
-				if (!up) {
-					tellDuels(duels.Down(a_peer.playerId));
-				}
-			}
-			break;
-		case MT::kGroupDown:
-			// Where a downed player lies and the safe spot their game knows: for the book, which counts it while they wait for
-			// help. With no budget: it is one entry written over and passed on to nobody, and one dropped would be the newest,
-			// the one that counts (several may come at once after a stall).
-			if (const auto msg = Protocol::DecodeGroupDown(a_data); msg && msg->kind == Protocol::GroupDown::kOffer) {
-				groupDown.Offer(a_peer.playerId, *msg);
-			}
-			break;
-		case MT::kHelpUp:
-			// A help, to the downed player alone, the helper named. Never one's own; never to a player not waiting for help
-			// by the server's book (one getting up, up, or gone); within the helper's budget.
-			if (const auto msg = Protocol::DecodeHelpUp(a_data)) {
-				const auto to = msg->player != a_peer.playerId ? peerOf(msg->player) : std::nullopt;
-				const auto target = to ? peers.find(*to) : peers.end();
-				const bool waits = target != peers.end() && target->second.downed && target->second.downed->state == 1;
-				if (!waits || !a_peer.helpBudget.Take(timeNow())) {
-					log(std::format("server: player {}'s help for player {} dropped ({})", a_peer.playerId, msg->player,
-						msg->player == a_peer.playerId ? "itself" : !to ? "no such player" : !waits ? "not waiting for help" : "too many"));
-					break;
-				}
-				log(std::format("server: player {} helps player {} up", a_peer.playerId, msg->player));
-				send(*to, Protocol::Encode(Protocol::HelpUp{ a_peer.playerId }), true);
-			}
-			break;
+		case MT::kDowned: onDowned(a_key, a_peer, a_data); break;
+		case MT::kGroupDown: onGroupDown(a_key, a_peer, a_data); break;
+		case MT::kHelpUp: onHelpUp(a_key, a_peer, a_data); break;
 		case MT::kKnocks:
 			// A down or an up to the others, the sender named: its own player's, or an NPC its game runs. An ask to the NPC's
 			// runner alone: a knock the sender's game gave a copy of an NPC another game runs; an ask-up too (the paralysis
@@ -3267,42 +3083,7 @@ void SessionServer::World::Serve()
 		case MT::kRestAnswer:
 		case MT::kRestSelf:
 		case MT::kRestDo:
-			// Sleep and wait together: into the book, as this connection's player whatever the message holds; what comes of it
-			// goes out from the loop (sendRests).
-			{
-				const auto now = timeNow();
-				if (!a_peer.restBudget.Take(now)) {
-					if (a_peer.restsDropped++ == 0) {
-						log(std::format("server: player {} speaks of rests faster than the server takes it; dropped (counted after this)", a_peer.playerId));
-					}
-					break;
-				}
-				if (*type == MT::kRestAsk) {
-					if (const auto msg = Protocol::DecodeRestAsk(a_data)) {
-						rests.Ask(a_peer.playerId, msg->hours, now);
-					}
-				} else if (*type == MT::kRestAnswer) {
-					if (const auto msg = Protocol::DecodeRestAnswer(a_data)) {
-						rests.Answer(a_peer.playerId, msg->ask, msg->word, now);
-					}
-				} else if (*type == MT::kRestSelf) {
-					if (const auto msg = Protocol::DecodeRestSelf(a_data)) {
-						rests.Self(a_peer.playerId, msg->block, now);
-					}
-				} else if (const auto msg = Protocol::DecodeRestDo(a_data)) {
-					switch (msg->what) {
-					case Protocol::RestDo::kBegun:
-						rests.Begun(a_peer.playerId, msg->ask, now);
-						break;
-					case Protocol::RestDo::kDone:
-						rests.Done(a_peer.playerId, msg->ask, msg->hours, now);
-						break;
-					default:
-						rests.Passed(a_peer.playerId, msg->ask);
-						break;
-					}
-				}
-			}
+			onRest(a_key, a_peer, a_data);
 			break;
 		case MT::kTalk:
 			// One talker for each NPC (common/TalkBook.h): every "on" is answered to the asker alone with who talks with it
@@ -3388,14 +3169,7 @@ void SessionServer::World::Serve()
 				}
 			}
 			break;
-		case MT::kDuel:
-			if (const auto msg = Protocol::DecodeDuelSay(a_data); msg && (msg->word == Protocol::DuelWord::kStop || a_peer.duelBudget.Take(timeNow()))) {
-				tellDuels(duels.Say(a_peer.playerId, *msg, timeNow(), [&](std::uint32_t a_player) {
-					const auto key = peerOf(a_player);
-					return rules.duels && key && !peers.at(*key).apart && !peers.at(*key).downed;
-				}));
-			}
-			break;
+		case MT::kDuel: onDuel(a_key, a_peer, a_data); break;
 		case MT::kBlowDamage:
 			// To the others, the player named, and kept for whoever joins later.
 			if (auto msg = Protocol::DecodeBlowDamage(a_data); msg && a_peer.blowBudget.Take(timeNow())) {
@@ -3723,16 +3497,7 @@ void SessionServer::World::Serve()
 		});
 		step("duels", Step::kLasting, [&] { tellDuels(duels.Tick(timeNow())); });
 		step("group down", Step::kLasting, [&] { startGroupAgain(now); });
-		step("horses", Step::kLasting, [&] {
-			if (horses.AnyLent()) {
-				const auto all = rides.All();
-				if (horses.Tick(now, options.horseWait, [&](std::uint32_t a_by) {
-						return std::ranges::any_of(all, [&](const Protocol::Ride& a_ride) { return a_ride.player == a_by && a_ride.mount.spawner == a_by; });
-					})) {
-					tellHorses();
-				}
-			}
-		});
+		step("horses", Step::kLasting, [&] { tendHorses(now); });
 		// The rides and sits of NPCs let go of that nobody said anew (RideBook.h).
 		step("rides", Step::kLasting, [&] { sendRides(nullptr, nullptr, rides.Overdue(now, options.rideWait), false); });
 		step("sits", Step::kLasting, [&] { sendSits(nullptr, nullptr, sits.Overdue(now, options.rideWait), false); });

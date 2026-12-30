@@ -599,6 +599,24 @@ namespace SessionServer
 		void tellHouses();
 		void forgetHouses(std::uint32_t a_player);
 
+		// Duels.cpp
+		void onDuel(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void tellDuels(const DuelBook::Said& a_said);
+		void onDowned(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onHelpUp(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onGroupDown(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void startGroupAgain(Clock::time_point a_now);
+		void onRest(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendRests(Clock::time_point a_now);
+
+		// Horses.cpp
+		void onHorses(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onHorseAsk(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void tellHorses();
+		void tellLoansEnded();
+		void partHorses(const PeerKey& a_key, const Peer& a_peer);
+		void tendHorses(Clock::time_point now);
+
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
 		Server::Options&                               options;
