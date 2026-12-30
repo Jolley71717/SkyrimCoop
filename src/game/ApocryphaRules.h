@@ -163,7 +163,8 @@ namespace ApocryphaRules
 		bool there = false;          // our player is in Apocrypha
 		bool amongMarkers = false;   // ... or in the cell of markers
 		bool homeAmong = false;      // the way home leads into that cell
-		bool scripted = false;       // the game stands still, or a script holds our player's controls: it may have them there on purpose
+		bool scripted = false;       // a script holds our player's controls: it may have them there on purpose
+		bool halted = false;         // the game stands still, or our player is in a scene
 	};
 	enum class Mend : std::uint8_t
 	{
@@ -174,24 +175,26 @@ namespace ApocryphaRules
 	class WayHome
 	{
 	public:
-		static constexpr auto STAYS = 5s;  // of play in that cell, with their controls: nothing is about to take them on
+		static constexpr auto STAYS = 5s;     // of play in that cell, with their controls: nothing is about to take them on
+		static constexpr auto AT_MOST = 2min;  // of play there, whoever holds their controls, but for a scene
 
 		Mend Look(const Place& a_at, Clock::time_point a_now)
 		{
 			const auto step = last ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
 			last = a_now;
 			if (a_at.there) {
-				stayed = {};
+				stayed = among = {};
 				return a_at.homeAmong ? Mend::kMarker : Mend::kNothing;  // a book puts it outside before it takes its reader in
 			}
-			stayed = a_at.amongMarkers && !a_at.scripted ? stayed + step : Clock::duration{ 0 };
-			if (stayed < STAYS) {
+			stayed = a_at.amongMarkers && !a_at.scripted && !a_at.halted ? stayed + step : Clock::duration{ 0 };
+			among = a_at.amongMarkers ? among + (a_at.halted ? Clock::duration{ 0 } : step) : Clock::duration{ 0 };
+			if (stayed < STAYS && among < AT_MOST) {
 				return Mend::kNothing;
 			}
 			if (a_at.homeAmong) {
 				return Mend::kMarker;  // first, and at the next look our player
 			}
-			stayed = {};
+			stayed = among = {};
 			return Mend::kPlayer;
 		}
 		void Forget() { *this = {}; }
@@ -199,6 +202,7 @@ namespace ApocryphaRules
 	private:
 		std::optional<Clock::time_point> last;
 		Clock::duration                  stayed{};
+		Clock::duration                  among{};
 	};
 
 	// Miraak's quest holds no reader from the ride to him until his book rises, so that who goes down at his summit is not taken home
@@ -213,8 +217,13 @@ namespace ApocryphaRules
 	[[nodiscard]] constexpr bool TellsBook(bool a_there, bool a_rises, bool a_givesBack) { return a_there && a_rises && !a_givesBack; }
 
 	// Alone, on the dragon's back to him: the game means to hold no reader, and no friend needs one. In a session a friend may be in
-	// another book's part of that world meanwhile, and has to get out of it.
-	[[nodiscard]] constexpr bool RidesAlone(bool a_session, bool a_inWorld, bool a_rides, bool a_rises) { return !a_session && a_inWorld && a_rides && !a_rises; }
+	// another book's part of that world meanwhile, and has to get out of it. The ride's stage alone does not say who rides: it is made
+	// for every friend (QuestRules::FREES), whose own game may be anywhere there. The game sets it once its player is on a flying mount,
+	// and takes the ride for over when they are on none (its scene 0401FB96), so that is asked too.
+	[[nodiscard]] constexpr bool RidesAlone(bool a_session, bool a_inWorld, bool a_rides, bool a_rises, bool a_flyingMount)
+	{
+		return !a_session && a_inWorld && a_rides && !a_rises && a_flyingMount;
+	}
 
 	enum class Hold : std::uint8_t
 	{

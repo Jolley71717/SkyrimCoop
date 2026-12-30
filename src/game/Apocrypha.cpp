@@ -94,6 +94,15 @@ namespace Apocrypha
 			return a_player && summit && a_player->GetCurrentLocation() == summit;
 		}
 
+		// On a dragon's back, as the ride's own scene asks it (IsOnFlyingMount, +332D70, +6ABB10): the mount the engine has our player
+		// on, and its race flies.
+		bool OnFlyingMount(RE::PlayerCharacter* a_player)
+		{
+			RE::NiPointer<RE::Actor> mount;
+			const auto               race = a_player && a_player->GetMount(mount) && mount ? mount->GetRace() : nullptr;
+			return race && race->data.flags.all(RE::RACE_DATA::Flag::kFlies);
+		}
+
 		// A script on one of a quest's aliases.
 		struct Bound
 		{
@@ -253,7 +262,7 @@ namespace Apocrypha
 			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second);
 			const auto bound = BoundOf(quest, READER_SCRIPT);
 			const auto now = Clock::now();
-			const bool rides = ride && RidesAlone(a_session, a_player && a_player->GetWorldspace() && a_player->GetWorldspace() == FormOf<RE::TESWorldSpace>(WORLD), ride->first, ride->second);
+			const bool rides = ride && RidesAlone(a_session, a_player && a_player->GetWorldspace() && a_player->GetWorldspace() == FormOf<RE::TESWorldSpace>(WORLD), ride->first, ride->second, OnFlyingMount(a_player));
 			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_paused, a_scripted, rides) : Hold::kNothing;
 			if (ask == Hold::kNothing) {
 				return;
@@ -291,15 +300,15 @@ namespace Apocrypha
 
 		// A way home that leads into the cell of markers, and whoever stands in it (ApocryphaRules::WayHome): in a session or not, so a save made
 		// so comes right by itself.
-		void LookWayHome(RE::PlayerCharacter* a_player, bool a_scripted)
+		void LookWayHome(RE::PlayerCharacter* a_player, bool a_paused, bool a_scripted)
 		{
 			const auto marker = FormOf<RE::TESObjectREFR>(WAY_HOME);
 			const auto cell = a_player ? a_player->GetParentCell() : nullptr;
 			if (!marker || !cell) {
 				return;
 			}
-			const Place at{ .there = There(a_player), .amongMarkers = AmongMarkers(a_player), .homeAmong = AmongMarkers(marker), .scripted = a_scripted };
-			if (!at.there && !at.amongMarkers && !a_scripted && !a_player->IsInMidair()) {
+			const Place at{ .there = There(a_player), .amongMarkers = AmongMarkers(a_player), .homeAmong = AmongMarkers(marker), .scripted = a_scripted, .halted = a_paused || a_player->GetCurrentScene() };
+			if (!at.there && !at.amongMarkers && !a_paused && !a_scripted && !a_player->IsInMidair() && !OnFlyingMount(a_player)) {
 				const auto world = a_player->GetWorldspace();
 				stood = Stood{ .cell = cell->GetFormID(), .world = world ? world->GetFormID() : 0, .at = a_player->GetPosition(), .angle = a_player->GetAngle() };
 			}
@@ -412,7 +421,7 @@ namespace Apocrypha
 		const auto controls = RE::ControlMap::GetSingleton();
 		const bool paused = ui && ui->GameIsPaused();
 		const bool scripted = controls && !controls->IsMovementControlsEnabled();
-		LookWayHome(player, paused || scripted);
+		LookWayHome(player, paused, scripted);
 		LookReader(player, a_session, paused, scripted);
 	}
 

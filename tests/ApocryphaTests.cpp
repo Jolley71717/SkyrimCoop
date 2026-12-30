@@ -100,21 +100,27 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Apocrypha.cpp"));
 	CHECK(code.contains("LookReader(player, a_session, paused, scripted);"));
 	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_paused, a_scripted, rides)"));
-	CHECK(code.contains("LookWayHome(player, paused || scripted);"));
+	CHECK(code.contains("LookWayHome(player, paused, scripted);"));
+	CHECK(code.contains("ride->first, ride->second, OnFlyingMount(a_player));"));  // BREAK: 330, made in every friend's game, taken for a ride
+	CHECK(code.contains("!a_player->IsInMidair() && !OnFlyingMount(a_player)"));  // BREAK: a way home high in the air
 }
 
 TEST("Apocrypha: whom the books' quest forgot over a save is held again alone, but for the ride to Miraak")
 {
 	const auto t = Clock::time_point{} + 1h;
 	// BREAK: a session's end before they were held, or a load where that quest does not run: the last book takes nobody home.
-	CHECK(!RidesAlone(false, true, false, false));
+	CHECK(!RidesAlone(false, true, false, false, false));
 	Reader alone;
-	CHECK(alone.Look(true, false, false, t, false, false, RidesAlone(false, true, false, false)) == Hold::kHold);
+	CHECK(alone.Look(true, false, false, t, false, false, RidesAlone(false, true, false, false, false)) == Hold::kHold);
 	// The game's own ride, played alone, holds nobody on purpose; a friend in another book meanwhile has to get out.
-	CHECK(RidesAlone(false, true, true, false));
-	CHECK(!RidesAlone(true, true, true, false));
-	CHECK(!RidesAlone(false, false, true, false));  // a book's own dungeon, read before the ride went on
-	CHECK(!RidesAlone(false, true, true, true));
+	CHECK(RidesAlone(false, true, true, false, true));
+	CHECK(!RidesAlone(true, true, true, false, true));
+	CHECK(!RidesAlone(false, false, true, false, true));  // a book's own dungeon, read before the ride went on
+	CHECK(!RidesAlone(false, true, true, true, true));
+	// BREAK: a friend began the ride, whose stage is made in every game: whoever is there on foot is shut in once alone.
+	CHECK(!RidesAlone(false, true, true, false, false));
+	Reader onFoot;
+	CHECK(onFoot.Look(true, false, false, t, false, false, RidesAlone(false, true, true, false, false)) == Hold::kHold);
 	Reader rider;
 	CHECK(rider.Look(true, false, false, t, false, false, true) == Hold::kNothing);
 	CHECK(rider.Look(true, false, false, t + 1s) == Hold::kHold);
@@ -158,6 +164,9 @@ TEST("Apocrypha: a way home that leads into the cell of markers is put outside, 
 	CHECK(stay(stuck, now, in, 3s) == Mend::kNothing);
 	in.scripted = true;
 	CHECK(stay(stuck, now, in, 1min) == Mend::kNothing);  // a script has them there on purpose
+	in.halted = true;
+	CHECK(stay(stuck, now, in, 10min) == Mend::kNothing);  // a scene of theirs, or the game paused: no time at all
+	in.halted = false;
 	in.scripted = false;
 	CHECK(stay(stuck, now, in, WayHome::STAYS - 1s) == Mend::kNothing);  // counted anew
 	CHECK(stay(stuck, now, in, 2s) == Mend::kMarker);
@@ -165,9 +174,15 @@ TEST("Apocrypha: a way home that leads into the cell of markers is put outside, 
 	CHECK(stuck.Look(in, now += 500ms) == Mend::kPlayer);
 	CHECK(stay(stuck, now, in, WayHome::STAYS - 1s) == Mend::kNothing);  // asked once: the move takes its time
 	CHECK(stuck.Look({}, now += 500ms) == Mend::kNothing);
+	// BREAK: controls that something holds for good keep them there for ever.
+	WayHome held;
+	Place   shut{ .amongMarkers = true, .scripted = true };
+	CHECK(stay(held, now, shut, WayHome::AT_MOST - 1s) == Mend::kNothing);
+	CHECK(stay(held, now, shut, 2s) == Mend::kPlayer);
+	CHECK(stay(held, now, shut, WayHome::AT_MOST - 1s) == Mend::kNothing);  // counted anew
 	WayHome elsewhere;
-	CHECK(stay(elsewhere, now, {}, 1min) == Mend::kNothing);  // BREAK: a player anywhere else is taken away
-	CHECK(stay(elsewhere, now, { .homeAmong = true }, 1min) == Mend::kNothing);
+	CHECK(stay(elsewhere, now, {}, 10min) == Mend::kNothing);  // BREAK: a player anywhere else is taken away
+	CHECK(stay(elsewhere, now, { .homeAmong = true }, 10min) == Mend::kNothing);
 }
 
 TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
