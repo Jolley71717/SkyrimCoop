@@ -61,7 +61,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
+#include <exception>
 #include <format>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <optional>
