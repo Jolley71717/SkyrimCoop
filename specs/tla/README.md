@@ -172,9 +172,11 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | BlackBook_FixFollow | pass | 34,356 |
 | BlackBook_OtherWay | violates NoDeadEnd (0.8.6; seen in a game) | 4 steps |
 | BlackBook_SlowExit | violates NoDeadEnd (0.8.6) | 8 steps |
-| BlackBook_OldSave | violates ComesRight (0.8.6; seen in a game) | 4 steps |
+| BlackBook_OldSave | violates ComesRight (0.8.6; seen in a game) | 3 steps |
 | BlackBook_NoQuest | violates NoDeadEnd (0.8.6) | 8 steps |
-| BlackBook_Fix, BlackBook_FixOldSave, BlackBook_FixNoQuest | pass | in the run's own table |
+| BlackBook_Fix | pass | 47,578 |
+| BlackBook_FixOldSave | pass | 1,510 |
+| BlackBook_FixNoQuest | pass | 50,830 |
 
 ## Findings
 
