@@ -11,9 +11,10 @@
 # ENGINE   A walk ends by its package (1.7.104 +9DDD80 hands the word on): 0005A143 and 00058EEC are Brynjolf's at 40 and 52.
 # SCENE    By the console: the quest begun and set on, everybody put at their places. Bots are the friends; what they keep stands 90 beside them.
 # BREAK    The unit tests, red without each rule. At 66936424 a use of the stone was said to the session as four takes from the safe.
-# RUN      On 1.7.104 at 44a69828, in a build with test commands added: alone in its start all 37 checks passed. In a start after another lane 3 failed: in `copy`
-#          Brynjolf's copy did not end its walk within 45 s, and in `circle` the quest set 52 by itself before the lane did, so both were ours by then. Why is
-#          not known: play it alone in its start. 1.5.97 was not played.
+# RUN      On 1.7.104 at 44a69828, in a build with test commands added: alone in its start all 37 checks passed. After another lane, at 0.8.6 and at
+#          44a69828, `circle` failed as it then was: Karliah's copy pulled the gate's bar here before the lane set 52. At cfbb5f51 all 37 passed there too.
+#          In one start of five, at 44a69828 after a lane with planted failures, Brynjolf's copy did not end its walk in `copy` within 45 s; why is not known.
+#          1.5.97 was not played.
 # BACK     It writes a save of its own (SkyrimCoopLaneWalksClean). Load a save after it.
 # Not in the lane: real friends' games, and friends who counted a walk and then left; the walk at 10.
 title the walks to the Nightingales' oath, with the walkers run by friends
@@ -150,10 +151,10 @@ expect reply 'count=1$'
 wait 5
 expect bot:right count 'loot 000C0BDA' == 1 -- and our own use is said to nobody
 
+# 50 only once friends hold both at the circle, and 52 right after it: by 50's own package Karliah's copy may pull the bar of the gate
+# here about 10 s later, which sets 52, and the oath would have begun before anything is asked.
 step circle
 need game
-dev console setstage TG08A 50
-wait 2
 tell bot:left place 39850 0 5035 12427 -234
 tell bot:right place 39850 0 5440 12003 -241
 dev console player.moveto 00047CD7
@@ -168,6 +169,8 @@ dev crime 00058F1A
 expect reply 'copy=1 '
 dev crime 00020545
 expect reply 'copy=1 '
+dev console setstage TG08A 50
+wait 3
 dev console setstage TG08A 52
 wait until game 'GuildEnd: Karliah and Brynjolf both stand where TG08A 52 .* 0 walk' 20
 wait until game 'Scenes: 00058EED plays here' 15 -- our player stands in the circle: the oath begins
