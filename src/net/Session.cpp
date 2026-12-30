@@ -699,22 +699,22 @@ namespace Session
 		// Another player is out of the world we share: they left, or their own opening began.
 		void OtherGone(std::uint32_t a_id)
 		{
-			RemotePlayers::Left(a_id);
-			WorldClock::Left(a_id);
-			Riding::Left(a_id);
-			Furniture::Left(a_id);
-			Pairs::Left(a_id);
-			Downed::Left(a_id);
-			Beasts::Left(a_id);
-			PlayerHits::Left(a_id);
-			Knocks::Left(a_id);
-			Party::Left(a_id);
-			Pings::Left(a_id);
-			LooseObjects::Left(a_id);
-			Conversations::Left(a_id);
-			QuestSync::PlayerLeft(a_id);
-			Dragons::Left(a_id);
-			Minds::Left(a_id);
+			GameThread::Part("RemotePlayers::Left", [&] { RemotePlayers::Left(a_id); });
+			GameThread::Part("WorldClock::Left", [&] { WorldClock::Left(a_id); });
+			GameThread::Part("Riding::Left", [&] { Riding::Left(a_id); });
+			GameThread::Part("Furniture::Left", [&] { Furniture::Left(a_id); });
+			GameThread::Part("Pairs::Left", [&] { Pairs::Left(a_id); });
+			GameThread::Part("Downed::Left", [&] { Downed::Left(a_id); });
+			GameThread::Part("Beasts::Left", [&] { Beasts::Left(a_id); });
+			GameThread::Part("PlayerHits::Left", [&] { PlayerHits::Left(a_id); });
+			GameThread::Part("Knocks::Left", [&] { Knocks::Left(a_id); });
+			GameThread::Part("Party::Left", [&] { Party::Left(a_id); });
+			GameThread::Part("Pings::Left", [&] { Pings::Left(a_id); });
+			GameThread::Part("LooseObjects::Left", [&] { LooseObjects::Left(a_id); });
+			GameThread::Part("Conversations::Left", [&] { Conversations::Left(a_id); });
+			GameThread::Part("QuestSync::PlayerLeft", [&] { QuestSync::PlayerLeft(a_id); });
+			GameThread::Part("Dragons::Left", [&] { Dragons::Left(a_id); });
+			GameThread::Part("Minds::Left", [&] { Minds::Left(a_id); });
 		}
 
 		std::string NamesApart()

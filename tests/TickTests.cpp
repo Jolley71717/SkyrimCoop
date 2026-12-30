@@ -178,6 +178,55 @@ TEST("tick: every module's call of a frame, and of the end of a session, has a g
 	CHECK(Body(thread, "void GuardedTick()").contains("Pings::CallOff();"));
 }
 
+TEST("tick: every module's turn at a load, a new game, a save, the game's reset and a player's leaving has a guard of its own")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
+	// What is asked in passing there: no module's turn.
+	const std::vector<std::string> asked{ "GameThread::Part", "HangWatch::SetSaveOrLoad", "NewGame::InOpening", "LocalPlayer::InWorld", "UI::GetSingleton", "HostWorld::Loaded", "Session::Active" };
+	static const std::regex module{ R"((\w+)::(\w+)\()" };
+	static const std::regex guard{ R"re(GameThread::Part\("(\w+)::)re" };
+	const auto bare = [&](const std::string& a_body, std::size_t& a_guarded) {
+		std::string        out;
+		std::istringstream lines{ a_body };
+		for (std::string line; std::getline(lines, line);) {
+			std::smatch part;
+			const auto  whose = std::regex_search(line, part, guard) ? part[1].str() : std::string{};
+			a_guarded += whose.empty() ? 0 : 1;
+			for (auto it = std::sregex_iterator(line.begin(), line.end(), module); it != std::sregex_iterator(); ++it) {
+				const auto by = (*it)[1].str();
+				if (by != whose && by != "logs" && by != "std" && std::ranges::find(asked, by + "::" + (*it)[2].str()) == asked.end()) {
+					out += by + "::" + (*it)[2].str() + " ";
+				}
+			}
+		}
+		return out;
+	};
+	const auto look = [&](const std::string& a_body, std::string_view a_where, std::size_t a_least) {
+		std::size_t guarded = 0;
+		if (const auto out = bare(a_body, guarded); !out.empty()) {
+			Test::Fail(__FILE__, __LINE__, std::format("{}: no guard of its own: {}", a_where, out));
+		}
+		CHECK(guarded >= a_least);
+	};
+	look(Body(main, "void LeaveWorld()"), "a load, the world left", 40);
+	look(Body(main, "void LoadedWorld("), "a load, over", 15);
+	look(Body(main, "void NewWorld("), "a new game", 45);
+	look(Body(main, "void WatchNewWorld()"), "the main menu after a world", 3);
+	look(Body(main, "void OnRevert("), "the game reset", 45);
+	const auto saves = main.find("case SKSE::MessagingInterface::kSaveGame:");
+	REQUIRE(saves != std::string::npos);
+	look(main.substr(saves, main.find("\n\t\t\tbreak;", saves) - saves), "a save", 19);
+	look(Body(session, "void OtherGone("), "another player gone", 16);
+	// Seen when it is missing, and when one guard holds another module's call too.
+	std::size_t guarded = 0;
+	CHECK(bare("\t\tRiding::ForgetWorld();\n", guarded) == "Riding::ForgetWorld ");
+	CHECK(bare("\t\tGameThread::Part(\"Riding::ForgetWorld\", [&] { Riding::ForgetWorld(); Pairs::ForgetWorld(); });\n", guarded) == "Pairs::ForgetWorld ");
+	CHECK(guarded == 1);
+}
+
 TEST("tick: only what runs in a session and nowhere else can end it")
 {
 	const auto root = SourceTree::Root();

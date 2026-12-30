@@ -337,7 +337,7 @@ namespace GameThread
 		const std::string at = stage.load();  // a part can say where in it it is
 		switch (failures.Failed(a_name, Clock::now(), a_session)) {
 		case TickRules::Do::kSay:
-			logs::error("Game thread: {} failed{}: {} (said once; the rest of the tick goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
+			logs::error("Game thread: {} failed{}: {} (said once; what comes after it goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
 			break;
 		case TickRules::Do::kEnd:
 			broken = true;
