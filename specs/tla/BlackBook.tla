@@ -18,7 +18,7 @@
 (* first; who is in Apocrypha and not held is held, in a session only; who *)
 (* is held and has been away for 30 s of play is let go of.                *)
 (*                                                                          *)
-(* Not here: Miraak's summit and the ride there, where nobody is held      *)
+(* Not here: Miraak's fight and the flying ride to it, where nobody is held *)
 (* until his book rises;                                                   *)
 (* the crash or the refusal of a save's load, which is no order of events. *)
 (***************************************************************************)
