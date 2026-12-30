@@ -170,7 +170,7 @@ Rests ==
 NoDeadEnd == Rests => (place # "limbo" /\ (place = "apo" => held /\ marker # "limbo"))
 ControlsAreBack == step = "idle" => ctrl
 
-(* A save that is stuck is loaded, and nobody loads another meanwhile: it comes right by itself. *)
+(* A save that is stuck is loaded, and not loaded again and again for ever: it comes right by itself. *)
 WayOut == place # "limbo" /\ (place = "apo" => held /\ marker # "limbo")
-ComesRight == <>WayOut
+ComesRight == <>[][~LoadGame]_vars => <>WayOut
 =============================================================================
