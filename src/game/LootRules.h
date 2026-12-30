@@ -481,13 +481,14 @@ namespace LootRules
 	// A move at a levelled NPC is of one life of it (LootEntry::life), and what lies or stands here is of a_here
 	// (SharedRolls::LifeHere): its cell may have brought it back in one game and not in another. Of the same life, Judge says. One
 	// of a life before is no word on the next one's things: never made here. One of a later life waits for that one: the body here
-	// keeps what it has until its own cell comes back.
-	[[nodiscard]] constexpr std::optional<Verdict> OfAnotherLife(std::uint32_t a_move, std::uint32_t a_here)
+	// keeps what it has until its own cell comes back. a_asking: the session has not said yet whether it is the one the move is of
+	// (Ledger::Asking), and lives are each session's own: nothing is left out until then (Waiting::ForgetLives).
+	[[nodiscard]] constexpr std::optional<Verdict> OfAnotherLife(std::uint32_t a_move, std::uint32_t a_here, bool a_asking = false)
 	{
 		if (a_move == a_here || a_move == LootEntry::ANY_LIFE) {
 			return std::nullopt;
 		}
-		return a_move < a_here ? Verdict::kSkip : Verdict::kWait;
+		return a_move < a_here && !a_asking ? Verdict::kSkip : Verdict::kWait;
 	}
 
 	// Whether what a holder holds here now says what it holds for the session (Ledger::CatchUp counts by it): not while its
@@ -1186,8 +1187,9 @@ namespace LootRules
 
 	// What becomes of a move whose holder no form here has. The engine keeps a reference in memory only while its cell is: all but the
 	// persistent ones are freed as the cell is unloaded (+2C5890 through +2CF840 and +64DAB0), and of the base game's containers 93 in
-	// 100 are of that kind. So "not there" says nothing of a holder a plugin of this load order numbers (a_plugin): its moves wait until its cell comes in. Never to be made: at one made as a game ran (its id is this run's), one
-	// of a plugin that is not here, and one whose things are never shared (a_ownThings: a stash, a trader's chest).
+	// 100 are of that kind. So "not there" says nothing of a holder a plugin of this load order numbers (a_plugin): its moves wait
+	// until its cell comes in. Never to be made: at one made as a game ran (its id is this run's), one of a plugin that is not here,
+	// and one whose things are never shared (a_ownThings: a stash, a trader's chest).
 	[[nodiscard]] constexpr Verdict Absent(bool a_runtime, bool a_plugin, bool a_ownThings)
 	{
 		return a_runtime || !a_plugin || a_ownThings ? Verdict::kSkip : Verdict::kFar;
@@ -1342,6 +1344,16 @@ namespace LootRules
 			for (auto it = holders.begin(); it != holders.end();) {
 				size -= std::erase_if(it->second.moves, [&](const Held& a_held) { return a_held.whose.handle != 0 && a_held.whose.spawn == a_spawn; });
 				Tidy(it++);
+			}
+		}
+
+		// Another session's lives begin anew: which one of its holder a move is of is not known there.
+		void ForgetLives()
+		{
+			for (auto& [id, holder] : holders) {
+				for (auto& held : holder.moves) {
+					held.move.life = LootEntry::ANY_LIFE;
+				}
 			}
 		}
 

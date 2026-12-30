@@ -256,12 +256,10 @@ namespace HouseChests
 			const auto pay = [&](std::vector<Owed>& a_owed, bool a_toChest) {
 				std::erase_if(a_owed, [&](const Owed& a_one) {
 					const auto chest = Chest(a_one.chest);
-					if (!chest) {
-						// Not in memory while its cell is not: owed until it is (LootRules::Absent). Anything else has nothing to pay.
-						return FormIds::IsRuntime(a_one.chest) || RE::TESForm::LookupByID(a_one.chest);
-					}
-					if (!Loaded(chest) || a_one.chest == a_open) {
-						return false;
+					const bool never = !chest && (FormIds::IsRuntime(a_one.chest) || RE::TESForm::LookupByID(a_one.chest));
+					const auto owing = HouseRules::OwingAt(chest != nullptr, never, chest && Loaded(chest), a_one.chest == a_open);
+					if (owing != HouseRules::Owing::kPay) {
+						return owing == HouseRules::Owing::kDrop;
 					}
 					const auto n = a_toChest ? Give(player, chest, a_one.stack) : Give(chest, player, a_one.stack);
 					(a_toChest ? counts.putBack : counts.handedBack) += n;
@@ -666,6 +664,20 @@ namespace HouseChests
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
+		if (!toPlayer.empty() || !toChest.empty()) {
+			HouseRules::PutBook player;
+			HouseRules::PutBook chests;
+			for (const auto& one : toPlayer) {
+				(void)player.Put(one.chest, one.stack);
+			}
+			for (const auto& one : toChest) {
+				(void)chests.Put(one.chest, one.stack);
+			}
+			const auto bytes = HouseRules::OwedBytes(player, chests);
+			if (!a_intf->OpenRecord(COSAVE_OWED, COSAVE_OWED_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
+				logs::warn("Co-save: could not write what the chests of houses and our player owe each other");
+			}
+		}
 		const auto known = doubts.Without(book);
 		if (known.Size() == 0) {
 			return;
@@ -693,6 +705,34 @@ namespace HouseChests
 			logs::info("Co-save: {} kind(s) of our player's things in the chests of others' houses", book.Size());
 		}
 		remembers = book.Size() != 0;
+	}
+
+	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::vector<std::uint8_t> bytes;
+		if (a_version == COSAVE_OWED_VERSION && a_length <= sizeof(std::uint32_t) + 2 * HouseRules::PutBook::MAX_BYTES) {
+			bytes.resize(a_length);
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
+		}
+		HouseRules::PutBook player;
+		HouseRules::PutBook chests;
+		if (!HouseRules::OwedFrom(bytes, [&](std::uint32_t a_saved) {
+				RE::FormID id = 0;
+				return a_intf->ResolveFormID(a_saved, id) ? id : 0;
+			}, player, chests)) {
+			logs::warn("Co-save: the record of what the chests of houses and our player owe each other can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		const auto into = [](std::vector<Owed>& a_owed) {
+			return [&a_owed](std::uint32_t a_chest, const Stack& a_stack) {
+				if (a_owed.size() < MAX_OWED) {
+					a_owed.push_back({ a_chest, a_stack });
+				}
+			};
+		};
+		player.ForEach(into(toPlayer));
+		chests.ForEach(into(toChest));
+		logs::info("Co-save: the chests of houses owe our player {} kind(s) of things, and are owed {}", toPlayer.size(), toChest.size());
 	}
 
 	void RevertCoSave()

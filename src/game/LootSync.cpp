@@ -6,6 +6,7 @@
 #include "Text.h"
 
 #include "DevLine.h"
+#include "LootWaitRecord.h"
 #include "game/MadeThings.h"
 #include "game/BodyThings.h"
 #include "game/CallHook.h"
@@ -117,6 +118,7 @@ namespace LootSync
 		// Read from the co-save at a load, taken by AfterLoad.
 		std::optional<LootRules::Ledger::Mark> loadedMark;
 		std::vector<LootEntry>                 loadedWaiting;
+		std::vector<std::uint32_t>             loadedPlaces;  // where each was in the save's list
 		// ... and of the record of our moves on their way as the save was made: whether the save has one, and what it says.
 		bool                                   loadedOutThere = false;
 		std::optional<LootSaveRecord::Record>  loadedOut;
@@ -665,7 +667,7 @@ namespace LootSync
 				return LootRules::Verdict::kSkip;
 			}
 			if (Loaded(ref)) {
-				if (const auto other = LootRules::OfAnotherLife(a_move.life, LifeOf(ref))) {
+				if (const auto other = LootRules::OfAnotherLife(a_move.life, LifeOf(ref), ledger.Asking())) {
 					counts.oldLife += *other == LootRules::Verdict::kSkip ? 1 : 0;
 					return *other;
 				}
@@ -1475,8 +1477,6 @@ namespace LootSync
 		};
 		Sink sink;
 
-		// The container menu's open and close, on the UI's thread: which holder it shows (no move is made there while it
-		// does), and that it shut (the moves held for it are made at once). Atomics only: no lock taken on the UI's thread.
 		// The references whose cell the engine attached (+2CB870 sends one event for each), while moves wait for one that is far.
 		std::mutex              attachLock;
 		std::vector<RE::FormID> attached;  // under attachLock
@@ -1535,6 +1535,8 @@ namespace LootSync
 			}
 		}
 
+		// The container menu's open and close, on the UI's thread: which holder it shows (no move is made there while it
+		// does), and that it shut (the moves held for it are made at once). Atomics only: no lock taken on the UI's thread.
 		class MenuSink : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
 		{
 		public:
@@ -1892,6 +1894,9 @@ namespace LootSync
 		if (!steps) {
 			return;
 		}
+		if (!same) {
+			waiting.ForgetLives();
+		}
 		if (ledger.uncounted != uncounted) {
 			logs::error("Loot: {} time(s) a holder could not be looked at for the catch-up: its moves are made as they were said", ledger.uncounted - uncounted);
 		}
@@ -2177,20 +2182,6 @@ namespace LootSync
 		return LootRules::Of(HolderOf(ref), ItemOf(item, ref, 0), false) == LootRules::Scope::kShared;
 	}
 
-	namespace
-	{
-		template <class T>
-		void Put(SKSE::SerializationInterface* a_intf, const T& a_value)
-		{
-			a_intf->WriteRecordData(&a_value, sizeof(T));
-		}
-		template <class T>
-		bool Get(SKSE::SerializationInterface* a_intf, T& a_value)
-		{
-			return a_intf->ReadRecordData(&a_value, sizeof(T)) == sizeof(T);
-		}
-	}
-
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
 		std::lock_guard guard{ stateLock };  // the tick may be making (and erasing) the moves that wait right now
@@ -2212,23 +2203,16 @@ namespace LootSync
 		if (mark.logId == 0 && waiting.Size() == 0) {
 			return;  // a world that never was in a session
 		}
-		if (!a_intf->OpenRecord(COSAVE_LOOT, COSAVE_LOOT_VERSION)) {
+		if (!a_intf->OpenRecord(COSAVE_LOOT, LootWaitRecord::VERSION)) {
 			logs::warn("Co-save: could not open the loot record");
 			return;
 		}
 		std::vector<LootEntry> held;
 		waiting.ForEach([&](const LootEntry& a_move) { held.push_back(a_move); });
-		Put(a_intf, mark.logId);
-		Put(a_intf, mark.next);
-		Put(a_intf, static_cast<std::uint32_t>(held.size()));
-		for (const auto& move : held) {
-			Put(a_intf, move.number);
-			Put(a_intf, move.playerId);
-			Put(a_intf, move.holderId);
-			Put(a_intf, move.itemId);
-			Put(a_intf, move.count);
-			Put(a_intf, move.kind);
-			Put(a_intf, move.stolenFrom);
+		const auto written = LootWaitRecord::Write({ mark.logId, mark.next, held });
+		if (!a_intf->WriteRecordData(written.data(), static_cast<std::uint32_t>(written.size()))) {
+			logs::warn("Co-save: could not write the loot record");
+			return;
 		}
 		logs::info("Co-save: loot ledger written (next {}, {} move(s) waiting)", mark.next, held.size());
 		// The houses of those moves, in a record of their own: an older version leaves it, and reads the one above as before.
@@ -2237,6 +2221,11 @@ namespace LootSync
 								   !a_intf->WriteRecordData(houses.data(), static_cast<std::uint32_t>(houses.size() * sizeof(LootRules::MoveHouse))))) {
 			logs::warn("Co-save: could not write the houses of the moves of loot that wait");
 		}
+		// And the lives of their holders, the same way.
+		const auto lives = LootWaitRecord::WriteLives(held);
+		if (!lives.empty() && (!a_intf->OpenRecord(COSAVE_LIVES, LootWaitRecord::LIVES_VERSION) || !a_intf->WriteRecordData(lives.data(), static_cast<std::uint32_t>(lives.size())))) {
+			logs::warn("Co-save: could not write the lives of the moves of loot that wait");
+		}
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2244,27 +2233,22 @@ namespace LootSync
 		std::lock_guard guard{ stateLock };
 		loadedMark.reset();
 		loadedWaiting.clear();
-		LootRules::Ledger::Mark mark;
-		std::uint32_t           count = 0;
-		// Up to version 1 a move did not say whom its item was stolen from.
-		const bool          marked = a_version == COSAVE_LOOT_VERSION;
-		const std::uint32_t MOVE_BYTES = (marked ? 6 : 5) * static_cast<std::uint32_t>(sizeof(std::uint32_t)) + 1;
-		if ((!marked && a_version != COSAVE_LOOT_VERSION - 1) || !Get(a_intf, mark.logId) || !Get(a_intf, mark.next) || !Get(a_intf, count) ||
-			count > LootRules::Waiting::MAX_WAITING || a_length != sizeof(mark.logId) + 2 * sizeof(std::uint32_t) + count * MOVE_BYTES) {
+		loadedPlaces.clear();
+		std::vector<std::uint8_t> bytes;
+		if (a_length <= LootWaitRecord::MAX_BYTES) {  // before anything is read or held
+			bytes.resize(a_length);
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
+		}
+		const auto record = LootWaitRecord::Read(a_version, bytes);
+		if (!record) {
 			loadedUnread = true;
 			logs::warn("Co-save: a loot record that can't be read (version {}, {} bytes); this world asks the session for every move", a_version, a_length);
 			return;
 		}
-		std::uint32_t lacking = 0;
-		for (std::uint32_t i = 0; i < count; ++i) {
-			LootEntry move;
-			if (!Get(a_intf, move.number) || !Get(a_intf, move.playerId) || !Get(a_intf, move.holderId) || !Get(a_intf, move.itemId) || !Get(a_intf, move.count) ||
-				!Get(a_intf, move.kind) || (marked && !Get(a_intf, move.stolenFrom))) {
-				loadedUnread = true;
-				logs::warn("Co-save: the loot record ended early; this world asks the session for every move");
-				loadedWaiting.clear();
-				return;
-			}
+		const LootRules::Ledger::Mark mark{ record->logId, record->next };
+		std::uint32_t                 lacking = 0;
+		for (std::size_t i = 0; i < record->moves.size(); ++i) {
+			auto move = record->moves[i];
 			// Saved in that game's numbering: the load order may have changed since.
 			RE::FormID holder = 0;
 			RE::FormID item = 0;
@@ -2276,12 +2260,25 @@ namespace LootSync
 			move.itemId = item;
 			RE::FormID from = 0;
 			move.stolenFrom = move.stolenFrom != 0 && a_intf->ResolveFormID(move.stolenFrom, from) ? from : 0;
-			move.life = LootEntry::ANY_LIFE;  // the record says none, so that an older version reads it as well
 			loadedWaiting.push_back(move);
+			loadedPlaces.push_back(static_cast<std::uint32_t>(i));
 		}
 		loadedMark = mark;
 		logs::info("Co-save: this save's loot ledger is at {} with {} move(s) waiting{}", mark.next, loadedWaiting.size(),
 			lacking ? std::format(" ({} of a plugin no longer loaded dropped)", lacking) : "");
+	}
+
+	void ReadCoSaveLives(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::lock_guard guard{ stateLock };
+		std::vector<std::uint8_t> bytes;
+		if (a_length <= LootWaitRecord::MAX_MOVES * LootWaitRecord::LIFE_BYTES) {
+			bytes.resize(a_length);
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
+		}
+		if (bytes.size() != a_length || !LootWaitRecord::NameLives(a_version, bytes, loadedWaiting, loadedPlaces)) {
+			logs::warn("Co-save: a record of the lives of waiting moves that can't be read (version {}, {} bytes)", a_version, a_length);
+		}
 	}
 
 	void ReadCoSaveHouses(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)

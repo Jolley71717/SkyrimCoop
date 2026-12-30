@@ -3,6 +3,7 @@
 #include "FormTranslate.h"
 #include "LootLog.h"
 #include "LootSaveRecord.h"
+#include "LootWaitRecord.h"
 #include "ServerFixture.h"
 #include "SourceTree.h"
 #include "game/EachRules.h"
@@ -10,9 +11,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstring>
 #include <format>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -3210,4 +3214,96 @@ TEST("loot: a used one is taken, never the tempered one beside it, in either ord
 	CHECK(TakePlain(mixed, none, 4, 0x13BA1) == 2u);
 	REQUIRE(mixed.size() == 1u);
 	CHECK(mixed[0].kept);
+}
+
+TEST("loot save: the waiting list goes in as one piece, byte for byte as it did a value at a time")
+{
+	std::vector<LootEntry> moves{ Numbered(Take(0x000C9293, 0xF, 25), 2, 2), Numbered(Take(0x000C9293, 0x5ACE4, 3), 3, 4) };
+	moves[1].stolenFrom = 0x1A332;
+	moves[1].kind = LootEntry::kPut;
+	std::vector<std::uint8_t> before;
+	const auto                put = [&](const auto& a_value) {
+        const auto at = before.size();
+        before.resize(at + sizeof(a_value));
+        std::memcpy(before.data() + at, &a_value, sizeof(a_value));
+	};
+	put(std::uint64_t{ 0x1122334455667788 });
+	put(std::uint32_t{ 4 });
+	put(static_cast<std::uint32_t>(moves.size()));
+	for (const auto& move : moves) {
+		put(move.number);
+		put(move.playerId);
+		put(move.holderId);
+		put(move.itemId);
+		put(move.count);
+		put(move.kind);
+		put(move.stolenFrom);
+	}
+	const auto bytes = LootWaitRecord::Write({ 0x1122334455667788, 4, moves });
+	CHECK(bytes == before);
+	auto read = LootWaitRecord::Read(LootWaitRecord::VERSION, bytes);
+	REQUIRE(read);
+	CHECK(read->logId == 0x1122334455667788u);
+	CHECK(read->next == 4u);
+	REQUIRE(read->moves.size() == 2u);
+	CHECK(read->moves[1].stolenFrom == 0x1A332u);
+	CHECK(read->moves[1].kind == LootEntry::kPut);
+	CHECK(read->moves[0].life == LootEntry::ANY_LIFE);
+	for (std::size_t n = 0; n < bytes.size(); ++n) {
+		CHECK(!LootWaitRecord::Read(LootWaitRecord::VERSION, std::span{ bytes }.first(n)));
+	}
+	CHECK(!LootWaitRecord::Read(LootWaitRecord::VERSION + 1, bytes));
+	CHECK(LootWaitRecord::MAX_MOVES == Waiting::MAX_WAITING);
+}
+
+TEST("loot save: a record 0.8.7 wrote in a game, two moves waiting, is read")
+{
+	const std::vector<std::uint8_t> bytes{ 0x22, 0x9f, 0x0d, 0x5d, 0x5a, 0x64, 0x04, 0x02, 0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x93, 0x92, 0x0c,
+		0x00, 0x0f, 0x00, 0x00, 0x00, 0x19, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x93, 0x92, 0x0c, 0x00, 0xe4, 0xac, 0x05, 0x00, 0x03, 0x00, 0x00,
+		0x00, 0x01, 0x00, 0x00, 0x00, 0x00 };
+	const auto read = LootWaitRecord::Read(2, bytes);
+	REQUIRE(read);
+	CHECK(read->next == 4u);
+	REQUIRE(read->moves.size() == 2u);
+	CHECK(read->moves[0].holderId == 0x000C9293u);
+	CHECK(read->moves[0].itemId == 0xFu);
+	CHECK(read->moves[0].count == 25u);
+	CHECK(read->moves[1].itemId == 0x5ACE4u);
+	CHECK(read->moves[1].count == 3u);
+	CHECK(read->moves[1].kind == LootEntry::kPut);
+	CHECK(LootWaitRecord::Write(*read) == bytes);
+}
+
+TEST("loot save: a waiting move keeps the life of the body it is of, so it is not made at the next one's")
+{
+	auto old = Numbered(Take(0xA, 0xF, 1), 7, 2);
+	old.life = 0;
+	auto unknown = Numbered(Take(0xB, 0xF, 1), 7, 2);  // of another session's log, the same number
+	unknown.life = LootEntry::ANY_LIFE;
+	auto later = Numbered(Take(0xC, 0xF, 1), 8, 2);
+	later.life = 2;
+	const std::vector<LootEntry> saved{ old, unknown, later };
+	const auto                   lives = LootWaitRecord::WriteLives(saved);
+	auto                         read = LootWaitRecord::Read(LootWaitRecord::VERSION, LootWaitRecord::Write({ 1, 9, saved }))->moves;
+	CHECK(!OfAnotherLife(read[0].life, 1));  // as it was: made at the body of the life after
+	REQUIRE(LootWaitRecord::NameLives(LootWaitRecord::LIVES_VERSION, lives, read, { 0, 1, 2 }));
+	CHECK(OfAnotherLife(read[0].life, 1) == Verdict::kSkip);
+	CHECK(!OfAnotherLife(read[0].life, 0));
+	CHECK(read[1].life == LootEntry::ANY_LIFE);
+	CHECK(read[2].life == 2u);
+	// The first one's plugin is gone: the others keep their own.
+	std::vector<LootEntry> fewer{ unknown, later };
+	fewer[1].life = LootEntry::ANY_LIFE;
+	REQUIRE(LootWaitRecord::NameLives(LootWaitRecord::LIVES_VERSION, lives, fewer, { 1, 2 }));
+	CHECK(fewer[0].life == LootEntry::ANY_LIFE);
+	CHECK(fewer[1].life == 2u);
+	CHECK(!LootWaitRecord::NameLives(LootWaitRecord::LIVES_VERSION + 1, lives, fewer, { 1, 2 }));
+	CHECK(!LootWaitRecord::NameLives(LootWaitRecord::LIVES_VERSION, std::span{ lives }.first(5), fewer, { 1, 2 }));
+
+	// Lives are a session's own: nothing is left out before it is known to be the same one, and in another none is known.
+	CHECK(OfAnotherLife(0, 1, true) == Verdict::kWait);
+	Waiting waiting;
+	waiting.Add(old, T0);
+	waiting.ForgetLives();
+	waiting.ForEach([](const LootEntry& a_move) { CHECK(a_move.life == LootEntry::ANY_LIFE); });
 }

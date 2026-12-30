@@ -1,7 +1,9 @@
 #include "Test.h"
 
+#include "game/FarRules.h"
 #include "game/PluginRecords.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -62,6 +64,12 @@ namespace
 		}, a_wanted);
 	}
 
+	std::string Field(const std::string& a_type, const std::string& a_data)
+	{
+		const auto size = static_cast<std::uint16_t>(a_data.size() > 0xFFFF ? 0 : a_data.size());
+		return a_type + std::string{ reinterpret_cast<const char*>(&size), sizeof(size) } + a_data;
+	}
+
 	const std::string FOUR(4, '\0');
 }
 
@@ -102,4 +110,59 @@ TEST("plugin records: a file cut short, or that is none, says nothing may be con
 	CHECK(LookIn(whole, "Mod.esp", wanted));
 	CHECK((wanted.at({ "mod.esp", 0x12 }) == Said::kThere));
 	CHECK(!LookIn("not a plugin, though it is longer than a header", "Mod.esp", wanted));
+}
+
+TEST("plugin records: a header field over 65,535 bytes says its size in one before it, and the masters after it are read")
+{
+	const std::string big(70000, 'x');
+	std::string       size;
+	Add32(size, static_cast<std::uint32_t>(big.size()));
+	const auto fields = Field("XXXX", size) + Field("ONAM", big) + Field("MAST", std::string{ "Base.esm" } + '\0');
+	const auto file = Record("TES4", 0, 0, fields) + Group("CELL", 0, Record("REFR", 0, 0x00000011) + Record("REFR", 0, 0x01000012));
+	Wanted     wanted{ { { "base.esm", 0x11 }, Said::kNothing }, { { "mod.esp", 0x12 }, Said::kNothing } };
+	REQUIRE(LookIn(file, "Mod.esp", wanted));
+	CHECK((wanted.at({ "base.esm", 0x11 }) == Said::kThere));
+	CHECK((wanted.at({ "mod.esp", 0x12 }) == Said::kThere));
+
+	CHECK(!LookIn(Record("TES4", 0, 0, Field("XXXX", size)), "Mod.esp", wanted));  // nothing after it
+	CHECK(!LookIn(Record("TES4", 0, 0, Field("XXXX", "12") + Field("ONAM", big)), "Mod.esp", wanted));
+}
+
+TEST("far holders: the files are asked once some are away long, or many wait; after a reading without an answer not for a while")
+{
+	using namespace std::chrono_literals;
+	using FarRules::Asker;
+	const FarRules::Clock::time_point T0{ 1h };
+
+	Asker few;
+	CHECK(few.Look(T0, { 1, 2 }, false).ask.empty());
+	CHECK(few.Look(T0 + Asker::FIRST_LOOK - 1s, { 1, 2 }, false).ask.empty());
+	CHECK(few.Look(T0 + Asker::FIRST_LOOK, { 1, 2 }, true).ask.empty());  // the files are being read
+	CHECK((few.Look(T0 + Asker::FIRST_LOOK, { 1, 2 }, false).ask == std::vector<std::uint32_t>{ 1, 2 }));
+	few.Answer({ { 1, true }, { 2, false } });
+	const auto known = few.Look(T0 + Asker::FIRST_LOOK + 10s, { 1, 2 }, false);
+	CHECK((known.never == std::vector<std::uint32_t>{ 1 }));
+	CHECK(known.ask.empty());
+
+	std::vector<std::uint32_t> all;
+	for (std::uint32_t i = 0; i < Asker::MANY; ++i) {
+		all.push_back(i + 1);
+	}
+	Asker many;
+	CHECK(many.Look(T0, all, false).ask.size() == Asker::MANY);
+	// One damaged plugin: no answer comes.
+	int asked = 0;
+	for (auto t = T0 + 10s; t < T0 + Asker::AGAIN; t += 10s) {
+		asked += many.Look(t, all, false).ask.empty() ? 0 : 1;
+	}
+	CHECK(asked == 0);
+	CHECK(many.Look(T0 + Asker::AGAIN, all, false).ask.size() == Asker::MANY);
+	// An answer lifts that: others may be asked about at once.
+	std::unordered_map<std::uint32_t, bool> answer;
+	for (auto& id : all) {
+		answer[id] = false;
+		id += Asker::MANY;
+	}
+	many.Answer(answer);
+	CHECK(many.Look(T0 + Asker::AGAIN + 10s, all, false).ask.size() == Asker::MANY);
 }

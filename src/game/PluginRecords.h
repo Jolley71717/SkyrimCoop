@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Which references a plugin file has, by its record headers alone. For FarHolders: whether one that is not in memory is in
@@ -59,12 +60,14 @@ namespace PluginRecords
 		{
 			std::vector<std::string> out;
 			std::size_t              at = 0;
+			std::uint32_t            longer = 0;  // the next field's size, when it is too long for its own (XXXX)
 			while (at != a_fields.size()) {
 				if (a_fields.size() - at < 6) {
 					return std::nullopt;
 				}
-				std::uint16_t size = 0;
-				std::memcpy(&size, a_fields.data() + at + 4, sizeof(size));
+				std::uint16_t own = 0;
+				std::memcpy(&own, a_fields.data() + at + 4, sizeof(own));
+				const std::size_t      size = longer != 0 ? std::exchange(longer, 0) : own;
 				const std::string_view type{ a_fields.data() + at, 4 };
 				at += 6;
 				if (a_fields.size() - at < size) {
@@ -74,9 +77,15 @@ namespace PluginRecords
 					const std::string_view name{ a_fields.data() + at, size };
 					out.push_back(Protocol::LowerPluginName(name.substr(0, name.find('\0'))));
 				}
+				if (type == "XXXX") {
+					if (size != sizeof(longer)) {
+						return std::nullopt;
+					}
+					std::memcpy(&longer, a_fields.data() + at, sizeof(longer));
+				}
 				at += size;
 			}
-			return out;
+			return longer == 0 ? std::optional{ std::move(out) } : std::nullopt;
 		}
 	}
 

@@ -11,9 +11,22 @@
 #include "game/HouseRules.h"
 #include "game/LootRules.h"
 
+#include <span>
+
 using namespace std::chrono_literals;
 using HouseRules::PutBook;
 using HouseRules::Stack;
+
+TEST("house rules: what a chest and our player owe each other waits while the chest is not in memory")
+{
+	using HouseRules::Owing;
+	using HouseRules::OwingAt;
+	CHECK(OwingAt(false, false, false, false) == Owing::kWait);  // its cell is unloaded: not let go of
+	CHECK(OwingAt(false, true, false, false) == Owing::kDrop);   // no such chest, ever
+	CHECK(OwingAt(true, false, false, false) == Owing::kWait);
+	CHECK(OwingAt(true, false, true, true) == Owing::kWait);  // its menu is up
+	CHECK(OwingAt(true, false, true, false) == Owing::kPay);
+}
 
 namespace
 {
@@ -1311,5 +1324,31 @@ TEST("house settings: each name is read, a wrong one is the default and said, an
 		for (const auto& option : MenuRows::Options(*MenuRows::Find(key))) {
 			CHECK(MenuRows::Value(key, Settings::Parse(std::string{ key } + " = " + option.value)) == option.value);
 		}
+	}
+}
+
+TEST("house: what a chest and our player owe each other goes into the save and comes back, each to its side")
+{
+	HouseRules::PutBook player;
+	HouseRules::PutBook chests;
+	(void)player.Put(CHEST, { { 0x12EB7, 0x1234567890ull }, 2 });
+	(void)chests.Put(CHEST, { { 0x5ACE4, 0 }, 1 });
+	(void)chests.Put(OTHER, { { 0xF, 0 }, 25 });
+	const auto          bytes = HouseRules::OwedBytes(player, chests);
+	const auto          same = [](std::uint32_t a_id) { return a_id; };
+	HouseRules::PutBook toPlayer;
+	HouseRules::PutBook toChest;
+	REQUIRE(HouseRules::OwedFrom(bytes, same, toPlayer, toChest));
+	CHECK(toPlayer.Bytes() == player.Bytes());
+	CHECK(toChest.Bytes() == chests.Bytes());
+	std::uint32_t gold = 0;
+	toChest.ForEach([&](std::uint32_t a_chest, const Stack& a_stack) { gold += a_chest == OTHER && a_stack.kind.item == 0xF ? a_stack.count : 0; });
+	CHECK(gold == 25u);
+	// A chest of a plugin taken out is gone, with what it owed.
+	REQUIRE(HouseRules::OwedFrom(bytes, [](std::uint32_t a_id) { return a_id == OTHER ? 0u : a_id; }, toPlayer, toChest));
+	CHECK(toChest.Size() == 1u);
+	for (std::size_t n = 0; n < bytes.size(); ++n) {
+		CHECK(!HouseRules::OwedFrom(std::span{ bytes }.first(n), same, toPlayer, toChest));
+		CHECK(toPlayer.Size() + toChest.Size() == 0u);
 	}
 }

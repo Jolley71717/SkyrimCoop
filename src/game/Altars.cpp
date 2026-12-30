@@ -203,10 +203,11 @@ namespace Altars
 			const auto left = AltarRules::HandEach(hand, [](const Held& a_one) {
 				const auto base = RE::TESForm::LookupByID(a_one.base);
 				const auto thing = base ? base->As<RE::TESObjectREFR>() : nullptr;
-				if (!base) {
-					if (!FormIds::IsRuntime(a_one.base)) {
-						return false;  // a thing of a cell that is not in memory: theirs once it is (LootRules::Absent)
-					}
+				const auto handing = AltarRules::HandingOf(base != nullptr, FormIds::IsRuntime(a_one.base));
+				if (handing == AltarRules::Handing::kWait) {
+					return false;
+				}
+				if (handing == AltarRules::Handing::kDrop) {
 					logs::warn("Altars: {:08X} is no more in this world: not handed to our player", a_one.base);
 					return true;
 				}

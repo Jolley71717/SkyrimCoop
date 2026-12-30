@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Platform.h"
+#include "game/FarRules.h"
 #include "game/LoadOrder.h"
 #include "game/PluginRecords.h"
 
@@ -11,16 +12,15 @@ namespace FarHolders
 {
 	namespace
 	{
-		constexpr auto        ASK_EVERY = std::chrono::seconds(10);
+		constexpr auto        LOOK_EVERY = std::chrono::seconds(10);
 		constexpr std::size_t BLOCK = 1u << 20;
 
 		// The tick's alone.
-		std::unordered_map<std::uint32_t, bool>              known;  // whether it never comes
-		std::unordered_map<std::uint32_t, Clock::time_point> since;  // far and not asked about: first seen so
-		Clock::time_point                                    nextAsk{};
+		FarRules::Asker   asker;
+		Clock::time_point nextLook{};
 
-		std::atomic<bool>                                         busy{ false };
-		std::mutex                                                answerLock;
+		std::atomic<bool>                                      busy{ false };
+		std::mutex                                             answerLock;
 		std::optional<std::unordered_map<std::uint32_t, bool>> answer;  // under answerLock
 
 		// Forward only and buffered: a file is read once, most of it jumped over.
@@ -142,41 +142,21 @@ namespace FarHolders
 
 	std::vector<std::uint32_t> Never(Clock::time_point a_now, const std::function<std::vector<std::uint32_t>()>& a_far)
 	{
-		std::vector<std::uint32_t> never;
-		if (a_now < nextAsk) {
-			return never;
+		if (a_now < nextLook) {
+			return {};
 		}
-		nextAsk = a_now + ASK_EVERY;
+		nextLook = a_now + LOOK_EVERY;
 		{
 			std::lock_guard guard{ answerLock };
 			if (answer) {
-				known.merge(*answer);
+				asker.Answer(std::move(*answer));
 				answer.reset();
 			}
 		}
-		std::unordered_map<std::uint32_t, Clock::time_point> still;
-		bool                                                 due = false;
-		std::vector<std::uint32_t>                           ask;
-		for (const auto id : a_far()) {
-			if (const auto it = known.find(id); it != known.end()) {
-				if (it->second) {
-					never.push_back(id);
-				}
-				continue;
-			}
-			const auto it = since.find(id);
-			const auto first = it != since.end() ? it->second : a_now;
-			still.emplace(id, first);
-			due = due || a_now - first >= FIRST_LOOK;
-			ask.push_back(id);
+		auto plan = asker.Look(a_now, a_far(), busy);
+		if (!plan.ask.empty()) {
+			Start(plan.ask);
 		}
-		since = std::move(still);
-		if ((due || ask.size() >= MANY) && !busy) {
-			for (auto& [id, first] : since) {
-				first = a_now;  // a reading that says nothing is tried again after as long
-			}
-			Start(ask);
-		}
-		return never;
+		return std::move(plan.never);
 	}
 }

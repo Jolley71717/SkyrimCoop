@@ -249,6 +249,14 @@ namespace HouseRules
 		[[nodiscard]] std::size_t Size() const { return puts.size(); }
 		void                      Clear() { puts.clear(); }
 
+		template <class Fn>
+		void ForEach(Fn a_fn) const
+		{
+			for (const auto& [key, count] : puts) {
+				a_fn(key.first, Stack{ key.second, count });
+			}
+		}
+
 		// The co-save's record: a count, then chest, item, mark and count of each.
 		[[nodiscard]] std::vector<std::uint8_t> Bytes() const
 		{
@@ -546,6 +554,55 @@ namespace HouseRules
 	// has it there (with no session, none has).
 	// a_reported: it went to the session as a move (one the session refuses after all is remembered then).
 	[[nodiscard]] constexpr bool Remembers(bool a_house, bool a_ours, bool a_reported) { return a_house && !a_ours && !a_reported; }
+
+	// What becomes now of a thing a chest and our player owe each other.
+	enum class Owing : std::uint8_t
+	{
+		kPay,
+		kWait,
+		kDrop,  // there is no such chest
+	};
+
+	// a_chest: its reference is in memory. a_never: its id can't come to be one: made as a game ran, or another kind of form. A chest that is
+	// just not there is one whose cell the engine has unloaded (LootRules::Absent): owed until our player comes by again.
+	[[nodiscard]] constexpr Owing OwingAt(bool a_chest, bool a_never, bool a_loaded, bool a_open)
+	{
+		if (!a_chest) {
+			return a_never ? Owing::kDrop : Owing::kWait;
+		}
+		return a_loaded && !a_open ? Owing::kPay : Owing::kWait;
+	}
+
+	// What a chest and our player owe each other, for the save: the way the book of puts is kept, once for each side. A length, then what
+	// is owed to our player, then what is owed to the chests.
+	[[nodiscard]] inline std::vector<std::uint8_t> OwedBytes(const PutBook& a_toPlayer, const PutBook& a_toChest)
+	{
+		const auto                first = a_toPlayer.Bytes();
+		const auto                second = a_toChest.Bytes();
+		const auto                length = static_cast<std::uint32_t>(first.size());
+		std::vector<std::uint8_t> out(sizeof(length));
+		std::memcpy(out.data(), &length, sizeof(length));
+		out.insert(out.end(), first.begin(), first.end());
+		out.insert(out.end(), second.begin(), second.end());
+		return out;
+	}
+
+	// a_form as in PutBook::Load. False: not one of ours, and nothing is owed.
+	template <class Form>
+	[[nodiscard]] bool OwedFrom(std::span<const std::uint8_t> a_bytes, Form a_form, PutBook& a_toPlayer, PutBook& a_toChest)
+	{
+		std::uint32_t length = 0;
+		if (a_bytes.size() >= sizeof(length)) {
+			std::memcpy(&length, a_bytes.data(), sizeof(length));
+			const auto rest = a_bytes.subspan(sizeof(length));
+			if (length <= rest.size() && a_toPlayer.Load(rest.first(length), a_form) && a_toChest.Load(rest.subspan(length), a_form)) {
+				return true;
+			}
+		}
+		a_toPlayer.Clear();
+		a_toChest.Clear();
+		return false;
+	}
 
 	// Something of our player's went into a container.
 	struct PutFacts
