@@ -4762,12 +4762,11 @@ namespace NpcSync
 			return CopyHealth::Killer(NamedKiller(a_actor), a_npc.killMoveBy.Whose(a_now), nobodys, a_npc.lastHitter, a_now - a_npc.lastHitAt);
 		}
 
-		// The answers to friends' hits, then the health and deaths of the NPCs we run.
-		void SendFates(const SendFn& a_send, Clock::time_point a_now)
+		// Our player's blows on the NPCs we run, said as applied answers of our own (numbered as our hits on copies
+		// are), ahead of their health: should another game have taken one over meanwhile, the server passes the blow on
+		// to it, as its health from here is no longer the session's (NpcFates::RouteAnswer; finding F7 of the TLA+ specs).
+		void SayOwnBlows()
 		{
-			// Our player's blows on the NPCs we run, said as applied answers of our own (numbered as our hits on copies
-			// are), ahead of their health: should another game have taken one over meanwhile, the server passes the blow on
-			// to it, as its health from here is no longer the session's (NpcFates::RouteAnswer; finding F7 of the TLA+ specs).
 			for (auto& [key, npc] : loaded) {
 				if (!Runs(key)) {
 					continue;
@@ -4793,6 +4792,11 @@ namespace NpcSync
 				hitApplied.insert(key);  // its health goes out with it (Reporter::Due)
 				++counts.ownBlowsSaid;
 			}
+		}
+
+		// The answers to friends' hits, and to our own blows, sent.
+		void SendAnswers(const SendFn& a_send)
+		{
 			for (std::size_t i = 0; i < answersOwed.answers.size(); i += Protocol::MAX_NPC_HITS) {
 				Protocol::NpcHitAnswers chunk;
 				const auto              begin = answersOwed.answers.begin() + static_cast<std::ptrdiff_t>(i);
@@ -4800,12 +4804,74 @@ namespace NpcSync
 				a_send(Protocol::Encode(chunk), true);
 			}
 			answersOwed.answers.clear();
+		}
 
+		// The deaths from before this session, sent.
+		void SendDiedBefore(const SendFn& a_send)
+		{
 			for (std::size_t first = 0; first < diedBefore.size(); first += Protocol::MAX_NPC_HEALTHS) {
 				const auto end = (std::min)(diedBefore.size(), first + Protocol::MAX_NPC_HEALTHS);
 				a_send(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { diedBefore.begin() + static_cast<std::ptrdiff_t>(first), diedBefore.begin() + static_cast<std::ptrdiff_t>(end) } }), true);
 			}
 			diedBefore.clear();
+		}
+
+		// A friend's kill move on it, whose killing blow came while the move still plays here: the move kills it at its end
+		// (their stand-in its killer), and it is killed here only when it did not. Nothing is said of its health meanwhile.
+		// True: the move still plays.
+		bool MoveStillPlays(const Key& key, Loaded& npc, const RE::NiPointer<RE::Actor>& actor, Clock::time_point a_now)
+		{
+			npc.moveKill->until = PairRules::LateKillAt(npc.moveKill->until, Pairs::Held(actor.get()), a_now);
+			const auto late = PairRules::LateKill(npc.moveKill->until, actor->IsDead(), actor->IsEssential(), a_now);
+			if (late == PairRules::Late::kWait) {
+				return true;
+			}
+			const auto kill = *std::exchange(npc.moveKill, std::nullopt);
+			if (late == PairRules::Late::kKill) {
+				const OnWord             word;  // the friend's kill: no script's, whoever is named
+				RE::NiPointer<RE::Actor> hold;
+				const bool died = Pairs::KillForMove(actor.get(), ActorOfPlayer(kill.by, hold));
+				logs::info("NPCs: {:08X} outlived player {}'s kill move here: {}", key.id, kill.by, died ? "killed for it" : "its kill was refused");
+			}
+			return false;
+		}
+
+		// One we run died here: its death into what is sent, to be said once.
+		void SayDeath(const Key& key, Loaded& npc, const RE::NiPointer<RE::Actor>& actor, Protocol::NpcDeaths& deaths, Clock::time_point a_now)
+		{
+			npc.deathSent = true;
+			HeldDead(npc.id);  // a kill still on its way as this game took it over: raised before the next scan, it lives
+			const bool killMove = npc.killMoveAt && a_now - *npc.killMoveAt <= 3s;
+			const bool follower = !key.IsSpawn() && Followers::IsFollower(key.id);
+			const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now),
+				.flags = static_cast<std::uint8_t>((killMove ? Protocol::kDeathKillMove : 0) | (follower ? Protocol::kDeathFollower : 0)),
+				.life = key.IsSpawn() ? 0 : npc.life ? *npc.life : SharedRolls::LifeHere(key.id, true),
+				.ago = key.IsSpawn() || ourId != hostId ? 0 : DeadFor(actor.get()) };
+			deaths.deaths.push_back(death);
+			if (!key.IsSpawn()) {
+				SharedRolls::Died(key.id, death.life, death.ago, true);
+			}
+			theDead.Said(death, a_now);
+			if (deathsSaid.size() < 256) {
+				deathsSaid.push_back(key);
+			}
+			// With what the engine named its killer and the friend's hit it last took, so a death no player is named for
+			// tells what took it (an NPC's, a hazard's, or a friend's hit older than CopyHealth::KILLER_HOLD).
+			const auto killerRef = KillerRef(actor.get());
+			const auto hitAgo = npc.lastHitter != 0 ? std::format("player {}'s {} ms ago", npc.lastHitter,
+			                                                      std::chrono::duration_cast<std::chrono::milliseconds>(a_now - npc.lastHitAt).count()) :
+			                                          std::string("none");
+			logs::info("NPCs: {:08X}{} died here (killer: player {}{}; the engine's killer {:08X}, the last friend's hit {})", key.id,
+				key.IsSpawn() ? std::format(" (player {}'s spawn)", key.spawner) : "", death.killer, killMove ? ", a kill move" : "",
+				killerRef ? killerRef->GetFormID() : 0, hitAgo);
+		}
+
+		// The answers to friends' hits, then the health and deaths of the NPCs we run.
+		void SendFates(const SendFn& a_send, Clock::time_point a_now)
+		{
+			SayOwnBlows();
+			SendAnswers(a_send);
+			SendDiedBefore(a_send);
 
 			Protocol::NpcHealths healths;
 			Protocol::NpcDeaths  deaths;
@@ -4835,21 +4901,8 @@ namespace NpcSync
 				}
 				// Its killer in it is the move's attacker (SetInKillMove, +6CC740, ID 37659; SE +6280D0); the kill itself can name none.
 				npc.killMoveBy.Seen(inMove, inMove && !actor->IsDead() ? NamedKiller(actor.get()) : std::nullopt, a_now);
-				// A friend's kill move on it, whose killing blow came while the move still plays here: the move kills it at its end
-				// (their stand-in its killer), and it is killed here only when it did not. Nothing is said of its health meanwhile.
-				if (npc.moveKill) {
-					npc.moveKill->until = PairRules::LateKillAt(npc.moveKill->until, Pairs::Held(actor.get()), a_now);
-					const auto late = PairRules::LateKill(npc.moveKill->until, actor->IsDead(), actor->IsEssential(), a_now);
-					if (late == PairRules::Late::kWait) {
-						continue;
-					}
-					const auto kill = *std::exchange(npc.moveKill, std::nullopt);
-					if (late == PairRules::Late::kKill) {
-						const OnWord             word;  // the friend's kill: no script's, whoever is named
-						RE::NiPointer<RE::Actor> hold;
-						const bool died = Pairs::KillForMove(actor.get(), ActorOfPlayer(kill.by, hold));
-						logs::info("NPCs: {:08X} outlived player {}'s kill move here: {}", key.id, kill.by, died ? "killed for it" : "its kill was refused");
-					}
+				if (npc.moveKill && MoveStillPlays(key, npc, actor, a_now)) {
+					continue;
 				}
 				if (Reanimated(actor.get())) {
 					npc.deathSent = true;  // up as a thrall or a zombie: still dead to the session, whenever it died, never said alive (TendOurUps)
@@ -4860,31 +4913,7 @@ namespace NpcSync
 						npc.deathSent = true;
 					}
 					if (!npc.deathSent) {
-						npc.deathSent = true;
-						HeldDead(npc.id);  // a kill still on its way as this game took it over: raised before the next scan, it lives
-						const bool killMove = npc.killMoveAt && a_now - *npc.killMoveAt <= 3s;
-						const bool follower = !key.IsSpawn() && Followers::IsFollower(key.id);
-						const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now),
-							.flags = static_cast<std::uint8_t>((killMove ? Protocol::kDeathKillMove : 0) | (follower ? Protocol::kDeathFollower : 0)),
-							.life = key.IsSpawn() ? 0 : npc.life ? *npc.life : SharedRolls::LifeHere(key.id, true),
-							.ago = key.IsSpawn() || ourId != hostId ? 0 : DeadFor(actor.get()) };
-						deaths.deaths.push_back(death);
-						if (!key.IsSpawn()) {
-							SharedRolls::Died(key.id, death.life, death.ago, true);
-						}
-						theDead.Said(death, a_now);
-						if (deathsSaid.size() < 256) {
-							deathsSaid.push_back(key);
-						}
-						// With what the engine named its killer and the friend's hit it last took, so a death no player is named for
-						// tells what took it (an NPC's, a hazard's, or a friend's hit older than CopyHealth::KILLER_HOLD).
-						const auto killerRef = KillerRef(actor.get());
-						const auto hitAgo = npc.lastHitter != 0 ? std::format("player {}'s {} ms ago", npc.lastHitter,
-						                                                      std::chrono::duration_cast<std::chrono::milliseconds>(a_now - npc.lastHitAt).count()) :
-						                                          std::string("none");
-						logs::info("NPCs: {:08X}{} died here (killer: player {}{}; the engine's killer {:08X}, the last friend's hit {})", key.id,
-							key.IsSpawn() ? std::format(" (player {}'s spawn)", key.spawner) : "", death.killer, killMove ? ", a kill move" : "",
-							killerRef ? killerRef->GetFormID() : 0, hitAgo);
+						SayDeath(key, npc, actor, deaths, a_now);
 					}
 					continue;
 				}
