@@ -510,14 +510,18 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	CHECK(away.find("constboolbare=") < away.find("a_copy.asBody=false;"));
 	CHECK(away.contains("RemotePlayers::TakeOut(actor.get(),a_copy.placedAt,bare);"));
 	CHECK(npcs.contains("copy.takenUp = copy.takenUp && !mirror;"));
-	CHECK(npcs.contains("want && !actor && !comes && a_now >= copy.placeAfter"));
+	// Whether one is placed or taken away is NpcRules::WhatToPlace's (NpcPlaceTests.cpp): it is told of the wait, and of one that comes back.
+	const auto places = Body(npcs, "void PlaceOrTakeAway(");
+	for (const auto fact : { ".want=want,", ".here=actor!=nullptr,", ".mayPlace=a_now>=copy.placeAfter,", ".comesBack=comes,", ".bodyBack=copy.bodyBack,", ".takenUp=copy.takenUp,",
+			 "constautowhat=NpcRules::WhatToPlace(facts);", "switch(what){" }) {
+		CHECK(places.contains(fact));
+	}
 	CHECK(npcs.contains("RemotePlayers::TakeOut(actor, a_now, bare);"));
 	CHECK(!npcs.contains("RemotePlayers::TakeOut(actor, a_now);"));  // one just placed: it says whether with scripts
 	// A far one placed at its runner's is moved into the cell under it as soon as that may be, not asked once.
 	CHECK(npcs.contains("it->second.cellOwed = waits;"));
 	CHECK(npcs.contains("if (copy.cellOwed && a_now >= copy.nextCellCheck) {"));
 	CHECK(npcs.contains("(it->second.mirror || it->second.cellOwed)"));
-	CHECK(npcs.contains("copy.bodyBack, copy.takenUp))"));
 	CHECK(Body(npcs, "void Scan(").contains("||RemotePlayers::IsPutBy(id)){continue;"));
 	CHECK(Body(npcs, "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
 	CHECK(Body(npcs, "void ForgetWorld(").contains("copy.NoBody();"));
