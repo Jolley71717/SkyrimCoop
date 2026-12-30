@@ -897,8 +897,10 @@ void Server::Serve()
 	};
 	// Told no again for a while, for that reason: whom the host turned away or never answered, and whoever was let go of.
 	const auto pause = [&](const Known& a_known, std::string_view a_reason) {
+		const auto now = Clock::now();
+		std::erase_if(paused, [&](const auto& a_entry) { return a_entry.second.until <= now; });
 		if (a_known != Known{} && paused.size() < 4096) {
-			paused[a_known] = { Clock::now() + options.askAgainAfter, a_reason };
+			paused[a_known] = { now + options.askAgainAfter, a_reason };
 		}
 	};
 	constexpr std::string_view KEPT_FAILING = "reject.kept_failing";
@@ -1221,9 +1223,8 @@ void Server::Serve()
 			broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, &a_key);
 		}
 	};
-	// The book of horses to everyone, and to each whose loan ended from outside that it did.
-	const auto tellHorses = [&] {
-		broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+	// To each whose loan of a horse ended from outside that it did.
+	const auto tellLoansEnded = [&] {
 		for (const auto& [horse, by] : horses.TakeEnded()) {
 			for (const auto& [key, peer] : peers) {
 				if (peer.joined && peer.playerId == by) {
@@ -1231,6 +1232,11 @@ void Server::Serve()
 				}
 			}
 		}
+	};
+	// The book of horses to everyone, then those.
+	const auto tellHorses = [&] {
+		broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+		tellLoansEnded();
 	};
 	// The game that led these scenes leads them no more: whoever still plays one asks for it.
 	const auto scenesLost = [&](const std::vector<std::uint32_t>& a_scenes, const PeerKey* a_except) {
@@ -2016,8 +2022,7 @@ void Server::Serve()
 	const auto askHost = [&](const PeerKey& a_key, Peer& a_peer, const Protocol::Hello& a_hello, std::span<const std::uint8_t> a_data) {
 		const auto now = Clock::now();
 		const auto known = knownAs(a_key, a_hello.identity);
-		std::erase_if(paused, [&](const auto& a_entry) { return a_entry.second.until <= now; });
-		if (const auto it = paused.find(known); it != paused.end()) {
+		if (const auto it = paused.find(known); it != paused.end() && it->second.until > now) {
 			refuse(a_key, Text::GetEnglish(it->second.reason), "the host turned them away, or did not answer, a moment ago");
 			return;
 		}
@@ -5400,6 +5405,7 @@ void Server::Serve()
 		case MT::kHorses:
 		case MT::kHorseAsk:
 			oweAgain({ Again::kHorses });
+			step("loans ended", Step::kLasting, tellLoansEnded);  // said once: to a borrower who sits on a horse that is no more
 			break;
 		case MT::kMapMarkers:
 			oweAgain({ Again::kMarks });

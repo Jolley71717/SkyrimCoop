@@ -682,6 +682,23 @@ TEST("horses: the rider is told when the owner loads another world")
 	CHECK((Protocol::DecodeHorseAnswer(*packet) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kEnded }));
 }
 
+TEST("horses: the rider is told when the owner loads another world, though another game could not be told of the horses")
+{
+	Fixture f;
+	for (PeerId peer = 1; peer <= 3; ++peer) {
+		REQUIRE(f.Join(peer, Fixture::MakeHello(std::format("Player {}", peer))));
+	}
+	f.fake->Deliver(1, SayHorses({ SHADOWMERE }));
+	REQUIRE(NextHorses(f, 2));
+	REQUIRE((AskHorse(f, 2, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kLent }));
+	f.fake->FailSend(3, Fixture::Type(MT::kHorseOwners));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Horses{ .ids = { SHADOWMERE }, .anew = true }));
+	const auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kHorseAnswer), 10s);
+	REQUIRE(packet);
+	CHECK((Protocol::DecodeHorseAnswer(*packet) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kEnded }));
+	CHECK(!f.server.Broke());
+}
+
 TEST("horses: the rider is told when the owner calls it back or rides it, long before anybody is waited for")
 {
 	Server::Options options;
