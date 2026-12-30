@@ -5,7 +5,6 @@
 #include "EnetTransport.h"
 #include "FormIds.h"
 #include "Name.h"
-#include "ChatText.h"
 #include "Redact.h"
 #include "ServerVital.h"
 #include "SessionLevel.h"
@@ -176,15 +175,6 @@ void SessionServer::World::Serve()
 		if (npcsChanged.erase(a_key) != 0) {
 			broadcast(Protocol::Encode(Protocol::NpcChanged{ .key = a_key }), true, nullptr);
 		}
-	};
-	// The connection of a player in the session (none: not in it).
-	const auto peerOf = [&](std::uint32_t a_playerId) -> std::optional<PeerKey> {
-		for (const auto& [key, peer] : peers) {
-			if (peer.joined && peer.playerId == a_playerId) {
-				return key;
-			}
-		}
-		return std::nullopt;
 	};
 	const auto countPlayers = [&] {
 		return static_cast<std::size_t>(std::ranges::count_if(peers, [](const auto& a_entry) { return a_entry.second.joined; }));
@@ -1714,34 +1704,8 @@ void SessionServer::World::Serve()
 			return;  // of its own opening, or said before it: none of it is the session's world
 		}
 		switch (*type) {
-		case MT::kPlayerState:
-			if (const auto state = Protocol::DecodePlayerState(a_data)) {
-				// Older than the last one passed on (the state channel can reorder): dropped. The difference is
-				// taken as signed, so the sequence may wrap.
-				if (a_peer.anyState && static_cast<std::int32_t>(state->sequence - a_peer.lastSequence) <= 0) {
-					break;
-				}
-				a_peer.anyState = true;
-				a_peer.lastSequence = state->sequence;
-				a_peer.place = state->cell != 0 ? state->cell : state->worldspace;
-				broadcast(Protocol::Encode(Protocol::RemoteState{ a_peer.playerId, *state }), false, &a_key);
-			}
-			break;
-		case MT::kPlayerLooks:
-			// Kept for whoever joins later, and passed on to those there now. Reliable, and on the reliable channel, so
-			// it comes after the join it belongs to.
-			if (auto looks = Protocol::DecodePlayerLooks(a_data)) {
-				if (a_peer.looks && *a_peer.looks == *looks) {
-					break;  // the same again: nothing for the others, and no budget spent
-				}
-				a_peer.looks = std::move(*looks);
-				a_peer.looksOwed = true;  // until the others have it: now, or the newest once the budget allows
-				if (a_peer.looksBudget.Take(timeNow())) {
-					broadcast(Protocol::Encode(Protocol::RemoteLooks{ a_peer.playerId, *a_peer.looks }), true, &a_key);
-					a_peer.looksOwed = false;
-				}
-			}
-			break;
+		case MT::kPlayerState: onPlayerState(a_key, a_peer, a_data); break;
+		case MT::kPlayerLooks: onPlayerLooks(a_key, a_peer, a_data); break;
 		case MT::kRefState:
 			// Passed on to every game, the reporter's too, in the order heard: each applies the last word, so two players
 			// at one door at once end on the same state. One that changes nothing goes back to the reporter alone (its
@@ -2790,76 +2754,10 @@ void SessionServer::World::Serve()
 				}
 			}
 			break;
-		case MT::kPlayerFace:
-			// As the looks: kept for whoever joins later, passed on to those there now, the same again ignored.
-			if (auto face = Protocol::DecodePlayerFace(a_data)) {
-				if (a_peer.face && *a_peer.face == *face) {
-					break;
-				}
-				a_peer.face = std::move(*face);
-				a_peer.faceOwed = true;  // until the others have it: now, or the newest once the budget allows
-				if (a_peer.faceBudget.Take(timeNow())) {
-					broadcast(Protocol::Encode(Protocol::RemoteFace{ a_peer.playerId, *a_peer.face }), true, &a_key);
-					a_peer.faceOwed = false;
-				}
-			}
-			break;
-		case MT::kModLook:
-			// As the face, but in parts: a run is kept and passed on once it is whole and reads; one that does not is dropped
-			// whole, and what was kept before stays.
-			if (const auto part = Protocol::DecodeModLookPart(a_data)) {
-				const auto kind = static_cast<std::size_t>(part->kind);
-				auto&      in = a_peer.modLooksIn[kind];
-				if (!a_peer.modLookBudget.Take(timeNow())) {
-					in.Reset();
-					if (!std::exchange(a_peer.toldModLooksDropped, true)) {
-						log(std::format("server: player {} sends looks from mods too fast: dropped", a_peer.playerId));
-					}
-					break;
-				}
-				auto whole = in.Add(*part);
-				if (ModLooks::PassedOn(part->kind)) {
-					// To the one game it is for, and not kept: gone once sent.
-					const auto to = std::ranges::find_if(peers, [&](const auto& a_other) { return a_other.second.joined && !a_other.second.apart && a_other.second.playerId == part->player; });
-					if (whole && ModLooks::Valid(part->kind, *whole) && to != peers.end() && to->first != a_key && to->second.modLooksOut.Waiting() + whole->size() <= MAX_PASSED_ON) {
-						to->second.modLooksOut.Put(a_peer.playerId, part->kind, std::make_shared<const ModLooks::Bytes>(std::move(*whole)));
-					}
-					break;
-				}
-				if (!whole || !ModLooks::Valid(part->kind, *whole) || (a_peer.modLooks[kind] && *a_peer.modLooks[kind] == *whole)) {
-					break;
-				}
-				a_peer.modLooks[kind] = std::make_shared<const ModLooks::Bytes>(std::move(*whole));
-				for (auto& [key, peer] : peers) {
-					if (peer.joined && !peer.apart && key != a_key) {
-						peer.modLooksOut.Put(a_peer.playerId, part->kind, a_peer.modLooks[kind]);
-					}
-				}
-			}
-			break;
-		case MT::kPlayerStatus:
-			// As the face: kept for whoever joins later, passed on to those there now, the same again ignored.
-			if (const auto status = Protocol::DecodePlayerStatus(a_data)) {
-				if (a_peer.status && *a_peer.status == *status) {
-					break;
-				}
-				a_peer.status = *status;
-				a_peer.statusOwed = true;  // until the others have it: now, or the newest once the budget allows
-				if (a_peer.statusBudget.Take(timeNow())) {
-					broadcast(Protocol::Encode(Protocol::RemoteStatus{ a_peer.playerId, *a_peer.status }), true, &a_key);
-					a_peer.statusOwed = false;
-				}
-			}
-			break;
-		case MT::kMapMarkers:
-			// Markers a player discovered (MapBook.h): what is new to the session goes to the others with the finder
-			// named, at most twice a marker (seen, then discovered) whoever sends it; the same again passes nothing.
-			if (const auto msg = Protocol::DecodeMapMarkers(a_data)) {
-				if (auto gained = mapBook.Take(msg->markers); !gained.empty()) {
-					broadcast(Protocol::Encode(Protocol::MapMarkers{ a_peer.playerId, std::move(gained) }), true, &a_key);
-				}
-			}
-			break;
+		case MT::kPlayerFace: onPlayerFace(a_key, a_peer, a_data); break;
+		case MT::kModLook: onModLook(a_key, a_peer, a_data); break;
+		case MT::kPlayerStatus: onPlayerStatus(a_key, a_peer, a_data); break;
+		case MT::kMapMarkers: onMapMarkers(a_key, a_peer, a_data); break;
 		case MT::kTrip:
 			// A player's trip: to the others with the traveller named, within its budget.
 			if (auto trip = Protocol::DecodeTrip(a_data)) {
@@ -3021,58 +2919,9 @@ void SessionServer::World::Serve()
 				}
 			}
 			break;
-		case MT::kPing:
-			// Something a player points out: to the others with the player named, within its budget. One in a place the
-			// session can't name is nowhere for anyone.
-			a_peer.pingPassed = false;  // what is said next is of this one
-			if (auto ping = Protocol::DecodePing(a_data); ping && (ping->cell != 0 || ping->worldspace != 0)) {
-				if (!a_peer.pingBudget.Take(timeNow())) {
-					if (a_peer.pingsDropped++ == 0) {
-						log(std::format("server: player {} pings faster than the server passes them on; the rest are dropped", a_peer.playerId));
-					}
-					break;
-				}
-				ping->playerId = a_peer.playerId;
-				broadcast(Protocol::Encode(*ping), true, &a_key);
-				a_peer.pingPassed = true;
-				a_peer.pingAnswered.clear();
-			}
-			break;
-		case MT::kPingWord:
-			if (auto answer = Protocol::DecodePingWord(a_data); answer && answer->about != 0) {
-				// To somebody else's ping, once for each that is up. It goes to its sender too, whose game shows it only then: one that
-				// crosses with that ping's end, or with their next one, reads the same on every screen.
-				const auto to = answer->about != a_peer.playerId ? peerOf(answer->about) : std::nullopt;
-				const auto pinger = to ? peers.find(*to) : peers.end();
-				if (pinger == peers.end() || !pinger->second.pingPassed || pinger->second.pingAnswered.contains(a_peer.playerId) || !a_peer.pingWordBudget.Take(timeNow())) {
-					break;
-				}
-				pinger->second.pingAnswered.insert(a_peer.playerId);
-				answer->playerId = a_peer.playerId;
-				broadcast(Protocol::Encode(*answer), true, nullptr);
-				break;
-			}
-			if (auto said = Protocol::DecodePingWord(a_data); said && said->word != Protocol::PingWord::kPassedOn && a_peer.pingPassed && a_peer.pingWordBudget.Take(timeNow())) {
-				said->playerId = a_peer.playerId;
-				a_peer.pingPassed = said->word != Protocol::PingWord::kGone;
-				broadcast(Protocol::Encode(*said), true, &a_key);
-			}
-			break;
-		case MT::kWaypoint:
-			// As the status: kept for whoever joins later, passed on to those there now, the same again ignored.
-			if (auto point = Protocol::DecodeWaypoint(a_data)) {
-				point->playerId = a_peer.playerId;
-				if (a_peer.waypoint == *point || (a_peer.waypoint.worldspace == 0 && point->worldspace == 0)) {
-					break;
-				}
-				a_peer.waypoint = *point;
-				a_peer.waypointOwed = true;  // as the looks
-				if (a_peer.waypointBudget.Take(timeNow())) {
-					broadcast(Protocol::Encode(a_peer.waypoint), true, &a_key);
-					a_peer.waypointOwed = false;
-				}
-			}
-			break;
+		case MT::kPing: onPing(a_key, a_peer, a_data); break;
+		case MT::kPingWord: onPingWord(a_key, a_peer, a_data); break;
+		case MT::kWaypoint: onWaypoint(a_key, a_peer, a_data); break;
 		case MT::kNpcClaims:
 			// Each claim as NpcBook rules: everyone hears who runs an NPC that changed hands (the claimant too: its
 			// answer), and a refused claimant hears who runs it instead.
@@ -3318,32 +3167,8 @@ void SessionServer::World::Serve()
 				}
 			}
 			break;
-		case MT::kSneakSelf:
-			// To the others, the player named, and kept for whoever joins later.
-			if (auto msg = Protocol::DecodeSneakSelf(a_data)) {
-				msg->player = a_peer.playerId;
-				a_peer.sneaks = *msg;
-				a_peer.sneakOwed = true;  // as the looks
-				if (a_peer.sneakBudget.Take(timeNow())) {
-					broadcast(Protocol::Encode(*msg), true, &a_key);
-					a_peer.sneakOwed = false;
-				}
-			}
-			break;
-		case MT::kSneakSeen:
-			// Only an NPC's runner knows what it has noticed, by the server's own book; to the one who sneaks alone.
-			if (auto msg = Protocol::DecodeSneakSeen(a_data); msg && msg->player != a_peer.playerId) {
-				const auto to = peerOf(msg->player);
-				const auto now = timeNow();
-				std::erase_if(msg->npcs, [&](const Protocol::SneakSight& a_npc) {
-					return npcs.Owner(a_npc.key) != a_peer.playerId || fates.IsDead(a_npc.key) || !a_peer.sneakSeenBudget.Take(now);
-				});
-				if (to && !msg->npcs.empty()) {
-					msg->player = a_peer.playerId;
-					send(*to, Protocol::Encode(*msg), true);
-				}
-			}
-			break;
+		case MT::kSneakSelf: onSneakSelf(a_key, a_peer, a_data); break;
+		case MT::kSneakSeen: onSneakSeen(a_key, a_peer, a_data); break;
 		case MT::kNpcHitAnswers:
 			// A runner's answers, each to its hitter alone. Only an NPC's runner answers for it, as only a runner's word
 			// of its health and deaths is passed on (kNpcHealths, kNpcDeaths): the game that runs it now by the server's
@@ -3599,21 +3424,7 @@ void SessionServer::World::Serve()
 				}
 			}
 			break;
-		case MT::kPlayerActions:
-			// To the others, the sender named, each event within the sender's budget.
-			if (auto msg = Protocol::DecodePlayerActions(a_data)) {
-				const auto now = timeNow();
-				const auto before = msg->actions.size();
-				std::erase_if(msg->actions, [&](const Protocol::PlayerAction&) { return !a_peer.actionBudget.Take(now); });
-				if (msg->actions.size() < before && !a_peer.toldActionsDropped) {
-					a_peer.toldActionsDropped = true;
-					log(std::format("server: player {} sends graph events faster than they are passed on: the rest are dropped (said once)", a_peer.playerId));
-				}
-				if (!msg->actions.empty()) {
-					broadcast(Protocol::Encode(Protocol::RemoteActions{ a_peer.playerId, std::move(msg->actions) }), true, &a_key);
-				}
-			}
-			break;
+		case MT::kPlayerActions: onPlayerActions(a_key, a_peer, a_data); break;
 		case MT::kRides:
 			// A player's own ride and the rides of the NPCs its game runs (RideBook.h), each change once, the sender named;
 			// past its budget a change is owed (the loop below passes it on).
@@ -4453,28 +4264,7 @@ void SessionServer::World::Serve()
 				send(a_key, Protocol::Encode(Protocol::TalkAnswer{ talk->ref, claimed.holder }), true);
 			}
 			break;
-		case MT::kChat:
-			// Never kept (a joiner hears what is said after it joined), and never in the log, not even its length. It goes to
-			// its sender too: all games have the lines in one order, and the sender sees that theirs was passed on.
-			if (const auto said = Protocol::DecodeChatSay(a_data)) {
-				const auto now = timeNow();
-				const bool room = a_peer.chatBudget.Take(now);  // a line that breaks the rules costs as much
-				if (room && ChatText::Passes(said->text)) {
-					broadcast(Protocol::Encode(Protocol::ChatLine{ a_peer.playerId, said->text }), true, nullptr);
-					break;
-				}
-				if (!room && a_peer.chatsTooFast++ == 0) {
-					log(std::format("server: player {} sends chat lines faster than the server passes them on; refused (counted after this)", a_peer.playerId));
-				}
-				if (room && a_peer.chatsNotAllowed++ == 0) {
-					log(std::format("server: player {} sent a chat line that breaks the rules for one; refused (counted after this)", a_peer.playerId));
-				}
-				if (a_peer.chatRefusalBudget.Take(now)) {
-					const auto why = room ? Protocol::ChatRefusal::kNotAllowed : Protocol::ChatRefusal::kTooFast;
-					send(a_key, Protocol::Encode(Protocol::ChatRefusal{ said->number, why }), true);
-				}
-			}
-			break;
+		case MT::kChat: onChat(a_key, a_peer, a_data); break;
 		case MT::kLine:
 			// A line is of the moment: passed on to the others as it comes, never kept (a joiner hears what is said after it
 			// joined). An NPC's line only from the player who talks with it; one the session cannot name passes (nobody else
@@ -4889,12 +4679,7 @@ void SessionServer::World::Serve()
 			}
 		});
 		for (auto& [key, peer] : peers) {
-			stepOf(key, "owed looks", [&] {
-				if (peer.joined && peer.looksOwed && peer.looks && peer.looksBudget.Take(now)) {
-					broadcast(Protocol::Encode(Protocol::RemoteLooks{ peer.playerId, *peer.looks }), true, &key);
-					peer.looksOwed = false;
-				}
-			});
+			stepOf(key, "owed looks", [&] { owedLooks(key, peer, now); });
 			stepOf(key, "owed doors", [&] {
 				if (peer.joined && peer.asksOwed && peer.askBudget.Take(now)) {
 					sendRefs(key);
@@ -4957,12 +4742,7 @@ void SessionServer::World::Serve()
 					}
 				}
 			});
-			stepOf(key, "owed face", [&] {
-				if (peer.joined && peer.faceOwed && peer.face && peer.faceBudget.Take(now)) {
-					broadcast(Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true, &key);
-					peer.faceOwed = false;
-				}
-			});
+			stepOf(key, "owed face", [&] { owedFace(key, peer, now); });
 			stepOf(key, "telling the books again", [&] {
 				for (std::size_t i = 0; i < AGAINS && peer.joined && !peer.apart; ++i) {
 					if (peer.againOwed[i] && now >= peer.againNext[i]) {
@@ -4973,29 +4753,10 @@ void SessionServer::World::Serve()
 					}
 				}
 			});
-			stepOf(key, "owed mod looks", [&] {
-				while (peer.joined && !peer.modLooksOut.Empty() && peer.modLookPace.Take(now)) {
-					send(key, Protocol::Encode(*peer.modLooksOut.Next()), true);
-				}
-			});
-			stepOf(key, "owed sneaking", [&] {
-				if (peer.joined && peer.sneakOwed && peer.sneaks && peer.sneakBudget.Take(now)) {
-					broadcast(Protocol::Encode(*peer.sneaks), true, &key);
-					peer.sneakOwed = false;
-				}
-			});
-			stepOf(key, "owed status", [&] {
-				if (peer.joined && peer.statusOwed && peer.status && peer.statusBudget.Take(now)) {
-					broadcast(Protocol::Encode(Protocol::RemoteStatus{ peer.playerId, *peer.status }), true, &key);
-					peer.statusOwed = false;
-				}
-			});
-			stepOf(key, "owed waypoint", [&] {
-				if (peer.joined && peer.waypointOwed && peer.waypointBudget.Take(now)) {
-					broadcast(Protocol::Encode(peer.waypoint), true, &key);
-					peer.waypointOwed = false;
-				}
-			});
+			stepOf(key, "owed mod looks", [&] { owedModLooks(key, peer, now); });
+			stepOf(key, "owed sneaking", [&] { owedSneaking(key, peer, now); });
+			stepOf(key, "owed status", [&] { owedStatus(key, peer, now); });
+			stepOf(key, "owed waypoint", [&] { owedWaypoint(key, peer, now); });
 			stepOf(key, "owed rides", [&] {
 				if (peer.joined && rides.Owes(peer.playerId)) {
 					std::vector<Protocol::Ride> pass;

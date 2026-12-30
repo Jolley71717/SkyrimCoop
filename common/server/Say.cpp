@@ -71,4 +71,15 @@ namespace SessionServer
 		}
 		send(a_key, Protocol::Encode(info), true);
 	}
+
+	// The connection of a player in the session (none: not in it).
+	std::optional<PeerKey> World::peerOf(std::uint32_t a_playerId)
+	{
+		for (const auto& [key, peer] : peers) {
+			if (peer.joined && peer.playerId == a_playerId) {
+				return key;
+			}
+		}
+		return std::nullopt;
+	}
 }

@@ -521,6 +521,28 @@ namespace SessionServer
 		void broadcast(const std::vector<std::uint8_t>& a_packet, bool a_reliable, const PeerKey* a_except);
 		void refuse(const PeerKey& a_key, std::string a_reason, std::string_view a_logged);
 		void tellHost(const PeerKey& a_key, Protocol::HostResult a_result);
+		[[nodiscard]] std::optional<PeerKey> peerOf(std::uint32_t a_playerId);
+
+		// Players.cpp. owed...: what waited for its budget, from the loop.
+		void onPlayerState(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onPlayerLooks(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedLooks(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onPlayerFace(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedFace(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onModLook(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedModLooks(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onPlayerStatus(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedStatus(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onPlayerActions(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onSneakSelf(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedSneaking(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onSneakSeen(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onWaypoint(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedWaypoint(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onMapMarkers(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onChat(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onPing(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onPingWord(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
