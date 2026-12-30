@@ -587,7 +587,8 @@ namespace HouseRules
 		return out;
 	}
 
-	// a_form as in PutBook::Load. False: not one of ours, and nothing is owed.
+	// a_form as in PutBook::Load. False: not one of ours, and nothing is owed; or it ended early, and what our player is owed stands if
+	// that part was whole: it is written first.
 	template <class Form>
 	[[nodiscard]] bool OwedFrom(std::span<const std::uint8_t> a_bytes, Form a_form, PutBook& a_toPlayer, PutBook& a_toChest)
 	{
@@ -595,8 +596,12 @@ namespace HouseRules
 		if (a_bytes.size() >= sizeof(length)) {
 			std::memcpy(&length, a_bytes.data(), sizeof(length));
 			const auto rest = a_bytes.subspan(sizeof(length));
-			if (length <= rest.size() && a_toPlayer.Load(rest.first(length), a_form) && a_toChest.Load(rest.subspan(length), a_form)) {
-				return true;
+			if (length <= rest.size() && a_toPlayer.Load(rest.first(length), a_form)) {
+				if (a_toChest.Load(rest.subspan(length), a_form)) {
+					return true;
+				}
+				a_toChest.Clear();
+				return false;
 			}
 		}
 		a_toPlayer.Clear();

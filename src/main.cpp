@@ -220,60 +220,63 @@ namespace
 
 	// The world our player is in goes, for a save that is loading: called as the game empties it (LoadCall), so never for a load it
 	// refuses. Whatever a module must put back or let go of before a load goes here, not under kPreLoadGame.
+	// Here and in the lists below each module has a guard of its own, as in the frame: one that fails (throws) keeps none after it from
+	// its turn (tests/TickTests.cpp).
 	void LeaveWorld()
 	{
 		if (!load.Died()) {
-			Session::WorldGone("another save is loaded");
+			GameThread::Part("Session::WorldGone", [&] { Session::WorldGone("another save is loaded"); });
 		}
-		Pings::CallOff();  // the look goes back to our player: no load gives it back
-		NewGame::Loading();  // whether it is in the opening is read once it is up
-		HostWorld::Loading(load.Name());  // whose save it is
-		PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
-		Riding::ForgetWorld();
-		Furniture::ForgetWorld();
-		Pairs::ForgetWorld();
-		Downed::ForgetWorld();
-		Duels::ForgetWorld(false);
-		ControlsBack::ForgetWorld();
-		Awaited::ForgetWorld();
-		PutBy::ForgetWorld();
-		ShutIn::ForgetWorld();
-		QuestMends::ForgetWorld();
-		GuildEnd::ForgetWorld();
-		WayBack::ForgetWorld();
-		Knocks::ForgetWorld();
-		Minds::ForgetWorld();
-		Fights::ForgetWorld();
-		HitWord::ForgetWorld();
-		Bosses::ForgetWorld();
-		Dragons::ForgetWorld();
-		Changes::ForgetWorld();
-		LooseObjects::ForgetWorld();
-		Bodies::ForgetWorld();
-		Shots::ForgetWorld();
-		Party::ForgetWorld();
-		SkillXp::ForgetWorld();
-		PlayerHits::ForgetWorld();
-		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
-		Scenes::ForgetWorld();
-		Guards::ForgetWorld();
-		Apocrypha::ForgetWorld();
-		Followers::BeforeLoad();  // undone in this world first
-		Followers::ForgetWorld();
-		Houses::ForgetWorld();
-		Horses::ForgetWorld();
-		NpcSync::ForgetWorld();
-		Crime::ForgetWorld();
-		OpeningGhosts::ForgetWorld();
-		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
-		MapShare::AfterLoad();            // no read of our map across the load is news
-		WorldRecord::BeforeLoad();        // a load that fails even so leaves this world's record standing
-		Altars::BeforeLoad();             // ... and what lies on its altars
-		Held::BeforeLoad();               // ... and in what holds an item
-		SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
-		LootSync::BeforeLoad(load.Name());  // which of our moves were on their way as it was made is known by its name
-		QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
-		Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
+		GameThread::Part("Pings::CallOff", [&] { Pings::CallOff(); });  // the look goes back to our player: no load gives it back
+		GameThread::Part("NewGame::Loading", [&] { NewGame::Loading(); });  // whether it is in the opening is read once it is up
+		GameThread::Part("HostWorld::Loading", [&] { HostWorld::Loading(load.Name()); });  // whose save it is
+		GameThread::Part("PathTo::ForgetWorld", [&] { PathTo::ForgetWorld("a load"); });  // the player let go: never AI-driven into the loaded world
+		GameThread::Part("Riding::ForgetWorld", [&] { Riding::ForgetWorld(); });
+		GameThread::Part("Furniture::ForgetWorld", [&] { Furniture::ForgetWorld(); });
+		GameThread::Part("Pairs::ForgetWorld", [&] { Pairs::ForgetWorld(); });
+		GameThread::Part("Downed::ForgetWorld", [&] { Downed::ForgetWorld(); });
+		GameThread::Part("Duels::ForgetWorld", [&] { Duels::ForgetWorld(false); });
+		GameThread::Part("ControlsBack::ForgetWorld", [&] { ControlsBack::ForgetWorld(); });
+		GameThread::Part("Awaited::ForgetWorld", [&] { Awaited::ForgetWorld(); });
+		GameThread::Part("PutBy::ForgetWorld", [&] { PutBy::ForgetWorld(); });
+		GameThread::Part("ShutIn::ForgetWorld", [&] { ShutIn::ForgetWorld(); });
+		GameThread::Part("QuestMends::ForgetWorld", [&] { QuestMends::ForgetWorld(); });
+		GameThread::Part("GuildEnd::ForgetWorld", [&] { GuildEnd::ForgetWorld(); });
+		GameThread::Part("WayBack::ForgetWorld", [&] { WayBack::ForgetWorld(); });
+		GameThread::Part("Knocks::ForgetWorld", [&] { Knocks::ForgetWorld(); });
+		GameThread::Part("Minds::ForgetWorld", [&] { Minds::ForgetWorld(); });
+		GameThread::Part("Fights::ForgetWorld", [&] { Fights::ForgetWorld(); });
+		GameThread::Part("HitWord::ForgetWorld", [&] { HitWord::ForgetWorld(); });
+		GameThread::Part("Bosses::ForgetWorld", [&] { Bosses::ForgetWorld(); });
+		GameThread::Part("Dragons::ForgetWorld", [&] { Dragons::ForgetWorld(); });
+		GameThread::Part("Changes::ForgetWorld", [&] { Changes::ForgetWorld(); });
+		GameThread::Part("LooseObjects::ForgetWorld", [&] { LooseObjects::ForgetWorld(); });
+		GameThread::Part("Bodies::ForgetWorld", [&] { Bodies::ForgetWorld(); });
+		GameThread::Part("Shots::ForgetWorld", [&] { Shots::ForgetWorld(); });
+		GameThread::Part("Party::ForgetWorld", [&] { Party::ForgetWorld(); });
+		GameThread::Part("SkillXp::ForgetWorld", [&] { SkillXp::ForgetWorld(); });
+		GameThread::Part("PlayerHits::ForgetWorld", [&] { PlayerHits::ForgetWorld(); });
+		GameThread::Part("Effects::ForgetWorld", [&] { Effects::ForgetWorld(); });
+		GameThread::Part("Beasts::ForgetWorld", [&] { Beasts::ForgetWorld(); });  // an NPC changed for a friend's game: its record is its own again before the load
+		GameThread::Part("Scenes::ForgetWorld", [&] { Scenes::ForgetWorld(); });
+		GameThread::Part("Guards::ForgetWorld", [&] { Guards::ForgetWorld(); });
+		GameThread::Part("Apocrypha::ForgetWorld", [&] { Apocrypha::ForgetWorld(); });
+		GameThread::Part("Followers::BeforeLoad", [&] { Followers::BeforeLoad(); });  // undone in this world first
+		GameThread::Part("Followers::ForgetWorld", [&] { Followers::ForgetWorld(); });
+		GameThread::Part("Houses::ForgetWorld", [&] { Houses::ForgetWorld(); });
+		GameThread::Part("Horses::ForgetWorld", [&] { Horses::ForgetWorld(); });
+		GameThread::Part("NpcSync::ForgetWorld", [&] { NpcSync::ForgetWorld(); });
+		GameThread::Part("Crime::ForgetWorld", [&] { Crime::ForgetWorld(); });
+		GameThread::Part("OpeningGhosts::ForgetWorld", [&] { OpeningGhosts::ForgetWorld(); });
+		GameThread::Part("RemotePlayers::ForgetStandIns", [&] { RemotePlayers::ForgetStandIns(); });  // the load takes the world they stand in; their players stay
+		GameThread::Part("MapShare::AfterLoad", [&] { MapShare::AfterLoad(); });  // no read of our map across the load is news
+		GameThread::Part("WorldRecord::BeforeLoad", [&] { WorldRecord::BeforeLoad(); });  // a load that fails even so leaves this world's record standing
+		GameThread::Part("Altars::BeforeLoad", [&] { Altars::BeforeLoad(); });  // ... and what lies on its altars
+		GameThread::Part("Held::BeforeLoad", [&] { Held::BeforeLoad(); });  // ... and in what holds an item
+		GameThread::Part("SharedRolls::BeforeLoad", [&] { SharedRolls::BeforeLoad(); });  // the levelled NPCs a load rolls are the game's
+		GameThread::Part("LootSync::BeforeLoad", [&] { LootSync::BeforeLoad(load.Name()); });  // which of our moves were on their way as it was made is known by its name
+		GameThread::Part("QuestSync::BeforeLoad", [&] { QuestSync::BeforeLoad(); });  // no quest alias record is left rewritten for a run into the load
+		GameThread::Part("Conversations::BeforeLoad", [&] { Conversations::BeforeLoad(); });  // friends' lines' sounds and subtitles go with the world
 		GameThread::Part("CartTie::BeforeLoad", [&] { CartTie::BeforeLoad(); });  // our player off the cart that goes, in a session or not
 	}
 
@@ -281,26 +284,29 @@ namespace
 	// the game's word of that is not heard: those that keep something of the old world are told.
 	void LoadedWorld(bool a_worked)
 	{
-		SharedRolls::AfterLoad();
-		RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
-		Horses::Loaded();            // our player saved on a friend's horse is got up, should they sit on nothing
-		const bool other = WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active());  // we host and this is another world: the session's doors and traps are not its
-		NewGame::Loaded(a_worked);  // which world the save says it is: another one, or none said, is not the new game begun together
-		WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
-		Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
-		QuestSync::AfterLoad(a_worked);  // ... and its quests: the host says them again, a friend asks for the session's
-		QuestRewards::AfterLoad(a_worked);  // ... and its quest rewards: what our player got before is of another world
-		WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
-		Rest::AfterLoad();
-		Conversations::AfterLoad();  // ... and our conversation, read afresh
-		LootSync::AfterLoad(a_worked);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
-		DropSync::AfterLoad(a_worked);  // ... and its dropped items: the save's record, told to the session
-		MapShare::AfterLoad();       // what the session found goes on the loaded save's map
-		Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
-		Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
-		Altars::AfterLoad(a_worked);  // ... and its altars
-		Crossings::AfterLoad();
-		Held::AfterLoad(a_worked);    // ... and what holds an item
+		GameThread::Part("SharedRolls::AfterLoad", [&] { SharedRolls::AfterLoad(); });
+		GameThread::Part("RemotePlayers::AfterLoad", [&] { RemotePlayers::AfterLoad(); });  // any stand-in the save brought back goes
+		GameThread::Part("Horses::Loaded", [&] { Horses::Loaded(); });  // our player saved on a friend's horse is got up, should they sit on nothing
+		bool character = true;  // the save is another character's. Not known: taken for one, whose world is another too
+		GameThread::Part("HostWorld::Loaded", [&] { character = HostWorld::Loaded(a_worked); });
+		bool other = a_worked && WorldRecord::Hosts();  // we host and this is another world: the session's doors and traps are not its. Not known: taken so where we host; a friend's game asks for them as ever
+		GameThread::Part("WorldRecord::AfterLoad", [&] { other = WorldRecord::AfterLoad(a_worked, character, Session::Active()); });
+		GameThread::Part("NewGame::Loaded", [&] { NewGame::Loaded(a_worked); });  // which world the save says it is: another one, or none said, is not the new game begun together
+		GameThread::Part("WorldObjects::AfterLoad", [&] { WorldObjects::AfterLoad(other); });  // the loaded world's doors are the save's: the session's words are asked for again
+		GameThread::Part("Keeps::AfterLoad", [&] { Keeps::AfterLoad(); });  // the script engine's functions that take from our player are asked about again
+		GameThread::Part("QuestSync::AfterLoad", [&] { QuestSync::AfterLoad(a_worked); });  // ... and its quests: the host says them again, a friend asks for the session's
+		GameThread::Part("QuestRewards::AfterLoad", [&] { QuestRewards::AfterLoad(a_worked); });  // ... and its quest rewards: what our player got before is of another world
+		GameThread::Part("WorldClock::AfterLoad", [&] { WorldClock::AfterLoad(); });  // ... and its clock: the save's day count and timescale, lined up with the owner's again
+		GameThread::Part("Rest::AfterLoad", [&] { Rest::AfterLoad(); });
+		GameThread::Part("Conversations::AfterLoad", [&] { Conversations::AfterLoad(); });  // ... and our conversation, read afresh
+		GameThread::Part("LootSync::AfterLoad", [&] { LootSync::AfterLoad(a_worked); });  // ... and its loot: the save's ledger, the session's moves it lacks asked for
+		GameThread::Part("DropSync::AfterLoad", [&] { DropSync::AfterLoad(a_worked); });  // ... and its dropped items: the save's record, told to the session
+		GameThread::Part("MapShare::AfterLoad", [&] { MapShare::AfterLoad(); });  // what the session found goes on the loaded save's map
+		GameThread::Part("Pickups::AfterLoad", [&] { Pickups::AfterLoad(); });  // ... and what players took from the world: the session's asked for again
+		GameThread::Part("Traps::AfterLoad", [&] { Traps::AfterLoad(other); });  // ... and its traps: the session's words asked for again
+		GameThread::Part("Altars::AfterLoad", [&] { Altars::AfterLoad(a_worked); });  // ... and its altars
+		GameThread::Part("Crossings::AfterLoad", [&] { Crossings::AfterLoad(); });
+		GameThread::Part("Held::AfterLoad", [&] { Held::AfterLoad(a_worked); });  // ... and what holds an item
 	}
 
 	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
@@ -311,65 +317,67 @@ namespace
 	void NewWorld(std::string_view a_how)
 	{
 		logs::info("Load: a new game started ({})", a_how);
-		Session::WorldGone("a new game");
-		Keeps::AfterLoad();
-		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
-		Riding::ForgetWorld();
-		Furniture::ForgetWorld();
-		Pairs::ForgetWorld();
-		Downed::ForgetWorld();
-		Duels::ForgetWorld();
-		ControlsBack::ForgetWorld();
-		Awaited::ForgetWorld();
-		PutBy::ForgetWorld();
-		ShutIn::ForgetWorld();
-		QuestMends::ForgetWorld();
-		GuildEnd::ForgetWorld();
-		WayBack::ForgetWorld();
-		Knocks::ForgetWorld();
-		Minds::ForgetWorld();
-		Fights::ForgetWorld();
-		HitWord::ForgetWorld();
-		Bosses::ForgetWorld();
-		Dragons::ForgetWorld(true);
-		Changes::ForgetWorld();
-		LooseObjects::ForgetWorld();
-		Bodies::ForgetWorld();
-		Shots::ForgetWorld();
-		Party::ForgetWorld();
-		SkillXp::ForgetWorld();
-		PlayerHits::ForgetWorld();
-		Beasts::ForgetWorld();
-		Scenes::ForgetWorld();
-		Guards::ForgetWorld();
-		Apocrypha::ForgetWorld();
-		Followers::ForgetWorld();
-		Houses::ForgetWorld();
-		Horses::ForgetWorld();
-		NpcSync::ForgetWorld();
-		Crime::ForgetWorld();
-		OpeningGhosts::ForgetWorld();
-		RemotePlayers::ForgetStandIns();
-		SharedRolls::AfterLoad();
-		Conversations::BeforeLoad();
-		HostWorld::New();
-		const bool other = WorldRecord::NewGame();
-		WorldObjects::AfterLoad(other);
-		QuestSync::AfterLoad(true);
-		QuestRewards::AfterLoad(true);
-		WorldClock::AfterLoad();
-		Rest::AfterLoad();
-		Conversations::AfterLoad();
-		LootSync::AfterLoad(true);
-		DropSync::NewGame();
-		MapShare::AfterLoad();
-		Pickups::NewGame();
-		Traps::AfterLoad(other);
-		Crossings::RevertCoSave();
-		Altars::RevertCoSave();  // nothing lies on a new world's altars
-		Altars::AfterLoad(true);
-		Held::RevertCoSave();
-		Held::AfterLoad(true);
+		GameThread::Part("Session::WorldGone", [&] { Session::WorldGone("a new game"); });
+		GameThread::Part("Keeps::AfterLoad", [&] { Keeps::AfterLoad(); });
+		GameThread::Part("PathTo::ForgetWorld", [&] { PathTo::ForgetWorld("a new game"); });  // the player let go before the old world goes
+		GameThread::Part("Riding::ForgetWorld", [&] { Riding::ForgetWorld(); });
+		GameThread::Part("Furniture::ForgetWorld", [&] { Furniture::ForgetWorld(); });
+		GameThread::Part("Pairs::ForgetWorld", [&] { Pairs::ForgetWorld(); });
+		GameThread::Part("Downed::ForgetWorld", [&] { Downed::ForgetWorld(); });
+		GameThread::Part("Duels::ForgetWorld", [&] { Duels::ForgetWorld(); });
+		GameThread::Part("ControlsBack::ForgetWorld", [&] { ControlsBack::ForgetWorld(); });
+		GameThread::Part("Awaited::ForgetWorld", [&] { Awaited::ForgetWorld(); });
+		GameThread::Part("PutBy::ForgetWorld", [&] { PutBy::ForgetWorld(); });
+		GameThread::Part("ShutIn::ForgetWorld", [&] { ShutIn::ForgetWorld(); });
+		GameThread::Part("QuestMends::ForgetWorld", [&] { QuestMends::ForgetWorld(); });
+		GameThread::Part("GuildEnd::ForgetWorld", [&] { GuildEnd::ForgetWorld(); });
+		GameThread::Part("WayBack::ForgetWorld", [&] { WayBack::ForgetWorld(); });
+		GameThread::Part("Knocks::ForgetWorld", [&] { Knocks::ForgetWorld(); });
+		GameThread::Part("Minds::ForgetWorld", [&] { Minds::ForgetWorld(); });
+		GameThread::Part("Fights::ForgetWorld", [&] { Fights::ForgetWorld(); });
+		GameThread::Part("HitWord::ForgetWorld", [&] { HitWord::ForgetWorld(); });
+		GameThread::Part("Bosses::ForgetWorld", [&] { Bosses::ForgetWorld(); });
+		GameThread::Part("Dragons::ForgetWorld", [&] { Dragons::ForgetWorld(true); });
+		GameThread::Part("Changes::ForgetWorld", [&] { Changes::ForgetWorld(); });
+		GameThread::Part("LooseObjects::ForgetWorld", [&] { LooseObjects::ForgetWorld(); });
+		GameThread::Part("Bodies::ForgetWorld", [&] { Bodies::ForgetWorld(); });
+		GameThread::Part("Shots::ForgetWorld", [&] { Shots::ForgetWorld(); });
+		GameThread::Part("Party::ForgetWorld", [&] { Party::ForgetWorld(); });
+		GameThread::Part("SkillXp::ForgetWorld", [&] { SkillXp::ForgetWorld(); });
+		GameThread::Part("PlayerHits::ForgetWorld", [&] { PlayerHits::ForgetWorld(); });
+		GameThread::Part("Effects::ForgetWorld", [&] { Effects::ForgetWorld(); });
+		GameThread::Part("Beasts::ForgetWorld", [&] { Beasts::ForgetWorld(); });
+		GameThread::Part("Scenes::ForgetWorld", [&] { Scenes::ForgetWorld(); });
+		GameThread::Part("Guards::ForgetWorld", [&] { Guards::ForgetWorld(); });
+		GameThread::Part("Apocrypha::ForgetWorld", [&] { Apocrypha::ForgetWorld(); });
+		GameThread::Part("Followers::ForgetWorld", [&] { Followers::ForgetWorld(); });
+		GameThread::Part("Houses::ForgetWorld", [&] { Houses::ForgetWorld(); });
+		GameThread::Part("Horses::ForgetWorld", [&] { Horses::ForgetWorld(); });
+		GameThread::Part("NpcSync::ForgetWorld", [&] { NpcSync::ForgetWorld(); });
+		GameThread::Part("Crime::ForgetWorld", [&] { Crime::ForgetWorld(); });
+		GameThread::Part("OpeningGhosts::ForgetWorld", [&] { OpeningGhosts::ForgetWorld(); });
+		GameThread::Part("RemotePlayers::ForgetStandIns", [&] { RemotePlayers::ForgetStandIns(); });
+		GameThread::Part("SharedRolls::AfterLoad", [&] { SharedRolls::AfterLoad(); });
+		GameThread::Part("Conversations::BeforeLoad", [&] { Conversations::BeforeLoad(); });
+		GameThread::Part("HostWorld::New", [&] { HostWorld::New(); });
+		bool other = WorldRecord::Hosts();  // as in LoadedWorld
+		GameThread::Part("WorldRecord::NewGame", [&] { other = WorldRecord::NewGame(); });
+		GameThread::Part("WorldObjects::AfterLoad", [&] { WorldObjects::AfterLoad(other); });
+		GameThread::Part("QuestSync::AfterLoad", [&] { QuestSync::AfterLoad(true); });
+		GameThread::Part("QuestRewards::AfterLoad", [&] { QuestRewards::AfterLoad(true); });
+		GameThread::Part("WorldClock::AfterLoad", [&] { WorldClock::AfterLoad(); });
+		GameThread::Part("Rest::AfterLoad", [&] { Rest::AfterLoad(); });
+		GameThread::Part("Conversations::AfterLoad", [&] { Conversations::AfterLoad(); });
+		GameThread::Part("LootSync::AfterLoad", [&] { LootSync::AfterLoad(true); });
+		GameThread::Part("DropSync::NewGame", [&] { DropSync::NewGame(); });
+		GameThread::Part("MapShare::AfterLoad", [&] { MapShare::AfterLoad(); });
+		GameThread::Part("Pickups::NewGame", [&] { Pickups::NewGame(); });
+		GameThread::Part("Traps::AfterLoad", [&] { Traps::AfterLoad(other); });
+		GameThread::Part("Crossings::RevertCoSave", [&] { Crossings::RevertCoSave(); });
+		GameThread::Part("Altars::RevertCoSave", [&] { Altars::RevertCoSave(); });  // nothing lies on a new world's altars
+		GameThread::Part("Altars::AfterLoad", [&] { Altars::AfterLoad(true); });
+		GameThread::Part("Held::RevertCoSave", [&] { Held::RevertCoSave(); });
+		GameThread::Part("Held::AfterLoad", [&] { Held::AfterLoad(true); });
 		CheckSteam();
 	}
 
@@ -386,9 +394,9 @@ namespace
 			const auto ui = RE::UI::GetSingleton();
 			if (everInWorld && !load.Loading() && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
 				if (!std::exchange(mainMenuSince, true)) {
-					Session::WorldGone("back at the main menu");
-					NpcSync::RevertCoSave();
-					SharedRolls::RevertCoSave();  // that world is gone, and no co-save is read for one a coc starts
+					GameThread::Part("Session::WorldGone", [&] { Session::WorldGone("back at the main menu"); });
+					GameThread::Part("NpcSync::RevertCoSave", [&] { NpcSync::RevertCoSave(); });
+					GameThread::Part("SharedRolls::RevertCoSave", [&] { SharedRolls::RevertCoSave(); });  // that world is gone, and no co-save is read for one a coc starts
 				}
 			}
 			return;
@@ -399,7 +407,7 @@ namespace
 			NewWorld("in a world from the main menu with no save loaded: a coc");
 		}
 		if (!load.Loading()) {
-			HostWorld::Playing();
+			GameThread::Part("HostWorld::Playing", [&] { HostWorld::Playing(); });
 		}
 	}
 
@@ -423,6 +431,12 @@ namespace
 		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 
+	void TellSaveTrouble()
+	{
+		logs::warn("Save: something of ours failed while it was made: our player is told to keep the older one");
+		RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.save_trouble").c_str());
+	}
+
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
 	// (SessionRequested) before the probe reads its channel.
 	void OnFrame()
@@ -435,6 +449,9 @@ namespace
 		if (saving) {
 			saving = false;
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
+			if (GameThread::SaveOver()) {
+				GameThread::Part("TellSaveTrouble", [&] { TellSaveTrouble(); });
+			}
 		}
 		GameThread::Part("BugReport::Frame", [&] { BugReport::Frame(); });
 		// Work other threads handed to the main thread (the developer channel's commands, Papyrus callbacks), first.
@@ -677,34 +694,35 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kNewGame:
 			mainMenuSince = false;
-			NewGame::Began();  // in the opening from its first frame
+			GameThread::Part("NewGame::Began", [&] { NewGame::Began(); });  // in the opening from its first frame
 			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
 			saving = true;
+			GameThread::SaveBegun();
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kSave);
 			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
 			// The opening saves by itself (its own RequestSave and RequestAutoSave): said apart from a player's.
 			logs::info("Save: {} \"{}\"", NewGame::InOpening() ? "saving in the opening" : "saving", MessageText(a_msg));
-			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
-			Knocks::BeforeSave();   // Paralysis values raised to keep actors down taken back: none is in the save
-			Pairs::BeforeSave();    // actors held by a pair let go: placed by their states again
-			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
-			Shots::BeforeSave();    // our launches ended first: none is in the save
-			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
-			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
-			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
-			Bosses::BeforeSave();   // nor what a script of a boss waited for here
-			OutOfSight::BeforeSave();  // nor on our own followers kept out of sight
-			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
-			Horses::BeforeSave();  // the last ridden horse in it is our player's own, not a friend's they borrowed
-			Followers::BeforeSave();  // none told to wait or counted as hired for a friend is saved so
-			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
-			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
-			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
-			RemotePlayers::BeforeSave();
-			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
-			DropSync::BeforeSave(MessageText(a_msg));    // ... and no copy of a dropped item is in it, but our own items lying in the session are
+			GameThread::Part("PathTo::BeforeSave", [&] { PathTo::BeforeSave(); });  // the player let go: no save holds it AI-driven (driven again after)
+			GameThread::Part("Knocks::BeforeSave", [&] { Knocks::BeforeSave(); });  // Paralysis values raised to keep actors down taken back: none is in the save
+			GameThread::Part("Pairs::BeforeSave", [&] { Pairs::BeforeSave(); });  // actors held by a pair let go: placed by their states again
+			GameThread::Part("Downed::BeforeSave", [&] { Downed::BeforeSave(); });  // our flags never in a save (back next frame while down)
+			GameThread::Part("Shots::BeforeSave", [&] { Shots::BeforeSave(); });  // our launches ended first: none is in the save
+			GameThread::Part("LooseObjects::BeforeSave", [&] { LooseObjects::BeforeSave(); });  // what a friend holds falls: no copy is saved keyframed
+			GameThread::Part("Beasts::BeforeSave", [&] { Beasts::BeforeSave(); });  // the records of NPCs changed for a friend's game are their own in every save
+			GameThread::Part("Changes::BeforeSave", [&] { Changes::BeforeSave(); });  // nothing of ours on NPCs kept unseen for a friend's game
+			GameThread::Part("Bosses::BeforeSave", [&] { Bosses::BeforeSave(); });  // nor what a script of a boss waited for here
+			GameThread::Part("OutOfSight::BeforeSave", [&] { OutOfSight::BeforeSave(); });  // nor on our own followers kept out of sight
+			GameThread::Part("LootSync::BeforeSave", [&] { LootSync::BeforeSave(MessageText(a_msg)); });  // our takes since the frame read while the spawns' bodies they came from are here
+			GameThread::Part("Horses::BeforeSave", [&] { Horses::BeforeSave(); });  // the last ridden horse in it is our player's own, not a friend's they borrowed
+			GameThread::Part("Followers::BeforeSave", [&] { Followers::BeforeSave(); });  // none told to wait or counted as hired for a friend is saved so
+			GameThread::Part("NpcSync::BeforeSave", [&] { NpcSync::BeforeSave(); });  // copies of spawns first: the stand-ins' save guard names them
+			GameThread::Part("WorldObjects::BeforeSave", [&] { WorldObjects::BeforeSave(); });  // what was lent to a stand-in for a friend's use is taken back first
+			GameThread::Part("Duels::BeforeSave", [&] { Duels::BeforeSave(); });  // what a duel's foe left burning on our player ends: none is in the save
+			GameThread::Part("RemotePlayers::BeforeSave", [&] { RemotePlayers::BeforeSave(); });
+			GameThread::Part("WorldClock::BeforeSave", [&] { WorldClock::BeforeSave(); });  // ... and our own timescale goes into it, not the session's
+			GameThread::Part("DropSync::BeforeSave", [&] { DropSync::BeforeSave(MessageText(a_msg)); });  // ... and no copy of a dropped item is in it, but our own items lying in the session are
 			break;
 		case SKSE::MessagingInterface::kDeleteGame:
 			logs::debug("Save: \"{}\" was deleted", MessageText(a_msg));
@@ -729,24 +747,38 @@ namespace
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
-		RemotePlayers::WriteCoSave(a_intf);
-		LootSync::WriteCoSave(a_intf);
-		DropSync::WriteCoSave(a_intf);
-		QuestSync::WriteCoSave(a_intf);
-		SharedRolls::WriteCoSave(a_intf);
-		QuestSync::WriteCaughtUp(a_intf);
-		Keeps::WriteCoSave(a_intf);
-		LootSync::WriteKept(a_intf);
-		HouseChests::WriteCoSave(a_intf);
-		Altars::WriteCoSave(a_intf);
-		Crossings::WriteCoSave(a_intf);
-		Held::WriteCoSave(a_intf);
-		ControlsBack::WriteCoSave(a_intf);
-		Fights::WriteCoSave(a_intf);
-		QuestGifts::WriteCoSave(a_intf);
-		WorldRecord::WriteCoSave(a_intf);
-		NpcSync::WriteCoSave(a_intf);
-		PutBy::WriteCoSave(a_intf);
+		GameThread::Part("RemotePlayers::WriteCoSave", [&] { RemotePlayers::WriteCoSave(a_intf); });
+		GameThread::Part("LootSync::WriteCoSave", [&] { LootSync::WriteCoSave(a_intf); });
+		GameThread::Part("DropSync::WriteCoSave", [&] { DropSync::WriteCoSave(a_intf); });
+		GameThread::Part("QuestSync::WriteCoSave", [&] { QuestSync::WriteCoSave(a_intf); });
+		GameThread::Part("SharedRolls::WriteCoSave", [&] { SharedRolls::WriteCoSave(a_intf); });
+		GameThread::Part("QuestSync::WriteCaughtUp", [&] { QuestSync::WriteCaughtUp(a_intf); });
+		GameThread::Part("Keeps::WriteCoSave", [&] { Keeps::WriteCoSave(a_intf); });
+		GameThread::Part("LootSync::WriteKept", [&] { LootSync::WriteKept(a_intf); });
+		GameThread::Part("HouseChests::WriteCoSave", [&] { HouseChests::WriteCoSave(a_intf); });
+		GameThread::Part("Altars::WriteCoSave", [&] { Altars::WriteCoSave(a_intf); });
+		GameThread::Part("Crossings::WriteCoSave", [&] { Crossings::WriteCoSave(a_intf); });
+		GameThread::Part("Held::WriteCoSave", [&] { Held::WriteCoSave(a_intf); });
+		GameThread::Part("ControlsBack::WriteCoSave", [&] { ControlsBack::WriteCoSave(a_intf); });
+		GameThread::Part("Fights::WriteCoSave", [&] { Fights::WriteCoSave(a_intf); });
+		GameThread::Part("QuestGifts::WriteCoSave", [&] { QuestGifts::WriteCoSave(a_intf); });
+		GameThread::Part("WorldRecord::WriteCoSave", [&] { WorldRecord::WriteCoSave(a_intf); });
+		GameThread::Part("NpcSync::WriteCoSave", [&] { NpcSync::WriteCoSave(a_intf); });
+		GameThread::Part("PutBy::WriteCoSave", [&] { PutBy::WriteCoSave(a_intf); });
+	}
+
+	// One record of the co-save, read under a guard of its own: should it fail, SKSE passes over what is left of it, and the next is
+	// read whole. Each reader takes first what is safe should it not come to its end.
+	template <class F>
+	void ReadRecord(std::uint32_t a_type, F&& a_read)
+	{
+		try {
+			a_read();
+		} catch (const std::exception& e) {
+			logs::error("Co-save: the record {:08X} failed as it was read: {}", a_type, e.what());
+		} catch (...) {
+			logs::error("Co-save: the record {:08X} failed as it was read", a_type);
+		}
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -755,121 +787,124 @@ namespace
 		std::uint32_t version = 0;
 		std::uint32_t length = 0;
 		while (a_intf->GetNextRecordInfo(type, version, length)) {
-			if (type == RemotePlayers::COSAVE_STANDINS) {
-				RemotePlayers::ReadCoSave(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_LOOT) {
-				ControlsBack::WasShared();  // written only for a world that was in a session, by older versions too
-				LootSync::ReadCoSave(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_HOUSES) {
-				LootSync::ReadCoSaveHouses(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_LIVES) {
-				LootSync::ReadCoSaveLives(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_OUT) {
-				LootSync::ReadCoSaveOut(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_DROPS) {
-				DropSync::ReadCoSave(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_OWED) {
-				DropSync::ReadOwed(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_NAMES) {
-				DropSync::ReadNames(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_MADE) {
-				DropSync::ReadMade(a_intf, version, length);
-			} else if (type == QuestSync::COSAVE_RUNS) {
-				QuestSync::ReadCoSave(a_intf, version, length);
-			} else if (type == SharedRolls::COSAVE_HARDER) {
-				SharedRolls::ReadCoSave(a_intf, version, length);
-			} else if (type == SharedRolls::COSAVE_GIFTS) {
-				SharedRolls::ReadGiftsCoSave(a_intf, version, length);
-			} else if (type == QuestSync::COSAVE_CAUGHT_UP) {
-				QuestSync::ReadCaughtUp(a_intf, version, length);
-			} else if (type == Keeps::COSAVE_KEEPS) {
-				Keeps::ReadCoSave(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_KEPT) {
-				LootSync::ReadKept(a_intf, version, length);
-			} else if (type == HouseChests::COSAVE_CHESTS) {
-				HouseChests::ReadCoSave(a_intf, version, length);
-			} else if (type == HouseChests::COSAVE_OWED) {
-				HouseChests::ReadOwed(a_intf, version, length);
-			} else if (type == Altars::COSAVE_ALTARS) {
-				Altars::ReadCoSave(a_intf, version, length);
-			} else if (type == Crossings::COSAVE_CROSSINGS) {
-				Crossings::ReadCoSave(a_intf, version, length);
-			} else if (type == Held::COSAVE_HELD) {
-				Held::ReadCoSave(a_intf, version, length);
-			} else if (type == ControlsBack::COSAVE_CONTROLS) {
-				ControlsBack::ReadCoSave(a_intf, version, length);
-			} else if (type == ControlsBack::COSAVE_SHARED) {
-				ControlsBack::ReadShared(a_intf, version, length);
-			} else if (type == Fights::COSAVE_FIGHTS) {
-				Fights::ReadCoSave(a_intf, version, length);
-			} else if (type == QuestGifts::COSAVE_GIFTS) {
-				QuestGifts::ReadCoSave(a_intf, version, length);
-			} else if (type == WorldRecord::COSAVE_WORLD) {
-				WorldRecord::ReadCoSave(a_intf, version, length);
-			} else if (type == NpcSync::COSAVE_HOMES) {
-				NpcSync::ReadCoSave(a_intf, version, length);
-			} else if (type == NpcSync::COSAVE_STOPS) {
-				NpcSync::ReadStops(a_intf, version, length);
-			} else if (type == PutBy::COSAVE_PUT_BY) {
-				PutBy::ReadCoSave(a_intf, version, length);
-			} else {
-				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
-			}
+			ReadRecord(type, [&] {
+				if (type == RemotePlayers::COSAVE_STANDINS) {
+					RemotePlayers::ReadCoSave(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_LOOT) {
+					ControlsBack::WasShared();  // written only for a world that was in a session, by older versions too
+					LootSync::ReadCoSave(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_HOUSES) {
+					LootSync::ReadCoSaveHouses(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_LIVES) {
+					LootSync::ReadCoSaveLives(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_OUT) {
+					LootSync::ReadCoSaveOut(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_DROPS) {
+					DropSync::ReadCoSave(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_OWED) {
+					DropSync::ReadOwed(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_NAMES) {
+					DropSync::ReadNames(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_MADE) {
+					DropSync::ReadMade(a_intf, version, length);
+				} else if (type == QuestSync::COSAVE_RUNS) {
+					QuestSync::ReadCoSave(a_intf, version, length);
+				} else if (type == SharedRolls::COSAVE_HARDER) {
+					SharedRolls::ReadCoSave(a_intf, version, length);
+				} else if (type == SharedRolls::COSAVE_GIFTS) {
+					SharedRolls::ReadGiftsCoSave(a_intf, version, length);
+				} else if (type == QuestSync::COSAVE_CAUGHT_UP) {
+					QuestSync::ReadCaughtUp(a_intf, version, length);
+				} else if (type == Keeps::COSAVE_KEEPS) {
+					Keeps::ReadCoSave(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_KEPT) {
+					LootSync::ReadKept(a_intf, version, length);
+				} else if (type == HouseChests::COSAVE_CHESTS) {
+					HouseChests::ReadCoSave(a_intf, version, length);
+				} else if (type == HouseChests::COSAVE_OWED) {
+					HouseChests::ReadOwed(a_intf, version, length);
+				} else if (type == Altars::COSAVE_ALTARS) {
+					Altars::ReadCoSave(a_intf, version, length);
+				} else if (type == Crossings::COSAVE_CROSSINGS) {
+					Crossings::ReadCoSave(a_intf, version, length);
+				} else if (type == Held::COSAVE_HELD) {
+					Held::ReadCoSave(a_intf, version, length);
+				} else if (type == ControlsBack::COSAVE_CONTROLS) {
+					ControlsBack::ReadCoSave(a_intf, version, length);
+				} else if (type == ControlsBack::COSAVE_SHARED) {
+					ControlsBack::ReadShared(a_intf, version, length);
+				} else if (type == Fights::COSAVE_FIGHTS) {
+					Fights::ReadCoSave(a_intf, version, length);
+				} else if (type == QuestGifts::COSAVE_GIFTS) {
+					QuestGifts::ReadCoSave(a_intf, version, length);
+				} else if (type == WorldRecord::COSAVE_WORLD) {
+					WorldRecord::ReadCoSave(a_intf, version, length);
+				} else if (type == NpcSync::COSAVE_HOMES) {
+					NpcSync::ReadCoSave(a_intf, version, length);
+				} else if (type == NpcSync::COSAVE_STOPS) {
+					NpcSync::ReadStops(a_intf, version, length);
+				} else if (type == PutBy::COSAVE_PUT_BY) {
+					PutBy::ReadCoSave(a_intf, version, length);
+				} else {
+					logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
+				}
+			});
 		}
 	}
 
 	void OnRevert(SKSE::SerializationInterface*)
 	{
-		PathTo::ForgetWorld("the game is reset");
-		Riding::ForgetWorld();
-		Furniture::ForgetWorld();
-		Pairs::ForgetWorld();
-		Downed::ForgetWorld();
-		Duels::ForgetWorld();
-		ControlsBack::ForgetWorld();
-		Awaited::ForgetWorld();
-		PutBy::ForgetWorld();
-		ShutIn::ForgetWorld();
-		QuestMends::ForgetWorld();
-		GuildEnd::ForgetWorld();
-		WayBack::ForgetWorld();
-		Knocks::ForgetWorld();
-		Minds::ForgetWorld();
-		Fights::ForgetWorld();
-		HitWord::ForgetWorld();
-		Bosses::ForgetWorld();
-		Dragons::ForgetWorld();
-		Changes::ForgetWorld();
-		LooseObjects::ForgetWorld();
-		Bodies::ForgetWorld();
-		Shots::ForgetWorld();
-		Party::ForgetWorld();
-		SkillXp::ForgetWorld();
-		PlayerHits::ForgetWorld();
-		Beasts::ForgetWorld();
-		Scenes::ForgetWorld();
-		Guards::ForgetWorld();
-		Apocrypha::ForgetWorld();
-		Followers::ForgetWorld();
-		Horses::ForgetWorld();
-		NpcSync::ForgetWorld();
-		Crime::ForgetWorld();
-		OpeningGhosts::ForgetWorld();
-		RemotePlayers::ForgetStandIns();
-		LootSync::RevertCoSave();
-		HouseChests::RevertCoSave();
-		Crossings::RevertCoSave();
-		Altars::RevertCoSave();
-		Held::RevertCoSave();
-		Houses::ForgetWorld();
-		PutBy::RevertCoSave();
-		DropSync::RevertCoSave();
-		QuestSync::RevertCoSave();
-		SharedRolls::RevertCoSave();
-		Keeps::RevertCoSave();
-		QuestGifts::RevertCoSave();
-		WorldRecord::RevertCoSave();
-		NpcSync::RevertCoSave();
+		GameThread::Part("PathTo::ForgetWorld", [&] { PathTo::ForgetWorld("the game is reset"); });
+		GameThread::Part("Riding::ForgetWorld", [&] { Riding::ForgetWorld(); });
+		GameThread::Part("Furniture::ForgetWorld", [&] { Furniture::ForgetWorld(); });
+		GameThread::Part("Pairs::ForgetWorld", [&] { Pairs::ForgetWorld(); });
+		GameThread::Part("Downed::ForgetWorld", [&] { Downed::ForgetWorld(); });
+		GameThread::Part("Duels::ForgetWorld", [&] { Duels::ForgetWorld(); });
+		GameThread::Part("ControlsBack::ForgetWorld", [&] { ControlsBack::ForgetWorld(); });
+		GameThread::Part("Awaited::ForgetWorld", [&] { Awaited::ForgetWorld(); });
+		GameThread::Part("PutBy::ForgetWorld", [&] { PutBy::ForgetWorld(); });
+		GameThread::Part("ShutIn::ForgetWorld", [&] { ShutIn::ForgetWorld(); });
+		GameThread::Part("QuestMends::ForgetWorld", [&] { QuestMends::ForgetWorld(); });
+		GameThread::Part("GuildEnd::ForgetWorld", [&] { GuildEnd::ForgetWorld(); });
+		GameThread::Part("WayBack::ForgetWorld", [&] { WayBack::ForgetWorld(); });
+		GameThread::Part("Knocks::ForgetWorld", [&] { Knocks::ForgetWorld(); });
+		GameThread::Part("Minds::ForgetWorld", [&] { Minds::ForgetWorld(); });
+		GameThread::Part("Fights::ForgetWorld", [&] { Fights::ForgetWorld(); });
+		GameThread::Part("HitWord::ForgetWorld", [&] { HitWord::ForgetWorld(); });
+		GameThread::Part("Bosses::ForgetWorld", [&] { Bosses::ForgetWorld(); });
+		GameThread::Part("Dragons::ForgetWorld", [&] { Dragons::ForgetWorld(); });
+		GameThread::Part("Changes::ForgetWorld", [&] { Changes::ForgetWorld(); });
+		GameThread::Part("LooseObjects::ForgetWorld", [&] { LooseObjects::ForgetWorld(); });
+		GameThread::Part("Bodies::ForgetWorld", [&] { Bodies::ForgetWorld(); });
+		GameThread::Part("Shots::ForgetWorld", [&] { Shots::ForgetWorld(); });
+		GameThread::Part("Party::ForgetWorld", [&] { Party::ForgetWorld(); });
+		GameThread::Part("SkillXp::ForgetWorld", [&] { SkillXp::ForgetWorld(); });
+		GameThread::Part("PlayerHits::ForgetWorld", [&] { PlayerHits::ForgetWorld(); });
+		GameThread::Part("Effects::ForgetWorld", [&] { Effects::ForgetWorld(); });
+		GameThread::Part("Beasts::ForgetWorld", [&] { Beasts::ForgetWorld(); });
+		GameThread::Part("Scenes::ForgetWorld", [&] { Scenes::ForgetWorld(); });
+		GameThread::Part("Guards::ForgetWorld", [&] { Guards::ForgetWorld(); });
+		GameThread::Part("Apocrypha::ForgetWorld", [&] { Apocrypha::ForgetWorld(); });
+		GameThread::Part("Followers::ForgetWorld", [&] { Followers::ForgetWorld(); });
+		GameThread::Part("Horses::ForgetWorld", [&] { Horses::ForgetWorld(); });
+		GameThread::Part("NpcSync::ForgetWorld", [&] { NpcSync::ForgetWorld(); });
+		GameThread::Part("Crime::ForgetWorld", [&] { Crime::ForgetWorld(); });
+		GameThread::Part("OpeningGhosts::ForgetWorld", [&] { OpeningGhosts::ForgetWorld(); });
+		GameThread::Part("RemotePlayers::ForgetStandIns", [&] { RemotePlayers::ForgetStandIns(); });
+		GameThread::Part("LootSync::RevertCoSave", [&] { LootSync::RevertCoSave(); });
+		GameThread::Part("HouseChests::RevertCoSave", [&] { HouseChests::RevertCoSave(); });
+		GameThread::Part("Crossings::RevertCoSave", [&] { Crossings::RevertCoSave(); });
+		GameThread::Part("Altars::RevertCoSave", [&] { Altars::RevertCoSave(); });
+		GameThread::Part("Held::RevertCoSave", [&] { Held::RevertCoSave(); });
+		GameThread::Part("Houses::ForgetWorld", [&] { Houses::ForgetWorld(); });
+		GameThread::Part("PutBy::RevertCoSave", [&] { PutBy::RevertCoSave(); });
+		GameThread::Part("DropSync::RevertCoSave", [&] { DropSync::RevertCoSave(); });
+		GameThread::Part("QuestSync::RevertCoSave", [&] { QuestSync::RevertCoSave(); });
+		GameThread::Part("SharedRolls::RevertCoSave", [&] { SharedRolls::RevertCoSave(); });
+		GameThread::Part("Keeps::RevertCoSave", [&] { Keeps::RevertCoSave(); });
+		GameThread::Part("QuestGifts::RevertCoSave", [&] { QuestGifts::RevertCoSave(); });
+		GameThread::Part("WorldRecord::RevertCoSave", [&] { WorldRecord::RevertCoSave(); });
+		GameThread::Part("NpcSync::RevertCoSave", [&] { NpcSync::RevertCoSave(); });
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.

@@ -4258,6 +4258,7 @@ namespace QuestSync
 		}
 		if (!a_intf->OpenRecord(COSAVE_RUNS, COSAVE_RUNS_VERSION)) {
 			logs::warn("Co-save: could not open the quest runs record");
+			GameThread::SaveFailed();
 			return;
 		}
 		const auto count = static_cast<std::uint32_t>(ran.size());
@@ -4279,8 +4280,8 @@ namespace QuestSync
 		for (std::uint32_t i = 0; i < count; ++i) {
 			RE::FormID id = 0;
 			if (a_intf->ReadRecordData(&id, sizeof(id)) != sizeof(id)) {
-				logs::warn("Co-save: the quest runs record ended early");
-				return;
+				logs::warn("Co-save: the quest runs record ended early: {} of {} read", i, count);
+				break;
 			}
 			RE::FormID resolved = 0;
 			if (a_intf->ResolveFormID(id, resolved) && resolved != 0) {
@@ -4310,6 +4311,7 @@ namespace QuestSync
 		}
 		if (!a_intf->OpenRecord(COSAVE_CAUGHT_UP, COSAVE_CAUGHT_UP_VERSION)) {
 			logs::warn("Co-save: could not open the record of the quests caught up");
+			GameThread::SaveFailed();
 			return;
 		}
 		const auto count = static_cast<std::uint32_t>(rows.size());

@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "SharedRoll.h"
 #include "game/CallHook.h"
+#include "game/GameThread.h"
 #include "game/RollRules.h"
 #include "net/FormsCommand.h"
 
@@ -911,6 +912,7 @@ namespace SharedRolls
 			const auto bytes = RollRules::WriteGifts(gifts, PluginOf);
 			if (!a_intf->OpenRecord(COSAVE_GIFTS, RollRules::GIFTS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 				logs::warn("Co-save: could not write the list of NPCs our player gave to or took from: after a load of this save one may be turned, and a gift lost");
+				GameThread::SaveFailed();
 				return;
 			}
 			logs::info("Co-save: {} NPC(s) our player gave to or took from are noted, to be left as they are{}", (std::min)(gifts.list.size(), RollRules::MAX_PUT_BACK),
@@ -920,7 +922,7 @@ namespace SharedRolls
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		WriteGiftsRecord(a_intf);
+		GameThread::Part("Rolls: whom our player gave to, into a save", [&] { WriteGiftsRecord(a_intf); });
 		std::vector<RollRules::Harder> all;
 		{
 			std::lock_guard guard{ lock };
@@ -932,6 +934,7 @@ namespace SharedRolls
 		const auto bytes = RollRules::WritePutBacks(all, PluginOf);
 		if (!a_intf->OpenRecord(COSAVE_HARDER, RollRules::PUT_BACK_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write the list of NPCs a session rolled above our level");
+			GameThread::SaveFailed();
 			return;
 		}
 		logs::info("Co-save: {} NPC(s) a session rolled above our level are noted, to be put back", all.size());
@@ -967,6 +970,10 @@ namespace SharedRolls
 
 	void ReadGiftsCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
+		{
+			std::lock_guard guard{ lock };
+			book.TouchedAre({}, true);  // until the list is read: none is turned, and no gift lost
+		}
 		std::vector<std::uint8_t> bytes;
 		if (a_length <= RollRules::MAX_GIFTS_BYTES) {
 			bytes.resize(a_length);

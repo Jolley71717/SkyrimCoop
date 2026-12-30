@@ -4064,6 +4064,7 @@ namespace RemotePlayers
 		}
 		if (!a_intf->OpenRecord(COSAVE_STANDINS, COSAVE_STANDINS_VERSION)) {
 			logs::warn("Co-save: could not open the stand-ins record");
+			GameThread::SaveFailed();
 			return;
 		}
 		// Version 2: the count, then each actor's form id and its base's.

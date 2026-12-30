@@ -4,6 +4,7 @@
 #include "DevLine.h"
 #include "Text.h"
 #include "game/Altars.h"
+#include "game/GameThread.h"
 #include "game/HeldRules.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
@@ -673,6 +674,7 @@ namespace Held
 		}
 		if (!a_intf->OpenRecord(COSAVE_HELD, COSAVE_HELD_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write how the things that hold an item stand");
+			GameThread::SaveFailed();
 		}
 	}
 

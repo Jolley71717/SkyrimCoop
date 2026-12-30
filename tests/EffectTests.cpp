@@ -566,6 +566,59 @@ TEST("effect rules: an effect told and come back, its NPC ours on the way, is no
 	CHECK(!book.Back(1, 0x100, t0));
 }
 
+TEST("effect rules: one that waits for its NPC is put on once the NPC is ours, and never in a world loaded meanwhile")
+{
+	using namespace EffectRules;
+	const Clock::time_point t0{ std::chrono::hours(1) };
+	Taking<int>             taking;
+	std::vector<int>        put, lost;
+	bool                    ours = false;
+	const auto              look = [&](Clock::time_point a_now) {
+		taking.Look(a_now, [&](int) { return ours; }, [&](int a_one) { put.push_back(a_one); }, [&](int a_one) { lost.push_back(a_one); });
+	};
+	taking.Wait(1, t0 + std::chrono::seconds{ 3 });
+	look(t0);
+	CHECK((put.empty() && lost.empty()));
+	ours = true;
+	look(t0 + std::chrono::seconds{ 1 });
+	look(t0 + std::chrono::seconds{ 2 });
+	CHECK((put == std::vector{ 1 } && lost.empty()));  // once
+	ours = false;
+	taking.Wait(2, t0 + std::chrono::seconds{ 3 });
+	look(t0 + std::chrono::seconds{ 3 });
+	CHECK((put.size() == 1 && lost == std::vector{ 2 }));
+	// Asked for, then another save is loaded, and the word that the NPC is ours is read in the first frame there.
+	taking.Wait(3, t0 + std::chrono::seconds{ 6 });
+	taking.Forget();
+	ours = true;
+	look(t0 + std::chrono::seconds{ 5 });
+	CHECK((put.size() == 1 && lost.size() == 1));
+	while (!taking.Full()) {
+		taking.Wait(4, t0);
+	}
+	taking.Forget();
+	CHECK(!taking.Full());
+
+	// The game's side: a load, a new game and the reset let go of all that is of the world, and the session's end of that too.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto effects = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Effects.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = effects.find(a_head);
+		return from == std::string::npos ? std::string{} : effects.substr(from, effects.find("\n\t}\n", from) - from);
+	};
+	for (const char* gone : { "noted.clear();", "fails.clear();", "slowNoted.reset();", "looksNoted.clear();", "taking.Forget();", "lookBook.Clear();", "repeats.Clear();", "levels.Clear();", "toldOf.Clear();" }) {
+		CHECK(body("\tvoid ForgetWorld()").contains(gone));
+	}
+	CHECK(body("\tvoid Clear()").contains("ForgetWorld();"));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	std::size_t lists = 0;
+	for (auto at = main.find("Effects::ForgetWorld();"); at != std::string::npos; at = main.find("Effects::ForgetWorld();", at + 1)) {
+		++lists;
+	}
+	CHECK(lists == 3);
+}
+
 TEST("effect rules: the game's side keeps what is only told apart, and leaves out the second telling")
 {
 	const auto root = SourceTree::Root();

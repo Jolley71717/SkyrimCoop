@@ -278,6 +278,7 @@ notice.steam_down = Tu Steam ha perdido la conexión con los servidores de Steam
 notice.steam_back = Steam vuelve a estar conectado. Intentando volver a entrar.
 notice.gave_up = No se ha podido volver a la sesión. Únete a tu amigo desde el menú de SkyrimCoop para intentarlo otra vez.
 notice.broke = Una parte de SkyrimCoop ha fallado. La sesión ha terminado y tu partida continúa.
+notice.save_trouble = Algo ha fallado al guardar. Conserva también tu partida anterior y envíanos un informe de error, por favor.
 notice.server_broke = La sesión que has creado ha fallado y ha terminado para todos. Tu partida continúa y puedes crear otra.
 notice.skipped = SkyrimCoop ha omitido algo de la sesión que no pudo leer. Puede que falte algo en tu partida.
 notice.loot_left_out = SkyrimCoop no pudo mover un objeto como lo hizo un amigo. Puede que falte o que esté dos veces.

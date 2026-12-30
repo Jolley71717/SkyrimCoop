@@ -278,6 +278,7 @@ notice.steam_down = Seu Steam perdeu a conexão com os servidores do Steam. Voc�
 notice.steam_back = O Steam está conectado de novo. Tentando voltar.
 notice.gave_up = Não foi possível voltar à sessão. Entre no jogo do seu amigo pelo menu do SkyrimCoop para tentar mais uma vez.
 notice.broke = Uma parte do SkyrimCoop falhou. A sessão foi encerrada e seu jogo continua.
+notice.save_trouble = Algo deu errado ao salvar. Guarde também o jogo salvo anterior e nos envie um relatório de bug, por favor.
 notice.server_broke = A sessão que você hospeda falhou e foi encerrada para todos. Seu jogo continua e você pode hospedar outra.
 notice.skipped = O SkyrimCoop deixou de fora algo da sessão que não pôde ler. Pode faltar algo no seu jogo.
 notice.loot_left_out = O SkyrimCoop não conseguiu mover um item como um amigo fez. Ele pode faltar ou estar em dobro.

@@ -66,7 +66,9 @@ namespace GameThread
 	}
 
 	// A part of the tick under its own guard: when it fails (throws), the parts after it run all the same. Said once with its
-	// name. a_name: as Stage's.
+	// name. a_name: as Stage's. So too a module's turn at a load, a new game, a save or the game's reset (main.cpp), which are on the
+	// main thread as the tick is and never at the same time. What is thrown is caught, and nothing else: a fault inside the engine
+	// (an access violation) ends the game as ever.
 	template <class F>
 	void Part(const char* a_name, F&& a_run)
 	{
@@ -99,4 +101,10 @@ namespace GameThread
 	[[nodiscard]] bool Broken();
 	// A session begins or is over: failures are counted and said afresh.
 	void ForgetFailures();
+
+	// A save (SaveTrouble.h): it begins; something of it failed (a part's failure says so itself); it is over, and whether the player
+	// is to be told that something did.
+	void               SaveBegun();
+	void               SaveFailed();
+	[[nodiscard]] bool SaveOver();
 }
