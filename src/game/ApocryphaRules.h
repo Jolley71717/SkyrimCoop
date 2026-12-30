@@ -152,19 +152,84 @@ namespace ApocryphaRules
 
 	// The marker a Black Book puts where its reader stands, and sends them back to. In the game of one who never read, it lies in
 	// a cell of markers nobody can leave. Whether a move to a friend puts it where our player stands: they are not in
-	// Apocrypha (there it is already the place they came from).
-	[[nodiscard]] constexpr bool PlacesWayHome(bool a_there) { return !a_there; }
+	// Apocrypha (there it is already the place they came from), nor in that cell.
+	[[nodiscard]] constexpr bool PlacesWayHome(bool a_there, bool a_amongMarkers) { return !a_there && !a_amongMarkers; }
+
+	// Who came to Apocrypha by another way than a book or such a move has the way home still in that cell, and whoever took it stands
+	// there, in the save too. So it is mended wherever they are found so, in a session or not: the marker is put at a place outside,
+	// and our player is sent to it.
+	struct Place
+	{
+		bool there = false;          // our player is in Apocrypha
+		bool amongMarkers = false;   // ... or in the cell of markers
+		bool homeAmong = false;      // the way home leads into that cell
+		bool scripted = false;       // a script holds our player's controls: it may have them there on purpose
+		bool halted = false;         // the game stands still, or our player is in a scene
+	};
+	enum class Mend : std::uint8_t
+	{
+		kNothing,
+		kMarker,  // put the way home outside
+		kPlayer,  // send our player there
+	};
+	class WayHome
+	{
+	public:
+		static constexpr auto STAYS = 5s;     // of play in that cell, with their controls: nothing is about to take them on
+		static constexpr auto AT_MOST = 2min;  // of play there, whoever holds their controls, but for a scene
+
+		Mend Look(const Place& a_at, Clock::time_point a_now)
+		{
+			const auto step = last ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
+			last = a_now;
+			if (a_at.there) {
+				stayed = among = {};
+				return a_at.homeAmong ? Mend::kMarker : Mend::kNothing;  // a book puts it outside before it takes its reader in
+			}
+			stayed = a_at.amongMarkers && !a_at.scripted && !a_at.halted ? stayed + step : Clock::duration{ 0 };
+			among = a_at.amongMarkers ? among + (a_at.halted ? Clock::duration{ 0 } : step) : Clock::duration{ 0 };
+			if (stayed < STAYS && among < AT_MOST) {
+				return Mend::kNothing;
+			}
+			if (a_at.homeAmong) {
+				return Mend::kMarker;  // first, and at the next look our player
+			}
+			stayed = among = {};
+			return Mend::kPlayer;
+		}
+		void Forget() { *this = {}; }
+
+	private:
+		std::optional<Clock::time_point> last;
+		Clock::duration                  stayed{};
+		Clock::duration                  among{};
+	};
 
 	// Miraak's quest holds no reader from the ride to him until his book rises, so that who goes down at his summit is not taken home
 	// out of the fight. A friend's game may never have made the ride's stage. By this game's own quest, not the session's: its own
 	// book rises by it, and makes our player the reader. Only at his summit: another Black Book read meanwhile is as ever.
-	[[nodiscard]] constexpr bool ReaderLeftOut(bool a_atSummit, bool a_rides, bool a_fight, bool a_rises) { return a_atSummit && (a_rides || a_fight) && !a_rises; }
+	// The ride's stage alone is not enough there: it is made in every friend's game, and one on foot whose friend is lost before the
+	// fight's would be shut in, with no fight and no risen book. On foot before the fight they are held as anywhere: nobody there is
+	// hostile yet, and who goes down all the same is taken home, from where the book leads back to the summit (330 has set it so).
+	[[nodiscard]] constexpr bool ReaderLeftOut(bool a_atSummit, bool a_rides, bool a_fight, bool a_rises, bool a_flyingMount)
+	{
+		return a_atSummit && !a_rises && (a_fight || (a_rides && a_flyingMount));
+	}
 
 	// Miraak's own Black Book takes its reader's controls and, unlike the others, is not told to give them back: the first visit's
 	// scene does that, and its end (a stage of DLC2MQ02) tells the book to do it from then on. In the game of one who was not at that
 	// visit the book was never told, and on the way home from his summit nothing gives them back. As it rises there (RISES) that scene
 	// is long over, so it is told here.
 	[[nodiscard]] constexpr bool TellsBook(bool a_there, bool a_rises, bool a_givesBack) { return a_there && a_rises && !a_givesBack; }
+
+	// Alone, on the dragon's back to him: the game means to hold no reader, and no friend needs one. In a session a friend may be in
+	// another book's part of that world meanwhile, and has to get out of it. The ride's stage alone does not say who rides: it is made
+	// for every friend (QuestRules::FREES), whose own game may be anywhere there. The game sets it once its player is on a flying mount,
+	// and takes the ride for over when they are on none (its scene 0401FB96), so that is asked too.
+	[[nodiscard]] constexpr bool RidesAlone(bool a_session, bool a_inWorld, bool a_rides, bool a_rises, bool a_flyingMount)
+	{
+		return !a_session && a_inWorld && a_rides && !a_rises && a_flyingMount;
+	}
 
 	enum class Hold : std::uint8_t
 	{
@@ -175,6 +240,8 @@ namespace ApocryphaRules
 
 	// The Black Books' own quest sends home only whom it holds as its reader, and it takes no friend who came another way: the book
 	// would take their controls and leave them there. Whether to have it hold our player now, or nobody (ReaderLeftOut).
+	// Alone too: the session may have ended before they were held, and where that quest does not run (a guest whose own story never
+	// came to Solstheim) a save forgets whom it held, a book's own reader as well.
 	// One who leaves by a move to a friend, not by a book, is its reader still, and the quest answers the next time they go down,
 	// wherever that is: it takes them "home" and gives them their controls in the middle of it. So it is to let go of them.
 	class Reader
@@ -183,26 +250,29 @@ namespace ApocryphaRules
 		static constexpr auto AGAIN = 5s;  // the script machine answers later
 		static constexpr auto AWAY = 30s;  // of play: a book just read holds its reader before they are there, and its own way out ends after it
 
-		// a_session: whom no book brought is held in one alone. a_paused: the game stands still, and its scripts.
-		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now, bool a_session = true, bool a_paused = false)
+		// a_paused: the game stands still, and its scripts. a_scripted: a script holds our player's controls, as a book's does from its
+		// first page till it is done with its reader. a_ridesAlone: RidesAlone.
+		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now, bool a_paused = false, bool a_scripted = false, bool a_ridesAlone = false)
 		{
-			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
+			const auto step = last && !a_paused && !a_scripted ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
 			last = a_now;
 			away = !a_there && a_held ? away + step : Clock::duration{ 0 };
 			if (away >= AWAY) {
 				away = {};  // refused, or not done: once more after the same wait
 				return Hold::kLetGo;
 			}
-			if (!a_session || !a_there || a_held != a_leftOut || (asked && a_now - *asked < AGAIN)) {
+			if (!a_there || a_held != a_leftOut || (!a_held && (a_scripted || a_ridesAlone)) || (asked && a_leftOut == askedLeftOut && a_now - *asked < AGAIN)) {
 				return Hold::kNothing;
 			}
 			asked = a_now;
+			askedLeftOut = a_leftOut;  // the other ask does not wait for this one: the fight may begin as they are held
 			return a_leftOut ? Hold::kLetGo : Hold::kHold;
 		}
 		void Forget() { *this = {}; }
 
 	private:
 		std::optional<Clock::time_point> asked;
+		bool                             askedLeftOut = false;
 		std::optional<Clock::time_point> last;
 		Clock::duration                  away{};  // held, and not there
 	};

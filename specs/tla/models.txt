@@ -55,3 +55,14 @@ QuestReset_Calm.cfg      QuestReset 10  pass
 QuestReset_NoBarrier.cfg QuestReset 5   violates BookIsOfOneWorld
 QuestReset_TwoLoads.cfg  QuestReset 5   violates ReportsTakenAtRest
 QuestReset_FixTwoLoads.cfg QuestReset 15 pass
+# BlackBook (a player's way into Apocrypha and home, through saves and loads)
+BlackBook_Calm.cfg       BlackBook  5   pass
+BlackBook_Follow.cfg     BlackBook  5   violates NoDeadEnd
+BlackBook_FixFollow.cfg  BlackBook  5   pass
+BlackBook_OtherWay.cfg   BlackBook  5   violates NoDeadEnd
+BlackBook_SlowExit.cfg   BlackBook  5   violates NoDeadEnd
+BlackBook_Fix.cfg        BlackBook  5   pass
+BlackBook_OldSave.cfg    BlackBook  5   violates ComesRight
+BlackBook_FixOldSave.cfg BlackBook  5   pass
+BlackBook_NoQuest.cfg    BlackBook  5   violates NoDeadEnd
+BlackBook_FixNoQuest.cfg BlackBook  5   pass

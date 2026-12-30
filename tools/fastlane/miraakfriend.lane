@@ -77,7 +77,7 @@ expect reply 'movement=1 .*controls=' -- check: our player is not held by it
 dev console setstage DLC2MQ06 400 -- scene: the fight
 wait 12 -- longer than the reader would take to be held again
 dev apocrypha
-expect reply '^there=1 .* reader=0 .* fought=1 paid=0 .* held=1$' -- check: not held again: who goes down here is not taken home
+expect reply '^there=1 .* reader=0 .* fought=1 paid=0 .* held=2$' -- check: held by the book on foot after the ride's stage (330 lets go), and let go of in the fight: who goes down here is not taken home
 dev downed
 expect reply 'movement=1 .*controls=' -- scene: our player is free to move
 step dies
