@@ -1443,6 +1443,32 @@ namespace LootRules
 		std::uint64_t           othersId = 0;
 	};
 
+	// Another world is taken from a save, or a new one begins: a_take tells the ledger where that world is (Ledger::Loaded) and what waits
+	// in it. Until that is done the ledger is that of a world whose record can't be read, and should a_take fail it stays that one,
+	// with nothing waiting: the session is asked for every move. The world before's, kept, would go into the next save, and its
+	// moves would never be asked for again. a_ask: we are in a session, so the ask goes out from the world (Ledger::Begin).
+	template <class Take>
+	void TakeWorld(Ledger& a_ledger, Waiting& a_waiting, bool a_ask, Clock::time_point a_now, Take&& a_take)
+	{
+		const auto nothing = [&] {
+			a_waiting.Clear();
+			a_ledger.Loaded({}, {}, a_now, false);
+			if (a_ask) {
+				a_ledger.Begin();
+			}
+		};
+		nothing();
+		try {
+			a_take();
+		} catch (...) {
+			nothing();
+			throw;
+		}
+		if (a_ask) {
+			a_ledger.Begin();
+		}
+	}
+
 	// ---- the emptied marker -------------------------------------------------------------------------------------------
 
 	// Each game rolls a chest's and a body's leveled loot on its own, so the same holder holds different things in two

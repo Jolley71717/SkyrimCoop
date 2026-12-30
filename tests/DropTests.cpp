@@ -16,6 +16,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1506,6 +1507,128 @@ TEST("drop placing: one the co-save keeps whole comes back anywhere but in the s
 	// The same answer as for those that lie in the save's world, so neither way loses or doubles one.
 	for (const std::uint64_t session : { 0, 7, 8 }) {
 		CHECK(DropRules::OwedAtLoad(session, 7) == (DropRules::JudgeAtLoad(true, true, false, session, 7) == DropRules::AtLoad::kKeep));
+	}
+}
+
+// A save never goes without one of our items: placed in its world, or kept whole beside it, once each, whatever fails.
+TEST("drop placing: should the placing for a save fail on its way, every one of ours is owed, once")
+{
+	std::vector<Protocol::DroppedItem> items(3);
+	for (std::size_t i = 0; i < items.size(); ++i) {
+		items[i].nonce = i + 1;
+	}
+	for (std::size_t at = 0; at <= items.size(); ++at) {
+		std::vector<Protocol::DroppedItem> owed;
+		std::size_t                        undone = 0;
+		std::size_t                        placed = 0;
+		bool                               thrown = false;
+		try {
+			DropRules::PlacedOrOwed(items, owed, [&](const std::vector<Protocol::DroppedItem>& a_items) {
+				for (std::size_t i = 0; i < a_items.size(); ++i) {
+					if (i == at) {
+						throw std::runtime_error("planted");
+					}
+					if (i == 1) {
+						owed.push_back(a_items[i]);  // no place for this one
+					} else {
+						++placed;
+					}
+				}
+			}, [&] { ++undone; });
+		} catch (const std::exception&) {
+			thrown = true;
+		}
+		const bool failed = at < items.size();
+		CHECK(thrown == failed);
+		CHECK(undone == (failed ? 1u : 0u));
+		REQUIRE(owed.size() == (failed ? 3u : 1u));
+		CHECK(placed == (failed ? (std::min<std::size_t>)(at, 1) : 2u));
+		if (failed) {
+			for (std::size_t i = 0; i < owed.size(); ++i) {
+				CHECK(owed[i].nonce == i + 1);
+			}
+		}
+	}
+}
+
+TEST("drop kept: one whose turn at a load fails goes on waiting in every save, and the others have theirs")
+{
+	const auto item = [](std::uint64_t a_nonce) {
+		Protocol::DroppedItem one;
+		one.nonce = a_nonce;
+		one.base = 0x1397E;
+		return std::optional{ one };
+	};
+	const auto named = [](bool a_waits) {
+		DropRules::Kept kept;
+		kept.names[0] = { "Skyrim.esm", 0x1397E };
+		kept.waits = a_waits;
+		return kept;
+	};
+	std::vector<std::uint64_t>   back;
+	std::vector<DropRules::Kept> waiting;
+	const auto                   turn = [&](DropRules::Kept& a_kept) {
+		if (a_kept.item.nonce == 2) {
+			throw std::runtime_error("planted");
+		}
+		if (a_kept.item.nonce == 3) {
+			return false;  // its mod is gone
+		}
+		back.push_back(a_kept.item.nonce);
+		return true;
+	};
+	const std::vector<std::optional<Protocol::DroppedItem>> items{ item(1), item(2), item(3), std::nullopt, item(5) };
+	CHECK(DropRules::EachOwed(items, { named(false), named(false), named(true), named(true), named(false) }, false, true, waiting, turn) == 1u);
+	CHECK((back == std::vector<std::uint64_t>{ 1, 5 }));
+	REQUIRE(waiting.size() == 2u);
+	CHECK((waiting[0].item.nonce == 2u && waiting[0].waits && waiting[0].item.base == 0x1397Eu && waiting[0].names[0].plugin == "Skyrim.esm"));
+	CHECK((waiting[1].item.nonce == 3u && waiting[1].waits));
+	// In the session they lie in, only those that wait have a turn.
+	back.clear();
+	waiting.clear();
+	CHECK(DropRules::EachOwed(items, { named(false), named(false), named(true), named(true), named(false) }, false, false, waiting, turn) == 0u);
+	CHECK(back.empty());
+	REQUIRE(waiting.size() == 1u);
+	CHECK(waiting[0].item.nonce == 3u);
+	// Names cut short: one without its names is taken to wait. A save of a version that wrote none says nothing of the kind.
+	back.clear();
+	waiting.clear();
+	(void)DropRules::EachOwed(items, { named(false) }, true, false, waiting, turn);
+	CHECK((back == std::vector<std::uint64_t>{ 5 }));
+	CHECK(waiting.size() == 2u);
+	back.clear();
+	waiting.clear();
+	(void)DropRules::EachOwed(items, {}, false, false, waiting, turn);
+	CHECK((back.empty() && waiting.empty()));
+}
+
+TEST("drops, the game side: at a load the last world's go first, and before a save each step has a guard of its own")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		return from == std::string::npos ? std::string{} : code.substr(from, code.find("\n\t}\n", from) - from);
+	};
+	const auto load = body("void AfterLoad(");
+	const auto first = load.find("GameThread::Part(");
+	REQUIRE(first != std::string::npos);
+	for (const std::string_view gone : { "record.Clear();", "waiting.clear();", "owed.clear();", "savedOut.clear();", "returns.clear();", "saves.Clear();" }) {
+		CHECK(load.find(gone) < first);
+	}
+	CHECK(load.find("DropRules::EachOwed(") > load.find("GameThread::Part(\"Drops: what the save names\""));
+	// Before the save, on the function's own level: nothing that can throw stands between the guards and the placing.
+	const auto save = body("void BeforeSave(");
+	const auto place = save.find("GameThread::Part(\"Drops: ours placed for a save\", [] { PlaceForSave(); });");
+	REQUIRE(place != std::string::npos);
+	for (const std::string_view step : { "SaveFile(a_name)", "TendReturns();", "TendPending(", "FinishGrants(", "BaseOf(", "Bury(", "TendGraveyard(", "TendAway();" }) {
+		const auto at = save.find(step);
+		REQUIRE((at != std::string::npos && at < place));
+		const auto line = save.rfind('\n', at) + 1;
+		const auto guard = save.rfind("GameThread::Part(", at);
+		CHECK(guard != std::string::npos);
+		CHECK((guard > line || save.substr(line).starts_with("\t\t\t")));  // inside one, not after it
 	}
 }
 

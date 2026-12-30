@@ -2068,39 +2068,43 @@ namespace LootSync
 			logs::warn("Loot: the load failed; the ledger stays as it was (next {})", ledger.Saved().next);
 			return;
 		}
-		Forget();
-		const auto mark = loadedMark.value_or(LootRules::Ledger::Mark{});
+		// What was read is taken here, whatever comes of it: none of it is the next load's.
+		const auto saved = std::exchange(loadedMark, std::nullopt);
+		const auto moves = std::exchange(loadedWaiting, {});
+		const auto outRead = std::exchange(loadedOut, std::nullopt);
+		const auto name = std::exchange(loadingName, {});
+		const bool unread = std::exchange(loadedUnread, false);
+		const bool outThere = std::exchange(loadedOutThere, false);
+		LootRules::OutAtSave out;
 		using From = LootRules::OutAtSave::From;
-		const auto out = LootRules::JudgeOut(std::exchange(loadedOutThere, false), std::exchange(loadedOut, std::nullopt), mark, saveBook.Of(std::exchange(loadingName, {}), mark), Identity::Get());
-		ledger.Loaded(mark, out.moves, Clock::now(), !loadedUnread && out.Known());
-		guessed = loadedMark && out.from == From::kNowhere;
+		taken.Clear();
+		guessed = false;
+		// The world is the save's from now: moves passed on are held from this moment (the loading screen still up, the
+		// ask not sent yet), so the catch-up asked from the save's ledger brings them with the ones before.
+		LootRules::TakeWorld(ledger, waiting, ourId != 0, Clock::now(), [&] {
+			Forget();
+			const auto mark = saved.value_or(LootRules::Ledger::Mark{});
+			out = LootRules::JudgeOut(outThere, outRead, mark, saveBook.Of(name, mark), Identity::Get());
+			ledger.Loaded(mark, out.moves, Clock::now(), !unread && out.Known());
+			guessed = saved && out.from == From::kNowhere;
+			const auto now = Clock::now();
+			for (const auto& move : moves) {
+				Wait(move, now, {});  // one not made, and in the save's number all the same: none may be missing here
+			}
+		});
+		HouseChests::Unanswered(ledger.StillOut());
 		if (out.from == From::kIgnored) {
 			logs::warn("Loot: this save's record of our moves still on their way is of another ledger, or can't be read, and is left out: none of our moves is taken back, so a thing may be there twice, and none is lost");
 		} else if (out.from == From::kAnothers) {
 			logs::info("Loot: this save was made by another player: none of our moves was on its way in it, and theirs are theirs to send");
 		}
-		waiting.Clear();
-		taken.Clear();
-		const auto now = Clock::now();
-		for (const auto& move : loadedWaiting) {
-			Wait(move, now, {});
-		}
-		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder, {} of ours not numbered yet{}", loadedMark ? "the save's" : "none",
-			ledger.Saved().next, loadedWaiting.size(), ledger.StillOut().size(),
+		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder, {} of ours not numbered yet{}", saved ? "the save's" : "none",
+			ledger.Saved().next, moves.size(), ledger.StillOut().size(),
 			out.from == From::kRecord ? " (the save says so)" :
 			out.from == From::kAnothers ? " (another player's save)" :
 			out.from == From::kPage   ? " (this run of the game remembers)" :
 			guessed                   ? " (the save has no record of them, and is not of this run of the game: whether any were on their way as it was made is not known)" :
 										"");
-		loadedMark.reset();
-		loadedWaiting.clear();
-		loadedUnread = false;
-		HouseChests::Unanswered(ledger.StillOut());
-		if (ourId != 0) {
-			// The world is the save's from now: moves passed on are held from this moment (the loading screen still up, the
-			// ask not sent yet), so the catch-up asked from the save's ledger brings them with the ones before.
-			ledger.Begin();
-		}
 	}
 
 	void Clear()
