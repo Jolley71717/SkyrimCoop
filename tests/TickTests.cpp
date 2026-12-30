@@ -113,7 +113,7 @@ TEST("messages: one left out is said once for its kind, and to the player once a
 TEST("messages: the session ends without what opens it and what says what is in the world, and with nothing else")
 {
 	using MT = Protocol::MessageType;
-	for (const auto type : { MT::kWelcome, MT::kPluginTable, MT::kApart, MT::kRemoteLoot, MT::kLootCaughtUp, MT::kDropGone, MT::kDropYours, MT::kRemoteAltars, MT::kQuestReset }) {
+	for (const auto type : { MT::kWelcome, MT::kPluginTable, MT::kApart, MT::kRemoteLoot, MT::kLootCaughtUp, MT::kDropGone, MT::kDropYours, MT::kRemoteAltars, MT::kQuestReset, MT::kSideRows, MT::kSides, MT::kQuestRules, MT::kQuestPlan }) {
 		CHECK(VitalKinds::Vital(type));
 	}
 	for (const auto type : { MT::kRemoteState, MT::kRemoteChat, MT::kNpcStates, MT::kRemoteFace, MT::kPing, MT::kRemoteQuests, MT::kRemoteLine }) {

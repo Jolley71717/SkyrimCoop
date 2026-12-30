@@ -1762,8 +1762,6 @@ namespace Session
 			}
 		}
 
-		// What came since the last frame, each message under its own guard: a frame's messages are handed over once, so one that
-		// fails must not take the others with it, the word that the connection ended among them. False: out of the session.
 		// One message under its guard. False: the session can't go on without it and is ended, the rest that came with it unread.
 		template <class F>
 		bool Heard(F&& a_read, std::uint32_t a_kind, bool a_vital)
@@ -1780,7 +1778,9 @@ namespace Session
 			}
 		}
 
-		// What the session sent. False: the session is over, and nothing more of this frame is its.
+		// What came since the last frame, each message under its own guard: a frame's messages are handed over once, so one that
+		// fails must not take the others with it, the word that the connection ended among them. False: the session is over, and
+		// nothing more of this frame is its.
 		bool Read()
 		{
 			for (auto& event : client->Poll()) {

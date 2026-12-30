@@ -10,6 +10,7 @@
 #include "game/BodyThings.h"
 #include "game/CallHook.h"
 #include "game/DropSync.h"
+#include "game/EachRules.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -722,6 +723,12 @@ namespace LootSync
 			return whose;
 		}
 
+		// One move that failed: said, and the next is made (EachRules::Each).
+		void LeftOut(const LootEntry& a_move, const char* a_why)
+		{
+			logs::error("Loot: move {} (kind {}, {:08X} x{} at {:08X}) failed and is left out: {}", a_move.number, static_cast<int>(a_move.kind), a_move.itemId, a_move.count, a_move.holderId, a_why);
+		}
+
 		// A move to make: now, or after the ones for its holder that wait already.
 		void MakeOrWait(const LootEntry& a_move, Clock::time_point a_now, const LootRules::SpawnBook::Key& a_spawn = {})
 		{
@@ -758,11 +765,11 @@ namespace LootSync
 			if (spawnBook.placedAgain != again0) {
 				waiting.Forget(a_key);  // what waited for the copy before is among the moves given now: never made twice
 			}
-			for (auto move : moves) {
-				move.holderId = a_copy;
-				move.spawner = 0;
-				MakeOrWait(move, a_now, a_key);
-			}
+			EachRules::Each(moves, [&](LootEntry a_move) {
+				a_move.holderId = a_copy;
+				a_move.spawner = 0;
+				MakeOrWait(a_move, a_now, a_key);
+			}, LeftOut);
 			if (spawnBook.placedAgain != again0) {
 				logs::info("Loot: our copy {:08X} of player {}'s spawn {:08X} is placed anew: its {} move(s) made on it again", a_copy, a_key.second, a_key.first, moves.size());
 			}
@@ -1738,14 +1745,14 @@ namespace LootSync
 		const auto    now = Clock::now();
 		std::uint32_t made = 0;
 		std::uint32_t player = 0;
-		for (const auto& move : a_batch.entries) {
+		EachRules::Each(a_batch.entries, [&](const LootEntry& a_move) {
 			const auto before = counts.made;
-			Do(move, ledger.Take(move, 0, ourId), now);
+			Do(a_move, ledger.Take(a_move, 0, ourId), now);
 			if (counts.made != before) {
 				++made;
-				player = move.playerId;
+				player = a_move.playerId;
 			}
-		}
+		}, LeftOut);
 		if (made != 0) {
 			logs::info("Loot: made {} move(s) of player {}'s here (now at {})", made, player, ledger.Saved().next);
 		}
@@ -1774,9 +1781,13 @@ namespace LootSync
 			const auto there = PlainBy(ref, item);
 			return HouseRules::ForOthers(there, HouseChests::Kept(ref, move.itemId, there, !same));
 		};
+		const auto uncounted = ledger.uncounted;
 		const auto steps = ledger.CatchUp(catching, a_msg, ourId, have);
 		if (!steps) {
 			return;
+		}
+		if (ledger.uncounted != uncounted) {
+			logs::error("Loot: {} time(s) a holder could not be looked at for the catch-up: its moves are made as they were said", ledger.uncounted - uncounted);
 		}
 		catching.clear();
 		if (const auto undone = std::ranges::count(*steps, LootRules::Ledger::Heard::kUndone, &LootRules::Ledger::Step::what); undone > 0 && std::exchange(guessed, false)) {
@@ -1784,10 +1795,11 @@ namespace LootSync
 			logs::info("Loot: {} move(s) of ours are not in this save's number, and the save is not of this run of the game: taken as made after it, so given back; one still on its way as it was made may be there twice now, or be gone if a friend had just emptied its chest", undone);
 		}
 		const auto now = Clock::now();
-		for (const auto& step : *steps) {
-			Do(step.move, step.what, now);
-			counts.caughtUpMade += step.what == LootRules::Ledger::Heard::kMake ? 1 : 0;
-		}
+		// The ledger stands past all of them now: nobody says them again.
+		EachRules::Each(*steps, [&](const LootRules::Ledger::Step& a_step) {
+			Do(a_step.move, a_step.what, now);
+			counts.caughtUpMade += a_step.what == LootRules::Ledger::Heard::kMake ? 1 : 0;
+		}, [](const LootRules::Ledger::Step& a_step, const char* a_why) { LeftOut(a_step.move, a_why); });
 		HouseChests::Settled(ledger.StillOut());
 		++counts.caughtUp;
 		logs::info("Loot: caught up with the session's moves from {} to {} (ask {}; {} made here, {} waiting for their holder)", a_msg.from, a_msg.next, a_msg.ask,

@@ -5,6 +5,7 @@
 #include "AltarBook.h"
 #include "FormTranslate.h"
 #include "Protocol.h"
+#include "SourceTree.h"
 #include "game/AltarRules.h"
 
 #include <algorithm>
@@ -836,6 +837,65 @@ TEST("altar: what a player does alone is no change of the session's: a mask they
 	CHECK(friends.book.Known() == known);
 	group.Quiet();
 	CHECK(friends.bust.ours == 2);
+}
+
+TEST("altar: what is handed back reaches our player though a later step fails, and what could not be given stays theirs")
+{
+	Laid book;
+	Join(book);
+	book.LeaveSession(true);
+	const auto ask = book.Say().ask;
+	REQUIRE(ask);
+	const Protocol::AltarBatch answer{ .last = true, .altars = { { .ref = ALTAR, .things = { { MASK, 1, 0, 9, 1 } } } }, .all = true, .ask = ask->ask, .session = 1, .stamp = 50, .handed = { { 0x11, 1 }, { 0x12, 2 }, { 0x13, 1 } } };
+	Laid::Things toHand;
+	int          failed = 0;
+	const auto   note = [&](const auto&, const char*) { ++failed; };
+	const auto   read = [&] {
+        if (!AltarRules::HearWhole(book, answer, 1, [&](const auto& a_one) {
+                if (a_one.base == 0x12) {
+                    throw std::runtime_error("no such form");
+                }
+                toHand.push_back({ a_one.base, a_one.count });
+            }, note)) {
+            return;
+        }
+        throw std::runtime_error("a step after it"); };
+	bool threw = false;
+	try {
+		read();
+	} catch (const std::exception&) {
+		threw = true;
+	}
+	CHECK(threw);
+	CHECK(failed == 1);
+	CHECK(book.Known().back().stamp == 50);  // told: it is not said again
+	REQUIRE(toHand.size() == 2);             // BREAK: put by after the steps that threw, or lost with the one before it
+	CHECK(toHand[1].base == 0x13);
+	read();  // not for this world twice: nothing is handed back again
+	CHECK(toHand.size() == 2);
+
+	// Giving: the first is taken, the second throws, and the third is not taken now.
+	toHand.push_back({ 0x14, 1 });
+	const auto left = AltarRules::HandEach(toHand, [](const auto& a_one) {
+		if (a_one.base == 0x13) {
+			throw std::runtime_error("not now");
+		}
+		return a_one.base == 0x11;
+	}, note);
+	CHECK(failed == 2);
+	REQUIRE(left.size() == 2);
+	CHECK(left[0].base == 0x13);
+	CHECK(left[1].base == 0x14);
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Altars.cpp"));
+	const auto heard = code.find("AltarRules::HearWhole(laid, a_batch, ourId");
+	const auto rest = code.find("::Held::Heard(a_batch);");
+	CHECK(heard != std::string::npos);
+	CHECK(rest != std::string::npos);
+	CHECK(heard < rest);
+	CHECK(code.contains("AltarRules::HandEach(hand, "));
 }
 
 TEST("altar: the answer to a load's ask is not taken for the next load's")

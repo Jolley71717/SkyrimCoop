@@ -47,6 +47,7 @@ namespace Altars
 		std::unordered_map<std::uint32_t, Clock::time_point> quiet;          // by altar: no run of our own until then
 		Laid::Things                                         toHand;         // our player's own, that an altar gave in nobody's run: a form, or one thing by its reference
 		Clock::time_point                                    nextLook{};
+		Clock::time_point                                    nextHand{};
 		std::uint32_t                                        ourId = 0;
 		bool                                                 active = false;  // in a session and let in
 
@@ -189,13 +190,45 @@ namespace Altars
 
 		// What our player is owed, handed over; the altars that differ from the session's word, or are owed something, each brought
 		// nearer by one run.
+		// What waits for our player goes to them: what is not given now stays theirs, and is tried again.
+		void GiveBack(Clock::time_point a_now)
+		{
+			Laid::Things hand;
+			{
+				std::lock_guard guard{ lock };
+				if (toHand.empty() || a_now < nextHand) {
+					return;
+				}
+				hand = std::exchange(toHand, {});
+			}
+			bool       failed = false;
+			const auto left = AltarRules::HandEach(hand, [](const Held& a_one) {
+				const auto base = RE::TESForm::LookupByID(a_one.base);
+				const auto thing = base ? base->As<RE::TESObjectREFR>() : nullptr;
+				if (base && !(thing ? Keeps::HandOver(thing) : Keeps::Hand(base, a_one.count, nullptr))) {
+					return false;  // the script engine took no call: again next tick
+				}
+				if (base) {
+					std::lock_guard counting{ lock };
+					++counts.handed;
+					logs::info("Altars: {:08X} x{} is our player's own: handed to them", a_one.base, a_one.count);
+				}
+				return true;
+			}, [&](const Held& a_one, const char* a_why) {
+				failed = true;
+				logs::error("Altars: {:08X} x{} could not be handed to our player, tried again in a while: {}", a_one.base, a_one.count, a_why);
+			});
+			std::lock_guard guard{ lock };
+			toHand.insert(toHand.end(), left.begin(), left.end());
+			nextHand = failed ? a_now + AGAIN : a_now;
+		}
+
 		void Settle(Clock::time_point a_now)
 		{
-			Laid::Things               hand;
+			GiveBack(a_now);
 			std::vector<std::uint32_t> open;
 			{
 				std::lock_guard guard{ lock };
-				hand = std::exchange(toHand, {});
 				if (a_now >= nextLook) {
 					nextLook = a_now + LOOK_EVERY;
 					open = laid.Open();
@@ -203,18 +236,6 @@ namespace Altars
 						const auto it = quiet.find(a_ref);
 						return it != quiet.end() && it->second > a_now;
 					});
-				}
-			}
-			for (const auto& one : hand) {
-				const auto base = RE::TESForm::LookupByID(one.base);
-				const auto thing = base ? base->As<RE::TESObjectREFR>() : nullptr;
-				const bool done = !base || (thing ? Keeps::HandOver(thing) : Keeps::Hand(base, one.count, nullptr));
-				std::lock_guard guard{ lock };
-				if (!done) {
-					toHand.push_back(one);  // the script engine took no call: again next tick
-				} else if (base) {
-					++counts.handed;
-					logs::info("Altars: {:08X} x{} is our player's own: handed to them", one.base, one.count);
 				}
 			}
 			const bool old = inSession.load() && WorldRecord::OldWorld();
@@ -435,7 +456,20 @@ namespace Altars
 		if (!active) {
 			return;
 		}
-		if (!laid.Hear(a_batch, ourId)) {
+		// What is handed back is put by before anything else that may fail: the altars' book has it as told, and it is not said again.
+		const bool heard = AltarRules::HearWhole(laid, a_batch, ourId, [](const auto& a_one) {
+			const auto base = RE::TESForm::LookupByID(a_one.base);
+			const bool gear = base && (base->Is(RE::FormType::Weapon) || base->Is(RE::FormType::Armor) || base->Is(RE::FormType::Ammo));
+			if (const auto count = AltarRules::Given(a_one.base, gear, a_one.count); count != 0) {
+				toHand.push_back({ a_one.base, count });
+				logs::info("Altars: our player had taken {:08X} x{} off an altar, or laid it, and this world has it nowhere: theirs", a_one.base, count);
+			} else {
+				logs::warn("Altars: {:08X} x{} is nothing an altar hands back: not given", a_one.base, a_one.count);
+			}
+		}, [](const auto& a_one, const char* a_why) {
+			logs::error("Altars: {:08X} x{} failed as it was handed back, and is left out: {}", a_one.base, a_one.count, a_why);
+		});
+		if (!heard) {
 			return;
 		}
 		::Held::Heard(a_batch);  // the things every world has its own item for
@@ -448,16 +482,6 @@ namespace Altars
 			logs::info("Altars: the session has {} on {:08X}", Listed(altar.things), altar.ref);
 			if (!a_batch.all) {
 				Hush(altar.ref, now + QUIET);  // the friend's use may still be on its way to being made here by their stand-in
-			}
-		}
-		for (const auto& one : a_batch.handed) {
-			const auto base = RE::TESForm::LookupByID(one.base);
-			const bool gear = base && (base->Is(RE::FormType::Weapon) || base->Is(RE::FormType::Armor) || base->Is(RE::FormType::Ammo));
-			if (const auto count = AltarRules::Given(one.base, gear, one.count); count != 0) {
-				toHand.push_back({ one.base, count });
-				logs::info("Altars: our player had taken {:08X} x{} off an altar, or laid it, and this world has it nowhere: theirs", one.base, count);
-			} else {
-				logs::warn("Altars: {:08X} x{} is nothing an altar hands back: not given", one.base, one.count);
 			}
 		}
 	}

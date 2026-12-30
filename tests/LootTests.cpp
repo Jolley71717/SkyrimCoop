@@ -4,6 +4,8 @@
 #include "LootLog.h"
 #include "LootSaveRecord.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
+#include "game/EachRules.h"
 #include "game/LootRules.h"
 
 #include <algorithm>
@@ -858,6 +860,48 @@ TEST("loot ledger: our own move comes back as ours by its tag, in any order, wha
 	CHECK(ledger.Saved().next == 3);
 	auto untagged = Take(0x1A332, 0xF, 10);
 	CHECK(ledger.Answered(untagged, sent) == Ledger::Mine::kNone);
+}
+
+TEST("loot: a move that fails in the middle of a catch-up takes no other with it, and the numbers end where they should")
+{
+	Ledger ledger;
+	ledger.Begin();
+	REQUIRE(ledger.AskDue());
+	std::vector<LootEntry> moves;
+	for (std::uint32_t n = 1; n <= 50; ++n) {
+		moves.push_back(Numbered(Take(0x1A332, 0xF, 1), n, 2));
+	}
+	// BREAK: looking at one holder throws, with the numbers moved on already: 3 to 50 would never be made, and no ask brings them again.
+	const auto steps = ledger.CatchUp(moves, LootCaughtUp{ .ask = 1, .logId = 77, .from = 1, .next = 51 }, 1, [](const LootEntry&) -> std::optional<std::int64_t> { throw std::runtime_error("no holder"); });
+	REQUIRE(steps);
+	CHECK(ledger.uncounted == 1);
+	CHECK(!ledger.Asking());
+	CHECK((ledger.Saved() == Ledger::Mark{ .logId = 77, .next = 51 }));
+	std::vector<std::uint32_t> made;
+	std::vector<std::uint32_t> failed;
+	const auto                 count = EachRules::Each(*steps, [&](const Ledger::Step& a_step) {
+        CHECK(a_step.what == Ledger::Heard::kMake);
+        if (a_step.move.number == 3) {
+            throw std::runtime_error("this one");
+        }
+        made.push_back(static_cast<std::uint32_t>(a_step.move.number)); }, [&](const Ledger::Step& a_step, const char* a_why) {
+        CHECK(std::string_view{ a_why } == "this one");
+        failed.push_back(static_cast<std::uint32_t>(a_step.move.number)); });
+	CHECK(count == 1);
+	CHECK(made.size() == 49);
+	CHECK(made.back() == 50);
+	CHECK((failed == std::vector<std::uint32_t>{ 3 }));
+	// Joined again, nothing of it comes twice.
+	CHECK(ledger.Take(moves[2], 0, 1) == Ledger::Heard::kHad);
+	CHECK(ledger.Take(moves[49], 0, 1) == Ledger::Heard::kHad);
+
+	// Every place that makes a session's moves goes by it: their numbers are counted before the first is made.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/LootSync.cpp"));
+	CHECK(code.contains("EachRules::Each(a_batch.entries, [&](const LootEntry& a_move) {"));
+	CHECK(code.contains("EachRules::Each(*steps, "));
+	CHECK(code.contains("EachRules::Each(moves, "));
 }
 
 TEST("loot ledger: each ask has its number; an older ask's catch-up is void, and one the server replaced and never answered leaves nothing asking")
