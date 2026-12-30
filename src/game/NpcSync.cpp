@@ -3642,6 +3642,117 @@ namespace NpcSync
 			return false;
 		}
 
+		// What shows a copy here.
+		struct Showing
+		{
+			RE::Actor*     actor = nullptr;
+			NpcRules::Ours ours;  // a load-order NPC's own reference here
+			bool           changed = false;  // ... which is something else in its runner's game
+		};
+
+		// The actor that shows a spawn here; none: it is gone, or not drawn. Under copyLock.
+		RE::Actor* ShowsSpawn(const Key& key, Copy& copy, std::set<std::uint32_t>& horsesNear, std::vector<std::uint32_t>& openHorses)
+		{
+			RE::Actor* actor = nullptr;
+			const auto held = copy.handle.get();
+			actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
+			if (copy.twin) {
+				if (!actor) {
+					// our own NPC that showed it is gone (its quest done with it here): a copy may be placed now
+					++madeCounts.unpaired;
+					logs::info("NPCs: our own {:08X} that showed player {}'s made NPC {:08X} is gone from our world", copy.actorId, key.spawner, key.id);
+					copy.twin = false;
+					copy.handle = {};
+					copy.actorId = 0;
+					copy.mirror = false;
+					copy.geared = false;
+				} else if (!actor->Is3DLoaded() || actor->IsDisabled()) {
+					actor = nullptr;  // not drawn here now: neither moved nor stood in for
+				}
+			} else if (!actor && copy.actorId != 0) {
+				TakeAwaySpawn(key, copy, "gone from the world");
+			}
+			if (actor && copy.spawned && NpcRules::OfLoadOrder(key)) {
+				horsesNear.insert(key.id);
+			}
+			if (actor && copy.spawned && !actor->IsDead()) {
+				if (const bool open = Horses::MayPress() && Horses::Friends(key); open != copy.pressable) {
+					BlockActivation(actor, !open);
+					copy.pressable = open;
+				}
+				if (copy.pressable) {
+					openHorses.push_back(copy.actorId);
+				}
+			}
+			return actor;
+		}
+
+		// What shows an NPC of the load order here: our own, a copy we placed, or nothing. Under copyLock.
+		void ShowsOfLoadOrder(const Key& key, Copy& copy, bool othersRun, bool keepBody, const std::optional<StateBuffer::Sampled>& sample, Clock::time_point a_now,
+			const std::optional<Protocol::PlayerState>& a_here, std::set<std::uint32_t>& apartNear, Showing& showing)
+		{
+			auto& [actor, ours, changed] = showing;
+			const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
+			auto read = ReadOurs(found);
+			if (!NpcRules::OursHere(read).coming) {
+				copy.comingSince.reset();
+			} else if (!copy.comingSince) {
+				copy.comingSince = a_now;
+			}
+			read.waited = copy.comingSince ? a_now - *copy.comingSince : NpcRules::Clock::duration::zero();
+			ours = NpcRules::OursHere(read);
+			// A friend's follower: a placed copy shows them, and ours stays where it is, out of sight while that
+			// copy is near (FollowerRules::Apart). No copy is placed without the scripts' hook: ours shows them then.
+			if (scriptsHooked && othersRun && !ours.dead && Followers::Apart(key.id)) {
+				const auto cell = found ? found->GetParentCell() : nullptr;
+				const bool here = sample && a_here && SameSpace(sample->state, *a_here) && NpcRules::CopyMode(true, true, Distance(sample->state, *a_here)) == NpcRules::Mode::kMirror;
+				if ((here || keepBody) && cell && cell->IsAttached()) {
+					apartNear.insert(key.id);
+				}
+				ours.coming = (ours.drawn || ours.coming) && !Followers::IsUnseen(key.id);  // placed once ours is out of sight
+				ours.drawn = false;
+			}
+			// A horse of everybody's world that is our player's own in ours: a placed copy shows it, never ours. And none does
+			// while a friend's own of the same is seen here.
+			const bool unseen = Horses::IsUnseen(key.id);
+			if (unseen || Horses::Named(key.id)) {
+				ours = {};
+			}
+			const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && (Changes::Told(key) || unseen));
+			changed = by == NpcRules::ShownBy::kNobody;
+			if (by == NpcRules::ShownBy::kOurs) {
+				actor = found;
+				if (copy.spawned) {
+					TakeAwaySpawn(key, copy, "our own is here now");
+				}
+				copy.bodyAt.reset();
+				copy.bodyLies.reset();
+			} else if (changed) {
+				if (copy.spawned) {
+					TakeAwaySpawn(key, copy, "something else in its runner's game");
+				}
+			} else if (copy.spawned) {
+				const auto held = copy.handle.get();
+				actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
+				if (!actor) {
+					TakeAwaySpawn(key, copy, "gone from the world");
+				}
+			}
+			if (copy.spawned) {
+				// a copy placed for it: as a spawn's from here
+			} else if (actor && copy.actorId != actor->GetFormID()) {
+				copy.handle = actor->GetHandle();
+				copy.actorId = actor->GetFormID();
+				copy.geared = false;
+			} else if (!actor && copy.actorId != 0) {
+				if (const auto was = copy.handle.get()) {
+					LetCopyGo(was.get());
+				}
+				copy.handle = {};
+				copy.actorId = 0;
+			}
+		}
+
 		// The copies: each one's actor here found (a load-order NPC's own reference, or a spawn's copy placed), whether
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
@@ -3699,101 +3810,13 @@ namespace NpcSync
 						TakeAwaySpawn(key, copy, "our own is here now");
 					}
 					// The actor that shows it here.
-					RE::Actor*     actor = nullptr;
-					NpcRules::Ours ours;  // a load-order NPC's own reference here
-					bool           changed = false;  // ... which is something else in its runner's game
+					Showing showing;
 					if (key.IsSpawn()) {
-						const auto held = copy.handle.get();
-						actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
-						if (copy.twin) {
-							if (!actor) {
-								// our own NPC that showed it is gone (its quest done with it here): a copy may be placed now
-								++madeCounts.unpaired;
-								logs::info("NPCs: our own {:08X} that showed player {}'s made NPC {:08X} is gone from our world", copy.actorId, key.spawner, key.id);
-								copy.twin = false;
-								copy.handle = {};
-								copy.actorId = 0;
-								copy.mirror = false;
-								copy.geared = false;
-							} else if (!actor->Is3DLoaded() || actor->IsDisabled()) {
-								actor = nullptr;  // not drawn here now: neither moved nor stood in for
-							}
-						} else if (!actor && copy.actorId != 0) {
-							TakeAwaySpawn(key, copy, "gone from the world");
-						}
-						if (actor && copy.spawned && NpcRules::OfLoadOrder(key)) {
-							horsesNear.insert(key.id);
-						}
-						if (actor && copy.spawned && !actor->IsDead()) {
-							if (const bool open = Horses::MayPress() && Horses::Friends(key); open != copy.pressable) {
-								BlockActivation(actor, !open);
-								copy.pressable = open;
-							}
-							if (copy.pressable) {
-								openHorses.push_back(copy.actorId);
-							}
-						}
+						showing.actor = ShowsSpawn(key, copy, horsesNear, openHorses);
 					} else {
-						const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
-						auto read = ReadOurs(found);
-						if (!NpcRules::OursHere(read).coming) {
-							copy.comingSince.reset();
-						} else if (!copy.comingSince) {
-							copy.comingSince = a_now;
-						}
-						read.waited = copy.comingSince ? a_now - *copy.comingSince : NpcRules::Clock::duration::zero();
-						ours = NpcRules::OursHere(read);
-						// A friend's follower: a placed copy shows them, and ours stays where it is, out of sight while that
-						// copy is near (FollowerRules::Apart). No copy is placed without the scripts' hook: ours shows them then.
-						if (scriptsHooked && othersRun && !ours.dead && Followers::Apart(key.id)) {
-							const auto cell = found ? found->GetParentCell() : nullptr;
-							const bool here = sample && a_here && SameSpace(sample->state, *a_here) && NpcRules::CopyMode(true, true, Distance(sample->state, *a_here)) == NpcRules::Mode::kMirror;
-							if ((here || keepBody) && cell && cell->IsAttached()) {
-								apartNear.insert(key.id);
-							}
-							ours.coming = (ours.drawn || ours.coming) && !Followers::IsUnseen(key.id);  // placed once ours is out of sight
-							ours.drawn = false;
-						}
-						// A horse of everybody's world that is our player's own in ours: a placed copy shows it, never ours. And none does
-						// while a friend's own of the same is seen here.
-						const bool unseen = Horses::IsUnseen(key.id);
-						if (unseen || Horses::Named(key.id)) {
-							ours = {};
-						}
-						const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && (Changes::Told(key) || unseen));
-						changed = by == NpcRules::ShownBy::kNobody;
-						if (by == NpcRules::ShownBy::kOurs) {
-							actor = found;
-							if (copy.spawned) {
-								TakeAwaySpawn(key, copy, "our own is here now");
-							}
-							copy.bodyAt.reset();
-							copy.bodyLies.reset();
-						} else if (changed) {
-							if (copy.spawned) {
-								TakeAwaySpawn(key, copy, "something else in its runner's game");
-							}
-						} else if (copy.spawned) {
-							const auto held = copy.handle.get();
-							actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
-							if (!actor) {
-								TakeAwaySpawn(key, copy, "gone from the world");
-							}
-						}
-						if (copy.spawned) {
-							// a copy placed for it: as a spawn's from here
-						} else if (actor && copy.actorId != actor->GetFormID()) {
-							copy.handle = actor->GetHandle();
-							copy.actorId = actor->GetFormID();
-							copy.geared = false;
-						} else if (!actor && copy.actorId != 0) {
-							if (const auto was = copy.handle.get()) {
-								LetCopyGo(was.get());
-							}
-							copy.handle = {};
-							copy.actorId = 0;
-						}
+						ShowsOfLoadOrder(key, copy, othersRun, keepBody, sample, a_now, a_here, apartNear, showing);
 					}
+					auto& [actor, ours, changed] = showing;
 					const bool sameSpace = sample && a_here && SameSpace(sample->state, *a_here);
 					const bool inTheAir = sample && ((sample->state.flags & Protocol::kFlying) != 0 || NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now));
 					const auto fromUs = sameSpace ? std::optional{ Distance(sample->state, *a_here) } : std::nullopt;
