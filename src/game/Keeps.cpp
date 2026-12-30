@@ -12,6 +12,7 @@
 #include "game/ControlsBack.h"
 #include "game/ControlsRule.h"
 #include "game/KeepRules.h"
+#include "game/Looks.h"
 #include "game/LootSync.h"
 #include "game/NpcSync.h"
 #include "game/QuestGifts.h"
@@ -19,6 +20,7 @@
 #include "game/RewardRules.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Scripts.h"
 #include "game/StageMoves.h"
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
@@ -249,7 +251,7 @@ namespace Keeps
 			return name && *name ? name : std::format("{:08X}", a_quest);
 		}
 
-		bool BalconyOver() { return QuestSync::DidStage(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER); }
+		bool BalconyOver() { return QuestSync::Done(KeepRules::BALCONY_STORY, KeepRules::BALCONY_OVER); }
 
 		bool OfDawnguard(std::uint32_t a_ref)
 		{
@@ -1172,12 +1174,12 @@ namespace Keeps
 		{
 			const auto vm = VM::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			RE::BSTSmartPointer<Object> object;
+			auto       object = Scripts::Of(a_ref, a_class);
 			if (!a_ref || !policy) {
 				return object;
 			}
-			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
-			if (!vm->FindBoundObject(handle, a_class, object) || !object) {
+			if (!object) {
+				const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
 				if (!vm->CreateObject2(a_class, object) || !object) {
 					object.reset();
 					return object;
@@ -1263,7 +1265,9 @@ namespace Keeps
 
 	namespace
 	{
-		int balconyRefused = 0;  // how often what remains of the balcony's roof did not take its animation, in this world
+		Looks::Watcher               balcony{ std::chrono::seconds{ 2 } };
+		LookRules::Clock::time_point balconyAsked{};
+		int                          balconyRefused = 0;  // how often what remains of the balcony's roof did not take its animation, in this world
 	}
 
 	void AfterLoad()
@@ -1274,17 +1278,10 @@ namespace Keeps
 
 	void BalconyFrame()
 	{
-		static std::chrono::steady_clock::time_point next{};
-		static std::chrono::steady_clock::time_point asked{};
-		const auto                                   now = std::chrono::steady_clock::now();
-		const auto                                   player = RE::PlayerCharacter::GetSingleton();
-		if (now < next || !player || !player->Is3DLoaded()) {
+		if (!balcony.Due() || !BalconyOver()) {
 			return;
 		}
-		next = now + std::chrono::seconds{ 2 };
-		if (!BalconyOver()) {
-			return;
-		}
+		const auto now = balcony.Played();
 		const auto fight = QuestSync::StagesHere(KeepRules::BALCONY, KeepRules::BALCONY_LAST, 0);
 		const auto data = RE::TESDataHandler::GetSingleton();
 		const auto vm = VM::GetSingleton();
@@ -1311,11 +1308,11 @@ namespace Keeps
 		}
 		const auto roof = data->LookupForm<RE::TESObjectREFR>(KeepRules::BALCONY_ROOF, PLUGIN);
 		const auto remains = data->LookupForm<RE::TESObjectREFR>(KeepRules::BALCONY_REMAINS, PLUGIN);
-		if (!roof || !remains || now - asked < std::chrono::seconds{ 10 } ||
+		if (!roof || !remains || now - balconyAsked < std::chrono::seconds{ 10 } ||
 			!KeepRules::OpensHall(true, fight->first, !roof->IsDisabled(), roof->Is3DLoaded() && remains->Is3DLoaded())) {
 			return;
 		}
-		asked = now;
+		balconyAsked = now;
 		if (!remains->NotifyAnimationGraph(RE::BSFixedString{ "Stage2" })) {  // engine-direct: all that a script's PlayAnimation does with a thing that is no actor, +A47370, and it says whether the graph took it
 			// Asked again: without it the way stays shut, and the roof is the sign of that. Drawn and refused three times it is most
 			// likely in that position already, and the roof would stay for good.

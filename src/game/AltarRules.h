@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/EachRules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1080,4 +1081,32 @@ namespace AltarRules
 		bool                                     recordDue = false;
 		std::unordered_map<std::uint32_t, Altar> altars;
 	};
+
+	// A batch the session sent. What it hands back to our player goes to a_hand before the caller's own steps with the rest, which may
+	// fail: the book has the batch as told from here on. False: not for this world, nothing is done.
+	template <class Hand, class Failed>
+	[[nodiscard]] bool HearWhole(Laid& a_laid, const Protocol::AltarBatch& a_batch, std::uint32_t a_ourId, Hand&& a_hand, Failed&& a_failed)
+	{
+		if (!a_laid.Hear(a_batch, a_ourId)) {
+			return false;
+		}
+		EachRules::Each(a_batch.handed, a_hand, a_failed);
+		return true;
+	}
+
+	// Gives our player each of a_hand (a_give: whether it was taken). What was not, or failed (a_failed), is still theirs.
+	template <class Give, class Failed>
+	[[nodiscard]] Laid::Things HandEach(const Laid::Things& a_hand, Give&& a_give, Failed&& a_failed)
+	{
+		Laid::Things left;
+		EachRules::Each(a_hand, [&](const auto& a_one) {
+			if (!a_give(a_one)) {
+				left.push_back(a_one);
+			}
+		}, [&](const auto& a_one, const char* a_why) {
+			left.push_back(a_one);
+			a_failed(a_one, a_why);
+		});
+		return left;
+	}
 }

@@ -278,15 +278,37 @@ namespace NpcRules
 
 	// ---- its states ----
 
-	// The runner sends an NPC's state this often: 20 a second in a fight or near a player (a copy is drawn
-	// StateBuffer's delay behind, which holds two of them), else 10.
+	// The runner sends an NPC's state this often: 20 a second with a friend near it, or in a fight in a space a friend is in (a
+	// copy is drawn StateBuffer's delay behind, which holds two of them), else 10. With no friend in its space nobody sees a copy
+	// move, whatever goes on around our own player: only its place is kept known, as one that went away says it (PlaceRules'
+	// AWAY_EVERY). The readers of that place take five seconds for recent (StateBuffer::STALE_AFTER, PlaceRules' RECENT,
+	// PLACED_WAITS), so a few lost ones do no harm. One that died in the air is followed as before until it lies still: our own
+	// game reads by these looks when that is.
 	inline constexpr auto  FAST_EVERY = 50ms;
 	inline constexpr auto  SLOW_EVERY = 100ms;
+	inline constexpr auto  ALONE_EVERY = 1000ms;
 	inline constexpr float FAST_WITHIN = 3000.0f;
 
-	[[nodiscard]] inline Clock::duration SendEvery(bool a_inCombat, std::optional<float> a_nearestPlayer)
+	// a_nearestFriend: of those in its space; none there: none.
+	[[nodiscard]] inline Clock::duration SendEvery(bool a_inCombat, std::optional<float> a_nearestFriend, bool a_crashing = false)
 	{
-		return a_inCombat || (a_nearestPlayer && *a_nearestPlayer < FAST_WITHIN) ? Clock::duration{ FAST_EVERY } : Clock::duration{ SLOW_EVERY };
+		if (!a_nearestFriend) {
+			return a_crashing ? Clock::duration{ SLOW_EVERY } : Clock::duration{ ALONE_EVERY };
+		}
+		return a_inCombat || *a_nearestFriend < FAST_WITHIN ? Clock::duration{ FAST_EVERY } : Clock::duration{ SLOW_EVERY };
+	}
+
+	// Whether its state goes out now: when its time has come, or at once as a friend comes into its space, or it into theirs.
+	[[nodiscard]] constexpr bool SendsNow(bool a_due, bool a_wasAlone, bool a_friendInSpace)
+	{
+		return a_due || (a_wasAlone && a_friendInSpace);
+	}
+
+	// When the one after it is due. One sent before its time (SendsNow) begins its pace anew: held to the old one, the friend who just
+	// came in would have nothing more until the slow second is over.
+	[[nodiscard]] constexpr Clock::time_point NextState(Clock::time_point a_now, Clock::time_point a_wasDue, Clock::duration a_every)
+	{
+		return a_now >= a_wasDue && a_now - a_wasDue < a_every ? a_wasDue + a_every : a_now + a_every;
 	}
 
 	// The numbers of each NPC's states, for the whole session. A copy takes only a state newer than the newest it holds

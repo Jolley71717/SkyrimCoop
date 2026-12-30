@@ -530,7 +530,7 @@ TEST("crossing wiring: the way home is looked after alone too, and a load, a sav
 	const auto session = read("net/Session.cpp");
 	const auto frame = session.find("Crossings::Frame();");
 	REQUIRE(frame != std::string::npos);
-	const auto alone = session.find("if (!client) {", session.find("const bool opening = NewGame::Look();"));
+	const auto alone = session.find("if (!client) {", session.find("opening = NewGame::Look();"));
 	REQUIRE(alone != std::string::npos);
 	CHECK(frame < alone);  // before a tick with no session returns
 	const auto main = read("main.cpp");

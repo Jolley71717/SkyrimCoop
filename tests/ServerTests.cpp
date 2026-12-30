@@ -219,6 +219,18 @@ TEST("server: the host's upload of states grows as the square of the players, an
 	CHECK(Protocol::HostStateBytesPerSecond(10) == 81u * 20u * 80u);    // 130 KB/s
 	CHECK(Protocol::HostStateBytesPerSecond(16) == 225u * 20u * 80u);   // 360 KB/s, about 2.9 Mbit/s
 	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS) <= Protocol::HOST_STATE_BUDGET);
+	// The NPCs' on top: what the count beside MAX_PLAYERS says, by the messages as they are.
+	Protocol::NpcStates four;
+	four.npcs.resize(4);
+	Protocol::NpcStates none;
+	const auto each = (Protocol::Encode(four).size() - Protocol::Encode(none).size()) / 4;
+	CHECK(each == 58u);
+	CHECK(Protocol::Encode(none).size() == 6u);
+	CHECK((Protocol::Encode(four).size() + 36) / 4 <= Protocol::NPC_STATE_WIRE_BYTES);
+	CHECK(Protocol::HostNpcBytesPerSecond(2, 30, 20) == 42'000u);
+	CHECK(Protocol::HostNpcBytesPerSecond(4, 30, 20) == 126'000u);
+	CHECK(Protocol::HostNpcBytesPerSecond(4, 30, 1) == 6'300u);
+	CHECK(Protocol::HostNpcBytesPerSecond(16, 30, 20) == 630'000u);
 	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS + 1) > Protocol::HOST_STATE_BUDGET);
 	CHECK(Protocol::Encode(Protocol::RemoteState{}).size() <= Protocol::STATE_WIRE_BYTES - 28);  // with IPv4 and UDP's 28
 }

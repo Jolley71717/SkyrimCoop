@@ -434,61 +434,41 @@ namespace
 			saving = false;
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
 		}
-		BugReport::Frame();
+		GameThread::Part("BugReport::Frame", [&] { BugReport::Frame(); });
 		// Work other threads handed to the main thread (the developer channel's commands, Papyrus callbacks), first.
-		GameThread::Stage("MainThread::Drain");
-		MainThread::Drain();
-		GameThread::Stage("WatchNewWorld");
-		WatchNewWorld();
+		GameThread::Part("MainThread::Drain", [&] { MainThread::Drain(); });
+		GameThread::Part("WatchNewWorld", [&] { WatchNewWorld(); });
 		if (Config::Get().steam) {
-			GameThread::Stage("Steam::Frame");
-			Steam::Frame();
-			GameThread::Stage("SteamProbe::Frame");
-			SteamProbe::Frame();
-			GameThread::Stage("DevCommands::Frame");
-			DevCommands::Frame();
+			GameThread::Part("Steam::Frame", [&] { Steam::Frame(); });
+			GameThread::Part("SteamProbe::Frame", [&] { SteamProbe::Frame(); });
+			GameThread::Part("DevCommands::Frame", [&] { DevCommands::Frame(); });
 		}
-		GameThread::Stage("NoFirstRunPrompts");
-		NoFirstRunPrompts();
-		GameThread::Stage("HelpBoxes::Frame");
-		HelpBoxes::Frame();  // the rig only: no tutorial box
-		GameThread::Stage("Menu::Frame");
-		Menu::Frame();  // before the session: what the player chose is done in this tick
-		TextShow::Frame();
-		GameThread::Stage("RemotePlayers::SendOutReturned");
-		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
-		GameThread::Stage("Session::Frame");
-		Session::Frame();
-		GameThread::Stage("ControlsBack::Frame");
-		ControlsBack::Frame();  // in a session or not
-		GameThread::Stage("Awaited::Frame");
-		Awaited::Frame();  // so too
-		GameThread::Stage("Fights::Alone");
-		Fights::Alone();  // with no session only
-		GameThread::Stage("PutBy::Frame");
-		PutBy::Frame();  // so too
-		GameThread::Stage("ShutIn::Frame");
-		ShutIn::Frame();  // so too
-		GameThread::Stage("QuestMends::Frame");
-		QuestMends::Frame();  // so too
-		GameThread::Stage("GuildEnd::Frame");
-		GuildEnd::Frame();  // so too
-		GameThread::Stage("Keeps::BalconyFrame");
-		Keeps::BalconyFrame();
-		GameThread::Stage("Bosses::Tend");
-		Bosses::Tend();  // in a session or not
-		GameThread::Stage("NpcSync::TendHomes");
-		NpcSync::TendHomes();  // while no session goes on
-		GameThread::Stage("WayBack::Frame");
-		WayBack::Frame();
-		GameThread::Stage("RemotePlayers::TendGraveyard");
-		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
-		GameThread::Stage("RunInBackground");
-		RunInBackground();
-		GameThread::Stage("VirtualPad::Frame");
-		VirtualPad::Frame();
-		GameThread::Stage("PathTo::Frame");
-		PathTo::Frame();  // the developer channel's pathto: after walkto's pad
+		GameThread::Part("NoFirstRunPrompts", [&] { NoFirstRunPrompts(); });
+		GameThread::Part("HelpBoxes::Frame", [&] { HelpBoxes::Frame(); });  // the rig only: no tutorial box
+		GameThread::Part("Menu::Frame", [&] { Menu::Frame(); });  // before the session: what the player chose is done in this tick
+		GameThread::Part("TextShow::Frame", [&] { TextShow::Frame(); });
+		GameThread::Part("RemotePlayers::SendOutReturned", [&] { RemotePlayers::SendOutReturned(); });  // before the session's frame: its scan never sees one
+		GameThread::Part("Session::Frame", [&] { Session::Frame(); });
+		GameThread::Part("ControlsBack::Frame", [&] { ControlsBack::Frame(); });  // in a session or not
+		GameThread::Part("Awaited::Frame", [&] { Awaited::Frame(); });  // so too
+		GameThread::Part("Fights::Alone", [&] { Fights::Alone(); });  // with no session only
+		GameThread::Part("PutBy::Frame", [&] { PutBy::Frame(); });  // so too
+		GameThread::Part("ShutIn::Frame", [&] { ShutIn::Frame(); });  // so too
+		GameThread::Part("QuestMends::Frame", [&] { QuestMends::Frame(); });  // so too
+		GameThread::Part("GuildEnd::Frame", [&] { GuildEnd::Frame(); });  // so too
+		GameThread::Part("Keeps::BalconyFrame", [&] { Keeps::BalconyFrame(); });
+		GameThread::Part("Bosses::Tend", [&] { Bosses::Tend(); });  // in a session or not
+		GameThread::Part("NpcSync::TendHomes", [&] { NpcSync::TendHomes(); });  // while no session goes on
+		GameThread::Part("WayBack::Frame", [&] { WayBack::Frame(); });
+		GameThread::Part("Session::BrokeDown", [&] {
+			if (GameThread::Broken()) {
+				Session::BrokeDown();
+			}
+		});
+		GameThread::Part("RemotePlayers::TendGraveyard", [&] { RemotePlayers::TendGraveyard(); });  // after the session's frame: a stand-in it took away is disabled in this tick
+		GameThread::Part("RunInBackground", [&] { RunInBackground(); });
+		GameThread::Part("VirtualPad::Frame", [&] { VirtualPad::Frame(); });
+		GameThread::Part("PathTo::Frame", [&] { PathTo::Frame(); });  // the developer channel's pathto: after walkto's pad
 	}
 
 	// Whether the Address Library has the file for this game version, and an address is found through it: the first
@@ -834,6 +814,7 @@ namespace
 
 	void OnRevert(SKSE::SerializationInterface*)
 	{
+		PathTo::ForgetWorld("the game is reset");
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
@@ -938,7 +919,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 1183 bytes today, by part in
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes), added up by part in
 	// docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables need none. Here and once only: CommonLib heeds the first
 	// call alone (InitTrampoline is under std::call_once), so a second one adds nothing and a hook that finds no room ends
 	// the game at its start.

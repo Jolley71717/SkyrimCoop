@@ -2,7 +2,10 @@
 
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 
+#include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -436,4 +439,39 @@ TEST("form translate: two games with their plugins in other orders, through the 
 	const auto hostReads = Protocol::DecodeRemoteState(Through(hostEdge, Way::kToLocal, *second));
 	REQUIRE(hostReads);
 	CHECK(hostReads->state.worldspace == 0x0200003Cu);
+}
+
+TEST("form translate: every message said to carry forms has its case in Translate, and no other")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "common/FormTranslate.h"));
+	// The types named from one place in the file to the next.
+	const auto named = [&](std::string_view a_from, std::string_view a_to) {
+		std::set<std::string> out;
+		const auto            from = code.find(a_from);
+		const auto            to = code.find(a_to, from);
+		if (from == std::string::npos || to == std::string::npos) {
+			return out;
+		}
+		const auto              part = code.substr(from, to - from);
+		static const std::regex type{ R"(case MT::(k\w+):)" };
+		for (auto it = std::sregex_iterator(part.begin(), part.end(), type); it != std::sregex_iterator(); ++it) {
+			out.insert((*it)[1].str());
+		}
+		return out;
+	};
+	const auto carry = named("bool CarriesForms(", "return true;");
+	const auto cases = named("Result Translate(", "\n\t}\n");
+	CHECK(carry.size() > 60);
+	for (const auto& one : carry) {
+		if (!cases.contains(one)) {
+			Test::Fail(__FILE__, __LINE__, one + " carries forms and has no case in Translate: they would go to a game with another load order as they are");
+		}
+	}
+	for (const auto& one : cases) {
+		if (!carry.contains(one)) {
+			Test::Fail(__FILE__, __LINE__, one + " has a case in Translate that is never reached: CarriesForms says it has none");
+		}
+	}
 }

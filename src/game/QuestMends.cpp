@@ -1,8 +1,9 @@
 #include "game/QuestMends.h"
 
 #include "game/Keeps.h"
-#include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/QuestSync.h"
+#include "game/Scripts.h"
 #include "game/WorldObjects.h"
 
 #include <algorithm>
@@ -27,9 +28,7 @@ namespace QuestMends
 		std::set<const Own*>    waits;  // said to be asked again
 		const char*             camp = "not read";
 
-		using Clock = std::chrono::steady_clock;
-		constexpr auto    LOOK_EVERY = std::chrono::seconds{ 1 };
-		Clock::time_point looked{};
+		Looks::Watcher    looks{ std::chrono::seconds{ 1 } };
 		std::uint32_t     opened = 0;    // looks at which the way into the Soul Cairn was opened
 		bool              open = false;  // it was at the last one
 		std::uint32_t     barrier = 0;   // looks at which the barrier before Valerica was taken away
@@ -127,12 +126,6 @@ namespace QuestMends
 			logs::info("Mends: Telrav's camp is left alone: {}", camp);
 		}
 
-		bool Done(std::string_view a_quest, std::uint16_t a_stage)
-		{
-			const auto stages = QuestSync::StagesHere(a_quest, a_stage, 0);
-			return stages && stages->first;
-		}
-
 		// Whether our player may go in is asked of our player alone, so the wall is each game's own and nobody is told of it.
 		void LookAtWay()
 		{
@@ -150,7 +143,7 @@ namespace QuestMends
 				open = false;
 				return;  // most looks end here
 			}
-			const auto settled = std::ranges::find_if(QuestMendRules::CAIRN_SETTLED, [](std::uint16_t a_stage) { return Done(QuestMendRules::CAIRN, a_stage); });
+			const auto settled = std::ranges::find_if(QuestMendRules::CAIRN_SETTLED, [](std::uint16_t a_stage) { return QuestSync::Done(QuestMendRules::CAIRN, a_stage); });
 			if (!QuestMendRules::OpensWay(settled != QuestMendRules::CAIRN_SETTLED.end(), wallOn, hurtOn) || Stands(QuestMendRules::WAY_IN) != Answer::kStands) {
 				return;
 			}
@@ -179,7 +172,7 @@ namespace QuestMends
 			if (!marker || marker->IsDisabled()) {
 				return;
 			}
-			const auto dead = std::ranges::find_if(QuestMendRules::KEEPERS_DEAD, [](std::uint16_t a_stage) { return Done(QuestMendRules::KEEPERS, a_stage); });
+			const auto dead = std::ranges::find_if(QuestMendRules::KEEPERS_DEAD, [](std::uint16_t a_stage) { return QuestSync::Done(QuestMendRules::KEEPERS, a_stage); });
 			if (!QuestMendRules::OpensBarrier(dead != QuestMendRules::KEEPERS_DEAD.end(), !marker->IsDisabled()) || Stands(QuestMendRules::BARRIER) != Answer::kStands) {
 				return;
 			}
@@ -196,7 +189,7 @@ namespace QuestMends
 			if (!wall || wall->IsDisabled()) {
 				return;  // most looks end here
 			}
-			const auto by = std::ranges::find_if(QuestMendRules::COLLEGE_OPEN, [](std::uint16_t a_stage) { return Done(QuestMendRules::EYE_QUEST, a_stage); });
+			const auto by = std::ranges::find_if(QuestMendRules::COLLEGE_OPEN, [](std::uint16_t a_stage) { return QuestSync::Done(QuestMendRules::EYE_QUEST, a_stage); });
 			if (!QuestMendRules::OpensCollege(by != QuestMendRules::COLLEGE_OPEN.end(), !wall->IsDisabled()) || Stands(QuestMendRules::COLLEGE) != Answer::kStands) {
 				return;
 			}
@@ -211,26 +204,6 @@ namespace QuestMends
 			return scene && scene->isPlaying;
 		}
 
-		// GoTime in the quest's own script: whether it is set (none: there is no such script or property), and set it.
-		std::optional<bool> EyeTime(bool a_set)
-		{
-			const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(QuestMendRules::EYE_QUEST);
-			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto handle = quest && policy ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
-			RE::BSTSmartPointer<RE::BSScript::Object> script;
-			if (!quest || !policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, QuestMendRules::EYE_SCRIPT, script) || !script) {
-				return std::nullopt;
-			}
-			if (a_set) {
-				RE::BSScript::Variable one;
-				one.SetSInt(1);
-				(void)vm->SetPropertyValue(script, QuestMendRules::EYE_TIME, one);  // as Apocrypha does it; the next look reads it back
-			}
-			const auto value = script->GetVariable(RE::BSFixedString{ std::format("::{}_var", QuestMendRules::EYE_TIME).c_str() });  // an auto property's own variable
-			return value && value->IsInt() ? std::optional{ value->GetSInt() != 0 } : std::nullopt;
-		}
-
 		void LookAtEye()
 		{
 			const auto stages = QuestSync::StagesHere(QuestMendRules::EYE_QUEST, QuestMendRules::EYE_FIGHT, QuestMendRules::EYE_WON);
@@ -238,18 +211,19 @@ namespace QuestMends
 				return;
 			}
 			if (stages->running && stages->first && !stages->second && stages->current < QuestMendRules::EYE_WON) {
-				const auto set = EyeTime(false);
+				auto       script = Scripts::Of(RE::TESForm::LookupByEditorID<RE::TESQuest>(QuestMendRules::EYE_QUEST), QuestMendRules::EYE_SCRIPT);
+				const auto set = Scripts::Number(script, QuestMendRules::EYE_TIME);  // GoTime
 				if (!set && !std::exchange(eyeSaid, true)) {
 					logs::info("Mends: the fight at the Eye of Magnus is left alone: {} has no {} here", QuestMendRules::EYE_SCRIPT, QuestMendRules::EYE_TIME);
 				}
-				if (set && QuestMendRules::ReadiesEye(stages->running, stages->first, stages->second, *set, Plays(QuestMendRules::EYE_TAUNT)) &&
+				if (set && QuestMendRules::ReadiesEye(stages->running, stages->first, stages->second, *set != 0, Plays(QuestMendRules::EYE_TAUNT)) &&
 					Stands(QuestMendRules::EYE_READY) == Answer::kStands) {
-					(void)EyeTime(true);
+					(void)Scripts::Set(script, QuestMendRules::EYE_TIME, 1);
 					++eyeReady;
 					logs::info("Mends: the staff works on the Eye of Magnus here too ({} {} is done here, and the scene before it did not play)", QuestMendRules::EYE_QUEST, QuestMendRules::EYE_FIGHT);
 				}
 			}
-			if (!Done(QuestMendRules::EYE_QUEST, QuestMendRules::EYE_GONE)) {
+			if (!QuestSync::Done(QuestMendRules::EYE_QUEST, QuestMendRules::EYE_GONE)) {
 				return;
 			}
 			const auto data = RE::TESDataHandler::GetSingleton();
@@ -301,11 +275,9 @@ namespace QuestMends
 
 	void Frame()
 	{
-		const auto now = Clock::now();
-		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld()) {
+		if (!looks.Due()) {
 			return;
 		}
-		looked = now;
 		LookAtWay();
 		LookAtBarrier();
 		LookAtCollege();
@@ -315,7 +287,7 @@ namespace QuestMends
 
 	void ForgetWorld()
 	{
-		looked = {};
+		looks.Soon();
 		open = false;
 		fort = {};
 	}

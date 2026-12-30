@@ -104,6 +104,8 @@ namespace Session
 
 	// Ends this game's part: the connection, the server when hosting, the lobby, every stand-in, and the tries to get back in.
 	void Leave(std::string_view a_why);
+	// A part of the session's goes on failing (GameThread::Broken), or a message it can't go on without failed: it ends, and the player is told.
+	void BrokeDown();
 
 	// Our player's world goes: a save the player loads, a new game, the main menu. A lost session is not gone back into from
 	// another one (net/ReconnectRules.h); one we are in goes on.

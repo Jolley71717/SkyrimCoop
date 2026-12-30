@@ -2971,8 +2971,9 @@ TEST("quests: a friend's reward or quest start read before the host's reset has 
 	CHECK(drops < keeps);
 	// The reset is sent in the frame that finds our player in the world, after that frame's messages.
 	const auto session = read("src/net/Session.cpp");
-	const auto polls = session.find("for(auto&event:client->Poll()){");
-	const auto sends = session.find("QuestSync::Frame([]", polls);
+	CHECK(session.contains("boolRead(){for(auto&event:client->Poll()){"));
+	const auto polls = session.find("over=!Read();");
+	const auto sends = session.find("QuestSync::Frame(SendSafe)", polls);
 	CHECK((polls != std::string::npos && sends != std::string::npos));
 }
 

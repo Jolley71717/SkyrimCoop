@@ -114,6 +114,7 @@ namespace NpcSync
 			std::optional<Clock::time_point> unownedSince;
 			std::optional<Clock::time_point> lastClaim;
 			Clock::time_point                nextState{};
+			bool                             alone = false;  // no friend was in its space at its last state
 			std::optional<Clock::time_point> saidFollows;  // NpcRules::Facts::saidFollows
 			std::optional<Protocol::NpcGear> sentGear;
 			Clock::time_point                nextGear{};
@@ -2942,8 +2943,14 @@ namespace NpcSync
 			}
 		}
 
+		bool WithAFriend(RE::Actor* a_actor, const std::vector<Protocol::PlayerState>& a_friends)
+		{
+			const auto at = a_friends.empty() ? std::nullopt : Space(a_actor);
+			return at && std::ranges::any_of(a_friends, [&](const Protocol::PlayerState& a_friend) { return SameSpace(*at, a_friend); });
+		}
+
 		// The NPCs we run: their states at their rate, their gear when it changed, and their events as they came.
-		void SendOurs(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
+		void SendOurs(const SendFn& a_send, Clock::time_point a_now, const std::vector<Protocol::PlayerState>& a_friends)
 		{
 			Protocol::NpcStates states;
 			const auto          flush = [&] {
@@ -2980,10 +2987,14 @@ namespace NpcSync
 						logs::info("NPCs: {:08X} died flying: its copies follow its body until it lies still", npc.id);
 					}
 					npc.crash.Died(npc.flying, a_now);
-				} else if (npc.crash.Started()) {
-					npc.crash.Reset();
+				} else {
+					npc.flying = Flying(actor.get());  // each frame, not with its states: they are a second apart where no friend is
+					if (npc.crash.Started()) {
+						npc.crash.Reset();
+					}
 				}
-				if (a_now < npc.nextState || (dead && !npc.crash.Active())) {
+				const bool due = a_now >= npc.nextState;
+				if ((dead && !npc.crash.Active()) || !NpcRules::SendsNow(due, npc.alone, !due && npc.alone && WithAFriend(actor.get(), a_friends))) {
 					continue;
 				}
 				auto state = Read(actor.get());
@@ -2994,9 +3005,6 @@ namespace NpcSync
 					++counts.crashes;
 					logs::info("NPCs: {:08X}'s body lies still: its copies die there", npc.id);
 					continue;
-				}
-				if (!dead) {
-					npc.flying = (state->flags & Protocol::kFlying) != 0;
 				}
 				const auto graph = GraphOf(actor.get(), npc.kind, dead);
 				if (std::exchange(npc.landing, graph.landing) != graph.landing && flightsLogged++ < FLIGHTS_LOGGED) {
@@ -3009,14 +3017,12 @@ namespace NpcSync
 						nearest = nearest ? (std::min)(*nearest, d) : d;
 					}
 				};
-				if (a_here) {
-					consider(*a_here);
-				}
 				for (const auto& friendState : a_friends) {
 					consider(friendState);
 				}
-				const auto every = NpcRules::SendEvery(actor->IsInCombat(), nearest);
-				npc.nextState = a_now - npc.nextState < every ? npc.nextState + every : a_now + every;
+				const auto every = NpcRules::SendEvery(actor->IsInCombat(), nearest, npc.crash.Active());
+				npc.alone = !nearest;
+				npc.nextState = NpcRules::NextState(a_now, npc.nextState, every);
 				state->sequence = sequences.Next(key);
 				state->sentMs = Protocol::SentMs(a_now);
 				states.npcs.push_back({ key, BaseOf(actor.get()), *state, graph });
@@ -5228,7 +5234,7 @@ namespace NpcSync
 			}
 			SendClaims(a_send, now, here, RemotePlayers::FriendStates(true), stopped);
 		}
-		SendOurs(a_send, now, here, friends);
+		SendOurs(a_send, now, friends);
 		TendCopies(now, here);
 		NoteStory();
 		LandCopies(now);

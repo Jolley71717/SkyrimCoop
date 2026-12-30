@@ -3,8 +3,8 @@
 #include "ActionLog.h"
 #include "MainThread.h"
 #include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/WayBackRule.h"
-#include "net/Session.h"
 
 #include <algorithm>
 #include <chrono>
@@ -22,11 +22,9 @@ namespace WayBack
 	{
 		constexpr RE::FormID COLLISION_MARKER = 0x21;  // Skyrim.esm's CollisionMarker: every invisible wall's base
 
-		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
-
 		std::uint32_t                     inCell = 0;          // the cell our player is in, 0 after a load
 		bool                              wasOutside = false;  // and that it is outdoors
-		std::chrono::steady_clock::time_point nextLook{};
+		Looks::Watcher                    looks{ std::chrono::seconds{ 1 } };
 		std::unordered_set<std::uint32_t> opened;
 		std::uint32_t                     walls = 0;  // walls met across a way back
 		std::string                       last = "-";
@@ -242,8 +240,7 @@ namespace WayBack
 		if (!cell || !cell->IsAttached()) {
 			return;
 		}
-		const auto now = std::chrono::steady_clock::now();
-		if (const auto id = cell->GetFormID(); id != inCell) {
+		if (const auto id = cell->GetFormID(); id != inCell) {  // each frame, not at the looks: who came in by which door shows only then
 			const bool fromOutside = inCell != 0 && wasOutside;  // 0: a load, where our player stood already
 			inCell = id;
 			wasOutside = !cell->IsInteriorCell();
@@ -251,14 +248,12 @@ namespace WayBack
 			if (!wasOutside) {
 				ReadCell(player, cell, fromOutside);
 			}
-			nextLook = now;
+			looks.Soon();
 		}
-		if (across.empty() || now < nextLook) {
+		if (across.empty() || !looks.Due()) {
 			return;
 		}
-		nextLook = now + LOOK_EVERY;
-		const auto session = Session::Now();
-		if (!session.host && !session.welcomed) {
+		if (!Looks::InSession()) {
 			for (auto& wall : across) {
 				wall.judged = false;  // a session begun later looks again
 			}

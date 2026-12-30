@@ -1,11 +1,10 @@
 #include "game/ControlsBack.h"
 
 #include "game/ControlsRule.h"
-#include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/NewGame.h"
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
-#include "net/Session.h"
 
 #include <algorithm>
 #include <chrono>
@@ -26,7 +25,6 @@ namespace ControlsBack
 		using ControlsRule::Clock;
 		using ControlsRule::ROWS;
 
-		constexpr auto  LOOK_EVERY = std::chrono::seconds{ 1 };
 		constexpr float AT_TRIGGER = 2000.0f;  // units from the trigger box's middle: a big box, and a step or two past it
 
 		std::mutex          lock;  // watch, net, sceneClock, shared, foreign
@@ -36,8 +34,8 @@ namespace ControlsBack
 		bool                shared = false;    // this world is in a session, or was
 		std::string         foreign;           // the plugin that is not the game's own whose script took the controls
 		bool                games = false;     // a script took them, and none of another plugin's
-		Clock::time_point   takenAt{};
-		Clock::time_point   nextLook{};
+		Clock::time_point   takenAt{};         // by the clock, not of play: a script says it from its own thread, and none runs in a menu
+		Looks::Watcher      looks{ std::chrono::seconds{ 1 } };
 		std::uint32_t       given = 0;
 		std::string         last = "-";
 		std::string         holds = "-";  // what holds them now, for the dev command
@@ -230,16 +228,12 @@ namespace ControlsBack
 
 	void Frame()
 	{
-		const auto now = Clock::now();
-		if (now < nextLook) {
-			return;
-		}
-		const auto ui = RE::UI::GetSingleton();
 		const auto map = RE::ControlMap::GetSingleton();
-		if (!map || !LocalPlayer::InWorld() || (ui && ui->GameIsPaused())) {
+		if (!looks.Due() || !map) {
 			return;
 		}
-		nextLook = now + LOOK_EVERY;
+		const auto now = looks.Played();
+		const auto ui = RE::UI::GetSingleton();
 		if (!std::exchange(named, true)) {
 			std::string none;
 			for (const auto& row : ROWS) {
@@ -249,7 +243,7 @@ namespace ControlsBack
 			}
 			logs::info("Quests: watching the controls for {} stages; quests this game does not have:{}", ROWS.size(), none.empty() ? " none" : none);
 		}
-		const bool inSession = Session::Now().welcomed;
+		const bool inSession = Looks::InSession();
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		ControlsRule::Player ours;
 		ours.canMove = map->IsMovementControlsEnabled();
@@ -300,7 +294,7 @@ namespace ControlsBack
 			const auto  what = [&] {
 				std::lock_guard guard{ lock };
 				shared = shared || inSession;
-				if (all.canMove && all.canAct && now - takenAt > ControlsRule::JUST_TAKEN) {
+				if (all.canMove && all.canAct && Clock::now() - takenAt > ControlsRule::JUST_TAKEN) {
 					foreign.clear();  // it gave them back
 					games = false;
 				}

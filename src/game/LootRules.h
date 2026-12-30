@@ -669,12 +669,22 @@ namespace LootRules
 		//
 		// Our moves still out that the log does not have never got there (none is sent while asking): they go again (Due), unless
 		// the log is another session's, which is not told of them.
+		//
+		// An a_have that throws is as one that does not know (uncounted): the numbers move on here, so no move may be lost by it.
 		template <class Have>
 		[[nodiscard]] std::optional<std::vector<Step>> CatchUp(const std::vector<LootEntry>& a_moves, const Protocol::LootCaughtUp& a_msg, std::uint32_t a_ourId, Have a_have)
 		{
 			if (!Awaits(a_msg.ask)) {
 				return std::nullopt;
 			}
+			const auto count = [&](const LootEntry& a_move) -> std::optional<std::int64_t> {
+				try {
+					return a_have(a_move);
+				} catch (...) {
+					++uncounted;
+					return std::nullopt;
+				}
+			};
 			const bool same = mark.logId == a_msg.logId;
 			if (!same) {
 				undone.clear();  // of a session that is over
@@ -704,7 +714,7 @@ namespace LootRules
 					const auto key = KeyOf(move);
 					auto       have = held.find(key);
 					if (have == held.end()) {
-						std::optional<std::int64_t> now = a_have(move);
+						std::optional<std::int64_t> now = count(move);
 						if (const auto it = ahead.find(key); now && it != ahead.end()) {
 							*now += it->second;
 						}
@@ -712,7 +722,7 @@ namespace LootRules
 						if (move.Pocket()) {
 							pocketed.insert(key);
 						}
-					} else if (!move.Pocket() && pocketed.erase(key) != 0 && !a_have(move)) {
+					} else if (!move.Pocket() && pocketed.erase(key) != 0 && !count(move)) {
 						have->second.reset();  // they died since, and are alive here: what the death adds is not in the count
 					}
 					Follow(step, have->second);
@@ -746,6 +756,7 @@ namespace LootRules
 		}
 
 		[[nodiscard]] bool Asking() const { return asking; }
+		std::uint32_t      uncounted = 0;  // how often a holder could not be looked at in a catch-up
 		// Whether a_ask is the ask this world waits on: a part of its catch-up is kept for CatchUp.
 		[[nodiscard]] bool Awaits(std::uint32_t a_ask) const { return asking && !askDue && a_ask == ask; }
 

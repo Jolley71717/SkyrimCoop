@@ -98,6 +98,7 @@ namespace QuestSync
 			std::uint64_t asked = 0, taken = 0, refused = 0, started = 0, turnedDown = 0;
 		} friendCounts;
 		std::optional<QuestRules::BitVerdict>            bit;  // judged once, with the catalog
+		std::atomic<bool>                                bitLies{ false };  // ... as not to be trusted: for the other threads
 		// The base game's quests checked against the audit (QuestRules::QUEST_AUDIT) as the catalog is built: the same, apart
 		// (a mod changed the record: the record wins), or not in it.
 		std::size_t auditSame = 0;
@@ -545,6 +546,19 @@ namespace QuestSync
 				}
 			}
 			return false;
+		}
+
+		// What Done says, any thread. The done bit itself, as GetStageDone reads it (+3D0EC0): there may be no session, and so no
+		// catalog to have judged it. What this game saw set is the main thread's.
+		bool DoneHere(RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			if (!a_quest || a_stage == 0) {
+				return false;
+			}
+			if (Current(a_quest) == a_stage || (MainThread::IsMain() && StageDone(a_quest, a_stage))) {
+				return true;
+			}
+			return !bitLies && std::ranges::any_of(Stages(a_quest), [&](const StageRead& a_one) { return a_one.index == a_stage && a_one.done; });
 		}
 
 		// Whether a stage of the session's word is another end of a quest our own world has ended (QuestRules::EndsAnotherWay).
@@ -1698,6 +1712,7 @@ namespace QuestSync
 				}
 			}
 			bit = QuestRules::JudgeBit(samples);
+			bitLies = !bit->trusted;
 			logs::info("Quests: the audit says the same of {} base game quests here; {} apart, {} not in it ({} in the audit)", auditSame, auditApart, auditMissing,
 				QuestRules::QUEST_AUDIT.size());
 			logs::info("Quests: {} quests ({} shared, {} each player's own, {} radiant, {} misc, {} untyped, {} without an editor ID); "
@@ -1957,7 +1972,7 @@ namespace QuestSync
 						logs::info("Quests: {} stage {} waits here until our player is in the room it needs", QuestName(a_entry.questId), a_entry.index);
 					}
 				}
-				here.otherEnd = !here.has && (EndsAnotherWay(quest, a_entry.index) || BranchRules::OtherAnswer(EditorId(quest), a_entry.index, DidStage));
+				here.otherEnd = !here.has && (EndsAnotherWay(quest, a_entry.index) || BranchRules::OtherAnswer(EditorId(quest), a_entry.index, Done));
 				{
 					const auto row = RowNow(quest, a_entry.index);
 					const auto file = FileRule(quest, a_entry.index);
@@ -2577,7 +2592,7 @@ namespace QuestSync
 			std::vector<BranchRules::Due> due;
 			{
 				std::lock_guard guard{ branchLock };
-				due = branches.Take(othersIn, host, a_now, [](std::string_view a_editorId, std::uint16_t a_stage) { return DidStage(a_editorId, a_stage); });
+				due = branches.Take(othersIn, host, a_now, [](std::string_view a_editorId, std::uint16_t a_stage) { return Done(a_editorId, a_stage); });
 			}
 			for (const auto& one : due) {
 				if (one.stage != 0) {
@@ -2873,10 +2888,18 @@ namespace QuestSync
 		return branches.MayScene(a_scene, othersIn, Clock::now());
 	}
 
-	bool DidStage(std::string_view a_editorId, std::uint16_t a_stage)
+	bool Done(std::string_view a_editorId, std::uint16_t a_stage) { return DoneHere(RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId), a_stage); }
+
+	bool AnyDone(std::string_view a_editorId, std::span<const std::uint16_t> a_stages)
 	{
-		const auto stages = Stages(RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId));
-		return std::ranges::any_of(stages, [&](const StageRead& a_one) { return a_one.index == a_stage && a_one.done; });
+		const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		return std::ranges::any_of(a_stages, [&](std::uint16_t a_stage) { return DoneHere(quest, a_stage); });
+	}
+
+	bool AtOrPast(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		return quest && a_stage != 0 && (Current(quest) >= a_stage || DoneHere(quest, a_stage));
 	}
 
 	bool OnlyItsPlayerBegins(const RE::TESQuest* a_quest) { return a_quest && QuestRules::OnlyItsPlayerBegins(FactsOf(a_quest)); }
@@ -2905,13 +2928,7 @@ namespace QuestSync
 		if (!quest) {
 			return std::nullopt;
 		}
-		// The done bit itself, as GetStageDone reads it (+3D0EC0): there may be no session, and so no catalog to have judged it.
-		// Judged and not trusted, StageDone goes without it.
-		const auto stages = !bit || bit->trusted ? Stages(quest) : std::vector<StageRead>{};
-		const auto done = [&](std::uint16_t a_stage) {
-			return a_stage != 0 && (StageDone(quest, a_stage) || std::ranges::any_of(stages, [&](const StageRead& a_s) { return a_s.index == a_stage && a_s.done; }));
-		};
-		return TwoStages{ Runs(quest), done(a_first), done(a_second), Current(quest) };
+		return TwoStages{ Runs(quest), DoneHere(quest, a_first), DoneHere(quest, a_second), Current(quest) };
 	}
 
 	std::string EmptyRoles(std::string_view a_editorId)

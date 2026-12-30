@@ -8,7 +8,7 @@ and ask.
 
 ### Where the project is
 
-- SkyrimCoop runs in two games on the rig, and releases have shipped (docs/PLAN.md says which phase it is in). Many
+- SkyrimCoop runs in two games on the rig, and releases have shipped (docs/ROADMAP.md says what is in the newest). Many
   features are still written but not yet seen in a game: docs/DESIGN.md marks each one "not tested in a game yet"
   until its rig step passes. Never write, in a commit, a pull request, a doc or a report, that something works in the
   game unless it was seen there; "unit tests only" and "not tested in a game" are the honest answers when they are

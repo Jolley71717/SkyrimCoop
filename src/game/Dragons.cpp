@@ -9,6 +9,7 @@
 #include "game/NpcSync.h"
 #include "game/PuzzleRules.h"
 #include "game/QuestFlags.h"
+#include "game/Scripts.h"
 
 #include <algorithm>
 #include <charconv>
@@ -188,12 +189,8 @@ namespace Dragons
 				if (!a_ref || a_ref->IsDeleted() || a_ref->As<RE::Actor>()) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
-				const auto                  handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
-				RE::BSTSmartPointer<Object> object;
-				if (handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, MOUND_SCRIPT, object) || !object) {
-					return RE::BSContainer::ForEachResult::kContinue;
-				}
-				const auto held = object->GetVariable("::dragonRef_var");  // an auto property's own variable
+				const auto object = Scripts::Of(a_ref, MOUND_SCRIPT);
+				const auto held = Scripts::Value(object, "dragonRef");
 				const auto holds = held && held->IsObject() ? held->GetObject() : nullptr;
 				if (!holds || holds->GetHandle() != dragon) {
 					return RE::BSContainer::ForEachResult::kContinue;

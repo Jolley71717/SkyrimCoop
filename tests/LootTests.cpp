@@ -4,6 +4,8 @@
 #include "LootLog.h"
 #include "LootSaveRecord.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
+#include "game/EachRules.h"
 #include "game/LootRules.h"
 
 #include <algorithm>
@@ -858,6 +860,48 @@ TEST("loot ledger: our own move comes back as ours by its tag, in any order, wha
 	CHECK(ledger.Saved().next == 3);
 	auto untagged = Take(0x1A332, 0xF, 10);
 	CHECK(ledger.Answered(untagged, sent) == Ledger::Mine::kNone);
+}
+
+TEST("loot: a move that fails in the middle of a catch-up takes no other with it, and the numbers end where they should")
+{
+	Ledger ledger;
+	ledger.Begin();
+	REQUIRE(ledger.AskDue());
+	std::vector<LootEntry> moves;
+	for (std::uint32_t n = 1; n <= 50; ++n) {
+		moves.push_back(Numbered(Take(0x1A332, 0xF, 1), n, 2));
+	}
+	// BREAK: looking at one holder throws, with the numbers moved on already: 3 to 50 would never be made, and no ask brings them again.
+	const auto steps = ledger.CatchUp(moves, LootCaughtUp{ .ask = 1, .logId = 77, .from = 1, .next = 51 }, 1, [](const LootEntry&) -> std::optional<std::int64_t> { throw std::runtime_error("no holder"); });
+	REQUIRE(steps);
+	CHECK(ledger.uncounted == 1);
+	CHECK(!ledger.Asking());
+	CHECK((ledger.Saved() == Ledger::Mark{ .logId = 77, .next = 51 }));
+	std::vector<std::uint32_t> made;
+	std::vector<std::uint32_t> failed;
+	const auto                 count = EachRules::Each(*steps, [&](const Ledger::Step& a_step) {
+        CHECK(a_step.what == Ledger::Heard::kMake);
+        if (a_step.move.number == 3) {
+            throw std::runtime_error("this one");
+        }
+        made.push_back(static_cast<std::uint32_t>(a_step.move.number)); }, [&](const Ledger::Step& a_step, const char* a_why) {
+        CHECK(std::string_view{ a_why } == "this one");
+        failed.push_back(static_cast<std::uint32_t>(a_step.move.number)); });
+	CHECK(count == 1);
+	CHECK(made.size() == 49);
+	CHECK(made.back() == 50);
+	CHECK((failed == std::vector<std::uint32_t>{ 3 }));
+	// Joined again, nothing of it comes twice.
+	CHECK(ledger.Take(moves[2], 0, 1) == Ledger::Heard::kHad);
+	CHECK(ledger.Take(moves[49], 0, 1) == Ledger::Heard::kHad);
+
+	// Every place that makes a session's moves goes by it: their numbers are counted before the first is made.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/LootSync.cpp"));
+	CHECK(code.contains("EachRules::Each(a_batch.entries, [&](const LootEntry& a_move) {"));
+	CHECK(code.contains("EachRules::Each(*steps, "));
+	CHECK(code.contains("EachRules::Each(moves, "));
 }
 
 TEST("loot ledger: each ask has its number; an older ask's catch-up is void, and one the server replaced and never answered leaves nothing asking")
@@ -1979,6 +2023,55 @@ TEST("loot waiting: each holder's moves in order, a waiting one holding back its
 	CHECK((all == std::vector<std::uint32_t>{ 4, 5 }));
 	waiting.Clear();
 	CHECK(waiting.Size() == 0);
+}
+
+TEST("loot waiting: a waiting move that fails is left out of the list and of the save, and the ones behind it are made")
+{
+	Waiting waiting;
+	waiting.Add(Numbered(Put(0xA, 0x1397E, 1), 1, 2), T0);
+	waiting.Add(Numbered(Put(0xA, 0xF, 5), 2, 2), T0);
+	std::vector<std::uint32_t> made;
+	std::vector<std::uint32_t> failed;
+	const auto                 make = [&](const LootEntry& a_move) {
+        if (a_move.number == 1) {
+            throw std::runtime_error("this one");
+        }
+        made.push_back(a_move.number);
+        return Verdict::kMake;
+	};
+	const auto leftOut = [&](const LootEntry& a_move, const char* a_why) {
+		CHECK(std::string_view{ a_why } == "this one");
+		failed.push_back(a_move.number);
+	};
+	// BREAK: the first throws out of the list, stays in it, and the second is never reached: each time, after each load too.
+	waiting.Retry(T0, [&](const LootEntry& a_move) { return EachRules::Or(a_move, make, leftOut, Verdict::kSkip); });
+	CHECK((made == std::vector<std::uint32_t>{ 2 }));
+	CHECK((failed == std::vector<std::uint32_t>{ 1 }));
+	CHECK(waiting.Size() == 0);
+	std::size_t saved = 0;
+	waiting.ForEach([&](const LootEntry&) { ++saved; });
+	CHECK(saved == 0);
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/LootSync.cpp"));
+	CHECK(code.contains("return EachRules::Or(a_move, Make, LeftOut, LootRules::Verdict::kSkip);"));
+}
+
+TEST("loot: our player is told once a session that a move was left out")
+{
+	EachRules::Told told;
+	CHECK(!told.Due());
+	told.Failed();
+	told.Failed();
+	CHECK(told.Due());
+	CHECK(!told.Due());
+	told.Failed();
+	CHECK(!told.Due());
+	told.NewSession();
+	CHECK(!told.Due());
+	told.Failed();
+	CHECK(told.Due());
 }
 
 TEST("loot waiting: what was taken from a body a spell has up waits for its fall, however long, and is made then")

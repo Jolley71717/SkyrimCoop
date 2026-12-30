@@ -96,7 +96,7 @@ TEST("guild end: the armour is given once, to a player the stone never gave it t
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/GuildEnd.cpp"));
-	const auto kept = code.find("SetNumber(script, GuildEndRules::STONE_DONE, 1)");
+	const auto kept = code.find("Scripts::SetAtOnce(script, GuildEndRules::STONE_DONE, 1,");
 	const auto hands = code.find("Keeps::HandOver(");
 	REQUIRE(kept != std::string::npos && hands != std::string::npos);
 	CHECK(kept < hands);  // never twice: it is written down first

@@ -2,7 +2,7 @@
 
 Six phases, in order. Each one ends with something that has to be shown on two real games before the next one starts. There are no dates.
 
-**Where it is today: phase 0 nearly done, phase 1 begun.** The repository builds for game 1.7.104 and the game-free parts are unit-tested. The first test in a game has passed on both rig machines: the plugin loads, a Steam lobby opens, both games see two members, and pings cross Steam's relay both ways ([GETTING-STARTED.md](GETTING-STARTED.md)). Reading the load order and the session itself (hello, welcome, a friend's stand-in) are written and wait for their test in a game.
+**Where it is today: releases ship, and no phase is closed.** Something of every phase is in the released version: [ROADMAP.md](ROADMAP.md) says what, and what comes next. What of it was seen in a game, in which test, and whether between two games, stands beside each part in [DESIGN.md](DESIGN.md). This page keeps what each phase has to show; its texts are from before the work, but where they say what is written.
 
 ## What counts as verified
 
@@ -14,7 +14,7 @@ The same rules as the sister project, which learned each one the hard way.
 - **Function, not looks.** "The other player's character is there" is not the test; "it stands where the other log says its player stands, within a stated distance, for the whole run" is.
 - **Over time.** A thing that works once is done over and over before it is called done: the soak of a release candidate, 30 minutes of joins, loads, fights and trips with everything left behind counted ([RELEASING.md](RELEASING.md)).
 - **Nothing echoes.** What one game sends must not come back to it as news and be sent again. Every shared system gets a check for that.
-- **Say what was not tested.** A report names what was run and what was not. "Not tested in a game" is an honest answer and today it applies to almost everything.
+- **Say what was not tested.** A report names what was run and what was not. "Not tested in a game" is an honest answer.
 
 Bugs are sorted by what they do to a session:
 

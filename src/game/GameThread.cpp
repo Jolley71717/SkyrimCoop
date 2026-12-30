@@ -5,6 +5,7 @@
 #include "game/HookTarget.h"
 #include "game/Pings.h"
 #include "game/QuitContacts.h"
+#include "game/TickRules.h"
 
 #include <Windows.h>
 
@@ -30,6 +31,9 @@ namespace GameThread
 		std::atomic<std::int64_t>  stageSince{ 0 };
 		std::atomic<std::int64_t>  lastEnded{ 0 };  // when the last tick ended (the frame hook's stall watch)
 		std::atomic<bool>          over{ false };   // the game quits: no tick any more, and the stall watch ends
+		TickRules::Failures        failures;         // the tick's thread alone, as broken
+		TickRules::Skipped         skipped;          // so too
+		bool                       broken = false;
 
 		// ---- the frame hook ----
 
@@ -52,8 +56,9 @@ namespace GameThread
 
 		void GuardedTick()
 		{
-			// An exception must never escape into the game's update. A tick that fails each time may never come to the pings' part:
-			// the wheel is closed here then, or our player could not look round any more.
+			// An exception must never escape into the game's update. Each part has its own guard (Part); this one is for what stands
+			// between them. A tick that fails each time may never come to the pings' part: the wheel is closed here then, or our player
+			// could not look round any more.
 			try {
 				RunTick();
 			} catch (const std::exception& e) {
@@ -325,6 +330,47 @@ namespace GameThread
 	std::uint64_t Ticks()
 	{
 		return ticks.load();
+	}
+
+	void PartFailed(const char* a_name, bool a_session, const char* a_why)
+	{
+		const std::string at = stage.load();  // a part can say where in it it is
+		switch (failures.Failed(a_name, Clock::now(), a_session)) {
+		case TickRules::Do::kSay:
+			logs::error("Game thread: {} failed{}: {} (said once; the rest of the tick goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
+			break;
+		case TickRules::Do::kEnd:
+			broken = true;
+			break;
+		case TickRules::Do::kNothing:
+			break;
+		}
+		Pings::CallOff();  // it may have been the pings' part: the wheel is closed, or our player could not look round any more
+	}
+
+	Heard MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why)
+	{
+		if (a_vital) {
+			logs::error("Game thread: message {} of the session failed, and it can't go on without it: {}", a_kind, a_why);
+			return Heard::kEnds;
+		}
+		const auto say = skipped.Failed(a_kind);
+		if (say.log) {
+			logs::error("Game thread: message {} of the session failed and is left out: {} (said once for its kind; the others are read)", a_kind, a_why);
+		}
+		return say.player ? Heard::kFirstSkipped : Heard::kSkipped;
+	}
+
+	bool Broken()
+	{
+		return std::exchange(broken, false);
+	}
+
+	void ForgetFailures()
+	{
+		failures.Forget();
+		skipped.Forget();
+		broken = false;
 	}
 
 	void Stage(const char* a_stage, std::uint32_t a_form)
