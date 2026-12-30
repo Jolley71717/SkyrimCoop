@@ -6,6 +6,7 @@
 #include <format>
 #include <regex>
 #include <set>
+#include <span>
 
 // A load can be refused with our player still in their world: the save needs a mod this game lacks, and they answer No.
 // SKSE says "about to load" before the game has decided. What a load undoes must wait until the game takes the world.
@@ -218,6 +219,127 @@ TEST("lists: every module with something to do at a load, a new game, a save, a 
 		CHECK(seen != 0);
 	}
 	CHECK(apart.size() == std::size(APART));
+}
+
+namespace
+{
+	// A module that runs each frame may hold something of the session or of the world. The test above sees one whose header has a clean-up
+	// that is not called; this one sees one that has none: it says here why it needs none. Not asked for a save: there nearly every
+	// module would only say that it writes nothing into the world.
+	constexpr unsigned LEFT = 1;  // the session left: Session.cpp, LeaveWorld and EndNow
+	constexpr unsigned LOAD = 2;  // a load: main.cpp, LeaveWorld, LoadedWorld and OnRevert
+	struct OffList
+	{
+		std::string_view module;
+		unsigned         lists;  // the ones it is not on
+		std::string_view why;
+	};
+	constexpr std::string_view OWN_WORLD = "of our own world, in a session or not: a load and the reset clear it";
+	constexpr std::string_view DEVELOPER = "the developer channel's or the log's: nothing of the session or the world";
+	constexpr OffList          OFF_LISTS[]{
+		{ "Allies", LOAD, "who follows whom is looked up afresh twice a second; which are the friends' is their games' word, and stays" },
+		{ "Bring", LOAD, "a friend's ask is answered in the next frame, by where our player is then" },
+		{ "BugReport", LEFT | LOAD, DEVELOPER },
+		{ "Chat", LOAD, "the session's lines, whatever the world" },
+		{ "ControlsBack", LEFT, OWN_WORLD },
+		{ "Crossings", LEFT, OWN_WORLD },
+		{ "DevCommands", LEFT | LOAD, DEVELOPER },
+		{ "FriendMarkers", LOAD, "drawn afresh each frame from the friends there are" },
+		{ "GoTo", LOAD, "whom to go to is asked in our menu and done in the first frame after it; the doors it knows are the load order's" },
+		{ "GuildEnd", LEFT, OWN_WORLD },
+		{ "HelpBoxes", LEFT | LOAD, DEVELOPER },
+		{ "HostRules", LOAD, "the session's rules; the difficulty is written by the engine from our player's setting at each load, and by us after it" },
+		{ "HouseChests", LEFT, "what our player has in others' houses is our own world's record: it goes on without the session" },
+		{ "Keeps", LEFT, "what each quest gave our player is our own world's record; whose a stage is, is forgotten after 30 s" },
+		{ "MainThread", LEFT | LOAD, "what other threads hand over is done in the next frame" },
+		{ "Menu", LEFT | LOAD, "our menu's page, made from what is true at the moment" },
+		{ "OutOfSight", LEFT | LOAD, "Followers, Horses and NpcSync say whom it hides, and take them off it on both lists; OpeningGhosts its figures" },
+		{ "PathTo", LEFT, DEVELOPER },
+		{ "PlayerActions", LOAD, "what our player did since the last frame: sent in each, and what it looks at is forgotten while they are not drawn" },
+		{ "PutBy", LEFT, OWN_WORLD },
+		{ "PuzzleStates", LEFT | LOAD, "WorldObjects clears it, and is on both" },
+		{ "QuestMends", LEFT, OWN_WORLD },
+		{ "Reactions", LOAD, "an NPC's stagger or flinch, sent in the next frame; the times it keeps are under a second" },
+		{ "ShutIn", LEFT, OWN_WORLD },
+		{ "Sneaking", LOAD, "nothing it writes stays: a runner's word holds 5 s, and only of an NPC that runs there still" },
+		{ "StandInPeace", LOAD, "no turn of the old world steers one of the new (the engine takes its controller off it), and it is let go of at the next look with a friend here; a blow counts 10 s" },
+		{ "Steam", LEFT | LOAD, "lobbies and invites, which outlive a session; EndNow leaves the lobby" },
+		{ "SteamProbe", LEFT | LOAD, DEVELOPER },
+		{ "TextShow", LEFT | LOAD, DEVELOPER },
+		{ "TravelTogether", LOAD, "a friend's trip, for as long as it is offered: our player follows it by a key, from where they are then" },
+		{ "VirtualPad", LEFT | LOAD, DEVELOPER },
+		{ "Water", LEFT | LOAD, "for the rig: our player in the water, forgotten while they are not drawn" },
+		{ "WayBack", LEFT, OWN_WORLD },
+	};
+
+	std::set<std::string> PartsIn(const std::string& a_code)
+	{
+		static const std::regex part{ R"re(GameThread::(?:Session)?Part\("(\w+)::)re" };
+		std::set<std::string>   out;
+		for (auto it = std::sregex_iterator(a_code.begin(), a_code.end(), part); it != std::sregex_iterator(); ++it) {
+			out.insert((*it)[1].str());
+		}
+		return out;
+	}
+
+	// What is wrong: a module on neither its list nor in a_off, and what a_off says that is so no more.
+	std::string OffTheLists(const std::set<std::string>& a_frame, const std::set<std::string>& a_left, const std::set<std::string>& a_load, std::span<const OffList> a_off)
+	{
+		std::string wrong;
+		for (const auto& module : a_frame) {
+			const auto     entry = std::ranges::find(a_off, module, &OffList::module);
+			const unsigned excused = entry == a_off.end() ? 0u : entry->lists;
+			const auto     look = [&](unsigned a_list, bool a_on, std::string_view a_when) {
+				if (!a_on && (excused & a_list) == 0) {
+					wrong += module + " runs each frame and lets go of nothing " + std::string{ a_when } + ": say why in OFF_LISTS; ";
+				} else if (a_on && (excused & a_list) != 0) {
+					wrong += module + " has its turn " + std::string{ a_when } + " now: take that out of OFF_LISTS; ";
+				}
+			};
+			look(LEFT, a_left.contains(module), "as the session is left");
+			look(LOAD, a_load.contains(module), "at a load");
+		}
+		for (const auto& entry : a_off) {
+			if (!a_frame.contains(std::string{ entry.module })) {
+				wrong += std::string{ entry.module } + " runs in no frame any more: take it out of OFF_LISTS; ";
+			}
+		}
+		return wrong;
+	}
+}
+
+TEST("lists: a module that runs each frame has its turn when the session is left and at a load, or says here why not")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = Source(*root, "src/main.cpp");
+	const auto session = Source(*root, "src/net/Session.cpp");
+	const auto between = [&](const std::string& a_code, std::string_view a_head, std::string_view a_tail) {
+		const auto from = a_code.find(a_head);
+		REQUIRE(from != std::string::npos);
+		return a_code.substr(from, a_code.find(a_tail, from) - from);
+	};
+	auto frame = Body(main, "void OnFrame()");
+	for (const auto& [head, tail] : FRAME) {
+		frame += between(session, head, tail);
+	}
+	auto parts = PartsIn(frame);
+	parts.erase("Session");  // whose lists these are
+	CHECK(parts.size() > 70);
+	const auto left = PartsIn(between(session, "void LeaveWorld(bool", "\n\t\t}\n") + between(session, "void EndNow(std::string_view a_why, bool a_intoLobby)\n", "\n\t\t}\n"));
+	const auto load = PartsIn(Body(main, "void LeaveWorld()") + Body(main, "void LoadedWorld(") + Body(main, "void OnRevert("));
+	if (const auto wrong = OffTheLists(parts, left, load, OFF_LISTS); !wrong.empty()) {
+		Test::Fail(__FILE__, __LINE__, wrong);
+	}
+
+	// Each of the four is seen: on no list, on one, on one after all, and gone.
+	constexpr OffList off[]{ { "B", LEFT, "" }, { "C", LOAD, "" }, { "D", LEFT, "" } };
+	const auto        wrong = OffTheLists({ "A", "B", "C" }, { "C" }, { "C" }, off);
+	CHECK(wrong.contains("A runs each frame and lets go of nothing as the session is left"));
+	CHECK(wrong.contains("A runs each frame and lets go of nothing at a load"));
+	CHECK((wrong.contains("B runs each frame and lets go of nothing at a load") && !wrong.contains("B runs each frame and lets go of nothing as the")));
+	CHECK(wrong.contains("C has its turn at a load now"));
+	CHECK(wrong.contains("D runs in no frame any more"));
 }
 
 TEST("lists: every record of the co-save is written, read by its tag and forgotten")
