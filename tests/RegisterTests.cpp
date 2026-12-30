@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "LootSaveRecord.h"
+#include "LootWaitRecord.h"
 #include "Protocol.h"
 #include "SourceTree.h"
 #include "game/PlaceRules.h"
@@ -127,7 +128,7 @@ TEST("register: every record of the co-save has its row, with the version that i
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	// A version that is not beside its tag.
-	const std::map<std::string, std::uint32_t> elsewhere{ { "SKLO", LootSaveRecord::VERSION }, { "SKHM", PlaceRules::HOMES_VERSION }, { "SKNS", PlaceRules::STOPS_VERSION },
+	const std::map<std::string, std::uint32_t> elsewhere{ { "SKLO", LootSaveRecord::VERSION }, { "SKLT", LootWaitRecord::VERSION }, { "SKLL", LootWaitRecord::LIVES_VERSION }, { "SKHM", PlaceRules::HOMES_VERSION }, { "SKNS", PlaceRules::STOPS_VERSION },
 		{ "SKRL", RollRules::PUT_BACK_VERSION }, { "SKGV", RollRules::GIFTS_VERSION } };
 	std::map<std::string, std::pair<std::string, std::uint32_t>> records;  // tag -> its constant and version
 	for (const auto& [file, code] : SourceTree::Code(*root, "src/game")) {

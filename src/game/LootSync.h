@@ -109,8 +109,7 @@ namespace LootSync
 
 	// The co-save: the ledger (the log's id and the first number this world lacks) and the moves still waiting for their
 	// holder. Read before kPostLoadGame; a load whose save has none starts this world with no ledger.
-	inline constexpr std::uint32_t COSAVE_LOOT = 0x544C4B53;  // "SKLT"
-	inline constexpr std::uint32_t COSAVE_LOOT_VERSION = 2;  // 2: whom each waiting move's item was stolen from
+	inline constexpr std::uint32_t COSAVE_LOOT = 0x544C4B53;  // "SKLT"; its layout and version: common/LootWaitRecord.h
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
@@ -123,6 +122,9 @@ namespace LootSync
 	inline constexpr std::uint32_t COSAVE_HOUSES = 0x484C4B53;  // "SKLH"
 	inline constexpr std::uint32_t COSAVE_HOUSES_VERSION = 1;
 	void ReadCoSaveHouses(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// Which life of its holder each waiting move is of, after it too: an older version passes over it.
+	inline constexpr std::uint32_t COSAVE_LIVES = 0x4C4C4B53;  // "SKLL"
+	void ReadCoSaveLives(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	inline constexpr std::uint32_t COSAVE_OUT = 0x4F4C4B53;  // "SKLO"; its layout and version: common/LootSaveRecord.h
 	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
