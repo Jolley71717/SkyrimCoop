@@ -1,0 +1,2801 @@
+1 1 joins: 10 87cdc39f
+2 1's house: 1 3d1a5f76
+3 2 joins: 12 13a1cc0e
+4 2's house: 1 a6746f67
+5 3 joins: 20 1edc752d
+6 3's house: 1 4c0827ac
+7 1 once challenge: 1 16f5a0da
+8 back: 1 8d7b34c2
+10 back: 1 268e2825
+12 back: 1 106cb469
+14 back: 1 89d6854a
+15 1 once name: 2 a41835eb
+16 back: 1 b209ac24
+18 back: 1 0ad7b404
+19 1 once player state: 2 15ae9cf7
+20 back: 1 318699f9
+22 back: 1 63885054
+23 1 once heartbeat: 1 1535dc73
+24 back: 1 9884c0b6
+26 back: 1 63b4760d
+27 1 once player looks: 2 b9223a27
+28 back: 1 2d429d3c
+30 back: 1 5205e7cc
+31 1 once player face: 2 431cbecb
+32 back: 1 05ebb88b
+34 back: 1 c3a4332b
+36 back: 1 a4dcc735
+38 back: 1 3b209bbc
+39 1 once rules: 4 91e6b567
+40 back: 1 c1a7a377
+41 1 once blow damage: 2 340616d3
+42 back: 1 6588106a
+43 1 once duel: 2 fd477e31
+44 back: 1 56ce33c9
+46 back: 1 2c371551
+47 1 once houses: 4 a0169e5f
+48 back: 1 7fb1f24c
+50 back: 1 881a3fbd
+52 back: 1 cf3d56f7
+53 1 once house default: 4 950ca8d7
+54 back: 1 86a8215d
+55 1 once host command: 1 d20d592c
+56 back: 1 86fb9579
+58 back: 1 8ddb06da
+60 back: 1 12fbb4a9
+62 back: 1 2f526fd7
+64 back: 1 e93ce471
+66 back: 1 a6ab8d89
+68 back: 1 66a0defb
+69 1 once ref state: 3 9e247f16
+70 back: 1 c4761e78
+72 back: 1 ce0f5a73
+74 back: 1 304bcbb6
+75 1 once host world: 1 01469f78
+76 back: 1 35b3f835
+78 back: 1 0490e36c
+80 back: 1 6ee6b069
+81 1 once activate: 2 f95b8c93
+82 back: 1 41696bef
+84 back: 1 8ecd8a31
+86 back: 1 43120e77
+87 1 once use effects: 2 e55b1853
+88 back: 1 59bb34a8
+90 back: 1 f9ca6c14
+92 back: 1 a3e8eef1
+93 1 once host marks: 2 bba825b7
+94 back: 1 df08cbd8
+96 back: 1 6e1a67ba
+98 back: 1 a7cf0af5
+99 1 once puzzles: 2 b7a13b0b
+100 back: 1 b53534b5
+102 back: 1 f91b223a
+103 1 once puzzles moved on: 2 ac660777
+104 back: 1 8b344b8a
+106 back: 1 170b1024
+107 1 once traps: 2 fe00eb0b
+108 back: 1 138ff23f
+110 back: 1 94948dc7
+112 back: 1 035f4870
+113 1 once ask traps: 1 6732f372
+114 back: 1 58d45c35
+115 1 once altars: 3 4cd9eeca
+116 back: 1 09b79394
+118 back: 1 d9ad0f4c
+119 1 once things each world has: 3 1b12a26f
+120 back: 1 0c4baef7
+122 back: 1 42b10dec
+123 1 once ask altars: 3 1f0e6711
+124 back: 2 1fe7daf5
+126 back: 1 38a34396
+127 1 once host triggers: 2 a73fb74f
+128 back: 1 d66a4850
+129 1 once ask triggers: 1 592b2a07
+130 back: 1 12433742
+131 1 once quests: 3 9fd6bd46
+132 back: 1 9d896d08
+133 1 once quest world: 1 672ed82c
+134 back: 1 4ce398b8
+136 back: 1 d08c3469
+138 back: 1 e5e417c0
+139 1 once ask quests: 1 5e4563b8
+140 back: 1 dc07f0ff
+141 1 once quest reset: 4 98e9afc0
+142 back: 1 d1f9caf0
+144 back: 1 f2dd7658
+146 back: 1 5bde174d
+147 1 once quest plan: 2 974e75c7
+148 back: 1 bc84e412
+149 1 once side rows: 2 f31bc3f7
+150 back: 1 68393670
+151 1 once own sides: 2 692a0e10
+152 back: 1 0ba05b8e
+154 back: 1 d55c80f2
+156 back: 1 dc2299a9
+157 1 once quest rules: 2 6bc19043
+158 back: 1 f28e2bbf
+159 1 once quest run: 2 c2c10177
+160 back: 3 f9935901
+162 back: 1 1c24a4e1
+164 back: 1 acaafc38
+165 1 once friend run answer: 1 32727bda
+166 back: 1 ff77a96a
+167 1 once quest reward: 2 00aa2423
+168 back: 1 9716c038
+170 back: 1 aff12c23
+171 1 once quest gifts: 2 e2fd52d7
+172 back: 1 71b81ace
+174 back: 1 202af52a
+175 1 once chat: 3 5f366e27
+176 back: 1 004965b1
+178 back: 1 b2c5d3a8
+180 back: 1 6aff1e64
+181 1 once line: 1 2c9f2dfb
+182 back: 1 970205fd
+184 back: 1 0ab9c6dd
+185 1 once talk: 1 4e077873
+186 back: 1 d5da7182
+188 back: 1 f5535a4d
+189 1 once clock: 2 78684b97
+190 back: 1 97ca822f
+192 back: 1 22bea07a
+193 1 once weather ask: 1 c8d7ffb4
+194 back: 1 f3ef6603
+196 back: 1 01accabc
+197 1 once loot: 3 e59e0505
+198 back: 1 4b002274
+200 back: 1 169c7def
+202 back: 1 22b29df6
+203 1 once ask loot: 2 2733b295
+204 back: 1 c8ec60c7
+206 back: 1 aec65543
+207 1 once report drop: 1 b99b6174
+208 back: 1 51016b2b
+210 back: 1 6bdfa5f9
+212 back: 1 f42fdb85
+213 1 once claim drop: 1 8bbd8f1a
+214 back: 1 bc24543b
+216 back: 1 944cdb03
+217 1 once drop record: 3 a91d8a56
+218 back: 1 b77e52e3
+220 back: 1 4a877ac3
+222 back: 1 e784563b
+224 back: 1 fa9295f2
+226 back: 1 b9bc0b31
+227 1 once pickups: 2 e35a7f3f
+228 back: 1 d1986dbf
+230 back: 1 231ada7c
+232 back: 1 e583f5bc
+233 1 once npc claims: 4 1dbc710b
+234 back: 1 af8aaa92
+236 back: 1 17694263
+237 1 once npc states: 2 504f3a87
+238 back: 1 a1147511
+239 1 once npc actions: 2 94ceb65b
+240 back: 1 4571e853
+241 1 once npc gear: 2 4034fa5b
+242 back: 2 3801fb89
+243 1 once npc hits: 1 ade3f39a
+244 back: 1 500313c1
+245 1 once npc hit answers: 1 776ab53d
+246 back: 1 f3d98592
+247 1 once npc healths: 2 dd5ff83f
+248 back: 1 6d9db379
+249 1 once npc deaths: 2 a130bff7
+250 back: 1 cb361242
+252 back: 1 3f53c233
+253 1 once sneak self: 2 c9f19433
+254 back: 1 9d0c4ba0
+256 back: 1 149daa8c
+257 1 once npc effects: 1 a60f7abc
+258 back: 1 bb576895
+259 1 once made effects: 1 be8d8f58
+260 back: 1 e091242f
+261 1 once npc mades: 1 7fcdf801
+262 back: 1 98a5ce25
+264 back: 1 14750087
+265 1 once npc race: 2 7b0e0fcf
+266 back: 1 a74a73f7
+267 1 once npc up: 3 d9e6b9b0
+268 back: 1 cecfa4fa
+269 1 once npc changed: 2 51b159a3
+270 back: 1 e270a0ec
+271 1 once scene: 2 42e55c16
+272 back: 1 07a2f445
+273 1 once npc guard: 2 8811f56f
+274 back: 1 a872ea60
+276 back: 1 e80afc12
+277 1 once allies: 2 ed52fe7f
+278 back: 1 a165cf42
+279 1 once horses: 3 379ed4a9
+280 back: 1 3addba4d
+281 1 once horse ask: 1 39c96b8a
+282 back: 1 4fd23bfc
+284 back: 1 43ccea9d
+286 back: 1 df7eaf3d
+288 back: 1 08bd9c20
+289 1 once followers: 3 26b463f6
+290 back: 1 2c739bfd
+292 back: 1 243c6b7c
+293 1 once my level: 5 cffb87f6
+294 back: 4 f832dcdd
+296 back: 1 8771b36c
+297 1 once zone levels: 2 5fbf7d1b
+298 back: 1 7bb1610e
+299 1 once rolls: 2 3ed24f07
+300 back: 1 68687a84
+302 back: 1 eb5a11b3
+304 back: 1 7311c172
+306 back: 1 d9ead81a
+307 1 once dragon wait: 2 cd7cdc6b
+308 back: 1 b026eb0f
+310 back: 1 45198a6f
+311 1 once player actions: 2 a3e84fc7
+312 back: 1 e83e6994
+314 back: 1 42972efe
+316 back: 1 7c3a82ff
+318 back: 1 65e503ea
+320 back: 1 dd3582b9
+322 back: 1 cc866853
+323 1 once knocks: 2 17c87c37
+324 back: 1 3eb57078
+325 1 once looks: 2 56930527
+326 back: 1 695ab871
+327 1 once hover: 2 bf93a24b
+328 back: 1 5940a726
+329 1 once slow time: 2 dbfcc5ff
+330 back: 1 6fbe94a0
+331 1 once player hits: 1 f6caf568
+332 back: 1 16efef94
+333 1 once heals restored: 1 d0599055
+334 back: 1 3585c1aa
+336 back: 1 168e2ee8
+337 1 once downed: 3 f0893a05
+338 back: 1 b729e653
+339 1 once help up: 1 3ef340aa
+340 back: 1 d6dd85ee
+341 1 once crime news: 2 7e1608bb
+342 back: 1 c5b4d9e7
+344 back: 1 f47f9942
+345 1 once player status: 2 10c70697
+346 back: 1 d15a6ed9
+348 back: 1 88a444d1
+349 1 once map markers: 2 02490fb7
+350 back: 1 c8d0c752
+351 1 once trip: 2 2325bb7b
+352 back: 1 017600ac
+354 back: 1 e5aec277
+355 1 once bring: 3 c26ec7e2
+356 back: 1 7074376b
+357 1 once ping: 2 cdb8631f
+358 back: 1 e851e010
+359 1 once ping word: 2 88f07597
+360 back: 2 8d211aba
+362 back: 1 4b8ebc82
+363 1 once waypoint: 2 324aa9a7
+364 back: 1 3ea0939b
+365 1 once mod look 0: 2 140f3cc7
+366 back: 1 e3d068ef
+367 1 once mod look 1: 2 ece78717
+368 back: 1 dc94c502
+370 back: 1 def963e9
+371 1 once mod look 3: 2 0deec16f
+372 back: 1 f68c23e2
+373 1 once mod look 4: 2 48f9c9f3
+374 back: 1 2b84343d
+375 1 once mod look 5: 2 deb3b657
+376 back: 1 6eaa76dd
+377 1 once mod look 6: 2 6c9c25a7
+378 back: 1 819686f1
+379 1 once mod look 7: 1 b0845df4
+380 back: 1 5dfe6042
+381 1 once mod look 8: 1 78c5f8f3
+382 back: 1 dd178da2
+383 1 once object holds: 2 3d396d3f
+384 back: 1 dbfb6775
+385 1 once object rests: 2 44805887
+386 back: 1 a915db68
+387 1 once ask object rests: 2 78b5d70b
+388 back: 1 440bfc4a
+389 1 once bodies: 2 44cad1cb
+390 back: 1 6205a441
+391 1 once room word: 3 37acfe76
+392 back: 1 71878ec1
+394 back: 1 a42369bc
+396 back: 1 6ca24406
+397 1 once apart: 17 8a83a532
+398 back: 24 226d6678
+400 back: 1 86778fc4
+401 1 once rest ask: 3 7796fdcf
+402 back: 1 1b80dc5b
+404 back: 1 329f8cf1
+405 1 once rest self: 3 894a5261
+406 back: 1 5409eadb
+408 back: 1 238d6474
+410 back: 1 896630a6
+411 2 once challenge: 1 f0b8e477
+412 back: 1 915f499b
+414 back: 1 0aaf1049
+416 back: 1 74934c4a
+418 back: 1 c80a2c29
+419 2 once name: 5 f78b093b
+420 back: 1 d7d3ea50
+422 back: 1 01d5d820
+423 2 once player state: 2 7aadee11
+424 back: 1 68c64170
+426 back: 1 33a4d769
+427 2 once heartbeat: 1 f5936bd9
+428 back: 1 81cd6fda
+430 back: 1 1adbef53
+431 2 once player looks: 2 5d92f791
+432 back: 1 e23979a3
+434 back: 1 2eb2d48d
+435 2 once player face: 2 3393ec8d
+436 back: 4 1f69ec41
+438 back: 1 5806a81f
+440 back: 1 08dad417
+442 back: 1 0fccdb7e
+443 2 once rules: 1 d8fd681a
+444 back: 1 e41cdd74
+445 2 once blow damage: 2 47b05449
+446 back: 1 5584ecf1
+447 2 once duel: 2 280f5088
+448 back: 1 04a27794
+450 back: 1 c467eef3
+451 2 once houses: 4 6fb3f5ae
+452 back: 1 911eeec1
+454 back: 1 41364538
+456 back: 1 46ee5401
+458 back: 1 0697e9c3
+460 back: 1 73743a66
+462 back: 1 2f00f736
+464 back: 1 cae4b1ee
+466 back: 1 57be0d80
+468 back: 1 98136afa
+470 back: 1 95977295
+472 back: 1 6f6b5462
+473 2 once ref state: 3 cd81df8a
+474 back: 1 c7ff4517
+476 back: 1 43f9a65b
+477 2 once host refs: 1 6f45b069
+478 back: 2 a364b1e4
+480 back: 1 9374ad62
+482 back: 1 7fc9dcd4
+484 back: 1 1cebc7c6
+485 2 once activate: 2 6738f549
+486 back: 1 42decf26
+488 back: 1 7c8d9ba7
+489 2 once ask ref states: 2 fbeb0abc
+490 back: 1 5937b404
+491 2 once use effects: 2 6e862561
+492 back: 1 4db71458
+494 back: 1 38b2cc1a
+496 back: 1 013b851e
+498 back: 1 786462de
+500 back: 1 d5a45341
+502 back: 1 f51a5042
+503 2 once puzzles: 2 cc35296d
+504 back: 1 13a590ca
+506 back: 1 0c8d21e7
+507 2 once puzzles moved on: 2 09c4a171
+508 back: 1 a76760d9
+510 back: 1 fbcbc7e5
+512 back: 1 4c8d280d
+514 back: 1 1169ee2c
+516 back: 1 b258cedc
+517 2 once ask traps: 1 61e5c855
+518 back: 1 a4a97745
+519 2 once altars: 3 b672a44b
+520 back: 1 0d927b2c
+522 back: 1 5c0b49e0
+523 2 once things each world has: 1 dc265587
+524 back: 1 4f5a641c
+526 back: 1 46e7eca0
+527 2 once ask altars: 3 6610fbb9
+528 back: 1 224fa7ee
+530 back: 1 e9fa0afb
+532 back: 1 19d9af89
+533 2 once ask triggers: 1 5d0d4099
+534 back: 1 cfb6e4d7
+535 2 once quests: 1 041c9b0a
+536 back: 1 db309146
+537 2 once quest world: 1 46ecae4b
+538 back: 1 acdc53b0
+540 back: 1 cfbe0570
+542 back: 1 761dcbac
+543 2 once ask quests: 2 577a83aa
+544 back: 1 92bbb884
+545 2 once quest reset: 1 45a70aae
+546 back: 1 a2476ae7
+548 back: 1 7a182be6
+550 back: 1 f860b539
+552 back: 1 3f1f0316
+553 2 once side rows: 1 6368827a
+554 back: 1 0e54aee8
+555 2 once own sides: 1 d62f6898
+556 back: 1 fd72e12d
+558 back: 1 36f4a761
+560 back: 1 5581e414
+561 2 once quest rules: 1 002138e5
+562 back: 1 8d0057e9
+563 2 once quest run: 1 d0d5a75f
+564 back: 3 3ccb5582
+566 back: 1 348fe4da
+567 2 once friend run: 1 72f30e93
+568 back: 1 8dd3dd5f
+570 back: 1 21b406b6
+571 2 once quest reward: 2 eb9ff0a1
+572 back: 1 aa9c9c0d
+574 back: 1 dd2ad341
+576 back: 1 8056e4c4
+578 back: 1 777506d2
+579 2 once chat: 3 365e9e45
+580 back: 1 acea529b
+582 back: 1 55aab48d
+584 back: 1 65439aeb
+585 2 once line: 1 441f8266
+586 back: 1 ea23dfa1
+588 back: 1 c720395f
+589 2 once talk: 1 5c82d78c
+590 back: 1 87d3a252
+592 back: 1 ff51bbfa
+593 2 once clock: 1 7de3d793
+594 back: 1 a18ea6d7
+596 back: 2 ba5d8609
+597 2 once weather ask: 1 39b69bfe
+598 back: 1 339e153e
+600 back: 1 4c398459
+601 2 once loot: 2 1fb5019b
+602 back: 1 7dc2013a
+604 back: 1 0bed92bb
+606 back: 1 408ead4f
+607 2 once ask loot: 2 2869e1a6
+608 back: 1 55af6d61
+610 back: 1 f49e0e60
+611 2 once report drop: 1 262f8ffa
+612 back: 1 a6a52d03
+614 back: 1 cc6da7e2
+616 back: 1 70a5d9f0
+617 2 once claim drop: 1 7c79d390
+618 back: 1 d2064ff7
+620 back: 1 75d81b78
+621 2 once drop record: 3 24685e4e
+622 back: 1 81981225
+624 back: 1 8f1a75fe
+626 back: 1 1d523148
+628 back: 1 8f633f8c
+630 back: 1 1a7ee898
+632 back: 1 5b155cdf
+634 back: 1 32207167
+635 2 once ask pickups: 1 1522ebeb
+636 back: 5 5041f9d7
+637 2 once npc claims: 3 d88630ba
+638 back: 1 5de86322
+640 back: 1 30e4519e
+641 2 once npc states: 2 7ac46fa9
+642 back: 1 3a70c6a7
+643 2 once npc actions: 2 82f264b9
+644 back: 1 b293ebf2
+645 2 once npc gear: 2 52b985a9
+646 back: 1 16265669
+647 2 once npc hits: 1 83535046
+648 back: 1 b0b0b731
+650 back: 1 fd1ee13a
+651 2 once npc healths: 3 0a7751d7
+652 back: 1 af3b8692
+653 2 once npc deaths: 2 6fa396b9
+654 back: 1 6745193d
+656 back: 1 c632ff81
+657 2 once sneak self: 2 55c47ee1
+658 back: 1 c7e9979d
+660 back: 1 a917413e
+661 2 once npc effects: 1 e6142610
+662 back: 1 11df7442
+663 2 once made effects: 1 5779b995
+664 back: 1 89fbc2fe
+665 2 once npc mades: 3 80a755b5
+666 back: 1 9f08bf30
+668 back: 1 ac42bbc4
+669 2 once npc race: 2 faeff1b5
+670 back: 1 42cd84db
+671 2 once npc up: 3 500c572f
+672 back: 1 e1a18ea7
+673 2 once npc changed: 2 d2650cf5
+674 back: 1 04e87b9d
+675 2 once scene: 2 92e56a22
+676 back: 1 40dec276
+678 back: 1 6fdfab9d
+680 back: 1 0615ecf1
+681 2 once allies: 2 e7591075
+682 back: 1 375a2f07
+683 2 once horses: 3 9b94823f
+684 back: 1 34879753
+685 2 once horse ask: 1 33404706
+686 back: 1 aab237f9
+688 back: 1 1b217746
+690 back: 1 344bc2c3
+692 back: 1 1a36839e
+694 back: 1 be3088ac
+696 back: 1 1dd69b18
+697 2 once my level: 1 45165745
+698 back: 4 477d4fcd
+700 back: 1 861b056d
+702 back: 1 9fef62ea
+704 back: 1 bfa90f6a
+706 back: 1 94c97c94
+707 2 once dragon attacks: 2 ea41c0f1
+708 back: 1 e34d00b7
+710 back: 1 9753b734
+711 2 once dragon wait: 2 5124a6e9
+712 back: 1 51861826
+713 2 once dragons up: 2 72c729a1
+714 back: 2 3bf37ebf
+715 2 once player actions: 2 dacd8575
+716 back: 1 9a0a89c8
+718 back: 1 0cabe3d8
+719 2 once rides: 2 ad808669
+720 back: 1 1bbe0b3b
+721 2 once shots: 2 df1c2a61
+722 back: 1 2af273f6
+723 2 once sits: 2 3bed5615
+724 back: 1 7b6f0a09
+725 2 once pairs: 2 df319629
+726 back: 1 0896ed02
+727 2 once knocks: 2 79b3b6f9
+728 back: 1 1c551517
+729 2 once looks: 2 2773bda5
+730 back: 1 b9d46dc3
+731 2 once hover: 2 11131379
+732 back: 1 52b78a5a
+733 2 once slow time: 2 b70242a1
+734 back: 1 7f03ce9f
+735 2 once player hits: 1 b3102fe9
+736 back: 1 16f812a9
+738 back: 1 bd4e2c16
+740 back: 1 d7465e9f
+741 2 once downed: 3 108abd82
+742 back: 1 73d4a087
+743 2 once help up: 1 34bc0f15
+744 back: 1 efe6f6a9
+745 2 once crime news: 2 f8f55d51
+746 back: 1 70b5d809
+748 back: 1 005c2034
+749 2 once player status: 2 1b74a2d9
+750 back: 1 ebe9084f
+752 back: 1 cffc2d91
+754 back: 1 7741ee8a
+755 2 once trip: 2 984e0935
+756 back: 1 cbeb846a
+758 back: 1 ea4feeb1
+759 2 once bring: 3 1cf10a41
+760 back: 1 5f5d37d8
+761 2 once ping: 2 3b982705
+762 back: 1 7b5b65dc
+763 2 once ping word: 2 7be48911
+764 back: 1 8eceba5b
+766 back: 1 98e89e8b
+767 2 once waypoint: 2 fb81d63d
+768 back: 1 9bad4945
+769 2 once mod look 0: 2 5c039f79
+770 back: 1 603f6580
+771 2 once mod look 1: 2 bdfa7751
+772 back: 1 451327ed
+774 back: 1 55e55d29
+775 2 once mod look 3: 2 7132edb1
+776 back: 1 eab909be
+777 2 once mod look 4: 2 b64f2119
+778 back: 1 3a58508a
+779 2 once mod look 5: 2 eda9c6bd
+780 back: 1 db9c35ed
+781 2 once mod look 6: 2 c3315921
+782 back: 1 e3ae70e5
+784 back: 1 bd9a818e
+786 back: 1 f411a06b
+787 2 once object holds: 2 ac1e8e69
+788 back: 1 5b08abe2
+789 2 once object rests: 2 c1b50e09
+790 back: 1 1d6e3b7c
+791 2 once ask object rests: 2 426621f5
+792 back: 1 4795b9bd
+793 2 once bodies: 2 8c59b819
+794 back: 1 2628219f
+795 2 once room word: 3 7b8129c4
+796 back: 1 b515c6bb
+798 back: 1 a2caa7b0
+800 back: 1 b8ac85ee
+801 2 once apart: 22 e01ec43d
+802 back: 27 08cfd435
+804 back: 1 fabaf3dd
+805 2 once rest ask: 3 0b50587d
+806 back: 1 23e68423
+808 back: 1 3c19fa97
+809 2 once rest self: 3 3ca83864
+810 back: 1 3987dbcf
+812 back: 1 c7570e67
+814 back: 1 d93fec7a
+815 3 once challenge: 1 9eb91084
+816 back: 1 6dedfce3
+818 back: 1 dbd391d9
+820 back: 1 019a4fde
+822 back: 1 707b0916
+823 3 once name: 5 c23ea99d
+824 back: 1 43e42b74
+826 back: 1 be502042
+827 3 once player state: 2 018a3a5b
+828 back: 1 5ddd568a
+830 back: 1 dfc5611c
+831 3 once heartbeat: 1 fb81c7af
+832 back: 2 dbbec425
+834 back: 1 b8d45ad3
+835 3 once player looks: 2 48481d2b
+836 back: 1 54ea0b90
+838 back: 1 d6430bc6
+839 3 once player face: 2 d63f8c0f
+840 back: 4 6a3088b8
+842 back: 1 ec2fb8ca
+844 back: 1 25390658
+846 back: 1 35165c6d
+847 3 once rules: 1 bcd1a30b
+848 back: 1 f19beeb5
+849 3 once blow damage: 2 1c14321f
+850 back: 1 b77124ff
+851 3 once duel: 1 99afaae3
+852 back: 1 87301772
+854 back: 1 0ca50e5d
+855 3 once houses: 4 6b74856d
+856 back: 1 72842778
+858 back: 1 1b3b4a2c
+860 back: 1 ef01b9a7
+862 back: 1 9624a1f0
+864 back: 1 7acc366b
+866 back: 1 1ff080ff
+868 back: 4 714e63b4
+870 back: 1 751044e9
+872 back: 1 464068f2
+874 back: 1 73f95aa5
+876 back: 1 805d4398
+877 3 once ref state: 1 1c7574be
+878 back: 1 427cb0fe
+880 back: 1 acbf0b9e
+881 3 once host refs: 1 ebfe9cd8
+882 back: 1 5a7ac96e
+884 back: 1 adbcf80c
+886 back: 1 50ad9a3d
+888 back: 1 51e4f6e1
+889 3 once activate: 2 168de41b
+890 back: 1 6eac840c
+892 back: 1 b6beabbc
+893 3 once ask ref states: 2 e08dc936
+894 back: 1 961da86a
+895 3 once use effects: 2 81ec4523
+896 back: 1 94cd09a2
+898 back: 1 965b1224
+900 back: 1 0678972a
+902 back: 1 e90c11b6
+904 back: 1 da36ab9b
+906 back: 1 dfe46476
+907 3 once puzzles: 2 795968bb
+908 back: 1 dfcdee55
+910 back: 1 9f5070a5
+911 3 once puzzles moved on: 2 abeeaf13
+912 back: 1 1a9b29e7
+914 back: 1 94e25575
+916 back: 1 7a6aa8d8
+918 back: 1 2f4a3eb4
+920 back: 1 349b435a
+921 3 once ask traps: 1 647d3f6f
+922 back: 1 17b15945
+923 3 once altars: 3 a9486ad4
+924 back: 1 2124c78e
+926 back: 1 d1647963
+927 3 once things each world has: 1 e8d808ec
+928 back: 1 ba78d083
+930 back: 1 aac54504
+931 3 once ask altars: 3 393322ad
+932 back: 1 99e2c725
+934 back: 1 d2be5ebb
+936 back: 1 8177a395
+937 3 once ask triggers: 1 26d74c5b
+938 back: 1 5b5c8e29
+939 3 once quests: 1 2f0bb978
+940 back: 1 1d64324f
+941 3 once quest world: 1 95f5666c
+942 back: 1 4c102de9
+944 back: 1 af88e4d9
+946 back: 1 9c933fdb
+947 3 once ask quests: 2 7f76b82a
+948 back: 1 85f1705b
+949 3 once quest reset: 1 eb82f22d
+950 back: 2 bf3d5b1d
+952 back: 1 2f130a5d
+954 back: 1 d50b1acb
+956 back: 1 191e65d3
+957 3 once side rows: 1 7fc11bfd
+958 back: 1 12fea8c4
+959 3 once own sides: 1 735f1d46
+960 back: 1 defe81de
+962 back: 1 d4b127f3
+964 back: 1 0d141c78
+965 3 once quest rules: 1 f6040ae4
+966 back: 1 d916d50f
+967 3 once quest run: 1 dd6d1e08
+968 back: 1 756d7e8b
+970 back: 1 1a10d87d
+971 3 once friend run: 1 480111b2
+972 back: 1 a322763c
+974 back: 1 df0afa4d
+975 3 once quest reward: 2 6f73001f
+976 back: 1 ce438cc2
+978 back: 1 6f9feac5
+980 back: 1 9c92f3ff
+982 back: 1 459f526f
+983 3 once chat: 3 4ea94206
+984 back: 1 ec911105
+986 back: 1 b718b84c
+988 back: 1 0d493efd
+989 3 once line: 1 c1d7db19
+990 back: 1 d1b782c2
+992 back: 1 167ec6fe
+993 3 once talk: 1 35403380
+994 back: 1 a29938ca
+996 back: 1 5b69d61c
+997 3 once clock: 1 1cb4b2b8
+998 back: 1 d59ce9da
+1000 back: 1 22aa8255
+1001 3 once weather ask: 1 73547295
+1002 back: 1 89e1e369
+1004 back: 1 66b21790
+1005 3 once loot: 1 97fba37b
+1006 back: 1 9a029bad
+1008 back: 1 c207079c
+1010 back: 1 3e00b7a8
+1011 3 once ask loot: 2 cabdb94d
+1012 back: 1 f068903d
+1014 back: 1 a72003f5
+1015 3 once report drop: 1 0a813dd6
+1016 back: 1 781d7f9f
+1018 back: 1 c155d66d
+1020 back: 1 d2281cd2
+1021 3 once claim drop: 1 9a9f4b46
+1022 back: 1 58f0f983
+1024 back: 1 a6e1b28f
+1025 3 once drop record: 3 19340cdf
+1026 back: 1 6e4d0cf7
+1028 back: 1 113be504
+1030 back: 1 707c0f83
+1032 back: 1 fb6ada05
+1034 back: 1 7ca906e0
+1036 back: 1 528da48c
+1038 back: 1 bfbdf637
+1039 3 once ask pickups: 1 b144ff7d
+1040 back: 5 fcabb8f0
+1041 3 once npc claims: 4 7159f79b
+1042 back: 1 9d9f2da2
+1044 back: 1 77318ba7
+1045 3 once npc states: 2 f4e60a57
+1046 back: 1 c437a190
+1047 3 once npc actions: 2 749795a3
+1048 back: 1 5593c414
+1049 3 once npc gear: 2 a134b333
+1050 back: 1 4f7208d5
+1051 3 once npc hits: 1 4e8f19c0
+1052 back: 1 4f93a183
+1053 3 once npc hit answers: 1 776ab53d
+1054 back: 1 7df07cee
+1055 3 once npc healths: 3 2808ecae
+1056 back: 1 bea8cddd
+1057 3 once npc deaths: 2 48c75a97
+1058 back: 1 59a358af
+1060 back: 1 e16c9a54
+1061 3 once sneak self: 2 ed81bdb3
+1062 back: 1 222aa7e5
+1064 back: 1 bdc7a4f7
+1065 3 once npc effects: 1 2882c96b
+1066 back: 1 1444fee7
+1067 3 once made effects: 1 c4fcbbc5
+1068 back: 2 1504a579
+1069 3 once npc mades: 1 ec2dc465
+1070 back: 1 dbc58f1d
+1072 back: 1 634c78d3
+1073 3 once npc race: 2 92692bc3
+1074 back: 1 42ed3bb5
+1075 3 once npc up: 3 9edcd61e
+1076 back: 1 3e8f444e
+1077 3 once npc changed: 2 b7bea7cb
+1078 back: 1 bd887246
+1079 3 once scene: 2 2a49fa7a
+1080 back: 1 12bbdb6f
+1082 back: 1 fd4e1c21
+1084 back: 1 cd0961ad
+1085 3 once allies: 2 769b8cf3
+1086 back: 1 85a90e80
+1087 3 once horses: 3 849d01f4
+1088 back: 1 e61aabc3
+1089 3 once horse ask: 1 9fc3afb8
+1090 back: 1 a6845ce2
+1092 back: 1 672c6423
+1094 back: 1 076f0b49
+1096 back: 1 f7ef76c8
+1098 back: 1 0b95c6f0
+1100 back: 1 7af39ecb
+1101 3 once my level: 1 3f4a01ee
+1102 back: 4 70e55e8b
+1104 back: 1 bd36950a
+1106 back: 1 510a26d2
+1108 back: 1 636f9ee2
+1110 back: 1 6692323c
+1112 back: 1 04abfa24
+1114 back: 1 0b4a81b3
+1115 3 once dragon wait: 2 62a8a4cf
+1116 back: 1 f94ab933
+1118 back: 1 5d283f8a
+1119 3 once player actions: 2 11e84183
+1120 back: 1 01e67717
+1122 back: 1 f84f31e1
+1124 back: 1 554061d0
+1126 back: 1 e2f4877c
+1128 back: 1 a0cc6640
+1130 back: 1 3a5d72f1
+1131 3 once knocks: 2 b835f34b
+1132 back: 1 31faef3c
+1133 3 once looks: 2 cea9ca3f
+1134 back: 1 9e606b04
+1135 3 once hover: 2 312075ab
+1136 back: 1 da15eb37
+1137 3 once slow time: 2 b2a9e9cf
+1138 back: 1 78dcaf41
+1140 back: 1 6b634311
+1141 3 once heals restored: 1 fafaa915
+1142 back: 1 ff637065
+1144 back: 1 92699b56
+1145 3 once downed: 3 a95d9a4b
+1146 back: 1 12ba3043
+1147 3 once help up: 1 5cd54d77
+1148 back: 1 66b31d2a
+1149 3 once crime news: 2 5c0eb3a7
+1150 back: 1 1690042c
+1152 back: 1 0f393442
+1153 3 once player status: 2 c35c3b9b
+1154 back: 1 b29cb597
+1156 back: 1 083af3d9
+1158 back: 1 9f5f54dc
+1159 3 once trip: 2 2cf97333
+1160 back: 1 c3eb349a
+1162 back: 1 cecc8ec1
+1163 3 once bring: 3 b47560d4
+1164 back: 1 73bcec94
+1165 3 once ping: 2 eeac00e3
+1166 back: 1 9564661d
+1167 3 once ping word: 2 cf0e1fe3
+1168 back: 1 257ba601
+1170 back: 1 2c9c2fcd
+1171 3 once waypoint: 2 6b5ab473
+1172 back: 1 f57e3b20
+1173 3 once mod look 0: 2 8b1c1333
+1174 back: 1 69195b26
+1175 3 once mod look 1: 2 d02f44f3
+1176 back: 1 0313ada6
+1178 back: 1 e8c6e6e6
+1179 3 once mod look 3: 2 2e9f5cef
+1180 back: 1 6691ba3c
+1181 3 once mod look 4: 2 eec5634b
+1182 back: 1 8bf4b446
+1183 3 once mod look 5: 2 57cdae83
+1184 back: 1 3c531594
+1185 3 once mod look 6: 2 6a4555c3
+1186 back: 2 7aaac0b4
+1187 3 once mod look 7: 1 bd4c49e9
+1188 back: 1 05d835e1
+1189 3 once mod look 8: 1 a053119a
+1190 back: 1 c13d7c4c
+1191 3 once object holds: 2 c23ecae3
+1192 back: 1 028e469c
+1193 3 once object rests: 2 5b4069bf
+1194 back: 1 0d49fbef
+1195 3 once ask object rests: 2 304dac6d
+1196 back: 1 251555f3
+1197 3 once bodies: 2 2b3ce8bf
+1198 back: 1 6dba429d
+1199 3 once room word: 3 7ab5af42
+1200 back: 1 705c62e5
+1202 back: 1 daf516fc
+1204 back: 1 0c005cea
+1205 3 once apart: 17 884d1031
+1206 back: 27 a46bf942
+1208 back: 1 392fb668
+1209 3 once rest ask: 3 18832f3b
+1210 back: 1 70fdd9ad
+1212 back: 1 0851767d
+1213 3 once rest self: 3 7f505b76
+1214 back: 1 6b3a4629
+1216 back: 1 41a847e2
+1218 back: 1 66604419
+1221 drop: 1 ea24d902
+1223 drop: 1 9a9f4b46
+1225 drop: 1 8bbd8f1a
+1227 drop: 1 7406a7b2
+1229 drop: 2 c5415426
+1230 drop: over: 6 13fa5048
+1236 loot: over: 6 b34d74cf
+1239 fight: 3 e6f6ff60
+1240 fight: 2 cf68fc81
+1241 fight: 1 4e8f19c0
+1242 fight: 1 fccddd9f
+1243 fight: time: 3 850886a5
+1244 fight: 3 d7828394
+1245 fight: 1 83535046
+1246 fight: 3 e348a11e
+1247 fight: 2 48c75a97
+1248 fight: 1 6f34cd58
+1250 fight: over: 3 eda8afc3
+1251 made: 6 b3dc3da6
+1254 made: 2 e35ff9f1
+1256 made: 1 f9089848
+1257 made: 3 d468f281
+1258 made: over: 3 6de3a9e2
+1259 world: 4 3d7ff7a0
+1260 world: 3 ac5cb74e
+1261 world: 2 775b0e07
+1263 world: 3 30c8a723
+1264 world: 3 0a9c0783
+1265 world: 1 eb3d36da
+1268 world: 4 2e8ea6a4
+1269 world: 3 ac5cb74e
+1271 world: over: 8 04a8bc2b
+1272 quests: 3 ac5cb74e
+1274 quests: 2 b4fd293c
+1275 quests: 2 6439d5ff
+1276 quests: 1 6b415325
+1277 quests: 1 74ec18dc
+1278 quests: 1 69e5d2fa
+1279 quests: 1 32727bda
+1280 quests: 2 2a61694b
+1281 quests: 2 0677aa4f
+1283 quests: over: 3 d468201a
+1284 rest: 2 72bdad27
+1285 rest: 3 f22bf3a7
+1287 rest: 3 5afef35e
+1288 rest: 3 0110b206
+1293 rest: time: 10 0ee42b76
+1294 rest: 1 6530f672
+1295 rest: over: 3 91e40b12
+1296 duel: 4 72050145
+1297 duel: 2 280f5088
+1298 duel: 4 d0be0b8b
+1300 duel: 7 c249251f
+1301 duel: 2 28b6b3b0
+1302 duel: 3 8d3e206b
+1304 duel: over: 3 13f59752
+1308 room: 10 0c69745f
+1309 room: 4 8d36a7fa
+1311 room: 9 1bbb805f
+1312 room: over: 4 59412946
+1314 door keeper: 1 2a9948ab
+1315 door keeper: 3 ba150cfa
+1317 door keeper: 28 1067d86b
+1318 door keeper: 4 3afad48d
+1319 door keeper: 11 9ed8758f
+1321 door keeper: 1 ecc5b9ac
+1322 door keeper: over: 3 27a2a92e
+1323 dragons: 2 3b08ace1
+1324 dragons: 2 c3ad5ed7
+1326 dragons: 2 2f8d5a09
+1327 dragons: 2 8ac4531d
+1328 dragons: over: 3 ec430cdd
+1329 shape: 2 9ae6d2c9
+1330 shape: 1 2a150a48
+1332 shape: 1 62746dad
+1333 shape: time: 1 ff807f14
+1334 shape: over: 4 0d36b48f
+1339 back: 1 82c51932
+1344 back: 2 1bfaf46a
+1349 back: 1 e6400dca
+1354 back: 2 03a83c90
+1359 back: 1 dd050f5b
+1364 back: 2 3db4d631
+1369 back: 1 1be5bc01
+1374 back: 2 6a028939
+1375 2 often heartbeat: 20 945b4745
+1376 a little later: 1 f5936bd9
+1377 a little later: 1 f5936bd9
+1378 a little later: 1 f5936bd9
+1379 back: 1 3a14f6ed
+1384 back: 2 81919e4a
+1385 2 often player looks: 2 5d92f791
+1389 back: 1 d1cb232a
+1394 back: 2 7b7eb8cc
+1395 2 often player face: 2 3393ec8d
+1399 back: 1 120c7f56
+1404 back: 2 9011f2a9
+1409 back: 1 3b8b4c0b
+1414 back: 2 af518bc2
+1419 back: 1 89444ebe
+1420 2 often blow damage: 40 cb863b25
+1421 a little later: 2 47b05449
+1422 a little later: 2 47b05449
+1423 a little later: 2 47b05449
+1424 back: 2 fc8020da
+1425 2 often duel: 2 280f5088
+1429 back: 1 dcc815ab
+1434 back: 4 d4a06793
+1435 2 often houses: 4 9908ddb2
+1439 back: 1 f6de42d8
+1444 back: 2 52023160
+1449 back: 1 6c9f1a3a
+1454 back: 2 e4405afb
+1459 back: 1 a5d400a3
+1464 back: 2 dee371c2
+1469 back: 1 a8354389
+1474 back: 2 b2f2d406
+1479 back: 1 8ae485d8
+1484 back: 2 6766a303
+1485 2 often ref state: 703 fc7d24df
+1486 a little later: 1 ae881652
+1487 a little later: 1 ae881652
+1488 a little later: 1 ae881652
+1489 back: 1 542e8af0
+1494 back: 2 d85c66a8
+1499 back: 1 b63b7f31
+1504 back: 2 54f36763
+1509 back: 1 be489455
+1514 back: 2 47b53824
+1515 2 often activate: 17 f2ac6671
+1516 a little later: 2 6738f549
+1517 a little later: 2 6738f549
+1518 a little later: 2 6738f549
+1519 back: 1 6d9b4788
+1524 back: 2 9e4bb171
+1525 2 often ask ref states: 2 402c5e95
+1529 back: 2 66ec67b3
+1530 2 often use effects: 33 bc95bb4e
+1531 a little later: 2 6e862561
+1532 a little later: 2 6e862561
+1533 a little later: 2 6e862561
+1534 back: 2 9b7ed2b0
+1539 back: 1 4057c685
+1544 back: 2 5aa00713
+1549 back: 1 60d74852
+1554 back: 2 10c621d0
+1559 back: 1 a414d600
+1560 2 often puzzles: 1 3f06441f
+1564 back: 2 310868f6
+1569 back: 1 5d4f1c26
+1574 back: 2 f7af7391
+1579 back: 1 4d6f56b6
+1580 2 often traps: 3 28422008
+1584 back: 2 8d866ad1
+1589 back: 1 35dcfc20
+1594 back: 2 1088088b
+1595 2 often ask traps: 2 5a021ec5
+1599 back: 2 3ed63a28
+1600 2 often altars: 43 a9f0c31c
+1601 a little later: 1 b22aa297
+1602 a little later: 1 b22aa297
+1603 a little later: 1 b22aa297
+1604 back: 2 7b8aa54b
+1609 back: 1 6f97ba4a
+1614 back: 2 04a8080b
+1619 back: 1 3d6ab3fa
+1620 2 often ask altars: 4 6e351f05
+1624 back: 3 b8516c44
+1629 back: 1 20979f8f
+1634 back: 2 3ed70784
+1639 back: 1 c14fddb3
+1640 2 often quests: 703 005eb488
+1641 a little later: 1 786bcfe6
+1642 a little later: 1 786bcfe6
+1643 a little later: 1 786bcfe6
+1644 back: 2 0e3db2b7
+1649 back: 1 09de40ce
+1654 back: 2 7f9cee25
+1659 back: 1 889e2e96
+1660 2 often ask quests: 2 aaa0f6a9
+1664 back: 3 0b747d84
+1669 back: 1 aa44c32c
+1674 back: 2 f10864b7
+1679 back: 1 00a0e195
+1680 2 often quest plan: 2 38d3a161
+1684 back: 2 e6089116
+1689 back: 1 635235fa
+1694 back: 2 c1e793e1
+1699 back: 1 50960d46
+1704 back: 2 1bf45a87
+1709 back: 1 eceb4852
+1714 back: 2 ce705151
+1719 back: 1 bc7c77f9
+1720 2 often friend run: 700 91d8676d
+1721 a little later: 1 69e5d2fa
+1722 a little later: 1 69e5d2fa
+1723 a little later: 1 69e5d2fa
+1724 back: 2 57f8aae7
+1729 back: 1 597307d2
+1730 2 often quest reward: 65 cb86220a
+1734 back: 2 442dfb22
+1739 back: 1 7028f229
+1740 2 often quest gifts: 2 07d5dfa9
+1744 back: 2 4aa3048b
+1749 back: 1 7669d73b
+1750 2 often chat: 21 e2c2ec90
+1754 back: 2 2f687385
+1759 back: 1 a3cf3ec5
+1764 back: 2 e79f05b3
+1769 back: 1 3a61b740
+1774 back: 2 2e1a6cf6
+1775 2 often talk: 9 b6f550ab
+1777 a little later: 1 5c82d78c
+1779 back: 1 2e15e04e
+1784 back: 2 65aefa9d
+1789 back: 1 6c1704f2
+1794 back: 2 172dccd5
+1795 2 often weather ask: 4 51c0ea2d
+1799 back: 1 f8cdca9e
+1804 back: 2 a2cb3042
+1805 2 often loot: 701 3a15c4cb
+1806 a little later: 1 9a17d4d3
+1807 a little later: 1 1da4af38
+1808 a little later: 1 09ddbb77
+1809 back: 1 88b7b3b0
+1814 back: 2 51063b41
+1819 back: 1 7f9c41cd
+1820 2 often ask loot: 20 4ca3bca5
+1824 back: 7 e2b996c5
+1829 back: 1 af5afb75
+1830 2 often report drop: 701 599f4f5b
+1831 a little later: 1 9dcecec2
+1832 a little later: 1 9dcecec2
+1833 a little later: 1 9dcecec2
+1834 back: 2 d8ec2b29
+1839 back: 1 306cdb57
+1844 back: 2 16de9c9b
+1845 2 often claim drop: 700 f427402d
+1846 a little later: 1 7c79d390
+1847 a little later: 1 7c79d390
+1848 a little later: 1 7c79d390
+1849 back: 1 0157c1b3
+1854 back: 2 f1b8cd64
+1855 2 often drop record: 9 e6fb88fc
+1859 back: 3 cd6e0c09
+1864 back: 2 3139b26c
+1869 back: 1 82a51a4b
+1874 back: 2 aed6a9df
+1879 back: 1 7bcbb7e2
+1880 2 often pickups: 3 ff710528
+1884 back: 2 99299350
+1889 back: 1 373a3dfe
+1894 back: 2 725ea401
+1895 2 often npc claims: 703 843066e6
+1896 a little later: 1 1e6e4e8c
+1897 a little later: 1 1e6e4e8c
+1898 a little later: 1 1e6e4e8c
+1899 back: 1 e0f585e9
+1904 back: 2 a918ccd4
+1909 back: 1 a5155a9d
+1910 2 often npc actions: 1400 f11a23c5
+1911 a little later: 2 86415919
+1912 a little later: 2 86415919
+1913 a little later: 2 86415919
+1914 back: 2 6dd2a9a4
+1919 back: 1 5b904ee8
+1920 2 often npc hits: 700 f985724d
+1921 a little later: 1 67d389a4
+1922 a little later: 1 67d389a4
+1923 a little later: 1 67d389a4
+1924 back: 2 a890692e
+1925 2 often npc hit answers: 1 57edfecd
+1929 back: 1 2e29ec43
+1934 back: 2 f1f9d41d
+1939 back: 1 62bfcf43
+1940 2 often npc reactions: 33 477d06cf
+1941 a little later: 1 e7d88da9
+1942 a little later: 1 e7d88da9
+1943 a little later: 1 e7d88da9
+1944 back: 2 b37b8cd8
+1945 2 often sneak self: 16 ae8d91a5
+1946 a little later: 2 55c47ee1
+1947 a little later: 2 55c47ee1
+1948 a little later: 2 55c47ee1
+1949 back: 1 d3c9d884
+1954 back: 2 07c21185
+1955 2 often npc effects: 97 1b126dea
+1956 a little later: 1 a9e6e26a
+1957 a little later: 1 a9e6e26a
+1958 a little later: 1 a9e6e26a
+1959 back: 1 552e213e
+1960 2 often made effects: 96 abc6ea65
+1961 a little later: 1 ef74bc9b
+1962 a little later: 1 ef74bc9b
+1963 a little later: 1 ef74bc9b
+1964 back: 2 4c4a4dca
+1965 2 often npc mades: 2100 388c6325
+1966 a little later: 3 80a755b5
+1967 a little later: 3 80a755b5
+1968 a little later: 3 80a755b5
+1969 back: 1 98599a7a
+1974 back: 2 60e7aa33
+1975 2 often npc race: 16 d53444e5
+1976 a little later: 1 4b47f428
+1977 a little later: 1 4b47f428
+1978 a little later: 1 4b47f428
+1979 back: 1 cc00cfd8
+1980 2 often npc up: 64 258f1925
+1981 a little later: 1 2de0881d
+1982 a little later: 1 2de0881d
+1983 a little later: 1 2de0881d
+1984 back: 2 ae2a5756
+1989 back: 1 97cb733e
+1990 2 often scene: 70 7b3c9745
+1991 a little later: 1 a20a4e81
+1992 a little later: 1 a20a4e81
+1993 a little later: 1 a20a4e81
+1994 back: 5 43d22686
+1995 2 often npc guard: 2 99e5ace1
+1999 back: 1 47daed94
+2000 2 often npc minds: 193 d6b45023
+2001 a little later: 2 328f443d
+2002 a little later: 2 328f443d
+2003 a little later: 2 328f443d
+2004 back: 2 cbcf4884
+2005 2 often allies: 16 3c026ca5
+2007 a little later: 2 e7591075
+2009 back: 1 dedef684
+2010 2 often horses: 3 9b94823f
+2014 back: 2 f80c47f1
+2015 2 often horse ask: 8 9a5a8055
+2017 a little later: 1 33404706
+2019 back: 1 cccbfb34
+2024 back: 2 9a4cf331
+2029 back: 1 8cf00c29
+2034 back: 2 8792ae11
+2035 2 often followers: 3 cd3e9e0e
+2039 back: 1 33d689ae
+2044 back: 2 e989b7bf
+2045 2 often my level: 5 878be869
+2049 back: 1 62a991ca
+2054 back: 2 90f29f9c
+2055 2 often zone levels: 3 9a5f4a48
+2059 back: 1 cb7db5aa
+2060 2 often rolls: 2 842a1219
+2064 back: 2 7a287662
+2069 back: 1 57c7845a
+2070 2 often dragon attacks: 2 ea41c0f1
+2074 back: 2 79f33c20
+2079 back: 1 46b70410
+2080 2 often dragon wait: 32 38157025
+2082 a little later: 2 5124a6e9
+2084 back: 2 bea83bf2
+2085 2 often dragons up: 32 7f569025
+2087 a little later: 2 72c729a1
+2089 back: 1 78af2893
+2090 2 often player actions: 97 e3e0ded6
+2091 a little later: 2 dacd8575
+2092 a little later: 2 dacd8575
+2093 a little later: 2 dacd8575
+2094 back: 2 020fe62a
+2099 back: 1 ffa7689c
+2100 2 often rides: 2 ad808669
+2104 back: 2 6ec957f8
+2105 2 often shots: 193 18e38503
+2106 a little later: 2 df1c2a61
+2107 a little later: 2 df1c2a61
+2108 a little later: 2 df1c2a61
+2109 back: 1 32c8e003
+2110 2 often sits: 2 3bed5615
+2114 back: 2 eb86a2f3
+2115 2 often pairs: 33 ad7e4140
+2116 a little later: 2 df319629
+2117 a little later: 2 df319629
+2118 a little later: 2 df319629
+2119 back: 1 9a952328
+2120 2 often knocks: 129 6ea78b5c
+2121 a little later: 2 79b3b6f9
+2122 a little later: 2 79b3b6f9
+2123 a little later: 2 79b3b6f9
+2124 back: 2 1a3a353b
+2125 2 often looks: 128 098c4325
+2126 a little later: 2 2773bda5
+2127 a little later: 2 2773bda5
+2128 a little later: 2 2773bda5
+2129 back: 1 e4897f71
+2130 2 often hover: 32 ee0797a5
+2131 a little later: 2 11131379
+2132 a little later: 2 11131379
+2133 a little later: 2 11131379
+2134 back: 2 6ab38ffd
+2135 2 often slow time: 8 f787f025
+2139 back: 1 862992cb
+2140 2 often player hits: 33 c04c2113
+2141 a little later: 1 b3102fe9
+2142 a little later: 1 b3102fe9
+2143 a little later: 1 b3102fe9
+2144 back: 2 ea45d603
+2149 back: 1 2460e01d
+2154 back: 2 33395234
+2155 2 often downed: 18 0c599ed4
+2157 a little later: 2 3ed19069
+2159 back: 1 6842f414
+2160 2 often help up: 700 c343d5a5
+2161 a little later: 1 34bc0f15
+2162 a little later: 1 34bc0f15
+2163 a little later: 1 34bc0f15
+2164 back: 2 10825d89
+2165 2 often crime news: 16 6093b4e5
+2169 back: 1 c1efeec5
+2174 back: 2 935f3cf0
+2175 2 often player status: 2 1b74a2d9
+2179 back: 1 6aa5c516
+2184 back: 2 7f6f6888
+2185 2 often map markers: 2 b7c86e3d
+2189 back: 1 6514961c
+2190 2 often trip: 9 294e177a
+2194 back: 2 21938840
+2199 back: 1 ba4ff4a0
+2200 2 often bring: 10 a491b6ce
+2204 back: 2 a7986b87
+2205 2 often ping: 5 584a3a8c
+2209 back: 1 5357dfe9
+2214 back: 2 566aa429
+2219 back: 1 068e2e28
+2220 2 often waypoint: 2 fb81d63d
+2224 back: 2 6f6ea362
+2225 2 often mod look 0: 3 cc18d555
+2229 back: 1 7226370e
+2230 2 often mod look 1: 2 bdfa7751
+2234 back: 2 4b3a0e4f
+2239 back: 1 a780ee4e
+2240 2 often mod look 3: 2 7132edb1
+2244 back: 2 0256e6d7
+2245 2 often mod look 4: 2 b64f2119
+2249 back: 1 cf881f40
+2250 2 often mod look 5: 2 eda9c6bd
+2254 back: 2 52474d8e
+2255 2 often mod look 6: 2 c3315921
+2259 back: 1 920f1204
+2264 back: 2 aca1bdec
+2269 back: 1 b9b207c3
+2270 2 often object holds: 40 bd91f705
+2271 a little later: 2 ac1e8e69
+2272 a little later: 2 ac1e8e69
+2273 a little later: 2 ac1e8e69
+2274 back: 2 5dfce398
+2275 2 often object rests: 48 949a17e5
+2276 a little later: 2 c1b50e09
+2277 a little later: 2 e5ea0ea1
+2278 a little later: 2 e5ea0ea1
+2279 back: 3 a58a30ad
+2280 2 often ask object rests: 1400 789d25fd
+2281 a little later: 4 73de9e1f
+2282 a little later: 4 762a7b77
+2283 a little later: 4 762a7b77
+2284 back: 4 96e33777
+2286 a little later: 2 c1b50e09
+2287 a little later: 2 e5ea0ea1
+2288 a little later: 2 e5ea0ea1
+2289 back: 3 97731702
+2291 a little later: 2 c1b50e09
+2292 a little later: 2 e5ea0ea1
+2293 a little later: 2 e5ea0ea1
+2294 back: 4 01dbb5c3
+2296 a little later: 2 c1b50e09
+2297 a little later: 2 e5ea0ea1
+2298 a little later: 2 e5ea0ea1
+2299 back: 3 3a865fb9
+2301 a little later: 2 c1b50e09
+2302 a little later: 2 e5ea0ea1
+2303 a little later: 2 e5ea0ea1
+2304 back: 4 3ff6bd86
+2305 2 often apart: 715 6e9e9127
+2306 a little later: 1 fb504952
+2307 a little later: 1 fb504952
+2308 a little later: 1 fb504952
+2309 back: 21 b5672c9e
+2314 back: 2 263fa987
+2315 2 often rest ask: 4 d2cf7acd
+2319 back: 1 0758cf1b
+2324 back: 2 73be4047
+2325 2 often rest self: 3 5a48ae1b
+2329 back: 5 df557c6c
+2334 back: 5 699e5168
+2339 back: 1 618002ec
+2344 back: 2 7b12ddd2
+2349 back: 1 45041760
+2354 back: 2 e8e147b4
+2359 back: 1 993bbb44
+2364 back: 2 19961077
+2369 back: 1 b51059a1
+2374 back: 2 f10509d9
+2379 back: 1 8cb10aa8
+2380 1 often heartbeat: 20 177b36ed
+2381 a little later: 1 1535dc73
+2382 a little later: 1 1535dc73
+2383 a little later: 1 1535dc73
+2384 back: 2 107f2f0a
+2389 back: 1 5bf49472
+2390 1 often player looks: 2 b9223a27
+2394 back: 2 1f5086b6
+2399 back: 1 99fc3938
+2400 1 often player face: 2 431cbecb
+2404 back: 2 624c0b42
+2409 back: 1 0fedb03c
+2414 back: 2 d56a64e9
+2419 back: 1 82505ea5
+2420 1 often rules: 4 91e6b567
+2424 back: 2 01033f44
+2425 1 often blow damage: 40 e9883fa5
+2426 a little later: 2 340616d3
+2427 a little later: 2 340616d3
+2428 a little later: 2 340616d3
+2429 back: 1 844a187c
+2430 1 often duel: 2 fd477e31
+2434 back: 2 38a877b6
+2439 back: 3 53938abd
+2440 1 often houses: 4 ee370ada
+2444 back: 2 8726a1e3
+2449 back: 1 5d4d535d
+2454 back: 2 650f6c4f
+2459 back: 1 4d1edc5b
+2464 back: 2 5cf3b4a8
+2469 back: 1 fc0e262e
+2474 back: 2 8bf196b4
+2479 back: 1 3b11488a
+2484 back: 2 c7e58c30
+2489 back: 1 eb9bdffc
+2490 1 often ref state: 701 d85d667e
+2491 a little later: 1 0b6a293c
+2492 a little later: 1 0b6a293c
+2493 a little later: 1 0b6a293c
+2494 back: 2 036184c6
+2499 back: 1 e2f5b471
+2504 back: 2 a3350c1d
+2505 1 often host world: 700 ad38495d
+2506 a little later: 1 01469f78
+2507 a little later: 1 01469f78
+2508 a little later: 1 01469f78
+2509 back: 1 c2c65c7e
+2514 back: 2 a4f7c9a0
+2519 back: 1 ae906204
+2520 1 often activate: 17 fcb84a34
+2521 a little later: 2 f95b8c93
+2522 a little later: 2 f95b8c93
+2523 a little later: 2 f95b8c93
+2524 back: 2 33d0de73
+2529 back: 1 409dd780
+2534 back: 2 fbbd0ac1
+2535 1 often use effects: 33 a03dd9a1
+2536 a little later: 2 e55b1853
+2537 a little later: 2 e55b1853
+2538 a little later: 2 e55b1853
+2539 back: 1 8b469047
+2544 back: 2 bf1ee513
+2549 back: 1 12aa8f02
+2550 1 often host marks: 2 bba825b7
+2554 back: 2 ce7305a5
+2559 back: 1 368f433f
+2564 back: 2 a1a62459
+2565 1 often puzzles: 1 f8f83ba2
+2569 back: 1 4b0b6f07
+2574 back: 2 451a9d6d
+2579 back: 1 9ebb0033
+2584 back: 2 aaff31d6
+2585 1 often traps: 3 28292b63
+2589 back: 1 155161dd
+2594 back: 2 bcb141ce
+2599 back: 1 ad7b7318
+2600 1 often ask traps: 2 e972b845
+2604 back: 3 9d75886c
+2605 1 often altars: 43 19993d61
+2606 a little later: 1 6da60c54
+2607 a little later: 1 6da60c54
+2608 a little later: 1 6da60c54
+2609 back: 1 1e9c916c
+2614 back: 2 7bd708ac
+2615 1 often things each world has: 120 c64bf41d
+2616 a little later: 3 fb92b1ba
+2617 a little later: 3 d1ab06af
+2618 a little later: 3 9d4cd7ea
+2619 back: 1 c7ca78c3
+2624 back: 2 ba9b6ba7
+2625 1 often ask altars: 4 bbde1bbe
+2629 back: 2 c06b611a
+2634 back: 2 5dda3441
+2635 1 often host triggers: 2 a73fb74f
+2639 back: 1 54b724e5
+2640 1 often ask triggers: 2 6b4b4cc5
+2644 back: 3 60813412
+2645 1 often quests: 701 a79465b7
+2646 a little later: 1 672ed82c
+2647 a little later: 1 672ed82c
+2648 a little later: 1 672ed82c
+2649 back: 1 cf7af571
+2650 1 often quest world: 700 0625f8cd
+2651 a little later: 1 672ed82c
+2652 a little later: 1 672ed82c
+2653 a little later: 1 672ed82c
+2654 back: 2 6c74a1f9
+2659 back: 1 9020e20c
+2664 back: 2 8cae0644
+2665 1 often ask quests: 4 cb375f1d
+2669 back: 3 cf39f721
+2670 1 often quest reset: 2800 7b3b3ce5
+2671 a little later: 4 98e9afc0
+2672 a little later: 4 98e9afc0
+2673 a little later: 4 98e9afc0
+2674 back: 2 337f8966
+2679 back: 1 9b434f7f
+2684 back: 2 24fa9202
+2689 back: 1 43f03b52
+2690 1 often side rows: 1400 8eae9bc5
+2691 a little later: 2 f31bc3f7
+2692 a little later: 2 f31bc3f7
+2693 a little later: 2 f31bc3f7
+2694 back: 2 63675b1d
+2695 1 often own sides: 33 19700f4b
+2699 back: 1 f688b95b
+2704 back: 2 8c6f665b
+2709 back: 1 0a91c8d4
+2710 1 often quest rules: 1400 24572a45
+2711 a little later: 2 6bc19043
+2712 a little later: 2 6bc19043
+2713 a little later: 2 6bc19043
+2714 back: 2 9983104c
+2715 1 often quest run: 3 92935750
+2719 back: 1 16d55c6e
+2724 back: 2 9054a56a
+2729 back: 1 46ced1a2
+2730 1 often friend run answer: 700 3b488f85
+2731 a little later: 1 32727bda
+2732 a little later: 1 32727bda
+2733 a little later: 1 32727bda
+2734 back: 2 03819d12
+2735 1 often quest reward: 65 a1cb549d
+2739 back: 1 539bd63b
+2744 back: 2 a1a98e64
+2745 1 often quest gifts: 2 e2fd52d7
+2749 back: 1 07179bc7
+2754 back: 2 5d7937ef
+2755 1 often chat: 21 6fd04613
+2759 back: 1 9fd20b29
+2764 back: 2 61be1768
+2769 back: 1 e0cba2a3
+2774 back: 2 604ee133
+2779 back: 1 b82bce57
+2780 1 often talk: 9 89dc3ed8
+2782 a little later: 1 4e077873
+2784 back: 2 c2c7e957
+2789 back: 1 8088a378
+2790 1 often clock: 8 82912265
+2794 back: 4 b821b198
+2799 back: 1 5bfc0b19
+2804 back: 2 6b2c9b2a
+2809 back: 1 a7ff17d5
+2810 1 often loot: 701 045fdaab
+2811 a little later: 1 7bf8c5fc
+2812 a little later: 1 9f38b24e
+2813 a little later: 1 9910b0f6
+2814 back: 2 939fbac0
+2819 back: 1 2fb984f2
+2824 back: 2 1a5998f1
+2825 1 often ask loot: 32 f072bbfd
+2829 back: 9 df669f30
+2834 back: 2 e8a58d8f
+2835 1 often report drop: 701 24536856
+2836 a little later: 1 7628ee36
+2837 a little later: 1 7628ee36
+2838 a little later: 1 7628ee36
+2839 back: 1 a9d18e08
+2844 back: 2 fc7260e6
+2849 back: 1 0ffbed91
+2850 1 often claim drop: 700 dd8d6fd5
+2851 a little later: 1 8bbd8f1a
+2852 a little later: 1 8bbd8f1a
+2853 a little later: 1 8bbd8f1a
+2854 back: 2 3b646612
+2859 back: 1 eab995b4
+2860 1 often drop record: 9 470183bb
+2864 back: 4 8b80d30a
+2869 back: 1 164f843b
+2874 back: 2 9be0e94a
+2879 back: 1 becb95de
+2884 back: 2 6f79d4f6
+2885 1 often pickups: 3 5ef6e8f5
+2889 back: 1 7213015e
+2894 back: 2 3819adf4
+2895 1 often ask pickups: 2 d0c601f5
+2899 back: 2 a49ba01c
+2900 1 often npc claims: 703 955cf9b8
+2901 a little later: 1 68c6a40a
+2902 a little later: 1 68c6a40a
+2903 a little later: 1 68c6a40a
+2904 back: 2 ab3c4f77
+2909 back: 1 ece045ad
+2910 1 often npc states: 1400 7bbfade5
+2911 a little later: 2 504f3a87
+2912 a little later: 2 504f3a87
+2913 a little later: 2 504f3a87
+2914 back: 2 394ad801
+2915 1 often npc actions: 1400 7797a345
+2916 a little later: 2 94ceb65b
+2917 a little later: 2 94ceb65b
+2918 a little later: 2 94ceb65b
+2919 back: 1 ac6cead1
+2920 1 often npc gear: 1400 5ed19c05
+2921 a little later: 2 4034fa5b
+2922 a little later: 2 4034fa5b
+2923 a little later: 2 4034fa5b
+2924 back: 2 d124c286
+2925 1 often npc hits: 700 d1842915
+2926 a little later: 1 ade3f39a
+2927 a little later: 1 ade3f39a
+2928 a little later: 1 ade3f39a
+2929 back: 1 6d612e12
+2930 1 often npc hit answers: 700 bc508865
+2931 a little later: 1 776ab53d
+2932 a little later: 1 776ab53d
+2933 a little later: 1 776ab53d
+2934 back: 2 89f2f8e7
+2935 1 often npc healths: 1400 488f1fd5
+2936 a little later: 2 dd5ff83f
+2937 a little later: 2 dd5ff83f
+2938 a little later: 2 dd5ff83f
+2939 back: 1 7517c375
+2940 1 often npc deaths: 2 a130bff7
+2944 back: 2 2b56d308
+2949 back: 1 975ef4ab
+2950 1 often sneak self: 16 57978f45
+2951 a little later: 2 c9f19433
+2952 a little later: 2 c9f19433
+2953 a little later: 2 c9f19433
+2954 back: 2 c1630228
+2959 back: 1 3b26c445
+2960 1 often npc effects: 97 db4799b1
+2961 a little later: 1 a60f7abc
+2962 a little later: 1 a60f7abc
+2963 a little later: 1 a60f7abc
+2964 back: 2 3a6371a3
+2965 1 often made effects: 96 699119e5
+2966 a little later: 1 be8d8f58
+2967 a little later: 1 be8d8f58
+2968 a little later: 1 be8d8f58
+2969 back: 1 1643ef55
+2970 1 often npc mades: 700 1c9a1ae5
+2971 a little later: 1 7fcdf801
+2972 a little later: 1 7fcdf801
+2973 a little later: 1 7fcdf801
+2974 back: 2 fc9a984c
+2979 back: 1 c2daec38
+2980 1 often npc race: 2 7b0e0fcf
+2984 back: 2 d9ff68f0
+2985 1 often npc up: 129 c1268862
+2986 a little later: 2 d0c599f7
+2987 a little later: 2 d0c599f7
+2988 a little later: 2 d0c599f7
+2989 back: 1 f495169d
+2990 1 often npc changed: 2 51b159a3
+2994 back: 2 e615c336
+2995 1 often scene: 65 3d482fa7
+2996 a little later: 1 fd43a678
+2997 a little later: 1 fd43a678
+2998 a little later: 1 fd43a678
+2999 back: 4 9e2bd1cd
+3000 1 often npc guard: 2 8811f56f
+3004 back: 2 76428e12
+3009 back: 1 6d376b87
+3010 1 often allies: 16 bc135065
+3012 a little later: 2 ed52fe7f
+3014 back: 2 5525309a
+3015 1 often horses: 3 379ed4a9
+3019 back: 1 7853eb34
+3020 1 often horse ask: 8 31748355
+3022 a little later: 1 39c96b8a
+3024 back: 2 79ffc300
+3029 back: 1 0b8c7c94
+3034 back: 2 80201ce2
+3039 back: 1 d0c9a98e
+3040 1 often followers: 3 26b463f6
+3044 back: 2 77f197be
+3049 back: 1 1a17c530
+3050 1 often my level: 1 55627368
+3054 back: 2 b0524db7
+3059 back: 1 f7d03633
+3060 1 often zone levels: 1 55ce6971
+3064 back: 2 d0146bfa
+3069 back: 1 98aa08af
+3074 back: 2 7ab7c496
+3079 back: 1 ddb59429
+3084 back: 2 69e39dbd
+3085 1 often dragon wait: 32 b823ed25
+3087 a little later: 2 cd7cdc6b
+3089 back: 1 f8a83bfc
+3094 back: 2 71b4253d
+3095 1 often player actions: 97 70b6219f
+3096 a little later: 2 a3e84fc7
+3097 a little later: 2 a3e84fc7
+3098 a little later: 2 a3e84fc7
+3099 back: 1 3e300fc3
+3104 back: 2 a4c29844
+3109 back: 1 8fcab028
+3114 back: 2 8e33ebab
+3119 back: 1 be1a9b01
+3124 back: 2 e57017d6
+3125 1 often knocks: 129 2a960275
+3126 a little later: 2 17c87c37
+3127 a little later: 2 17c87c37
+3128 a little later: 2 17c87c37
+3129 back: 1 d19bdcf8
+3130 1 often looks: 128 712c8325
+3131 a little later: 2 56930527
+3132 a little later: 2 56930527
+3133 a little later: 2 56930527
+3134 back: 2 8284bf4f
+3135 1 often hover: 32 568a9025
+3136 a little later: 2 bf93a24b
+3137 a little later: 2 bf93a24b
+3138 a little later: 2 bf93a24b
+3139 back: 1 028f99e4
+3140 1 often slow time: 8 a02f1435
+3144 back: 2 f00d95cf
+3145 1 often player hits: 33 d830b448
+3146 a little later: 1 f6caf568
+3147 a little later: 1 f6caf568
+3148 a little later: 1 f6caf568
+3149 back: 1 81310de9
+3150 1 often heals restored: 33 6eb2924d
+3151 a little later: 1 d0599055
+3152 a little later: 1 d0599055
+3153 a little later: 1 d0599055
+3154 back: 2 d2913040
+3159 back: 1 26ee727a
+3160 1 often downed: 18 578a1314
+3162 a little later: 2 cc24c19f
+3164 back: 2 9f097fce
+3165 1 often help up: 700 d4241d69
+3166 a little later: 1 3ef340aa
+3167 a little later: 1 3ef340aa
+3168 a little later: 1 3ef340aa
+3169 back: 1 206374dd
+3170 1 often crime news: 16 937f7a25
+3174 back: 2 00026adb
+3179 back: 1 41327cd4
+3180 1 often player status: 2 10c70697
+3184 back: 2 226c8b79
+3189 back: 1 73a0501e
+3194 back: 2 3fabbcfc
+3195 1 often trip: 9 040194c7
+3199 back: 1 a20a55ab
+3204 back: 2 3c0c137b
+3205 1 often bring: 10 7301e5ec
+3209 back: 1 ee947e4d
+3210 1 often ping: 5 8e2b39d5
+3214 back: 2 ec93cd04
+3219 back: 1 bdf03d6f
+3224 back: 2 93c6b1b2
+3225 1 often waypoint: 2 324aa9a7
+3229 back: 1 ff208d5a
+3230 1 often mod look 0: 3 e110fdce
+3234 back: 2 07c5f355
+3235 1 often mod look 1: 2 ece78717
+3239 back: 1 bd7b1604
+3244 back: 2 c5ba88f6
+3245 1 often mod look 3: 2 0deec16f
+3249 back: 1 cb1a9de5
+3250 1 often mod look 4: 2 48f9c9f3
+3254 back: 2 391ad144
+3255 1 often mod look 5: 2 deb3b657
+3259 back: 1 189dfcd3
+3260 1 often mod look 6: 2 6c9c25a7
+3264 back: 2 570915f2
+3265 1 often mod look 7: 2 e11b6b39
+3266 a little later: 2 e11b6b39
+3267 a little later: 2 e11b6b39
+3268 a little later: 2 e11b6b39
+3269 back: 3 fabdc203
+3271 a little later: 2 e11b6b39
+3272 a little later: 2 e11b6b39
+3273 a little later: 2 e11b6b39
+3274 back: 4 0d5c3681
+3275 1 often object holds: 40 e6bee505
+3276 a little later: 4 74c09303
+3277 a little later: 4 74c09303
+3278 a little later: 4 74c09303
+3279 back: 3 47a7a1a3
+3280 1 often object rests: 48 b09ae225
+3281 a little later: 4 12e384cb
+3282 a little later: 4 8c3589d7
+3283 a little later: 4 8c3589d7
+3284 back: 6 272aec6a
+3285 1 often ask object rests: 1400 ab01ee9d
+3286 a little later: 6 1858a4cd
+3287 a little later: 6 09c1c621
+3288 a little later: 6 09c1c621
+3289 back: 5 b8572cb3
+3290 1 often bodies: 32 add416e5
+3291 a little later: 6 231f1d9d
+3292 a little later: 6 becb8169
+3293 a little later: 6 becb8169
+3294 back: 8 020390c1
+3295 1 often room word: 5 ca7c6b85
+3296 a little later: 6 34bcd1fd
+3297 a little later: 6 03db5aa9
+3298 a little later: 6 ae3c82d5
+3299 back: 7 8267d239
+3300 1 often room: 2 26a1173b
+3301 a little later: 6 34bcd1fd
+3302 a little later: 6 03db5aa9
+3303 a little later: 6 ae3c82d5
+3304 back: 8 e3f56c24
+3305 1 often room start: 2 26a1173b
+3306 a little later: 6 34bcd1fd
+3307 a little later: 6 03db5aa9
+3308 a little later: 6 ae3c82d5
+3309 back: 7 38ed4238
+3310 1 often apart: 716 d0d57cdd
+3311 a little later: 1 87aee964
+3312 a little later: 1 87aee964
+3313 a little later: 1 87aee964
+3314 back: 27 a40a5d61
+3319 back: 1 5da6e5eb
+3320 1 often rest ask: 4 3e7fc3d0
+3324 back: 2 e080464c
+3329 back: 1 91db6c0e
+3330 1 often rest self: 3 c095f1e9
+3334 back: 6 d81cdbc0
+3339 back: 4 ca03bad8
+3344 back: 2 9d430a87
+3346 back: 1 34df1768
+3348 back: 2 37751e9d
+3350 back: 1 4d7540ea
+3352 back: 2 0c054373
+3354 back: 1 5db0c931
+3356 back: 2 4f7a136b
+3357 2 often player state, changed: 40 78e4eae9
+3358 back: 1 e6c3ab1f
+3360 back: 2 22d4b3ce
+3361 2 often heartbeat, changed: 20 37a61228
+3362 back: 1 11012808
+3364 back: 2 42a0b998
+3365 2 often player looks, changed: 20 8564e529
+3366 back: 3 7cc42094
+3368 back: 2 fdc1adc9
+3369 2 often player face, changed: 8 5a9b1469
+3370 back: 3 bf0a4847
+3372 back: 2 d746e670
+3374 back: 1 308487dc
+3376 back: 2 17bdec38
+3378 back: 1 aa14cbc8
+3379 2 often blow damage, changed: 40 ba4809f5
+3380 back: 2 f5e50800
+3381 2 often duel, changed: 8 d54e19fd
+3382 back: 1 e5849672
+3384 back: 2 a0b1cf37
+3385 2 often houses, changed: 19 8317394a
+3386 back: 5 d7fdc096
+3388 back: 2 b58b4677
+3390 back: 1 7d17e264
+3392 back: 2 8e2292fd
+3394 back: 1 2b9c60bc
+3396 back: 2 caab96b7
+3398 back: 1 4e73f56f
+3400 back: 2 ad428b7e
+3402 back: 1 e00aa13f
+3404 back: 2 ec3f08c0
+3405 2 often ref state, changed: 559 782f2d9c
+3406 back: 1 ccaebaa1
+3408 back: 2 494dd003
+3410 back: 1 fd87757d
+3412 back: 2 39690bc4
+3414 back: 1 dade8808
+3416 back: 2 92ace90b
+3417 2 often activate, changed: 16 9ab2ebd5
+3418 back: 1 92b2a242
+3420 back: 2 8ddd6054
+3422 back: 1 3d99d9a1
+3423 2 often use effects, changed: 32 c9185d55
+3424 back: 2 72d9b720
+3426 back: 1 b1b3c044
+3427 2 often piece changes, changed: 50 972330c9
+3428 back: 2 7870e55d
+3430 back: 1 2dd35cf3
+3432 back: 2 f123e460
+3434 back: 1 ba6574d3
+3436 back: 2 180c071a
+3438 back: 1 c0a20d44
+3440 back: 2 5a326443
+3442 back: 1 7f067f84
+3443 2 often traps, changed: 14 ea5e60d1
+3444 back: 2 0cde6731
+3446 back: 1 48364f70
+3448 back: 2 7dca6045
+3450 back: 1 b6b255d0
+3451 2 often altars, changed: 58 7e0caf1b
+3452 back: 2 63f1ed3a
+3454 back: 1 de42ab73
+3456 back: 2 708264a7
+3458 back: 1 5c95dbd8
+3459 2 often ask altars, changed: 4 2f5a3b4d
+3460 back: 3 0d2d5c28
+3462 back: 1 bd0cbd14
+3464 back: 2 db5686eb
+3466 back: 1 c3534ae7
+3467 2 often quests, changed: 1 bbe95987
+3468 back: 2 6bc5a935
+3470 back: 1 ac6ed480
+3472 back: 2 5d4d47b9
+3474 back: 1 5f158c15
+3476 back: 2 2d4d05b9
+3478 back: 1 2a2d3571
+3480 back: 2 21868ff9
+3482 back: 1 ee0b9d55
+3483 2 often quest plan, changed: 172 4a0d66d5
+3484 back: 2 e9fccf94
+3486 back: 1 d94536c4
+3487 2 often own sides, changed: 1 830dd9cb
+3488 back: 2 54585423
+3490 back: 1 7c5297f9
+3491 2 often side ask, changed: 3 66093568
+3492 back: 2 2308ea8f
+3494 back: 1 191c853e
+3496 back: 2 c13cfab0
+3498 back: 1 086bab7f
+3500 back: 2 2e184ff8
+3502 back: 1 3c2ce371
+3503 2 often quest reward, changed: 1 b9723176
+3504 back: 2 97995bef
+3506 back: 1 b603bd3d
+3507 2 often quest gifts, changed: 1 997b2fed
+3508 back: 2 c49e5e38
+3510 back: 1 d4be77f1
+3511 2 often chat, changed: 20 b6cd307d
+3512 back: 2 2e2cbf80
+3514 back: 1 387bd501
+3516 back: 2 e82641e2
+3517 2 often line, changed: 1 6c4eb73a
+3518 back: 1 2593a051
+3520 back: 2 80a30eff
+3521 2 often talk, changed: 7 f961ab02
+3522 back: 1 ad2fbf99
+3524 back: 2 034a7f5d
+3526 back: 1 0c2f8b3e
+3528 back: 2 e9fd156c
+3529 2 often weather ask, changed: 4 e3689e2b
+3530 back: 1 ffc00d75
+3532 back: 2 d758fa91
+3533 2 often loot, changed: 635 fc044a16
+3534 back: 1 d2eb3328
+3536 back: 2 7bdaed47
+3538 back: 1 c6303d17
+3539 2 often ask loot, changed: 44 d7db4df4
+3540 back: 13 14afc18b
+3542 back: 1 a4f60092
+3543 2 often report drop, changed: 674 abeefad0
+3544 back: 2 1746f37b
+3546 back: 1 26131b7d
+3548 back: 2 ac50e897
+3549 2 often claim drop, changed: 621 bf05d72f
+3550 back: 1 a726f492
+3552 back: 2 bf7783c1
+3553 2 often drop record, changed: 17 4c9910f8
+3554 back: 3 61c8e07e
+3556 back: 2 95de0b41
+3558 back: 1 b799b36c
+3560 back: 2 147182f8
+3562 back: 1 3c11d6ce
+3563 2 often pickups, changed: 28 a00241fd
+3564 back: 2 ffb36aea
+3566 back: 1 575ab837
+3568 back: 2 945c7798
+3569 2 often npc claims, changed: 1136 63d54982
+3570 back: 1 aaa29c57
+3572 back: 2 9638e423
+3573 2 often npc states, changed: 1272 8475c869
+3574 back: 1 940ece76
+3575 2 often npc actions, changed: 1280 6c0aeff9
+3576 back: 2 0e8671e9
+3577 2 often npc gear, changed: 1230 775defcd
+3578 back: 1 fb277734
+3579 2 often npc hits, changed: 672 68c8f83f
+3580 back: 2 16a6e407
+3581 2 often npc hit answers, changed: 2 a8b874ab
+3582 back: 1 2e994239
+3583 2 often npc healths, changed: 903 cffceb77
+3584 back: 2 b5bb450b
+3585 2 often npc deaths, changed: 204 3d174449
+3586 back: 1 efaf8f84
+3588 back: 2 1ea2425f
+3589 2 often sneak self, changed: 16 75baae11
+3590 back: 3 a38a3111
+3592 back: 2 4b73db8f
+3593 2 often npc effects, changed: 96 70199ea8
+3594 back: 1 18fdc741
+3595 2 often made effects, changed: 96 020833e9
+3596 back: 2 bfa2962e
+3597 2 often npc mades, changed: 1522 9ad463e8
+3598 back: 1 97cbccb0
+3600 back: 2 5a49011a
+3601 2 often npc race, changed: 22 6fcbb674
+3602 back: 1 872857e0
+3603 2 often npc up, changed: 124 77e81ea3
+3604 back: 2 51caa8eb
+3605 2 often npc changed, changed: 132 19c40e6d
+3606 back: 1 15e29b82
+3607 2 often scene, changed: 73 290269a6
+3608 back: 26 f9598dbb
+3610 back: 1 f51dea54
+3612 back: 2 84fdadb5
+3613 2 often allies, changed: 16 50af4a3d
+3614 back: 1 087b0e2e
+3615 2 often horses, changed: 24 f176a94e
+3616 back: 2 84087106
+3617 2 often horse ask, changed: 8 6c43505d
+3618 back: 1 86105d31
+3620 back: 2 869c4714
+3622 back: 1 cca6c9e8
+3624 back: 2 601e133f
+3625 2 often followers, changed: 24 077d8c1b
+3626 back: 1 4399b164
+3628 back: 2 398a69c2
+3629 2 often my level, changed: 949 c3d32e00
+3630 back: 1 09f54a9d
+3632 back: 2 81d890c2
+3633 2 often zone levels, changed: 460 f3d9a0b5
+3634 back: 1 2c2b9313
+3635 2 often rolls, changed: 248 79cfa9f1
+3636 back: 2 05d4b023
+3638 back: 1 78ca5eec
+3639 2 often dragon attacks, changed: 10 856c7dc5
+3640 back: 2 44a0612e
+3642 back: 1 5fddf3be
+3643 2 often dragon wait, changed: 32 28138b69
+3644 back: 2 a897f5f1
+3645 2 often dragons up, changed: 24 82d6ab25
+3646 back: 1 6abedba6
+3647 2 often player actions, changed: 96 ea438e35
+3648 back: 2 a6e2f000
+3650 back: 1 095f0922
+3651 2 often rides, changed: 128 bda3b9d1
+3652 back: 4 08e17b0e
+3653 2 often shots, changed: 192 cdd1e0b5
+3654 back: 1 b2040b8b
+3655 2 often sits, changed: 128 6e9a2a5d
+3656 back: 4 92b540fe
+3657 2 often pairs, changed: 32 23d87189
+3658 back: 1 aedbd4bf
+3659 2 often knocks, changed: 128 1f96c065
+3660 back: 2 ec168f37
+3661 2 often looks, changed: 128 b7718e3d
+3662 back: 1 ab80d878
+3663 2 often hover, changed: 32 7bef6461
+3664 back: 2 2c8648a1
+3665 2 often slow time, changed: 8 f787f025
+3666 back: 1 3a0f025a
+3667 2 often player hits, changed: 32 7af96c80
+3668 back: 2 7b98ec1a
+3669 2 often heals restored, changed: 2 44e1e7e2
+3670 back: 1 cd75e0d0
+3672 back: 2 bc6f5ea4
+3673 2 often downed, changed: 17 127e6846
+3674 back: 1 483f90f9
+3675 2 often help up, changed: 699 68548a1d
+3676 back: 2 ef4afb9c
+3677 2 often crime news, changed: 16 d4b0f7c1
+3678 back: 1 1e00633d
+3680 back: 2 10938e5d
+3681 2 often player status, changed: 16 bc5ca70d
+3682 back: 3 d014d550
+3684 back: 2 ee0e04e5
+3685 2 often map markers, changed: 506 f79c2ab9
+3686 back: 1 882907c4
+3687 2 often trip, changed: 8 80703b65
+3688 back: 2 d3e70e7c
+3690 back: 1 4d642ed0
+3691 2 often bring, changed: 9 2c5b25a1
+3692 back: 2 d215c617
+3693 2 often ping, changed: 4 98a36ce5
+3694 back: 1 2c50597c
+3696 back: 2 67d669af
+3698 back: 1 73d59da3
+3699 2 often waypoint, changed: 8 977e9245
+3700 back: 4 5eae9399
+3701 2 often mod look 0, changed: 2 5c039f79
+3702 back: 1 4474bd29
+3703 2 often mod look 1, changed: 2 e0f71a5d
+3704 back: 2 1011501b
+3705 2 often mod look 2, changed: 2 ce82e605
+3706 back: 1 2afca806
+3707 2 often mod look 3, changed: 2 4007d535
+3708 back: 2 7908bf7d
+3709 2 often mod look 4, changed: 2 b8b58a8d
+3710 back: 1 ab960578
+3711 2 often mod look 5, changed: 2 e0b8dcfd
+3712 back: 2 e0aecc4f
+3713 2 often mod look 6, changed: 2 c480e469
+3714 back: 1 81174cba
+3715 2 often mod look 7, changed: 2 8f9bae29
+3716 back: 2 a54ec7b5
+3717 2 often mod look 8, changed: 2 72a9f121
+3718 back: 1 52ab5411
+3719 2 often object holds, changed: 38 e0c89a51
+3720 back: 2 c9253ce7
+3721 2 often object rests, changed: 46 086cd9bd
+3722 back: 3 28aceba1
+3724 back: 4 b9296ee3
+3725 2 often bodies, changed: 24 b504bb91
+3726 back: 5 7bcd4142
+3727 2 often room word, changed: 8 ca9c2515
+3728 back: 6 cd9aac93
+3729 2 often room, changed: 2 95f89e31
+3730 back: 5 8c3ee86b
+3731 2 often room start, changed: 2 e5fecc41
+3732 back: 6 d24f87d6
+3733 2 often apart, changed: 849 ca46185c
+3734 back: 43 52365cdd
+3736 back: 2 880fa396
+3737 2 often rest ask, changed: 3 9b71b48d
+3738 back: 1 684f91b4
+3740 back: 2 54ff9037
+3741 2 often rest self, changed: 3 f7a3f437
+3742 back: 5 91b8abcf
+3744 back: 5 1d27c962
+3746 back: 1 537f32fe
+3748 back: 2 80d7cea2
+3750 back: 1 857bcc8e
+3752 back: 2 7e018491
+3754 back: 1 995c73c5
+3756 back: 2 06b97dc1
+3758 back: 1 f39ead0c
+3759 1 often player state, changed: 40 34d79b79
+3760 back: 2 3f74489b
+3762 back: 1 bcc0f2fb
+3763 1 often heartbeat, changed: 20 8c910680
+3764 back: 2 1b2e3727
+3766 back: 1 44867c91
+3767 1 often player looks, changed: 20 6d6fdb95
+3768 back: 4 67b741b5
+3770 back: 1 59568119
+3771 1 often player face, changed: 8 9c602171
+3772 back: 4 58649e13
+3774 back: 1 a5e71b63
+3776 back: 2 955d8115
+3778 back: 1 6f435eff
+3779 1 often rules, changed: 696 b0eedc62
+3780 back: 2 388176ea
+3781 1 often blow damage, changed: 40 2608b9a1
+3782 back: 1 084dd648
+3783 1 often duel, changed: 8 5c6b8243
+3784 back: 2 c3470e61
+3786 back: 1 30371cf2
+3787 1 often houses, changed: 13 642905b0
+3788 back: 6 fdc78f11
+3790 back: 1 dfe725d9
+3792 back: 2 5ddfd788
+3793 1 often house default, changed: 20 af75106d
+3794 back: 1 d7389399
+3796 back: 2 519ca972
+3798 back: 1 0d0c79d4
+3799 1 often join rule, changed: 5 71c225b1
+3800 back: 2 bc25f42d
+3802 back: 1 f828f035
+3804 back: 2 9c87b5b0
+3806 back: 1 34e17a45
+3807 1 often ref state, changed: 533 96647b52
+3808 back: 2 e37051cf
+3810 back: 1 3632eabc
+3811 1 often host refs, changed: 444 cf440e51
+3812 back: 2 8b98f6b2
+3813 1 often host world, changed: 2800 18ff20f4
+3814 back: 1 59393730
+3816 back: 2 c364c1cd
+3818 back: 1 8a4a82ee
+3819 1 often activate, changed: 16 b48a1971
+3820 back: 2 10e71352
+3822 back: 1 79cdbdd7
+3824 back: 2 41409c3d
+3825 1 often use effects, changed: 32 ca7fa2d1
+3826 back: 1 c41ad728
+3828 back: 2 effca026
+3829 1 often piece changes, changed: 50 179fa8e7
+3830 back: 1 545449db
+3831 1 often host marks, changed: 446 ccaccfdb
+3832 back: 2 a29300bb
+3834 back: 1 1fa244a4
+3836 back: 2 550f896c
+3837 1 often puzzles, changed: 2 f07729ab
+3838 back: 1 2b3e5190
+3840 back: 2 576fb053
+3841 1 often puzzles moved on, changed: 4 1523f68d
+3842 back: 1 6bcdfa60
+3844 back: 2 9d278c20
+3845 1 often traps, changed: 16 9b1a7f4d
+3846 back: 1 1b0cd343
+3848 back: 2 e7905828
+3849 1 often host traps, changed: 328 7a1130b9
+3850 back: 1 e323bf70
+3852 back: 2 32664f6b
+3853 1 often altars, changed: 58 67496cbd
+3854 back: 1 46b9492d
+3856 back: 2 ce6d8382
+3857 1 often things each world has, changed: 109 8c52be5b
+3858 back: 1 918aad80
+3860 back: 2 072cafd8
+3861 1 often ask altars, changed: 4 7d2ab04f
+3862 back: 2 29cbdc14
+3864 back: 2 cc40455d
+3865 1 often host triggers, changed: 1088 534f4759
+3866 back: 1 263c4226
+3868 back: 2 978dacb3
+3869 1 often quests, changed: 661 66497efc
+3870 back: 1 128d0e11
+3871 1 often quest world, changed: 1297 f4bb5a17
+3872 back: 2 75371cca
+3874 back: 1 b2ae1fc5
+3876 back: 2 115563be
+3878 back: 1 35bde412
+3880 back: 2 1117dd48
+3882 back: 1 beaf9036
+3884 back: 2 01c5b276
+3885 1 often quest plan, changed: 84 af7c31f5
+3886 back: 1 f58a781e
+3887 1 often side rows, changed: 920 329c76cd
+3888 back: 2 e4c36805
+3889 1 often own sides, changed: 33 265798c3
+3890 back: 1 a357a112
+3892 back: 2 5dfb5de9
+3893 1 often side ask, changed: 3 bac4e788
+3894 back: 1 c7dce8b2
+3895 1 often quest rules, changed: 766 f5ebee07
+3896 back: 2 437ce931
+3897 1 often quest run, changed: 974 1a5b08cb
+3898 back: 1 38d78923
+3900 back: 2 04726631
+3902 back: 1 560e02a6
+3903 1 often friend run answer, changed: 439 58b4082c
+3904 back: 2 4b5b7676
+3905 1 often quest reward, changed: 64 a937c7b1
+3906 back: 1 43c808f3
+3908 back: 2 9e0f1906
+3909 1 often quest gifts, changed: 784 680f99c5
+3910 back: 1 e306f8cc
+3912 back: 2 b13bc51e
+3913 1 often chat, changed: 20 a8249780
+3914 back: 1 d8f1b74d
+3916 back: 2 2a3b2991
+3918 back: 1 ed8d2e92
+3919 1 often line, changed: 1 32d25c67
+3920 back: 2 3eb432ee
+3922 back: 1 fedc8ccf
+3923 1 often talk, changed: 7 648c8c6f
+3924 back: 2 df6e90a9
+3926 back: 1 bf1e4e9e
+3927 1 often clock, changed: 8 a1d269dd
+3928 back: 4 27b89040
+3930 back: 1 19a8d7d5
+3932 back: 2 02414c28
+3934 back: 1 d208dfdc
+3935 1 often loot, changed: 635 b8a35ec6
+3936 back: 2 0b95660a
+3938 back: 1 fc1c486c
+3940 back: 2 783e7277
+3941 1 often ask loot, changed: 56 5b8be2ce
+3942 back: 15 5b67f49f
+3944 back: 2 69a882e1
+3945 1 often report drop, changed: 674 e9f93780
+3946 back: 1 fe7546a0
+3948 back: 2 b7848038
+3950 back: 1 c1c02ce5
+3951 1 often claim drop, changed: 621 36c9548d
+3952 back: 2 546373aa
+3954 back: 1 0fc1e782
+3955 1 often drop record, changed: 17 aa55b941
+3956 back: 4 f268b010
+3958 back: 1 8aacf198
+3960 back: 2 f8930ed6
+3962 back: 1 de41c6e5
+3964 back: 2 82a229c1
+3966 back: 1 08dc620a
+3968 back: 2 43af1905
+3970 back: 1 a02893b0
+3971 1 often npc claims, changed: 1011 7cf6d617
+3972 back: 2 b88b509c
+3974 back: 1 2c1a559e
+3975 1 often npc states, changed: 1272 989d797d
+3976 back: 2 61c4778b
+3977 1 often npc actions, changed: 1186 7b837a13
+3978 back: 1 435fa615
+3979 1 often npc gear, changed: 1230 88c0c47f
+3980 back: 2 4bd475ba
+3981 1 often npc hits, changed: 672 e7887d3a
+3982 back: 1 273bf59d
+3983 1 often npc hit answers, changed: 447 eaf93b58
+3984 back: 2 9e48d811
+3985 1 often npc healths, changed: 1003 86a17070
+3986 back: 1 6b73d8b5
+3987 1 often npc deaths, changed: 204 9f2e0a5d
+3988 back: 2 cefb18a8
+3990 back: 1 303a9703
+3991 1 often sneak self, changed: 16 d48a012d
+3992 back: 4 75f7f208
+3993 1 often sneak seen, changed: 40 8d3f441e
+3994 back: 1 9b50f4ce
+3995 1 often npc effects, changed: 96 f1e1c2eb
+3996 back: 2 c4e7b6c1
+3997 1 often made effects, changed: 96 8cf30302
+3998 back: 1 5ef58bc1
+3999 1 often npc mades, changed: 556 7991dbbd
+4000 back: 2 f39adff7
+4002 back: 1 e5759eec
+4003 1 often npc race, changed: 23 d889b2fc
+4004 back: 2 c72a99c2
+4005 1 often npc up, changed: 124 5bc54f27
+4006 back: 1 e2f2d8d4
+4007 1 often npc changed, changed: 132 025693d1
+4008 back: 2 94197a8d
+4009 1 often scene, changed: 109 6a25a8b7
+4010 back: 25 002e663d
+4011 1 often npc guard, changed: 34 216aa487
+4012 back: 2 f86c1ac1
+4014 back: 1 1e53e823
+4015 1 often allies, changed: 16 384b5079
+4016 back: 2 4b1a0355
+4017 1 often horses, changed: 24 63cd4d46
+4018 back: 1 c92b7813
+4019 1 often horse ask, changed: 8 d2e967d5
+4020 back: 2 684a7582
+4022 back: 1 b49cd4f3
+4024 back: 2 8282ce51
+4026 back: 1 d39190b5
+4027 1 often followers, changed: 24 dab8fffd
+4028 back: 2 c2f74477
+4030 back: 1 185fbdc0
+4031 1 often my level, changed: 949 20d2fad9
+4032 back: 2 5da03341
+4034 back: 1 252728f5
+4035 1 often zone levels, changed: 52 c56647ad
+4036 back: 2 b768e152
+4037 1 often rolls, changed: 160 6337d825
+4038 back: 1 ad1fb4b9
+4040 back: 2 af1dde0f
+4042 back: 1 429c917a
+4044 back: 2 83306332
+4045 1 often dragon wait, changed: 32 cd7aabed
+4046 back: 1 ba173d72
+4048 back: 2 49a63813
+4049 1 often player actions, changed: 96 455cbc5d
+4050 back: 1 cb1cf8bf
+4052 back: 2 2f50c398
+4053 1 often rides, changed: 2 285e5137
+4054 back: 1 a79619d1
+4055 1 often shots, changed: 2 65176a7b
+4056 back: 2 eb488862
+4057 1 often sits, changed: 2 53aeb7bb
+4058 back: 1 7a89e041
+4059 1 often pairs, changed: 2 0b50890b
+4060 back: 2 16fe3328
+4061 1 often knocks, changed: 128 62b2fe99
+4062 back: 1 171dd645
+4063 1 often looks, changed: 128 54db87b9
+4064 back: 2 c0ffcfc6
+4065 1 often hover, changed: 32 765afccd
+4066 back: 1 941c2c50
+4067 1 often slow time, changed: 8 a02f1435
+4068 back: 2 8ac05a95
+4069 1 often player hits, changed: 32 a3bf0016
+4070 back: 1 e7b2ad75
+4071 1 often heals restored, changed: 32 f7da467b
+4072 back: 2 5b585177
+4074 back: 1 3a0c4955
+4075 1 often downed, changed: 17 a297b5ab
+4076 back: 2 32399d8a
+4077 1 often help up, changed: 699 18742172
+4078 back: 1 daafd739
+4079 1 often crime news, changed: 16 ac2f56f9
+4080 back: 2 9dcf2a06
+4082 back: 1 b95ae056
+4083 1 often player status, changed: 16 da11471d
+4084 back: 4 331f117b
+4086 back: 1 8b0b3ff6
+4088 back: 2 1caa94b4
+4089 1 often trip, changed: 8 2583e1c5
+4090 back: 1 2a33002c
+4092 back: 2 2d1dbc6e
+4093 1 often bring, changed: 9 07e236a2
+4094 back: 1 624a0e8d
+4095 1 often ping, changed: 4 cc4adc95
+4096 back: 2 9077dc93
+4098 back: 1 0abfd5c6
+4100 back: 2 0e1331e7
+4101 1 often waypoint, changed: 8 8354b9a9
+4102 back: 3 d7acd7b7
+4103 1 often mod look 0, changed: 2 140f3cc7
+4104 back: 2 f1fcdf8c
+4105 1 often mod look 1, changed: 2 76c2f607
+4106 back: 1 2c3f5f86
+4107 1 often mod look 2, changed: 2 f08896c7
+4108 back: 2 67c3ca16
+4109 1 often mod look 3, changed: 2 e3462b3b
+4110 back: 1 be5ebd4d
+4111 1 often mod look 4, changed: 2 f0dfc95f
+4112 back: 2 e537df3b
+4113 1 often mod look 5, changed: 2 2f15a05b
+4114 back: 1 87821bd1
+4115 1 often mod look 6, changed: 2 94c08f87
+4116 back: 2 873d69f8
+4117 1 often mod look 7, changed: 3 94284e23
+4118 back: 3 c3417314
+4119 1 often mod look 8, changed: 1 451a4b49
+4120 back: 4 ebfd2782
+4121 1 often object holds, changed: 38 64593327
+4122 back: 3 b3aa48f7
+4123 1 often object rests, changed: 46 db93dbcb
+4124 back: 6 1cd87df6
+4126 back: 5 5d562084
+4127 1 often bodies, changed: 26 1032714f
+4128 back: 8 90a40350
+4129 1 often room word, changed: 11 00f2ff65
+4130 back: 7 6daf63de
+4131 1 often room, changed: 2 bdb6dedf
+4132 back: 8 ec60b2e2
+4133 1 often room start, changed: 2 612ba4ff
+4134 back: 7 438a79ab
+4135 1 often apart, changed: 968 c0ab931d
+4136 back: 161 b2ea0b39
+4138 back: 1 1c1ae5d9
+4139 1 often rest ask, changed: 3 c3fbb089
+4140 back: 2 6deb322e
+4142 back: 1 52cb231f
+4143 1 often rest self, changed: 3 42fc14d0
+4144 back: 6 e186a282
+4146 back: 4 fce5a825
+4148 back: 2 1412ef1d
+4149 3 says goodbye: 3 8bc5e938
+4155 13 joins: 169 4e2835fe
+4156 13's house: 1 4c0827ac
+4157 2 is lost: 3 5dd3916a
+4163 12 joins: 168 98776049
+4164 12's house: 2 6ecfb31a
+4165 3 is sent away: 6 d4a8d8fb
+4168 23 joins: 3 05f247f8
+4170 the host is lost: 2 f589471d
+4174 time: 1 38a00516
+4176 11 joins: 164 a7da17d2
+4177 11's house: 2 3584345d
+4183 time: 1 d981f554
+4189 time: 1 d981f554
+4195 time: 1 d981f554
+4199 time: 4 0884e3bf
+4201 time: 1 ca4d99e9
+4207 time: 1 ca4d99e9
+4213 time: 1 ca4d99e9
+4219 time: 1 ca4d99e9
+4225 time: 1 ca4d99e9
+4231 time: 1 ca4d99e9
+4237 time: 1 ca4d99e9
+4243 time: 1 ca4d99e9
+4249 time: 1 ca4d99e9
+4255 time: 1 ca4d99e9
+4261 time: 1 ca4d99e9
+4267 time: 1 ca4d99e9
+4273 time: 1 ca4d99e9
+4279 time: 1 ca4d99e9
+4285 time: 1 ca4d99e9
+4291 time: 1 ca4d99e9
+4297 time: 1 ca4d99e9
+4298 11 leaves at the end: 2 9348cca6
+4299 12 leaves at the end: 1 fc8a5999
+4301 time: 1 5d7b6e09
+4302 time: 1 5d7b6e09
+4303 time: 1 5d7b6e09
+4304 1 joins: 9 064c91fe
+4305 1's house: 1 3d1a5f76
+4306 2 joins: 12 5ec94da2
+4307 2's house: 1 a6746f67
+4308 3 joins: 16 6cf7432e
+4309 3's house: 1 4c0827ac
+4310 dedicated: 1 7825336d
+4311 dedicated: 1 f8fcda6a
+4313 dedicated: 2 15ae9cf7
+4314 dedicated: 1 64aa41c4
+4315 dedicated: 3 a9c3d9ee
+4316 dedicated: 3 dd93a133
+4317 dedicated: 1 62a1f211
+4318 1 with no host challenge: 1 16f5a0da
+4319 back: 1 8d7b34c2
+4321 back: 1 268e2825
+4323 back: 1 106cb469
+4325 back: 1 89d6854a
+4326 1 with no host name: 2 a41835eb
+4327 back: 1 b209ac24
+4329 back: 1 0ad7b404
+4331 back: 1 318699f9
+4333 back: 1 63885054
+4334 1 with no host heartbeat: 1 1535dc73
+4335 back: 1 9884c0b6
+4337 back: 1 63b4760d
+4338 1 with no host player looks: 2 b9223a27
+4339 back: 1 2d429d3c
+4341 back: 1 5205e7cc
+4342 1 with no host player face: 2 431cbecb
+4343 back: 1 05ebb88b
+4345 back: 1 c3a4332b
+4347 back: 1 a4dcc735
+4349 back: 1 3b209bbc
+4351 back: 1 c1a7a377
+4352 1 with no host blow damage: 2 340616d3
+4353 back: 1 6588106a
+4354 1 with no host duel: 1 6efb513a
+4355 back: 1 56ce33c9
+4357 back: 1 2c371551
+4358 1 with no host houses: 4 a0169e5f
+4359 back: 1 7fb1f24c
+4361 back: 1 881a3fbd
+4363 back: 1 cf3d56f7
+4365 back: 1 86a8215d
+4367 back: 1 86fb9579
+4369 back: 1 8ddb06da
+4371 back: 1 12fbb4a9
+4373 back: 1 2f526fd7
+4375 back: 1 e93ce471
+4377 back: 1 a6ab8d89
+4379 back: 1 66a0defb
+4380 1 with no host ref state: 3 9e247f16
+4381 back: 1 c4761e78
+4383 back: 1 ce0f5a73
+4385 back: 1 304bcbb6
+4387 back: 1 35b3f835
+4389 back: 1 0490e36c
+4391 back: 1 6ee6b069
+4392 1 with no host activate: 2 f95b8c93
+4393 back: 1 41696bef
+4395 back: 1 8ecd8a31
+4396 1 with no host ask ref states: 1 c77a581d
+4397 back: 1 43120e77
+4398 1 with no host use effects: 2 e55b1853
+4399 back: 1 59bb34a8
+4401 back: 1 f9ca6c14
+4403 back: 1 a3e8eef1
+4405 back: 1 df08cbd8
+4407 back: 1 6e1a67ba
+4409 back: 1 a7cf0af5
+4410 1 with no host puzzles: 2 b7a13b0b
+4411 back: 1 b53534b5
+4413 back: 1 f91b223a
+4414 1 with no host puzzles moved on: 2 ac660777
+4415 back: 1 8b344b8a
+4417 back: 1 170b1024
+4418 1 with no host traps: 2 fe00eb0b
+4419 back: 1 138ff23f
+4421 back: 1 94948dc7
+4423 back: 1 035f4870
+4424 1 with no host ask traps: 1 6732f372
+4425 back: 1 58d45c35
+4426 1 with no host altars: 3 4cd9eeca
+4427 back: 1 09b79394
+4429 back: 1 d9ad0f4c
+4430 1 with no host things each world has: 1 34ae037a
+4431 back: 1 0c4baef7
+4433 back: 1 42b10dec
+4434 1 with no host ask altars: 3 58de50ca
+4435 back: 2 3626d944
+4437 back: 1 38a34396
+4439 back: 1 d66a4850
+4441 back: 1 12433742
+4442 1 with no host quests: 3 9fd6bd46
+4443 back: 1 9d896d08
+4444 1 with no host quest world: 1 25c9b402
+4445 back: 1 4ce398b8
+4447 back: 1 d08c3469
+4449 back: 1 e5e417c0
+4450 1 with no host ask quests: 1 5e4563b8
+4451 back: 1 dc07f0ff
+4452 1 with no host quest reset: 1 bff10be7
+4453 back: 1 d1f9caf0
+4455 back: 1 f2dd7658
+4457 back: 1 5bde174d
+4458 1 with no host quest plan: 2 974e75c7
+4459 back: 1 bc84e412
+4460 1 with no host side rows: 1 473ea1cf
+4461 back: 1 68393670
+4463 back: 1 0ba05b8e
+4465 back: 1 d55c80f2
+4467 back: 1 dc2299a9
+4468 1 with no host quest rules: 1 ca084f7a
+4469 back: 1 f28e2bbf
+4470 1 with no host quest run: 1 350915a2
+4471 back: 1 bae365ad
+4473 back: 1 1c24a4e1
+4474 1 with no host friend run: 1 f593b175
+4475 back: 1 acaafc38
+4477 back: 1 ff77a96a
+4478 1 with no host quest reward: 2 00aa2423
+4479 back: 1 9716c038
+4481 back: 1 aff12c23
+4482 1 with no host quest gifts: 2 e2fd52d7
+4483 back: 1 71b81ace
+4485 back: 1 202af52a
+4486 1 with no host chat: 3 5f366e27
+4487 back: 1 004965b1
+4489 back: 1 b2c5d3a8
+4491 back: 1 6aff1e64
+4492 1 with no host line: 1 2c9f2dfb
+4493 back: 1 970205fd
+4495 back: 1 0ab9c6dd
+4496 1 with no host talk: 1 4e077873
+4497 back: 1 d5da7182
+4499 back: 1 f5535a4d
+4500 1 with no host clock: 2 78684b97
+4501 back: 1 97ca822f
+4503 back: 1 22bea07a
+4504 1 with no host weather ask: 1 c8d7ffb4
+4505 back: 1 f3ef6603
+4507 back: 1 01accabc
+4508 1 with no host loot: 3 e59e0505
+4509 back: 1 4b002274
+4511 back: 1 169c7def
+4513 back: 1 22b29df6
+4514 1 with no host ask loot: 2 2733b295
+4515 back: 1 c8ec60c7
+4517 back: 1 aec65543
+4518 1 with no host report drop: 1 5f47052d
+4519 back: 1 51016b2b
+4521 back: 1 6bdfa5f9
+4523 back: 1 f42fdb85
+4524 1 with no host claim drop: 1 eb1a26c9
+4525 back: 1 bc24543b
+4527 back: 1 944cdb03
+4528 1 with no host drop record: 4 5ae51aa2
+4529 back: 1 b77e52e3
+4531 back: 1 4a877ac3
+4533 back: 1 e784563b
+4535 back: 1 fa9295f2
+4537 back: 1 b9bc0b31
+4538 1 with no host pickups: 2 e35a7f3f
+4539 back: 1 d1986dbf
+4541 back: 1 231ada7c
+4543 back: 1 e583f5bc
+4544 1 with no host npc claims: 4 1dbc710b
+4545 back: 1 af8aaa92
+4547 back: 1 17694263
+4548 1 with no host npc states: 2 504f3a87
+4549 back: 1 a1147511
+4550 1 with no host npc actions: 2 94ceb65b
+4551 back: 1 4571e853
+4552 1 with no host npc gear: 2 4034fa5b
+4553 back: 2 75335aca
+4554 1 with no host npc hits: 1 ade3f39a
+4555 back: 1 500313c1
+4556 1 with no host npc hit answers: 1 776ab53d
+4557 back: 1 f3d98592
+4558 1 with no host npc healths: 2 dd5ff83f
+4559 back: 1 6d9db379
+4560 1 with no host npc deaths: 2 a130bff7
+4561 back: 1 cb361242
+4563 back: 1 3f53c233
+4564 1 with no host sneak self: 2 c9f19433
+4565 back: 1 9d0c4ba0
+4567 back: 1 149daa8c
+4568 1 with no host npc effects: 1 a60f7abc
+4569 back: 1 bb576895
+4570 1 with no host made effects: 1 be8d8f58
+4571 back: 1 e091242f
+4572 1 with no host npc mades: 1 7fcdf801
+4573 back: 1 98a5ce25
+4575 back: 1 14750087
+4576 1 with no host npc race: 2 7b0e0fcf
+4577 back: 1 a74a73f7
+4578 1 with no host npc up: 3 d9e6b9b0
+4579 back: 1 cecfa4fa
+4580 1 with no host npc changed: 2 51b159a3
+4581 back: 1 e270a0ec
+4582 1 with no host scene: 4 89aae4ac
+4583 back: 1 07a2f445
+4584 1 with no host npc guard: 2 8811f56f
+4585 back: 1 a872ea60
+4587 back: 1 e80afc12
+4588 1 with no host allies: 2 ed52fe7f
+4589 back: 1 a165cf42
+4590 1 with no host horses: 3 379ed4a9
+4591 back: 1 3addba4d
+4592 1 with no host horse ask: 1 39c96b8a
+4593 back: 1 4fd23bfc
+4595 back: 1 43ccea9d
+4597 back: 1 df7eaf3d
+4599 back: 1 08bd9c20
+4600 1 with no host followers: 3 26b463f6
+4601 back: 1 2c739bfd
+4603 back: 1 243c6b7c
+4604 1 with no host my level: 5 cffb87f6
+4605 back: 4 f832dcdd
+4607 back: 1 8771b36c
+4608 1 with no host zone levels: 2 5fbf7d1b
+4609 back: 1 7bb1610e
+4610 1 with no host rolls: 2 3ed24f07
+4611 back: 1 68687a84
+4613 back: 1 eb5a11b3
+4615 back: 1 7311c172
+4617 back: 1 d9ead81a
+4618 1 with no host dragon wait: 2 cd7cdc6b
+4619 back: 1 b026eb0f
+4621 back: 1 45198a6f
+4622 1 with no host player actions: 2 a3e84fc7
+4623 back: 1 e83e6994
+4625 back: 1 42972efe
+4627 back: 1 7c3a82ff
+4629 back: 1 65e503ea
+4631 back: 1 dd3582b9
+4633 back: 1 cc866853
+4634 1 with no host knocks: 2 17c87c37
+4635 back: 1 3eb57078
+4636 1 with no host looks: 2 56930527
+4637 back: 1 695ab871
+4638 1 with no host hover: 2 bf93a24b
+4639 back: 1 5940a726
+4640 1 with no host slow time: 2 dbfcc5ff
+4641 back: 1 6fbe94a0
+4642 1 with no host player hits: 1 f6caf568
+4643 back: 1 16efef94
+4644 1 with no host heals restored: 1 d0599055
+4645 back: 1 3585c1aa
+4647 back: 1 168e2ee8
+4648 1 with no host downed: 3 f0893a05
+4649 back: 1 b729e653
+4650 1 with no host help up: 1 3ef340aa
+4651 back: 1 d6dd85ee
+4652 1 with no host crime news: 2 7e1608bb
+4653 back: 1 c5b4d9e7
+4655 back: 1 f47f9942
+4656 1 with no host player status: 2 10c70697
+4657 back: 1 d15a6ed9
+4659 back: 1 88a444d1
+4660 1 with no host map markers: 2 02490fb7
+4661 back: 1 c8d0c752
+4662 1 with no host trip: 2 2325bb7b
+4663 back: 1 017600ac
+4665 back: 1 e5aec277
+4666 1 with no host bring: 3 c26ec7e2
+4667 back: 1 7074376b
+4668 1 with no host ping: 2 cdb8631f
+4669 back: 1 e851e010
+4670 1 with no host ping word: 2 88f07597
+4671 back: 2 8e7943d9
+4673 back: 1 4b8ebc82
+4674 1 with no host waypoint: 2 324aa9a7
+4675 back: 1 3ea0939b
+4676 1 with no host mod look 0: 2 140f3cc7
+4677 back: 1 e3d068ef
+4678 1 with no host mod look 1: 2 ece78717
+4679 back: 1 dc94c502
+4681 back: 1 def963e9
+4682 1 with no host mod look 3: 2 0deec16f
+4683 back: 1 f68c23e2
+4684 1 with no host mod look 4: 2 48f9c9f3
+4685 back: 1 2b84343d
+4686 1 with no host mod look 5: 2 deb3b657
+4687 back: 1 6eaa76dd
+4688 1 with no host mod look 6: 2 6c9c25a7
+4689 back: 1 819686f1
+4690 1 with no host mod look 7: 1 b0845df4
+4691 back: 1 5dfe6042
+4692 1 with no host mod look 8: 1 78c5f8f3
+4693 back: 1 dd178da2
+4694 1 with no host object holds: 2 3d396d3f
+4695 back: 1 dbfb6775
+4696 1 with no host object rests: 2 44805887
+4697 back: 1 a915db68
+4698 1 with no host ask object rests: 2 78b5d70b
+4699 back: 1 440bfc4a
+4700 1 with no host bodies: 2 44cad1cb
+4701 back: 1 6205a441
+4703 back: 1 71878ec1
+4705 back: 1 a42369bc
+4707 back: 1 6ca24406
+4708 1 with no host apart: 17 4e5430e1
+4709 back: 23 77a7681b
+4711 back: 1 86778fc4
+4712 1 with no host rest ask: 3 7796fdcf
+4713 back: 1 1b80dc5b
+4715 back: 1 329f8cf1
+4716 1 with no host rest self: 3 894a5261
+4717 back: 1 5409eadb
+4719 back: 1 238d6474
+4721 back: 1 896630a6
+4722 1 says goodbye: 8 a93e2adf
+4726 time: 1 70b77028
+4732 time: 1 70b77028
+4738 time: 1 70b77028
