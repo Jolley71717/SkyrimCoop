@@ -1,4 +1,4 @@
-# A friend's Apocrypha left without the session, and a way there that is no move of ours (docs/DESIGN.md, "Miraak's end", the way home). About eight minutes.
+# A friend's Apocrypha left without the session, and a way there that is no move of ours (docs/DESIGN.md, "Miraak's end", the way home). About nine minutes.
 #   tools\fastlane\fastlane.ps1 blackbook
 #
 # CLAIM    Whoever is in Apocrypha gets out by the book there, to a place outside, in a session or not, though they read no book.
@@ -6,7 +6,7 @@
 # ENGINE   Read in the game's data and code: the books' quest sends home only the reader it holds, to a marker that lies in a cell with no way
 #          out until somebody reads; a quest's aliases are saved only while it runs (+3D1B30, the mark set as it starts, +3D3D10).
 # SCENE    A new character who was never on Solstheim. The bot stands in Tel Mithryn's book, by its last one. "otherway" is a move by the console.
-#          "marked" and "notriding" are moves by the console too, and Miraak's quest is begun by it, up to the ride.
+#          "marked", "notriding" and "landed" are moves by the console too, and Miraak's quest is begun by it, up to the ride.
 # HAPPENED Our player came by the friend's ask; the session is left at once; the rewards and the book there are used; the friend says the ride (330).
 # ELSE     The reader could be held before the session ended: "atonce" leaves it as our player comes in, and held= counts what we asked for.
 # BREAK    On 0.8.6 it fails in atonce (reader=0), outatonce (still there) and otherway (in the cell of markers).
@@ -181,6 +181,41 @@ expect reply 'current=330 '
 dev apocrypha
 expect reply 'there=1 home=000A0359/00000000 reader=1 ' -- check: 330 alone makes nobody a rider
 dev console player.damageav health 5000 -- scene: they go down: the open part has no book but the one on the summit
+wait 25
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=000A0359 ' -- check: taken home, as a reader is
+dev downed
+expect reply 'movement=1 '
+
+step landed
+need game
+dev console load SkyrimCoopLaneFar
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+dev console startquest DLC2MQ06
+wait 3
+dev console setstage DLC2MQ06 10
+wait 3
+dev console setstage DLC2MQ06 300 -- scene: before the ride
+wait 3
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+wait 5
+tell bot:friend queststage 40179D7 330 -- happened: the friend rides, and is lost before the fight
+wait until game 'Quests: made DLC2MQ06 stage 330 here' 30
+wait 3
+dev session leave
+wait 3
+dev console player.moveto 04027600 -- scene: alone on his summit, on foot
+wait 20
+expect engine 14 3d == 1 60
+expect engine 14 world ~ '1C0B2' 5
+dev quest DLC2MQ06
+expect reply 'current=330 '
+dev apocrypha
+expect reply 'there=1 home=000A0359/00000000 reader=1 ' -- check: no fight yet: the book knows them
+dev console player.damageav health 5000 -- scene: they go down: his book has not risen
 wait 25
 expect engine 14 3d == 1 60
 dev where

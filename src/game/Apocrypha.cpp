@@ -259,10 +259,11 @@ namespace Apocrypha
 			}
 			const auto ride = QuestSync::StagesHere(QUEST, RIDES, RISES);
 			const auto fight = QuestSync::StagesHere(QUEST, FIGHT, RISES);
-			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second);
+			const bool flying = OnFlyingMount(a_player);
+			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second, flying);
 			const auto bound = BoundOf(quest, READER_SCRIPT);
 			const auto now = Clock::now();
-			const bool rides = ride && RidesAlone(a_session, a_player && a_player->GetWorldspace() && a_player->GetWorldspace() == FormOf<RE::TESWorldSpace>(WORLD), ride->first, ride->second, OnFlyingMount(a_player));
+			const bool rides = ride && RidesAlone(a_session, a_player && a_player->GetWorldspace() && a_player->GetWorldspace() == FormOf<RE::TESWorldSpace>(WORLD), ride->first, ride->second, flying);
 			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_paused, a_scripted, rides) : Hold::kNothing;
 			if (ask == Hold::kNothing) {
 				return;

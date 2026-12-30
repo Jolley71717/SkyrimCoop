@@ -101,7 +101,9 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 	CHECK(code.contains("LookReader(player, a_session, paused, scripted);"));
 	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_paused, a_scripted, rides)"));
 	CHECK(code.contains("LookWayHome(player, paused, scripted);"));
-	CHECK(code.contains("ride->first, ride->second, OnFlyingMount(a_player));"));  // BREAK: 330, made in every friend's game, taken for a ride
+	CHECK(code.contains("const bool flying = OnFlyingMount(a_player);"));
+	CHECK(code.contains("ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second, flying);"));
+	CHECK(code.contains("ride->first, ride->second, flying);"));  // BREAK: 330, made in every friend's game, taken for a ride
 	CHECK(code.contains("!a_player->IsInMidair() && !OnFlyingMount(a_player)"));  // BREAK: a way home high in the air
 }
 
@@ -187,11 +189,13 @@ TEST("Apocrypha: a way home that leads into the cell of markers is put outside, 
 
 TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
 {
-	CHECK(ReaderLeftOut(true, true, false, false));
-	CHECK(ReaderLeftOut(true, false, true, false));    // BREAK: a friend whose game never made the ride's stage: down in the fight, they would be taken home
-	CHECK(!ReaderLeftOut(true, false, false, false));  // their own quest is not there yet: the way home stays
-	CHECK(!ReaderLeftOut(false, true, true, false));   // another Black Book read meanwhile: they must get out of it
-	CHECK(!ReaderLeftOut(true, true, true, true));
+	CHECK(ReaderLeftOut(true, true, false, false, true));
+	CHECK(!ReaderLeftOut(true, true, false, false, false));  // BREAK: a friend on foot, who loses the rider before the fight: shut in, with no fight and no book
+	CHECK(ReaderLeftOut(true, true, true, false, false));
+	CHECK(ReaderLeftOut(true, false, true, false, false));    // BREAK: a friend whose game never made the ride's stage: down in the fight, they would be taken home
+	CHECK(!ReaderLeftOut(true, false, false, false, false));  // their own quest is not there yet: the way home stays
+	CHECK(!ReaderLeftOut(false, true, true, false, true));   // another Black Book read meanwhile: they must get out of it
+	CHECK(!ReaderLeftOut(true, true, true, true, false));
 
 	// A friend brought before their own quest came to the fight: held, let go of as it does, held again once the book rises.
 	Reader     reader;
@@ -199,6 +203,11 @@ TEST("Miraak: nobody is the books' reader at his summit from the ride to him unt
 	CHECK(reader.Look(true, false, false, t) == Hold::kHold);
 	CHECK(reader.Look(true, true, true, t + 10s) == Hold::kLetGo);
 	CHECK(reader.Look(true, false, true, t + 20s) == Hold::kNothing);
+	Reader landed;  // the fight begins as they have just been held
+	CHECK(landed.Look(true, false, false, t) == Hold::kHold);
+	CHECK(landed.Look(true, false, false, t + 1s) == Hold::kNothing);  // the script machine answers later
+	CHECK(landed.Look(true, true, true, t + 2s) == Hold::kLetGo);  // BREAK: down in its first seconds, taken home out of it
+	CHECK(landed.Look(true, true, true, t + 3s) == Hold::kNothing);
 	reader.Forget();  // a load in the fight
 	CHECK(reader.Look(true, false, true, t + 30s) == Hold::kNothing);
 	CHECK(reader.Look(true, false, false, t + 40s) == Hold::kHold);

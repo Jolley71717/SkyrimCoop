@@ -208,7 +208,13 @@ namespace ApocryphaRules
 	// Miraak's quest holds no reader from the ride to him until his book rises, so that who goes down at his summit is not taken home
 	// out of the fight. A friend's game may never have made the ride's stage. By this game's own quest, not the session's: its own
 	// book rises by it, and makes our player the reader. Only at his summit: another Black Book read meanwhile is as ever.
-	[[nodiscard]] constexpr bool ReaderLeftOut(bool a_atSummit, bool a_rides, bool a_fight, bool a_rises) { return a_atSummit && (a_rides || a_fight) && !a_rises; }
+	// The ride's stage alone is not enough there: it is made in every friend's game, and one on foot whose friend is lost before the
+	// fight's would be shut in, with no fight and no risen book. On foot before the fight they are held as anywhere: nobody there is
+	// hostile yet, and who goes down all the same is taken home, from where the book leads back to the summit (330 has set it so).
+	[[nodiscard]] constexpr bool ReaderLeftOut(bool a_atSummit, bool a_rides, bool a_fight, bool a_rises, bool a_flyingMount)
+	{
+		return a_atSummit && !a_rises && (a_fight || (a_rides && a_flyingMount));
+	}
 
 	// Miraak's own Black Book takes its reader's controls and, unlike the others, is not told to give them back: the first visit's
 	// scene does that, and its end (a stage of DLC2MQ02) tells the book to do it from then on. In the game of one who was not at that
@@ -255,16 +261,18 @@ namespace ApocryphaRules
 				away = {};  // refused, or not done: once more after the same wait
 				return Hold::kLetGo;
 			}
-			if (!a_there || a_held != a_leftOut || (!a_held && (a_scripted || a_ridesAlone)) || (asked && a_now - *asked < AGAIN)) {
+			if (!a_there || a_held != a_leftOut || (!a_held && (a_scripted || a_ridesAlone)) || (asked && a_leftOut == askedLeftOut && a_now - *asked < AGAIN)) {
 				return Hold::kNothing;
 			}
 			asked = a_now;
+			askedLeftOut = a_leftOut;  // the other ask does not wait for this one: the fight may begin as they are held
 			return a_leftOut ? Hold::kLetGo : Hold::kHold;
 		}
 		void Forget() { *this = {}; }
 
 	private:
 		std::optional<Clock::time_point> asked;
+		bool                             askedLeftOut = false;
 		std::optional<Clock::time_point> last;
 		Clock::duration                  away{};  // held, and not there
 	};
