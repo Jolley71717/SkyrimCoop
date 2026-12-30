@@ -6,6 +6,7 @@
 #include "NpcBook.h"
 #include "ServerFixture.h"
 #include "game/NpcRules.h"
+#include "game/PlaceRules.h"
 #include "game/Prediction.h"
 #include "game/StateBuffer.h"
 
@@ -905,13 +906,40 @@ TEST("npc rules: an actor made as the game ran is shared when our player or an N
 	CHECK(!SharedAsSpawn(Commander::kNobody));    // a quest's or an encounter's: each game makes its own
 }
 
-TEST("npc rules: states go 20 a second in a fight or near a player, else 10")
+TEST("npc rules: states go 20 a second near a friend or in a fight where one is, else 10, and once a second where none is")
 {
 	using namespace NpcRules;
-	CHECK(SendEvery(true, std::nullopt) == Clock::duration{ FAST_EVERY });
+	CHECK(SendEvery(true, FAST_WITHIN + 1.0f) == Clock::duration{ FAST_EVERY });
 	CHECK(SendEvery(false, 1000.0f) == Clock::duration{ FAST_EVERY });
 	CHECK(SendEvery(false, FAST_WITHIN + 1.0f) == Clock::duration{ SLOW_EVERY });
-	CHECK(SendEvery(false, std::nullopt) == Clock::duration{ SLOW_EVERY });
+	CHECK(SendEvery(false, std::nullopt) == Clock::duration{ ALONE_EVERY });
+	CHECK(SendEvery(true, std::nullopt) == Clock::duration{ ALONE_EVERY });  // our own player's fight: nobody else sees it
+	CHECK(SendEvery(false, std::nullopt, true) == Clock::duration{ SLOW_EVERY });
+	// What the readers of a place call recent holds a few lost ones.
+	CHECK(StateBuffer::STALE_AFTER >= 4 * ALONE_EVERY);
+	CHECK(PLACED_WAITS >= 4 * ALONE_EVERY);
+	CHECK(Clock::duration{ PlaceRules::AWAY_EVERY } == Clock::duration{ ALONE_EVERY });
+}
+
+TEST("npc rules: a friend coming into its space has its state at once, not at the end of the slow second")
+{
+	using namespace NpcRules;
+	CHECK(SendsNow(true, true, false));
+	CHECK(SendsNow(false, true, true));
+	CHECK(!SendsNow(false, true, false));
+	CHECK(!SendsNow(false, false, true));  // at its rate already
+}
+
+TEST("npc sync: only friends count for how often a state goes, and an NPC with none is looked at each frame for one")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto sync = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto from = sync.find("void SendOurs(");
+	REQUIRE(from != std::string::npos);
+	const auto body = sync.substr(from, sync.find("\n\t\t}\n", from) - from);
+	CHECK(!body.contains("a_here"));
+	CHECK(body.contains("NpcRules::SendsNow(due, npc.alone,") && body.contains("npc.alone = !nearest;"));
 }
 
 TEST("npc rules: a far copy loaded here is placed at its runner's once it strayed past FAR_SNAP")

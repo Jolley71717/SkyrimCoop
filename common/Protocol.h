@@ -361,6 +361,20 @@ namespace Protocol
 	inline constexpr std::size_t MAX_PLAYERS = 16;
 	static_assert(HostStateBytesPerSecond(MAX_PLAYERS) <= HOST_STATE_BUDGET && HostStateBytesPerSecond(MAX_PLAYERS + 1) > HOST_STATE_BUDGET,
 		"MAX_PLAYERS is the most players the host's upload budget carries");
+	// The NPCs' states come on top. The host's server passes each on to every player but its runner, so an NPC the host runs goes up
+	// (N-1) times and one a friend runs (N-2) times. Counted out for one the host runs, seen by a friend near it (20 a second,
+	// NpcRules::SendEvery): 58 bytes for itself, and its share of its message's 6 and of the 36 of the headers, about 12 with
+	// three or four in a message: 70 bytes, 1.4 KB/s for each player it goes to. A town's 30 beside a friend: 42 KB/s to one
+	// friend, 126 KB/s with four players. With no friend in their space (once a second): 2 and 6 KB/s. At 16 players the
+	// budget above has 33 KB/s left, and the same 30 would take 630: a full session fits in it only while nearly all NPCs are run
+	// where no friend is. Not sent to who is in another space: that would save the most
+	// (interest management, as above).
+	inline constexpr std::size_t NPC_STATE_WIRE_BYTES = 70;
+	[[nodiscard]] constexpr std::size_t HostNpcBytesPerSecond(std::size_t a_players, std::size_t a_npcs, std::size_t a_statesPerSecond)
+	{
+		return a_players < 2 ? 0 : (a_players - 1) * a_npcs * a_statesPerSecond * NPC_STATE_WIRE_BYTES;
+	}
+	static_assert(HostStateBytesPerSecond(4) + HostNpcBytesPerSecond(4, 30, STATES_PER_SECOND) <= HOST_STATE_BUDGET, "four players and a town's NPCs fit in it");
 	// Catch-up XP (common/CatchUpXp.h): the most extra XP a level behind can be set to give, the most of a friend's combat
 	// skill XP a player can be given, both in percent, and what is read of another game's word on it. A level past
 	// MAX_LEVEL and an amount past MAX_SHARED_XP are read as that much: a game that says more is wrong or changed. Levels
