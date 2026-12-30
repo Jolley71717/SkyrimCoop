@@ -183,10 +183,10 @@ namespace ApocryphaRules
 		static constexpr auto AGAIN = 5s;  // the script machine answers later
 		static constexpr auto AWAY = 30s;  // of play: a book just read holds its reader before they are there, and its own way out ends after it
 
-		// a_session: whom no book brought is held in one alone. a_paused: the game stands still, and its scripts.
-		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now, bool a_session = true, bool a_paused = false)
+		// a_session: whom no book brought is held in one alone. a_now: of play (LookRules::Pace).
+		Hold Look(bool a_there, bool a_held, bool a_leftOut, Clock::time_point a_now, bool a_session = true)
 		{
-			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
+			const auto step = last ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // not asked for a while: not all of it
 			last = a_now;
 			away = !a_there && a_held ? away + step : Clock::duration{ 0 };
 			if (away >= AWAY) {
@@ -251,10 +251,10 @@ namespace ApocryphaRules
 		static constexpr std::int32_t NO_SCENE = -1;
 
 		// a_phase: how far his death's scene is in our own game, NO_SCENE when it does not play: each new step begins the wait anew
-		// while he is only beaten. a_paused: the game stands still, and the scene with it. a_stands: where he stands and does not sit (Stands).
-		bool Look(bool a_atSummit, End a_end, std::int32_t a_phase, bool a_rises, bool a_paused, Clock::time_point a_now, std::optional<Spot> a_stands = std::nullopt)
+		// while he is only beaten. a_now: of play (LookRules::Pace). a_stands: where he stands and does not sit (Stands).
+		bool Look(bool a_atSummit, End a_end, std::int32_t a_phase, bool a_rises, Clock::time_point a_now, std::optional<Spot> a_stands = std::nullopt)
 		{
-			const auto step = last && !a_paused ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // a load, a stall: not all of it
+			const auto step = last ? std::min<Clock::duration>(a_now - *last, 2s) : Clock::duration{ 0 };  // not asked for a while: not all of it
 			last = a_now;
 			const bool on = a_end != end || (a_end == End::kFallen && a_phase != phase && a_phase != NO_SCENE);
 			end = a_end;

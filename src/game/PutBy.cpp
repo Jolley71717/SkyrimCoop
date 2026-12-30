@@ -2,7 +2,7 @@
 
 #include "Text.h"
 #include "game/Keeps.h"
-#include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/PutByRules.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -20,10 +20,8 @@ namespace PutBy
 {
 	namespace
 	{
-		using Clock = std::chrono::steady_clock;
+		using LookRules::Clock;
 		using PutByRules::To;
-
-		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
 
 		struct Kept
 		{
@@ -33,7 +31,7 @@ namespace PutBy
 		};
 
 		std::array<Kept, LootRules::LENT.size()> kept;
-		Clock::time_point                        looked{};
+		Looks::Watcher                           looks{ std::chrono::seconds{ 1 } };
 		std::optional<Clock::time_point>         company;  // when a friend was last there, or this world begun (PutByRules::NOBODY)
 		std::uint32_t                            moves = 0;
 		std::atomic<bool>                        settled{ false };  // PutByRules::Owed; kept in the co-save, which another thread may write
@@ -84,11 +82,10 @@ namespace PutBy
 
 	void Frame()
 	{
-		const auto now = Clock::now();
-		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld()) {
+		if (!looks.Due()) {
 			return;
 		}
-		looked = now;
+		const auto now = looks.Played();
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto ui = RE::UI::GetSingleton();
 		if (!company || !RemotePlayers::Friends().empty()) {
@@ -162,7 +159,7 @@ namespace PutBy
 	void ForgetWorld()
 	{
 		kept = {};
-		looked = {};
+		looks.Soon();
 		company.reset();
 	}
 

@@ -64,19 +64,18 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 		Reader reader;
 		auto   now = t;
 		CHECK(reader.Look(true, true, false, now, session) == Hold::kNothing);
-		const auto away = [&](Clock::duration a_for, bool a_paused) {
+		const auto away = [&](Clock::duration a_for) {
 			for (Clock::duration done{}; done < a_for; done += 500ms) {
-				if (reader.Look(false, true, false, now += 500ms, session, a_paused) == Hold::kLetGo) {
+				if (reader.Look(false, true, false, now += 500ms, session) == Hold::kLetGo) {
 					return true;
 				}
 			}
 			return false;
 		};
-		CHECK(!away(Reader::AWAY - 1s, false));
-		CHECK(!away(10min, true));  // a menu
-		CHECK(away(2s, false));
-		CHECK(!away(Reader::AWAY - 1s, false));  // not done yet: asked again, not at every look
-		CHECK(away(2s, false));
+		CHECK(!away(Reader::AWAY - 1s));
+		CHECK(away(2s));
+		CHECK(!away(Reader::AWAY - 1s));  // not done yet: asked again, not at every look
+		CHECK(away(2s));
 		CHECK(reader.Look(false, false, false, now += 1s, session) == Hold::kNothing);
 	}
 	// A book read: held first, there a moment later.
@@ -89,7 +88,7 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 	for (int i = 0; i < 50; ++i) {
 		CHECK(reader.Look(false, true, false, now += 500ms) == Hold::kNothing);  // counted anew
 	}
-	CHECK(reader.Look(false, true, false, now += 1h) == Hold::kNothing);  // a stall is none of it
+	CHECK(reader.Look(false, true, false, now += 1h) == Hold::kNothing);  // not asked for an hour: none of it
 	// Whom the quest does not hold there is nothing to let go of, however long they are elsewhere.
 	Reader nobody;
 	for (int i = 0; i < 200; ++i) {
@@ -102,7 +101,7 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Apocrypha.cpp"));
 	CHECK(code.contains("LookReader(RE::PlayerCharacter::GetSingleton(), a_session);"));
-	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_session, ui && ui->GameIsPaused())"));
+	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, looks.Played(), a_session)"));
 }
 
 TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
@@ -128,19 +127,18 @@ TEST("Miraak: his book rises for a player whose game never heard of it")
 {
 	Shut       shut;
 	auto       now = Clock::time_point{} + 1h;
-	const auto play = [&](Clock::duration a_for, bool a_over, bool a_rises, bool a_paused) {
+	const auto play = [&](Clock::duration a_for, bool a_over, bool a_rises) {
 		bool rose = false;
 		for (Clock::duration done{}; done < a_for; done += 500ms) {
-			rose = shut.Look(true, a_over ? End::kOver : End::kNot, Shut::NO_SCENE, a_rises, a_paused, now += 500ms) || rose;
+			rose = shut.Look(true, a_over ? End::kOver : End::kNot, Shut::NO_SCENE, a_rises, now += 500ms) || rose;
 		}
 		return rose;
 	};
-	CHECK(!play(10min, false, false, false));  // he fights
-	CHECK(!play(RISES_AFTER - 10s, true, false, false));
-	CHECK(!play(10min, true, false, true));    // a pause is no play: his scene stands still too
-	CHECK(play(15s, true, false, false));      // BREAK: the friend was lost as he died: shut in on the summit
-	CHECK(!play(10min, true, true, false));    // it rose
-	CHECK(!shut.Look(false, End::kOver, Shut::NO_SCENE, false, false, now + 10min));
+	CHECK(!play(10min, false, false));  // he fights
+	CHECK(!play(RISES_AFTER - 10s, true, false));
+	CHECK(play(15s, true, false));      // BREAK: the friend was lost as he died: shut in on the summit
+	CHECK(!play(10min, true, true));    // it rose
+	CHECK(!shut.Look(false, End::kOver, Shut::NO_SCENE, false, now + 10min));
 }
 
 TEST("Miraak: beaten, and his death's scene hangs with the friend lost: his book rises all the same, later")
@@ -150,7 +148,7 @@ TEST("Miraak: beaten, and his death's scene hangs with the friend lost: his book
 	const auto play = [&](Clock::duration a_for, End a_end, std::int32_t a_phase) {
 		bool rose = false;
 		for (Clock::duration done{}; done < a_for; done += 500ms) {
-			rose = shut.Look(true, a_end, a_phase, false, false, now += 500ms) || rose;
+			rose = shut.Look(true, a_end, a_phase, false, now += 500ms) || rose;
 		}
 		return rose;
 	};
@@ -168,20 +166,19 @@ TEST("Miraak: beaten, he stands and never sits down: his scene is given up after
 	auto       now = Clock::time_point{} + 1h;
 	Shut       shut;
 	Spot       at{ 2646.0f, 16898.0f, 10566.0f };
-	const auto play = [&](Clock::duration a_for, std::optional<Spot> a_stands, float a_speed = 0.0f, bool a_paused = false, std::int32_t a_phase = 0) {
+	const auto play = [&](Clock::duration a_for, std::optional<Spot> a_stands, float a_speed = 0.0f, std::int32_t a_phase = 0) {
 		bool rose = false;
 		for (Clock::duration done{}; done < a_for; done += 500ms) {
 			if (a_stands) {
 				at.x += a_speed / 2.0f;
 				a_stands = at;
 			}
-			rose = shut.Look(true, End::kFallen, a_phase, false, a_paused, now += 500ms, a_stands) || rose;
+			rose = shut.Look(true, End::kFallen, a_phase, false, now += 500ms, a_stands) || rose;
 		}
 		return rose;
 	};
 	CHECK(!play(SITS_AFTER * 2, at, 100.0f));      // he walks there from far away
 	CHECK(!play(SITS_AFTER - 10s, at));            // he stands
-	CHECK(!play(10min, at, 0.0f, true));           // a pause is no play
 	CHECK(play(15s, at));                          // BREAK: he never sits
 	shut.Forget();
 	CHECK(!play(SITS_AFTER - 10s, at));
@@ -191,9 +188,9 @@ TEST("Miraak: beaten, he stands and never sits down: his scene is given up after
 	CHECK(!play(FALLS_AFTER - 10s, std::nullopt)); // a copy, or not loaded: the longer time, as before
 	CHECK(play(15s, std::nullopt));
 	shut.Forget();
-	CHECK(!shut.Look(false, End::kFallen, 0, false, false, now, at));
+	CHECK(!shut.Look(false, End::kFallen, 0, false, now, at));
 	for (int i = 0; i < 400; ++i) {
-		CHECK(!shut.Look(true, End::kFallen, 0, true, false, now += 500ms, at));  // his book rose
+		CHECK(!shut.Look(true, End::kFallen, 0, true, now += 500ms, at));  // his book rose
 	}
 	// Who is one that should sit and does not.
 	const Sitter he{ .ours = true, .loaded = true, .dead = false, .sit = 0, .phase = 0 };

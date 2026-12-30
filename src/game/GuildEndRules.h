@@ -78,15 +78,14 @@ namespace GuildEndRules
 				return Does::kNothing;
 			}
 			const float moved = last ? a_flood.at - *last : 0.0f;
-			still = last && moved < MOVES && moved > -MOVES ? still + 1 : 0;
+			const bool stands = still.Look(last && moved < MOVES && moved > -MOVES, STANDS_STILL);
 			last = a_flood.at;
-			shut = a_flood.taken && a_flood.shut && a_flood.at >= a_flood.out ? shut + 1 : 0;
-			if (shut >= STILL_SHUT) {
-				shut = 0;
+			if (shut.Look(a_flood.taken && a_flood.shut && a_flood.at >= a_flood.out, STILL_SHUT)) {
+				shut.Clear();
 				return Does::kOpen;
 			}
-			if (still >= STANDS_STILL && a_flood.at < a_flood.top - NEAR_TOP) {
-				still = 0;
+			if (stands && a_flood.at < a_flood.top - NEAR_TOP) {
+				still.Clear();
 				return Does::kRaise;
 			}
 			return Does::kNothing;
@@ -94,8 +93,8 @@ namespace GuildEndRules
 
 	private:
 		std::optional<float> last;
-		std::uint32_t        still = 0;
-		std::uint32_t        shut = 0;
+		LookRules::InARow    still;
+		LookRules::InARow    shut;
 	};
 
 	// ---- the armour of the Nightingales ----
@@ -123,12 +122,11 @@ namespace GuildEndRules
 		// a_done: what the script says; none: it can't be asked. a_free: in no menu, talk or fight.
 		[[nodiscard]] constexpr bool Gives(bool a_past, std::optional<bool> a_done, bool a_free)
 		{
-			looks = a_past && a_done && !*a_done && a_free ? looks + 1 : 0;
-			return looks >= SETTLES;
+			return looks.Look(a_past && a_done && !*a_done && a_free, SETTLES);
 		}
 
 	private:
-		std::uint32_t looks = 0;
+		LookRules::InARow looks;
 	};
 
 	// ---- the walks of Karliah and Brynjolf ----
@@ -181,21 +179,18 @@ namespace GuildEndRules
 		// one at a time; the function itself does nothing once the stage is done.
 		[[nodiscard]] constexpr bool Counts(const Walk* a_walk, bool a_there, std::optional<std::int32_t> a_counted)
 		{
-			if (!a_walk || a_walk != walk || !a_there || !a_counted || *a_counted >= 2) {
-				walk = a_walk;
-				looks = 0;
+			const bool stand = a_walk && a_walk == walk && a_there && a_counted && *a_counted < 2;
+			walk = a_walk;
+			if (!looks.Look(stand, stand && a_walk->calls && *a_counted < 1 ? NONE_HERE : STOOD)) {
 				return false;
 			}
-			if (++looks < (a_walk->calls && *a_counted < 1 ? NONE_HERE : STOOD)) {
-				return false;
-			}
-			looks = 0;
+			looks.Clear();
 			return true;
 		}
 
 	private:
-		const Walk*   walk = nullptr;
-		std::uint32_t looks = 0;
+		const Walk*       walk = nullptr;
+		LookRules::InARow looks;
 	};
 
 	// ---- the gate on the way to the oath ----
@@ -219,16 +214,15 @@ namespace GuildEndRules
 		// a_due: 52 is done and the quest runs. a_here: our player is in that hall. a_open: what the gate's script says; none: it can't be asked.
 		[[nodiscard]] constexpr bool Opens(bool a_due, bool a_here, std::optional<bool> a_open)
 		{
-			looks = a_due && a_here && a_open && !*a_open ? looks + 1 : 0;
-			if (looks < GATE_SHUT) {
+			if (!looks.Look(a_due && a_here && a_open && !*a_open, GATE_SHUT)) {
 				return false;
 			}
-			looks = 0;
+			looks.Clear();
 			return true;
 		}
 
 	private:
-		std::uint32_t looks = 0;
+		LookRules::InARow looks;
 	};
 
 	// ---- the shakes of the hall ----

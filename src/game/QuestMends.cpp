@@ -1,7 +1,7 @@
 #include "game/QuestMends.h"
 
 #include "game/Keeps.h"
-#include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/QuestSync.h"
 #include "game/WorldObjects.h"
 
@@ -27,9 +27,7 @@ namespace QuestMends
 		std::set<const Own*>    waits;  // said to be asked again
 		const char*             camp = "not read";
 
-		using Clock = std::chrono::steady_clock;
-		constexpr auto    LOOK_EVERY = std::chrono::seconds{ 1 };
-		Clock::time_point looked{};
+		Looks::Watcher    looks{ std::chrono::seconds{ 1 } };
 		std::uint32_t     opened = 0;    // looks at which the way into the Soul Cairn was opened
 		bool              open = false;  // it was at the last one
 		std::uint32_t     barrier = 0;   // looks at which the barrier before Valerica was taken away
@@ -301,11 +299,9 @@ namespace QuestMends
 
 	void Frame()
 	{
-		const auto now = Clock::now();
-		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld()) {
+		if (!looks.Due()) {
 			return;
 		}
-		looked = now;
 		LookAtWay();
 		LookAtBarrier();
 		LookAtCollege();
@@ -315,7 +311,7 @@ namespace QuestMends
 
 	void ForgetWorld()
 	{
-		looked = {};
+		looks.Soon();
 		open = false;
 		fort = {};
 	}

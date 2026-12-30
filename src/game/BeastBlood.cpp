@@ -2,6 +2,7 @@
 
 #include "game/BeastBloodRules.h"
 #include "game/Keeps.h"
+#include "game/Looks.h"
 #include "game/QuestSync.h"
 
 #include <atomic>
@@ -12,11 +13,8 @@ namespace BeastBlood
 {
 	namespace
 	{
-		using Clock = std::chrono::steady_clock;
-		using namespace std::chrono_literals;
 		using namespace RE::BSScript;
 
-		inline constexpr auto             LOOK_EVERY = 1s;
 		inline constexpr std::string_view NIGHT = "C03Rampage";
 		inline constexpr const char*      HOUSEKEEPING = "CompanionsHousekeepingScript";
 		inline constexpr const char*      C03_SCRIPT = "C03QuestScript";
@@ -30,7 +28,7 @@ namespace BeastBlood
 		// The main thread's.
 		BeastBloodRules::Patience patience;
 		BeastBloodRules::Facts    seen;
-		Clock::time_point         looked{};
+		Looks::Watcher            looks{ std::chrono::seconds{ 1 } };  // in a session only: the quests' own frame calls it (QuestSync)
 		std::uint64_t             mended = 0;
 		bool                      saidGaveUp = false;
 
@@ -65,11 +63,10 @@ namespace BeastBlood
 
 	void Tick()
 	{
-		const auto now = Clock::now();
-		if (now - looked < LOOK_EVERY) {
+		if (!looks.Due()) {
 			return;
 		}
-		looked = now;
+		const auto now = looks.Played();
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto data = RE::TESDataHandler::GetSingleton();
 		if (!player || !data) {
@@ -149,7 +146,7 @@ namespace BeastBlood
 		left = false;
 		patience.Clear();
 		seen = {};
-		looked = {};
+		looks.Soon();
 		saidGaveUp = false;
 	}
 

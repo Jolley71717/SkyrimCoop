@@ -2,7 +2,7 @@
 
 #include "game/GuildEndRules.h"
 #include "game/Keeps.h"
-#include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/NpcSync.h"
 #include "game/QuestMends.h"
 #include "game/QuestSync.h"
@@ -22,10 +22,8 @@ namespace GuildEnd
 	{
 		using GuildEndRules::Does;
 		using QuestMendRules::Answer;
-		using Clock = std::chrono::steady_clock;
 
-		constexpr auto            LOOK_EVERY = std::chrono::seconds{ 1 };
-		Clock::time_point         looked{};
+		Looks::Watcher            looks{ std::chrono::seconds{ 1 } };
 		GuildEndRules::FloodWatch flood;
 		GuildEndRules::StoneWatch stone;
 		GuildEndRules::WalkWatch  walks;
@@ -267,12 +265,9 @@ namespace GuildEnd
 
 	void Frame()
 	{
-		const auto now = Clock::now();
-		const auto ui = RE::UI::GetSingleton();
-		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld() || (ui && ui->GameIsPaused())) {
+		if (!looks.Due()) {
 			return;
 		}
-		looked = now;
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		LookAtFlood(player);
 		if (const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(GuildEndRules::OATH)) {
@@ -284,7 +279,7 @@ namespace GuildEnd
 
 	void ForgetWorld()
 	{
-		looked = {};
+		looks.Soon();
 		flood = {};
 		stone = {};
 		walks = {};

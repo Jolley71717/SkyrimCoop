@@ -3,7 +3,7 @@
 #include "ActionLog.h"
 #include "Numbers.h"
 #include "game/ApocryphaRules.h"
-#include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/NpcSync.h"
 #include "game/QuestFlags.h"
 #include "game/QuestSync.h"
@@ -35,13 +35,12 @@ namespace Apocrypha
 		constexpr RE::FormID  HIS_BOOK = 0x02C583;     // DLC2BlackBook01RefDATA, the one his altar's book reads its settings from
 		constexpr const char* BOOK_SCRIPT = "DLC2BlackBookScript";
 		constexpr const char* GIVES_BACK = "ReenableControls";
-		constexpr auto        LOOK_EVERY = 500ms;
 
 		Count             count;
 		Souls             souls;
 		Reader            reader;
 		Shut              shut;
-		Clock::time_point looked{};
+		Looks::Watcher    looks{ 500ms };
 		std::uint32_t     mended = 0;
 		std::uint32_t     given = 0;
 		std::uint32_t     held = 0;
@@ -147,7 +146,7 @@ namespace Apocrypha
 				return;
 			}
 			const auto dead = DeadOf(*a_fight.script);
-			const auto to = count.Look(*counted, static_cast<std::uint32_t>(std::ranges::count(dead, true)), Clock::now());
+			const auto to = count.Look(*counted, static_cast<std::uint32_t>(std::ranges::count(dead, true)), looks.Played());
 			if (!to) {
 				return;
 			}
@@ -237,9 +236,7 @@ namespace Apocrypha
 			const auto fight = QuestSync::StagesHere(QUEST, FIGHT, RISES);
 			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second);
 			const auto bound = BoundOf(quest, READER_SCRIPT);
-			const auto now = Clock::now();
-			const auto ui = RE::UI::GetSingleton();
-			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_session, ui && ui->GameIsPaused()) : Hold::kNothing;
+			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, looks.Played(), a_session) : Hold::kNothing;
 			if (ask == Hold::kNothing) {
 				return;
 			}
@@ -260,7 +257,6 @@ namespace Apocrypha
 		// Our player on the summit, him at his end, and his book not risen: in a session or not.
 		void LookShut(RE::PlayerCharacter* a_player, const RE::TESQuest* a_quest, const Bound& a_fight)
 		{
-			const auto ui = RE::UI::GetSingleton();
 			const auto falls = QuestSync::StagesHere(QUEST, FALLS, RISES);
 			const auto ends = QuestSync::StagesHere(QUEST, DIES, RISES);
 			const auto scene = FormOf<RE::BGSScene>(DEATH_SCENE);
@@ -281,7 +277,7 @@ namespace Apocrypha
 					stands = Spot{ at.x, at.y, at.z };
 				}
 			}
-			if (shut.Look(AtSummit(a_player), end, phase, ends && ends->second, ui && ui->GameIsPaused(), Clock::now(), stands)) {
+			if (shut.Look(AtSummit(a_player), end, phase, ends && ends->second, looks.Played(), stands)) {
 				const bool did = QuestSync::SetStageHere(QUEST, RISES);
 				const auto at = him ? him->GetPosition() : RE::NiPoint3{};
 				const auto package = him ? him->GetCurrentPackage() : nullptr;
@@ -327,11 +323,9 @@ namespace Apocrypha
 
 	void Frame(bool a_session)
 	{
-		const auto now = Clock::now();
-		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld()) {
+		if (!looks.Due()) {
 			return;
 		}
-		looked = now;
 		Look(a_session);
 		LookBook(RE::PlayerCharacter::GetSingleton());
 		LookReader(RE::PlayerCharacter::GetSingleton(), a_session);

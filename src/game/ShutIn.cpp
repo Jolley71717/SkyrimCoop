@@ -5,6 +5,7 @@
 #include "game/BringRules.h"
 #include "game/ControlsBack.h"
 #include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/QuestMends.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -30,11 +31,9 @@ namespace ShutIn
 		using ShutInRules::Told;
 		using ShutInRules::Way;
 
-		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
-
 		std::array<ShutInRules::Watch, ROWS.size()> watches;
 		std::array<ShutInRules::Facts, ROWS.size()> seen;
-		Clock::time_point                           looked{};
+		Looks::Watcher                              looks{ std::chrono::seconds{ 1 } };
 		std::uint32_t                               moved = 0;
 		BringRules::Answer                          refused = BringRules::Answer::kCame;  // the last one said in the log
 
@@ -379,15 +378,14 @@ namespace ShutIn
 
 	void Frame()
 	{
-		const auto used = pressed.exchange(0);
+		const auto used = pressed.exchange(0);  // each frame, not at the looks: our player stands at the door and waits
 		if (const auto door = ShutInRules::DoorOf(used); door && LocalPlayer::InWorld()) {
 			LookAtDoor(*door, used);
 		}
-		const auto now = Clock::now();
-		if (now - looked < LOOK_EVERY || !LocalPlayer::InWorld()) {
+		if (!looks.Due()) {
 			return;
 		}
-		looked = now;
+		const auto now = looks.Played();
 		const auto at = PlaceOf(RE::PlayerCharacter::GetSingleton());
 		for (std::size_t k = 0; k < ROWS.size(); ++k) {
 			seen[k] = Read(ROWS[k], at);
@@ -400,7 +398,7 @@ namespace ShutIn
 		watches = {};
 		seen = {};
 		pressed = 0;
-		looked = {};
+		looks.Soon();
 		refused = BringRules::Answer::kCame;
 	}
 

@@ -4,7 +4,7 @@
 #include "game/AwaitedRule.h"
 #include "game/Console.h"
 #include "game/Keeps.h"
-#include "game/LocalPlayer.h"
+#include "game/Looks.h"
 #include "game/NpcSync.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -20,15 +20,12 @@ namespace Awaited
 {
 	namespace
 	{
-		using AwaitedRule::Clock;
 		using AwaitedRule::ROWS;
-
-		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
 
 		std::array<AwaitedRule::Watch, ROWS.size()> watches;
 		AwaitedRule::LessonWatch                    lesson;
 		AwaitedRule::Bitten                         bitten;  // of the session: a load forgets it not
-		Clock::time_point                           nextLook{};
+		Looks::Watcher                              looks{ std::chrono::seconds{ 1 } };
 		std::uint32_t                               placed = 0;
 
 		template <class T>
@@ -82,15 +79,10 @@ namespace Awaited
 
 	void Frame()
 	{
-		const auto now = Clock::now();
-		if (now < nextLook) {
+		if (!looks.Due()) {
 			return;
 		}
-		const auto ui = RE::UI::GetSingleton();
-		if (!LocalPlayer::InWorld() || (ui && ui->GameIsPaused())) {
-			return;
-		}
-		nextLook = now + LOOK_EVERY;
+		const auto now = looks.Played();
 		if (lesson.Look(LookLesson())) {
 			const auto why = Console::Run(std::format("setstage {} {}", AwaitedRule::LESSON_STORY, AwaitedRule::LESSON_OVER));
 			logs::info("Quests: {} {} is done here and {} never began, for the one Harkon bit is not here to end it: {} is set here{}{}", AwaitedRule::LESSON_STORY,
@@ -153,7 +145,7 @@ namespace Awaited
 	{
 		watches = {};
 		lesson = {};
-		nextLook = {};
+		looks.Soon();
 	}
 
 	std::string Describe()

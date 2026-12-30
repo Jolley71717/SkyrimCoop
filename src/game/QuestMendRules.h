@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/LookRules.h"
 #include "game/PexRead.h"
 
 #include <algorithm>
@@ -259,11 +260,10 @@ namespace QuestMendRules
 		// Whether to say it now. a_waits: the battle runs here and its stage 10 is not done.
 		[[nodiscard]] constexpr bool Look(bool a_waits)
 		{
-			looks = a_waits ? (looks > FORT_LONG ? looks : looks + 1) : 0;
-			return looks == FORT_LONG;
+			return looks.Look(a_waits, FORT_LONG) && looks.Count() == FORT_LONG;
 		}
 
 	private:
-		std::uint32_t looks = 0;
+		LookRules::InARow looks;
 	};
 }

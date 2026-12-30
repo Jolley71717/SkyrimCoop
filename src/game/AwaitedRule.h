@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/LookRules.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -95,25 +97,26 @@ namespace AwaitedRule
 	public:
 		[[nodiscard]] Do Look(const Row& a_row, const Seen& a_seen, Clock::time_point a_now)
 		{
-			unended = a_row.brought != 0 && Unended(a_seen) ? unended + 1 : 0;
-			stands = a_row.scene != 0 && Stands(a_seen) ? stands + 1 : 0;
-			if (unended >= STAGE_LOOKS) {
-				unended = 0;
+			const bool stuck = unended.Look(a_row.brought != 0 && Unended(a_seen), STAGE_LOOKS);
+			const bool hangs = stands.Look(a_row.scene != 0 && Stands(a_seen), SCENE_LOOKS);
+			if (stuck) {
+				unended.Clear();
 				return Do::kSetStage;
 			}
-			missing = Missing(a_row, a_seen) ? missing + 1 : 0;
-			if (missing == 0) {
+			const bool lacks = Missing(a_row, a_seen);
+			const bool sure = missing.Look(lacks, MISSING_LOOKS);
+			if (!lacks) {
 				if (!placed || a_now - *placed >= SETTLES) {
 					placed.reset();
 					tries = 0;
 				}
-				if (stands >= SCENE_LOOKS) {
-					stands = 0;
+				if (hangs) {
+					stands.Clear();
 					return Do::kEndScene;
 				}
 				return Do::kNothing;
 			}
-			if (missing < MISSING_LOOKS || (placed && a_now - *placed < (tries < MOST_TRIES ? SETTLES : LATER))) {
+			if (!sure || (placed && a_now - *placed < (tries < MOST_TRIES ? SETTLES : LATER))) {
 				return Do::kNothing;
 			}
 			++tries;
@@ -125,9 +128,9 @@ namespace AwaitedRule
 	private:
 		std::optional<Clock::time_point> placed;
 		int                              tries = 0;
-		int                              missing = 0;  // looks in a row
-		int                              unended = 0;  // looks in a row
-		int                              stands = 0;
+		LookRules::InARow                missing;
+		LookRules::InARow                unended;
+		LookRules::InARow                stands;
 	};
 
 	// Harkon's lesson. Who takes his blood (DLC1VQ02 40) has it, and nobody else (KeepRules::MayBegin). Its end sets 180, and that 200: until
@@ -201,21 +204,19 @@ namespace AwaitedRule
 		// Whether to set the lesson's end here now.
 		[[nodiscard]] bool Look(const Lesson& a_seen)
 		{
-			if (!a_seen.taken || a_seen.over || a_seen.ours) {
-				alone = stood = 0;
+			const bool open = a_seen.taken && !a_seen.over && !a_seen.ours;
+			const bool nobody = alone.Look(open && (!a_seen.friends || a_seen.gone), LESSON_ALONE);
+			const bool enough = stood.Look(open, LESSON_LONG);
+			if (!nobody && !enough) {
 				return false;
 			}
-			++stood;
-			alone = a_seen.friends && !a_seen.gone ? 0 : alone + 1;
-			if (alone < LESSON_ALONE && stood < LESSON_LONG) {
-				return false;
-			}
-			alone = stood = 0;
+			alone.Clear();
+			stood.Clear();
 			return true;
 		}
 
 	private:
-		int alone = 0;  // looks in a row with nobody there who may have the lesson
-		int stood = 0;  // looks in a row
+		LookRules::InARow alone;  // with nobody there who may have the lesson
+		LookRules::InARow stood;
 	};
 }
