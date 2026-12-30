@@ -35,4 +35,10 @@ TEST("cart tie: our player is untied as the world goes for a save, under a guard
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/CartTie.cpp"));
 	CHECK(code.contains("REL::RelocationID(19911, 20313)"));
 	CHECK(!code.contains("unk1E8 ="));
+	// ... and only when the rule says so.
+	CHECK(code.contains("if (CartTieRules::AtLoad(carried) == CartTieRules::Do::kNothing) {\n\t\t\treturn;\n\t\t}\n"));
+	const auto asked = code.find("CartTieRules::AtLoad(carried)");
+	const auto done = code.find("\t\tdetach(player);\n");
+	REQUIRE(asked != std::string::npos && done != std::string::npos);
+	CHECK(asked < done);
 }
