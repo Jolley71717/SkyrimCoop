@@ -18,7 +18,9 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,12 +42,19 @@ struct WorldFixture
 	{
 	public:
 		void                      Poll(std::vector<TransportEvent>&, int) override {}
-		void                      Send(PeerId a_peer, std::span<const std::uint8_t> a_data, bool a_reliable) override { sent.push_back({ a_peer, a_reliable, { a_data.begin(), a_data.end() } }); }
+		void                      Send(PeerId a_peer, std::span<const std::uint8_t> a_data, bool a_reliable) override
+		{
+			if (a_peer == cut) {
+				throw std::runtime_error("no way to this one");
+			}
+			sent.push_back({ a_peer, a_reliable, { a_data.begin(), a_data.end() } });
+		}
 		void                      Disconnect(PeerId) override {}
 		void                      Close() override {}
 		[[nodiscard]] std::string Describe(PeerId a_peer) const override { return std::format("fake {}", a_peer); }
 
 		std::vector<Sent> sent;
+		PeerId            cut = 0;  // sending to this one fails; 0: nobody
 	};
 
 	// Players 1 to a_players, each by the connection of the same number; the first is the host. All in the session's world.
@@ -74,6 +83,13 @@ struct WorldFixture
 		const SessionServer::PeerKey key{ 0, a_peer };
 		(world.*a_owed)(key, Player(a_peer), world.timeNow());
 		return std::exchange(wire->sent, {});
+	}
+
+	// Sending to a_peer fails from now on; 0: to nobody. What went out before is forgotten.
+	void Cut(PeerId a_peer)
+	{
+		wire->cut = a_peer;
+		wire->sent.clear();
 	}
 
 	// Whom a_sent went to, in order.

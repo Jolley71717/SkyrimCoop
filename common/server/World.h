@@ -576,6 +576,15 @@ namespace SessionServer
 		void judgeObjectRests(const PeerKey& a_key, const Peer& a_peer, const std::vector<Protocol::ObjectRest>& a_rests, Clock::time_point a_now);
 		void owedObjects(const PeerKey& key, Peer& peer, Clock::time_point now);
 
+		// Drops.cpp. owed...: a record that waited for its budget, from the loop.
+		void onReportDrop(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onClaimDrop(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void reconcileDrops(const PeerKey& a_key, const Peer& a_peer, const Protocol::DropRecord& a_record);
+		void onDropRecord(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void dropsSaved(const Peer& a_peer, const Protocol::DropsSaved& a_saved);
+		void onDropsSaved(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedDrops(const PeerKey& key, Peer& peer, Clock::time_point now);
+
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
 		Server::Options&                               options;
