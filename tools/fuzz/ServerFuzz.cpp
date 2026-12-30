@@ -229,7 +229,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 		switch (step.kind()) {
 		case kTime:
 			if (!f.fake->Settle()) {
-				Fault("the server stopped answering");
+				Fault("the server stopped answering " + f.Guarded());
 			}
 			FuzzClock::Advance(std::chrono::milliseconds(500) * (step.bytes.empty() ? 1 : step.bytes[0]));
 			break;
@@ -252,11 +252,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 	}
 	// A tick with everything in it, and what it sends: each game must be able to read what the server passes on.
 	if (!f.fake->Settle()) {
-		Fault("the server stopped answering");
+		Fault("the server stopped answering " + f.Guarded());
 	}
 	FuzzClock::Advance(std::chrono::seconds(1));
 	if (!f.fake->Settle()) {
-		Fault("the server stopped answering");
+		Fault("the server stopped answering " + f.Guarded());
+	}
+	if (const auto failed = f.Guarded(); !failed.empty()) {
+		Fault(failed);
 	}
 	const bool said = std::getenv("FUZZ_SAY") != nullptr;
 	for (PeerId peer = 1; peer <= PEERS; ++peer) {

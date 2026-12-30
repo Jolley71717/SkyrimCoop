@@ -315,6 +315,18 @@ public:
 		return out;
 	}
 
+	// What Saved would say, with nothing written down yet.
+	[[nodiscard]] std::map<std::uint32_t, std::vector<std::uint32_t>> NewlySaved(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids) const
+	{
+		std::map<std::uint32_t, std::vector<std::uint32_t>> news;
+		for (const auto id : a_ids) {
+			if (const auto it = taken.find(id); it != taken.end() && it->second.drop.takerId == a_player && it->second.drop.ownerId != a_player && !it->second.saved) {
+				news[it->second.drop.ownerId].push_back(id);
+			}
+		}
+		return news;
+	}
+
 	// A save of a_player's holds these drops they took: each one's owner need not keep it any longer (by owner, those news to us).
 	std::map<std::uint32_t, std::vector<std::uint32_t>> Saved(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids)
 	{

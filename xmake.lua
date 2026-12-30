@@ -150,6 +150,14 @@ target("SkyrimCoopBot")
     analyze()
     add_files("bot/**.cpp")
 
+-- how long the server takes for each message and timed step (tools/server-bench): only when asked for, never packaged
+target("SkyrimCoopServerBench")
+    set_kind("binary")
+    set_default(false)
+    add_deps("SkyrimCoopCommon")
+    add_files("tools/server-bench/*.cpp")
+    add_includedirs("src", "tests")
+
 -- unit tests for the protocol, the server and the game-free client logic (no game needed). Built by a
 -- plain `xmake build`, so whatever runs the tests after a build never runs an old binary.
 target("SkyrimCoopTests")

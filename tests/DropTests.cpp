@@ -2186,6 +2186,8 @@ TEST("server: a taker's save lets the owner go of it; a load from before the tak
 	REQUIRE(lent.size() == 1);
 	CHECK((Ids(Protocol::DecodeDropList(lent[0])->drops) == IdList{ id }));
 
+	f.fake->FailSend(1, Type(MT::kDropsSaved));  // the owner could not be told: the taker's next save says it again
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DropsSaved{ { id } }));
 	f.fake->Deliver(2, Protocol::Encode(Protocol::DropsSaved{ { id } }));
 	const auto saved = OfType(f.fake->TakeThrough(1, Type(MT::kDropsSaved)), MT::kDropsSaved);
 	REQUIRE(saved.size() == 1);

@@ -92,7 +92,7 @@ namespace Scenarios
 								 { 3, Encode(RestSelf{ RestBlock::kFree }) }, { 3, Encode(RestAnswer{ 1, RestWord::kYes }) }, { 2, Encode(RestDo{ 1, RestDo::kBegun, 0.0f }) }, { 1, Encode(RestDo{ 1, RestDo::kPassed, 0.0f }) },
 								 { 2, Encode(RestDo{ 1, RestDo::kDone, 8.0f }) }, { 0, time(120) }, { 2, Encode(RestAsk{ 1 }) } } },
 				// A duel asked for, taken up, one of the two goes down.
-				{ "duel", 0, { { 1, Encode(Rules{ false, true, 45, Rules::OWN_DIFFICULTY }) }, { 2, Encode(DuelSay{ DuelWord::kAsk, 3 }) }, { 3, Encode(DuelSay{ DuelWord::kYes, 2 }) }, { 0, time(8) },
+				{ "duel", 0, { { 1, Encode(Rules{ false, true, 45, true, Rules::OWN_DIFFICULTY }) }, { 2, Encode(DuelSay{ DuelWord::kAsk, 3 }) }, { 3, Encode(DuelSay{ DuelWord::kYes, 2 }) }, { 0, time(8) },
 								 { 3, Encode(Downed{ 0, 1, 45, 100 }) }, { 2, Encode(HelpUp{ 3 }) }, { 3, Encode(Downed{ 0, 0, 0, 200 }) }, { 2, Encode(DuelSay{ DuelWord::kStop, 3 }) } } },
 				// The waiting room, a new game begun together, one in an opening of their own and back.
 				{ "room", 0, { { 1, Encode(RoomWord{ true, true }) }, { 2, Encode(RoomWord{ false, true }) }, { 3, Encode(RoomWord{ false, true }) }, { 1, Encode(RoomStart{ 0 }) }, { 2, Encode(Apart{ 0, true, 1 }) },

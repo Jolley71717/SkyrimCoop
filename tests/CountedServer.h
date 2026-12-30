@@ -49,11 +49,13 @@
 #include "RestBook.h"
 #include "RideBook.h"
 #include "RollBook.h"
+#include "ServerVital.h"
 #include "SessionLevel.h"
 #include "RoomBook.h"
 #include "SitBook.h"
 #include "TalkBook.h"
 #include "Text.h"
+#include "TickRules.h"
 #include "TokenBucket.h"
 
 #include <algorithm>
@@ -65,6 +67,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -73,7 +76,30 @@ namespace
 {
 	// How often a decoder was called for a message of each type, by the servers of this program.
 	std::array<std::atomic<std::uint32_t>, 256> g_looked{};
+
+	// Where the next failure is put in (a SERVER_PROBE's name in common/Server.cpp), once; none: nowhere.
+	std::atomic<const char*> g_failAt{ nullptr };
+	// ... and what fails each time.
+	std::atomic<const char*> g_failing{ nullptr };
+
+	struct Probe
+	{
+		explicit Probe(std::string_view a_name, int = 0)
+		{
+			if (const auto always = g_failing.load(); always && a_name == always) {
+				throw std::runtime_error("put in by the test");
+			}
+			auto at = g_failAt.load();
+			if (at && a_name == at && g_failAt.compare_exchange_strong(at, nullptr)) {
+				throw std::runtime_error("put in by the test");
+			}
+		}
+	};
 }
+
+#ifndef SERVER_PROBE  // the bench has its own
+#	define SERVER_PROBE(...) const Probe probe{ __VA_ARGS__ }
+#endif
 
 // Protocol, with the decoders the server calls counted. One missing here leaves its type at nothing, and the test says so.
 namespace CountedProtocol

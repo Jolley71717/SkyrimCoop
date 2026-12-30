@@ -1745,6 +1745,7 @@ namespace Session
 			// answered, which is not "could not be reached".
 			const bool silent = helloSaid && !wasIn && !told;
 			const auto ownGame = wasIn ? NewGame::LostNote() : Text::Note{};  // before EndNow forgets the room
+			const bool broke = server && server->Broke();  // told apart before it goes: it says so before it closes our connection
 			if (silent) {
 				logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
 			}
@@ -1757,7 +1758,8 @@ namespace Session
 					Tell(Text::Note{ wasIn ? "notice.lost_trying" : "notice.not_in_trying" });
 				}
 			} else if (!told) {
-				Tell(!ownGame.Empty() ? ownGame :
+				Tell(broke ? Text::Note{ "notice.server_broke" } :
+				     !ownGame.Empty() ? ownGame :
 				                        Text::Note{ end == End::kHostClosed ? "notice.host_closed" : wasIn ? "notice.lost" : silent ? "notice.no_welcome" : "notice.not_in" });
 			}
 		}
@@ -2046,6 +2048,10 @@ namespace Session
 		if (!client) {
 			AloneInOurWorld();  // the world's record is kept outside a session too
 			GameThread::Part("Downed::Frame", [&] { Downed::Frame(0, {}); });  // no friends: our flag off, or a down that began in a session goes on its clock
+			return;
+		}
+		if (server && server->Broke()) {
+			GameThread::SessionPart("Session::Ended", [&] { Ended(true); });  // why is in the log, from the server
 			return;
 		}
 		if (welcomed) {

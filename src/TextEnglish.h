@@ -32,6 +32,7 @@ namespace Text
 		{ "reject.refused", "The host did not let you in." },
 		{ "reject.no_answer", "The host did not answer in time. Try again later." },
 		{ "reject.many_waiting", "Too many players are waiting for the host's answer. Try again later." },
+		{ "reject.kept_failing", "What the session sent you kept failing, so your connection was closed. Try again in a minute." },
 
 		// --- Steam: the status line friends see beside our name in their friends list (src/steam/Steam.cpp), in the
 		// language of the player who sets it ---
@@ -300,6 +301,7 @@ namespace Text
 		{ "notice.steam_back", "Steam is connected again. Trying to get back in." },
 		{ "notice.gave_up", "The session could not be reached. To try again, join your friend from the SkyrimCoop menu." },
 		{ "notice.broke", "A part of SkyrimCoop failed, so the session was ended. Your game goes on." },
+		{ "notice.server_broke", "The session you host failed, so it was ended for everyone. Your game goes on, and you can host again." },
 		{ "notice.skipped", "SkyrimCoop left out something the session sent, as it could not be read. Something may be missing in your game." },
 		{ "notice.loot_left_out", "SkyrimCoop could not move an item as a friend did. It may be missing or be there twice." },
 		{ "notice.host_closed", "The host has ended the session." },

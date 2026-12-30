@@ -13,6 +13,7 @@ reject.elsewhere = Du bist diesem Spiel von einem anderen gestarteten Skyrim aus
 reject.refused = Der Host hat dich nicht hereingelassen.
 reject.no_answer = Der Host hat nicht rechtzeitig geantwortet. Versuche es später noch einmal.
 reject.many_waiting = Zu viele Spieler warten auf die Antwort des Hosts. Versuche es später noch einmal.
+reject.kept_failing = Der Austausch mit dir schlug immer wieder fehl, du wurdest getrennt. Versuche es in einer Minute wieder.
 
 steam.status_hosting = Hostet Skyrim im Koop
 steam.status_playing = Spielt Skyrim im Koop
@@ -277,6 +278,7 @@ notice.steam_down = Dein Steam hat die Verbindung zu den Steam-Servern verloren.
 notice.steam_back = Steam ist wieder verbunden. Es wird versucht, dich zurückzubringen.
 notice.gave_up = Die Sitzung war nicht zu erreichen. Für einen neuen Versuch tritt im SkyrimCoop-Menü deinem Freund bei.
 notice.broke = Ein Teil von SkyrimCoop ist ausgefallen. Die Sitzung wurde beendet, dein Spiel geht weiter.
+notice.server_broke = Deine Sitzung ist ausgefallen und für alle beendet. Dein Spiel geht weiter, du kannst wieder hosten.
 notice.skipped = SkyrimCoop hat etwas Unlesbares aus der Sitzung ausgelassen. In deinem Spiel fehlt vielleicht etwas.
 notice.loot_left_out = SkyrimCoop konnte einen Gegenstand nicht wie ein Freund bewegen. Er fehlt vielleicht oder ist doppelt da.
 notice.host_closed = Der Host hat die Sitzung beendet.

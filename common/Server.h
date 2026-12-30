@@ -114,6 +114,9 @@ public:
 	// Drops every connection and stops the server thread.
 	void Stop();
 
+	// The session was ended because something in the server failed (said in the log): everybody's connection is closed, or is just
+	// being. Running until Stop all the same. Any thread.
+	[[nodiscard]] bool Broke() const { return broke; }
 	[[nodiscard]] bool Running() const { return running; }
 	// Players in the session right now. Any thread.
 	[[nodiscard]] std::size_t Players() const { return players; }
@@ -121,7 +124,9 @@ public:
 	void SetPassword(std::string a_password);
 
 private:
-	void Run();
+	void Run();    // the thread: Serve, and the end in good order
+	void Serve();  // the session, until it is stopped or can't go on
+	void Broken(std::string_view a_what, std::string_view a_why) noexcept;
 
 	LogFn                                         log;
 	Options                                       options;
@@ -129,6 +134,7 @@ private:
 	std::vector<std::unique_ptr<ServerTransport>> transports;
 	std::thread                                   thread;
 	std::atomic<bool>                             running{ false };
+	std::atomic<bool>                             broke{ false };
 	std::atomic<bool>                             stopRequested{ false };
 	std::atomic<std::size_t>                      players{ 0 };
 };

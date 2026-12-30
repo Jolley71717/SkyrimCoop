@@ -80,6 +80,9 @@ namespace
 	// Everything the server sent so far is what a game reads.
 	std::size_t CheckReads(Fixture& a_f, std::initializer_list<PeerId> a_peers)
 	{
+		if (const auto failed = a_f.Guarded(); !failed.empty()) {
+			Test::Fail(__FILE__, __LINE__, failed);
+		}
 		std::size_t heard = 0;
 		for (const PeerId peer : a_peers) {
 			for (const auto& packet : a_f.fake->Take(peer)) {
@@ -246,4 +249,47 @@ TEST("hostile server: the messages with nothing in them are answered, and not wi
 		Test::Checked();
 	}
 	CHECK(asks.size() + 1 == BARE.size());
+	CHECK(CheckReads(f, { HOSTS, FRIEND, PLAYER }) > 5);
+}
+
+TEST("server guards: a step of the session's own that goes on failing ends the session, and not at once")
+{
+	Fixture f{ WithHost() };
+	Open(f);
+	const auto from = std::chrono::steady_clock::now();
+	g_failing = "duels";
+	const bool said = f.LoggedSoon("server: duels failed and is left out: put in by the test");
+	const bool goesOn = !f.server.Broke() && Hears(f, FRIEND, HOSTS, 1.0f);
+	const bool ended = f.LoggedSoon("the session is ended, as it can't go on: duels failed: put in by the test");
+	g_failing = nullptr;
+	CHECK(said);
+	CHECK(goesOn);
+	CHECK(ended);
+	CHECK(std::chrono::steady_clock::now() - from >= std::chrono::seconds(5));
+}
+
+TEST("server guards: a server whose thread can't be started says so, holds nothing, and starts the next time")
+{
+	CountedServer   server{ [](std::string_view) {} };
+	Server::Options options;
+	options.udpLoopbackOnly = true;
+	std::random_device random;
+	const auto start = [&] {
+		options.port = static_cast<std::uint16_t>(40000 + random() % 20000);
+		return server.Start(options);
+	};
+	bool failed = false;
+	for (int attempt = 0; attempt < 50 && !failed; ++attempt) {
+		g_failAt = "start";
+		CHECK(!start());
+		failed = g_failAt.load() == nullptr;  // got as far as that: the port was free
+	}
+	g_failAt = nullptr;
+	REQUIRE(failed);
+	CHECK(!server.Running());
+	server.Stop();  // nothing to wait for
+	for (int attempt = 0; attempt < 50 && !server.Running(); ++attempt) {
+		(void)start();
+	}
+	CHECK(server.Running());
 }

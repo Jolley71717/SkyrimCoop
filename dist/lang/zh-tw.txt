@@ -13,6 +13,7 @@ reject.elsewhere = 你已從另一個正在執行的 Skyrim 加入了此遊戲�
 reject.refused = 主機沒有讓你加入。
 reject.no_answer = 主機沒有及時答覆。請稍後再試。
 reject.many_waiting = 等待主機答覆的玩家太多。請稍後再試。
+reject.kept_failing = 傳送給你的資料一再出錯，你的連線已被關閉。請一分鐘後再試。
 
 steam.status_hosting = 正在主持 Skyrim 連線合作
 steam.status_playing = 正在玩 Skyrim 連線合作
@@ -277,6 +278,7 @@ notice.steam_down = 你的 Steam 與 Steam 伺服器的連線已中斷。Steam �
 notice.steam_back = Steam 已重新連線。正在嘗試重新加入。
 notice.gave_up = 無法回到連線。請從 SkyrimCoop 選單加入好友，再試一次。
 notice.broke = SkyrimCoop 的一部分出錯，連線已結束。你的遊戲會繼續。
+notice.server_broke = 你主持的連線出錯，已為所有人結束。你的遊戲會繼續，你可以重新建立連線。
 notice.skipped = SkyrimCoop 略過了連線中一項無法讀取的內容。你的遊戲裡可能會缺少一些東西。
 notice.loot_left_out = SkyrimCoop 未能照好友的操作移動一件物品。它可能缺少，也可能多出一份。
 notice.host_closed = 主機已結束連線。

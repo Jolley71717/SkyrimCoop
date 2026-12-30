@@ -12,7 +12,9 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <thread>
+#include <utility>
 
 class FakeTransport final : public ServerTransport
 {
@@ -148,12 +150,29 @@ public:
 	// That identity's account, as Steam knows it.
 	void SetAccount(PeerId a_peer, std::string a_name, std::optional<bool> a_friend = {}) { std::lock_guard lock{ mutex }; accounts[a_peer] = { std::move(a_name), a_friend }; }
 
+	// What fails from now on (throws in the server's thread), as often as said.
+	void FailSend(PeerId a_peer, std::uint8_t a_type, int a_times = 1) { std::lock_guard lock{ mutex }; failing[{ a_peer, a_type }] = a_times; }
+	void FailDisconnect(PeerId a_peer, int a_times = 1) { std::lock_guard lock{ mutex }; failing[{ a_peer, DISCONNECT }] = a_times; }
+	void FailSource(PeerId a_peer, int a_times = 1) { std::lock_guard lock{ mutex }; failing[{ a_peer, SOURCE }] = a_times; }
+	void FailAccount(PeerId a_peer, int a_times = 1) { std::lock_guard lock{ mutex }; failing[{ a_peer, ACCOUNT }] = a_times; }
+	void FailIdentity(PeerId a_peer, int a_times = 1) { std::lock_guard lock{ mutex }; failing[{ a_peer, IDENTITY }] = a_times; }
+	void FailPoll() { std::lock_guard lock{ mutex }; failing[{ 0, POLL }] = 1; }  // the next that brings something, after it
+	void FailClose() { std::lock_guard lock{ mutex }; failing[{ 0, CLOSE }] = 1; }
+	// Whether the server closed it in time. Not to be asked after Server::Stop, which destroys it.
+	bool WaitClosed(std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
+	{
+		std::unique_lock lock{ mutex };
+		return changed.wait_for(lock, a_timeout, [&] { return closed; });
+	}
+
 	// --- the server's side ---
 
 	void Poll(std::vector<TransportEvent>& a_out, int) override
 	{
+		bool fails = false;
 		{
 			std::lock_guard lock{ mutex };
+			fails = !pending.empty() && TakeFailure(0, POLL);
 			for (auto& event : pending) {
 				a_out.push_back(std::move(event));
 			}
@@ -161,12 +180,18 @@ public:
 			++polls;
 		}
 		changed.notify_all();
+		if (fails) {
+			Fail();
+		}
 	}
 
 	void Send(PeerId a_peer, std::span<const std::uint8_t> a_data, bool a_reliable) override
 	{
 		{
 			std::lock_guard lock{ mutex };
+			if (!a_data.empty() && TakeFailure(a_peer, a_data[0])) {
+				Fail();
+			}
 			sent.push_back({ a_peer, { a_data.begin(), a_data.end() }, a_reliable });
 		}
 		changed.notify_all();
@@ -176,13 +201,24 @@ public:
 	{
 		{
 			std::lock_guard lock{ mutex };
+			if (TakeFailure(a_peer, DISCONNECT)) {
+				Fail();
+			}
 			disconnected[a_peer] = true;
 			pending.push_back({ TransportEvent::Type::kDisconnect, a_peer, {} });
 		}
 		changed.notify_all();
 	}
 
-	void Close() override {}
+	void Close() override
+	{
+		std::lock_guard lock{ mutex };
+		if (TakeFailure(0, CLOSE)) {
+			Fail();
+		}
+		closed = true;
+		changed.notify_all();
+	}
 
 	[[nodiscard]] std::string Describe(PeerId a_peer) const override
 	{
@@ -201,6 +237,9 @@ public:
 	[[nodiscard]] std::uint64_t Source(PeerId a_peer) const override
 	{
 		std::lock_guard lock{ mutex };
+		if (TakeFailure(a_peer, SOURCE)) {
+			Fail();
+		}
 		const auto it = sources.find(a_peer);
 		return it != sources.end() ? it->second : 0xFA4E000000000000u + a_peer;
 	}
@@ -208,6 +247,9 @@ public:
 	[[nodiscard]] std::uint64_t Identity(PeerId a_peer) const override
 	{
 		std::lock_guard lock{ mutex };
+		if (TakeFailure(a_peer, IDENTITY)) {
+			Fail();
+		}
 		const auto it = identities.find(a_peer);
 		return it != identities.end() ? it->second : 0;
 	}
@@ -215,11 +257,24 @@ public:
 	[[nodiscard]] AccountInfo Account(PeerId a_peer) const override
 	{
 		std::lock_guard lock{ mutex };
+		if (TakeFailure(a_peer, ACCOUNT)) {
+			Fail();
+		}
 		const auto it = accounts.find(a_peer);
 		return it != accounts.end() ? it->second : AccountInfo{};
 	}
 
 private:
+	static constexpr int DISCONNECT = 256, SOURCE = 257, ACCOUNT = 258, IDENTITY = 259, POLL = 260, CLOSE = 261;  // past every message type
+
+	[[noreturn]] static void Fail() { throw std::runtime_error("put in by the test"); }
+	// Whether this one is to fail; under the lock.
+	bool TakeFailure(PeerId a_peer, int a_what) const
+	{
+		const auto it = failing.find({ a_peer, a_what });
+		return it != failing.end() && it->second > 0 && it->second-- > 0;
+	}
+
 	void Push(TransportEvent a_event)
 	{
 		std::lock_guard lock{ mutex };
@@ -235,6 +290,8 @@ private:
 	std::map<PeerId, AccountInfo> accounts;
 	std::uint64_t                 polls = 0;  // times the server came for events
 	std::map<PeerId, std::string> addresses;
+	mutable std::map<std::pair<PeerId, int>, int> failing;  // how often each still fails
+	bool closed = false;
 	std::map<PeerId, std::uint64_t> sources;
 	std::map<PeerId, std::uint64_t> identities;
 };
