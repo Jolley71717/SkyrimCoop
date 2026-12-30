@@ -697,6 +697,7 @@ namespace WorldRecord
 		{
 			std::lock_guard guard{ lock };
 			savedNumber = 0;
+			number.New(0);  // none yet: the last world's is not this one's
 		}
 		Record record;
 		record.world = NewWorldId();

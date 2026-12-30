@@ -429,6 +429,12 @@ namespace
 		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 
+	void TellSaveTrouble()
+	{
+		logs::warn("Save: something of ours failed while it was made: our player is told to keep the older one");
+		RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.save_trouble").c_str());
+	}
+
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
 	// (SessionRequested) before the probe reads its channel.
 	void OnFrame()
@@ -442,10 +448,7 @@ namespace
 			saving = false;
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
 			if (GameThread::SaveOver()) {
-				GameThread::Part("word of a save's trouble", [] {
-					logs::warn("Save: something of ours failed while it was made: our player is told to keep the older one");
-					RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.save_trouble").c_str());
-				});
+				GameThread::Part("TellSaveTrouble", [&] { TellSaveTrouble(); });
 			}
 		}
 		GameThread::Part("BugReport::Frame", [&] { BugReport::Frame(); });

@@ -969,7 +969,7 @@ namespace DropSync
 		// no physics, nobody's hand and no tick of ours ever finds one.
 		void PlaceForSave()
 		{
-			auto items = DropRules::InSave(SaveCall::Inside(), record, lying, unconfirmed, ourId, lent);
+			auto items = DropRules::GatheredOrAgain([] { return DropRules::InSave(SaveCall::Inside(), record, lying, unconfirmed, ourId, lent); });
 			if (items.empty()) {
 				return;
 			}

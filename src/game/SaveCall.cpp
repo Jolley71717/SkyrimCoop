@@ -21,6 +21,7 @@ namespace SaveCall
 
 		void Before()
 		{
+			GameThread::SaveBegun();  // ahead of SKSE's word of the save: a failure from here on is this save's
 			if (!before) {
 				return;
 			}

@@ -138,7 +138,7 @@ TEST("tick: every module's call of a frame, and of the end of a session, has a g
 	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
 	// What is asked in passing there: no module's work.
 	const std::vector<std::string> asked{ "Config::Get", "LocalPlayer::InWorld", "HangWatch::SetLoading", "HangWatch::SetSaveOrLoad", "CrashWatch::SetSession", "UI::GetSingleton", "Steam::Available", "Steam::StopHosting",
-		"Steam::Leave", "GameThread::Broken", "Session::BrokeDown", "RemotePlayers::Count", "Clock::now", "GameThread::Part", "GameThread::SessionPart" };
+		"Steam::Leave", "GameThread::Broken", "GameThread::SaveOver", "Session::BrokeDown", "RemotePlayers::Count", "Clock::now", "GameThread::Part", "GameThread::SessionPart" };
 	static const std::regex module{ R"((\w+::\w+)\()" };
 	std::size_t             guarded = 0;
 	const auto              look = [&](const std::string& a_body, std::string_view a_where) {
@@ -263,6 +263,7 @@ TEST("tick: every module's turn at a load, a new game, a save, the game's reset 
 	const auto fresh = record.find("bool NewGame()");
 	REQUIRE(fresh != std::string::npos);
 	CHECK(record.find("kept.NewWorld();", fresh) < record.find("NewWorldId()", fresh));  // empty before anything that can fail
+	CHECK(record.find("number.New(0);", fresh) < record.find("NewWorldId()", fresh));
 }
 
 TEST("tick: only what runs in a session and nowhere else can end it")

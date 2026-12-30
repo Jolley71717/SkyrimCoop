@@ -71,6 +71,11 @@ TEST("save trouble: the player is told once for a save that something failed in,
 	trouble.Failed();        // after it
 	trouble.Begun();
 	CHECK(!trouble.Over());
+	// It begins twice, by the game's call and by SKSE's word: what failed between the two is told.
+	trouble.Begun();
+	trouble.Failed();
+	trouble.Begun();
+	CHECK(trouble.Over());
 	// Two saves with no frame between them: the first one's is not forgotten, and said once.
 	trouble.Begun();
 	trouble.Failed();
@@ -86,10 +91,19 @@ TEST("save trouble, the game side: a failed part and a record that could not be 
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
 	const auto over = main.find("if (GameThread::SaveOver()) {");
 	REQUIRE(over != std::string::npos);
-	CHECK(main.find("Text::Get(\"notice.save_trouble\")", over) != std::string::npos);
+	const auto told = main.find("GameThread::Part(\"TellSaveTrouble\", [&] { TellSaveTrouble(); });", over);
+	CHECK((told != std::string::npos && told < main.find("BugReport::Frame", over)));
+	const auto tells = main.find("void TellSaveTrouble()");
+	REQUIRE(tells != std::string::npos);
+	CHECK(main.substr(tells, main.find("\n\t}\n", tells) - tells).contains("Text::Get(\"notice.save_trouble\")"));
 	const auto save = main.find("case SKSE::MessagingInterface::kSaveGame:");
 	REQUIRE(save != std::string::npos);
 	CHECK(main.find("GameThread::SaveBegun();", save) < main.find("GameThread::Part(", save));
+	// The first thing of a save, ahead of what may return early: SKSE's word of it comes later.
+	const auto call = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/SaveCall.cpp"));
+	const auto before = call.find("void Before()");
+	REQUIRE(before != std::string::npos);
+	CHECK(call.find("GameThread::SaveBegun();", before) < call.find("if (!before) {", before));
 	const auto thread = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/GameThread.cpp"));
 	const auto failed = thread.find("void PartFailed(");
 	REQUIRE(failed != std::string::npos);

@@ -1510,6 +1510,31 @@ TEST("drop placing: one the co-save keeps whole comes back anywhere but in the s
 	}
 }
 
+TEST("drop placing: our items for a save are gathered once more should it fail, and a second failure is passed on")
+{
+	for (int fails = 0; fails < 3; ++fails) {
+		int  tries = 0;
+		int  got = 0;
+		bool thrown = false;
+		try {
+			got = DropRules::GatheredOrAgain([&] {
+				if (++tries <= fails) {
+					throw std::runtime_error("planted");
+				}
+				return 7;
+			});
+		} catch (const std::exception&) {
+			thrown = true;
+		}
+		CHECK(tries == (fails == 0 ? 1 : 2));
+		CHECK(thrown == (fails == 2));
+		CHECK(got == (fails == 2 ? 0 : 7));
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::Read(*root / "src/game/DropSync.cpp").contains("DropRules::GatheredOrAgain([] { return DropRules::InSave("));
+}
+
 // A save never goes without one of our items: placed in its world, or kept whole beside it, once each, whatever fails.
 TEST("drop placing: should the placing for a save fail on its way, every one of ours is owed, once")
 {

@@ -1020,6 +1020,17 @@ namespace DropRules
 		return a_session == 0 || a_session != a_saved;
 	}
 
+	// What a_gather gives, tried once more should it fail: it only reads. A second failure is passed on.
+	template <class Gather>
+	[[nodiscard]] auto GatheredOrAgain(Gather&& a_gather)
+	{
+		try {
+			return a_gather();
+		} catch (...) {
+		}
+		return a_gather();
+	}
+
 	// Our items are placed for a save by a_place, which puts one that has no place into a_owed (the save keeps it whole). Should it
 	// fail on its way, all of them are owed, those placed already too, which a_undo takes out of the world again: whatever fails, each
 	// of a_items is in the save, once. The failure is passed on.
