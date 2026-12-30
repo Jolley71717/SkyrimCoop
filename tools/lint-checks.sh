@@ -8,6 +8,8 @@
 #          Use expect_eq (it fails on two empty ones), or is_num "$a" / -n "$a" first.
 #   gone   pass when a reading is empty or a look for something fails (`[ -z "$(...)" ]`, `if ! look_for ...; then pass`):
 #          true of a game that says nothing too. Check the reply was a reply first.
+#   name   a scratch file named by $RANDOM: two cases can draw the same number, and one then reads what the other wrote. Use
+#          $SRANDOM$SRANDOM (bash 5.1 and later).
 #   want   expect_eq or expect_match with nothing for its wanted value (`""`, `" "`, `"${x:-}"`, or left out): a healthy empty
 #          answer and no answer are the same. Read the reply, then compare a word (sprint_word: none; drops_word: gone).
 #          No proof excuses it: expect_eq fails on it in a run. `--wanted` lists every wanted value that is a reading.
@@ -74,6 +76,7 @@ scan() {  # scan <files...>: "file:line: rule: the line" each
 				if (t ~ /\[ -z "\$/ && t !~ /-n "|is_num|error/) said = "gone"
 				if (t ~ /^(el)?if ! [a-z_]+/ && t !~ /! is_num/ && t !~ /-n "|(&&|if) is_num/) said = "gone"
 			}
+			if (code ~ /\/[A-Za-z_.-]*[$][{]?RANDOM/) said = "name"
 			if (said != "" && !excused) printf "%s:%d: %s: %s\n", FILENAME, FNR, said, substr(code, 1, 170)
 			test = (code ~ /then$/) ? code : ""
 			above = (line ~ /^[[:space:]]*#/) ? line : ""
@@ -101,6 +104,8 @@ if [ "${1:-}" = --selftest ]; then
 	t "... after a look that held is right" none $'\tif has room "$w" && ! has start "$w"; then pass "x"; fi'
 	t "a line with its proof said" none $'\t# proof: the wait above saw it there\n\tif ! asks "$w" "$id"; then pass "x"; fi'
 	t "... an empty one is none" gone $'\t# proof: \n\tif ! asks "$w" "$id"; then pass "x"; fi'
+	t "a scratch file by a small random number" name $'\tA_OUT=$d/fw$RANDOM; mkdir -p "$A_OUT"'
+	t "... by a large one is right" none $'\tA_OUT=$d/fw$SRANDOM$SRANDOM; mkdir -p "$A_OUT"'
 	# the three a round failed on, on healthy games
 	t "an empty wanted value: at rest, no sprint" want $'\texpect_eq "$label: at rest, the stand-in shows no sprint" "$(field shown "$(dc "$watcher" standins)" | tr -cd \'r\')" ""'
 	t "... a returned drop" want $'\texpect_eq "vm: lists its returned drop $id no more" "$(drops_line "$(dc vm \'drops list\')" "$id")" ""'

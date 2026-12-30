@@ -174,7 +174,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# and moves nobody, as a coc to no cell does
 	# go <vm's markers> <the VM stops for good at its n-th load; 0 never> <the VM's reply to travel go>
 	go() {
-		( : > "$G"; echo home > "$d/at-host"; echo home > "$d/at-vm"; A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init lp >/dev/null; STALL_SEEN=""; LOADPROBE_TRIPS=3; LOADPROBE_TRIP_WATCH=2
+		( : > "$G"; echo home > "$d/at-host"; echo home > "$d/at-vm"; A_OUT=$d/o$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init lp >/dev/null; STALL_SEEN=""; LOADPROBE_TRIPS=3; LOADPROBE_TRIP_WATCH=2
 		  vmk=$1 stop=$2 say_go=$3
 		  tv_lines() { tr '|' '\n' <<<"$1"; }
 		  dc() {

@@ -119,7 +119,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
 	sleep() { :; }; lock_keepalive() { :; }
 	# run <free now> <free once the host is afresh> <... the VM too> <command...>: results, then who was started again, then the verdict
-	run() { ( export F=$d/c$RANDOM$RANDOM; mkdir -p "$F"; A_OUT=$F/out; a_init c >/dev/null; A_RIG_STOPPED=""; echo "$1" > "$F/free"; H=$2 V=$3; shift 3
+	run() { ( export F=$d/c$SRANDOM$SRANDOM; mkdir -p "$F"; A_OUT=$F/out; a_init c >/dev/null; A_RIG_STOPPED=""; echo "$1" > "$F/free"; H=$2 V=$3; shift 3
 		nvidia-smi() { cat "$F/free"; }; mem_read() { echo "private=$((3000 + $(wc -l < "$F/again") * 10)) gpu=2000"; }; : > "$F/again"
 		dc() { [ "$2" = where ] && [ "$1" = "${SILENT:-}" ] && { echo "error: timed out waiting for the game's main thread"; return; }; echo "cell=1"; }
 		stall_dump() { echo written; }; log_since_mark() { echo "${LOG:-}" | grep -aE -- "$2"; }; log_keep() { :; }; log_fresh() { :; }

@@ -583,7 +583,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# rig's), nocopies (the mover's game runs no NPC), blind (the watcher's camera never has the stand-in in view), lost (not as it dives),
 	# noview (the mover's view does not turn), noswim (the plugin finds no swim start for the friend and a person), cow (the creature's data has no swim start), fishtold (the fish's copy was told to swim).
 	fake_swim() {
-		FW=$d/fw.$RANDOM; mkdir -p "$FW"; FW_MODE=$1
+		FW=$d/fw.$SRANDOM$SRANDOM; mkdir -p "$FW"; FW_MODE=$1
 		echo "0 0" > "$FW/vm"; echo "300 0" > "$FW/host"; echo 0 > "$FW/swim"; echo 0 > "$FW/under"; echo 0 > "$FW/view"; echo 0 > "$FW/taken"; : > "$FW/dives"
 		echo 3 > "$FW/refl"; echo 0 > "$FW/moved"; echo 0 > "$FW/looks"
 		fw_set() { local was; was=$(<"$FW/swim"); [ "$was" != "$1" ] && echo $(( $(<"$FW/taken") + 1 )) > "$FW/taken"; echo "$1" > "$FW/swim"; }
@@ -652,7 +652,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				rf=$(<"$FW/refl"); [ "$FW_MODE" = jitter ] && [ "$s" = 1 ] && echo $((rf + 300)) > "$FW/refl"
 				echo "ours swimming=0 under=0 body=85 | player 1 standin=FF0008AE friendSwims=$s friendUnder=$fu shown=$([ "$sh" = 1 ] && echo w || echo -) swimming=$sw engineSwimming=$es inWater=$s charState=$cs z=$z friendZ=$fz depthErr=$((z - fz)) water=-20 pitch=$pt friendPitch=$v body=$sb swimTaken=$tk swimRefused=$rr swimNone=$([ "$FW_MODE" = noswim ] && echo 1 || echo 0) refloats=$rf drift=2 | copies swimming=0 under=0 shownSwimming=0 swimTaken=0 swimRefused=0 refloats=0$(fw_copies)" ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fw$RANDOM; mkdir -p "$A_OUT"; a_init fw >/dev/null; swim_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fw$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fw >/dev/null; swim_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: shown (1), engine (1), swim start performed (1), depth (1), at rest (1), refloat rate (1); under (1), its depth
 	# (1), went down (1), angle (1), body (1); came up (1), level (1); copies: two NPCs x shown, engine, swim start,

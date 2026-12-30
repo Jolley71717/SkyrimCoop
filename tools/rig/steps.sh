@@ -1184,7 +1184,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "runtime_judge: SE on 1.5.97, all on" "$(runtime_judge vm 1.5.97.0 SE 0 | grep -c '^PASS')" 2
 	t "runtime_judge: SE on 1.5.97, some off, warns" "$(runtime_judge vm 1.5.97.0 SE 3 | grep -c '^WARN')" 1
 	t "runtime_judge: an old build without runtime= fails" "$(runtime_judge vm 1.7.104.0 '' '' | grep -c '^FAIL')" 2
-	snd() { ( A_OUT=$d/snd$RANDOM; mkdir -p "$A_OUT"; a_init snd >/dev/null; _log_fetch() { mkdir -p "$2"; echo "$SND" > "$2/0.log"; }; SND=$2; VM_NO_AUDIO=$3; sound_check "$1" | cut -d' ' -f1 ); }
+	snd() { ( A_OUT=$d/snd$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init snd >/dev/null; _log_fetch() { mkdir -p "$2"; echo "$SND" > "$2/0.log"; }; SND=$2; VM_NO_AUDIO=$3; sound_check "$1" | cut -d' ' -f1 ); }
 	SL="[1] [1] [I] Config: the game's sound is"
 	t "sound: on passes" "$(snd vm "$SL on ([Audio] bEnableAudio)" 0)" PASS
 	t "sound: off in the VM is the rig's, by name" "$(snd vm "$SL off ([Audio] bEnableAudio)" 0)" RIG

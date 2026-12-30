@@ -399,7 +399,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"console player.equipitem"*|"console player.unequipitem"*) echo $((n + 1)) > "$FG"; echo ran ;;
 			standins) if [ $((n % 2)) = 1 ]; then echo "$FG_ON"; else echo "$FG_OFF"; fi ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/gear$RANDOM; a_init gear >/dev/null; forms_gear vm host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
+		( A_OUT=$d/gear$SRANDOM$SRANDOM; a_init gear >/dev/null; forms_gear vm host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	OFF=${S/equippedIds=00012E46,05000D62,0001BE1A/equippedIds=00012E46}
 	t "gear: on, then off, passes" "$(gear "$S" "$OFF")" "PASS PASS PASS "

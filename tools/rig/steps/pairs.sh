@@ -520,7 +520,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# FAIL); copyapart (the VM's copy pulled away from its player in the pair: a FAIL); copyhalf (the VM's copy never in
 	# it: a WARN). FP_LEGS: the legs run (default: the player's and the NPC's).
 	fake_pr() {
-		FP=$d/fp.$RANDOM; mkdir -p "$FP"; FP_MODE=$1
+		FP=$d/fp.$SRANDOM$SRANDOM; mkdir -p "$FP"; FP_MODE=$1
 		local f; for f in mstart msaid wsaid played took ended gaveup notake held mkill npa kept rdead wdead killer mcopy onours; do echo 0 > "$FP/$f"; done
 		echo 0 > "$FP/gap"; : > "$FP/undo"; echo none > "$FP/htheirs"; echo none > "$FP/hours"
 		fp_inc() { echo $(( $(<"$FP/$1") + ${2:-1} )) > "$FP/$1"; }
@@ -619,7 +619,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				case "$2" in *resurrect*) fp_set rdead 0; fp_set wdead 0; fp_set killer 0 ;; esac; echo ran ;;
 			*" console"*) echo ran ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fp$RANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null
+		( A_OUT=$d/fp$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null
 			for f in ${FP_LEGS:-pairs_way pairs_npc_way}; do "$f" vm host; done >/dev/null 2>&1
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' | sed 's/ $//'
 			[ -n "${FP_SHOW:-}" ] && echo -n " undo=$(grep -v damageav "$FP/undo" | paste -sd, -)" )

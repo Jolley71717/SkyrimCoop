@@ -430,12 +430,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		}
 	}
 	res() { cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; }
-	try() { ( A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init rt >/dev/null; "$@" >/dev/null 2>&1; echo "rc=$? $(res)" ); }
+	try() { ( A_OUT=$d/o$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init rt >/dev/null; "$@" >/dev/null 2>&1; echo "rc=$? $(res)" ); }
 	did() { tr '\n' ' ' < "$F/did"; }
 
 	# the archives, both PCs faked: AR what archives.ps1 says there
 	DAMAGED="this PC's game files are damaged: x.bsa"
-	ar() { ( A_OUT=$d/a$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init ar >/dev/null; AR=$2; cygpath() { echo "$2"; }; powershell() { printf '%s\r\n' "$AR"; }; vmssh() { echo "$AR"; }; vmscp() { [ -z "${NOCOPY:-}" ]; }
+	ar() { ( A_OUT=$d/a$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init ar >/dev/null; AR=$2; cygpath() { echo "$2"; }; powershell() { printf '%s\r\n' "$AR"; }; vmssh() { echo "$AR"; }; vmscp() { [ -z "${NOCOPY:-}" ]; }
 		(archives_ready "$1"; echo "went on $?") > "$d/ar.txt"; echo "$(grep -c "^went on" "$d/ar.txt") $(res)$(grep -c "^STOP (rig): the $1's game files are ${3:-damaged}: $1: ${4:-$DAMAGED}" "$d/ar.txt")" ); }
 	CUT="$DAMAGED (160 bytes long, its index needs 377: 3 of its 7 files lie past its end)"
 	t "archives: whole, on both PCs" "$(ar host 'archives: 47 whole') $(ar vm 'archives: 47 whole')" "1 PASS:1 0 1 PASS:1 0"
@@ -445,7 +445,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# the encounters, in a real game's words (at the inn, on the road). EN: what it says of them once the switches are set (E1 before); a load brings E1 back
 	E1='switch=1 running=none of=143 eventSwitch=1 events=none ofEvents=35 talk=none'; E0=${E1//witch=1/witch=0}
-	enc() { ( ENCOUNTERS=off; A_OUT=$d/e$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init en >/dev/null; EN=$1; : > "$d/set"; rm -f "$d/cocd"
+	enc() { ( ENCOUNTERS=off; A_OUT=$d/e$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init en >/dev/null; EN=$1; : > "$d/set"; rm -f "$d/cocd"
 		is_at() { :; }; dc() { [[ $2 != "console coc "* ]] || { : > "$d/cocd"; echo "${COC_SAYS:-ran}"; return; }; [ -z "${MAIN_MENU:-}" ] || [ "$2" != where ] || [ -e "$d/cocd" ] || { echo "not in world"; return; }; case "$2" in encounters) [ -s "$d/set" ] && echo "$EN" || echo "${E1ST:-$E1}" ;; "console set "*) echo "$2" >> "$d/set"; echo ran ;; where) echo "cell=00000001 menus=HUD_Menu modal=0" ;; *) echo ran ;; esac; }
 		"${@:2}" >/dev/null; echo "$(res)| $(sort "$d/set" | uniq -c | awk '{print $4 "=" $6 "x" $1}' | tr '\n' ' ')" ); }
 	t "encounters: both switched off, none runs: nothing said" "$(enc "$E0" encounters_off vm x)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
@@ -511,7 +511,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# an NPC that changes its runner. HD: what becomes of it in each pass: keep (its game runs it), hand (the other's from the
 	# check on); HS: how the two games show it after: same, dead, hurt, down, far, unread
-	hd() { ( HD=($1); HS=$2; HN=-1; A_OUT=$d/hd$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init hd >/dev/null; GN=0; gather() { GN=$((GN + 1)); [ $GN = 1 ] || return "${NOGATHER:-0}"; }; HANDED_WAIT=1
+	hd() { ( HD=($1); HS=$2; HN=-1; A_OUT=$d/hd$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init hd >/dev/null; GN=0; gather() { GN=$((GN + 1)); [ $GN = 1 ] || return "${NOGATHER:-0}"; }; HANDED_WAIT=1
 		dc() { local role=run oth=copy v="dead=0 hp=1.000" at="(100,200,0)" ph=standing
 			[ "${HD[$HN]}" = hand ] && { role=copy; oth=run; }; [ "$1" = vm ] && role=$oth
 			if [ "$1" = vm ]; then case $HS in dead) v="dead=1 hp=1.000" ;; hurt) v="dead=0 hp=0.500" ;; down) ph=down ;; far) at="(900,200,0)" ;; unread) v="" ;; esac; fi
@@ -538,7 +538,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "wired: the guard before each step clears menus, and asks for a stopped game" "$(grep -c 'clear_menus \$w "\$1" || return 1' "$RIG/smoke.sh"),$(grep -c 'stall_check "before \$s' "$RIG/smoke.sh"),$(grep -c 'stall_check "as the run ends' "$RIG/smoke.sh")" "1,1,1"
 	t "wired: loadprobe and travel run right after the movement checks, by default" "$(grep -o 'move_host loadprobe travel ' <<<"$STEPS"),$(grep -c loadprobe <<<"$OPTIN_STEPS")" "move_host loadprobe travel ,0"
 
-	mn() { ( said=$1; A_OUT=$d/mem$RANDOM; mkdir -p "$A_OUT"; powershell() { echo "private=5100 working=4000 commitLeft=20000 commitMax=60000 ramFree=9000 gpu=3000"; }; card_free() { echo 5000; }; vmssh() { echo "$said"; }; mem_note "trip 1" >/dev/null; cut -f2- "$A_OUT/memory.tsv" | tr '\t\n' ' |' ); }
+	mn() { ( said=$1; A_OUT=$d/mem$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; powershell() { echo "private=5100 working=4000 commitLeft=20000 commitMax=60000 ramFree=9000 gpu=3000"; }; card_free() { echo 5000; }; vmssh() { echo "$said"; }; mem_note "trip 1" >/dev/null; cut -f2- "$A_OUT/memory.tsv" | tr '\t\n' ' |' ); }
 	t "memory: a row for each game, what the VM says read, what is not read left empty" "$(mn 'private=6200 working=5000 commitLeft=300 commitMax=16000 ramFree=200 gpu=')" "host trip 1 5100 4000 20000 60000 9000 3000|vm trip 1 6200 5000 300 16000 200 |"
 	t "memory: ... none" "$(mn 'ssh: no route')" "host trip 1 5100 4000 20000 60000 9000 3000|vm trip 1      |"
 

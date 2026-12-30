@@ -776,7 +776,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# FAIL each leg given up). The paralysis on a copy: noup fails PS5 and its quiet; the ask (PA): noask fails PA1 and PA2, noapply PA2, nojoin PA5, gaveup warns
 	# PA8, refused and nopick as the ask. FK_LEGS: the legs run (default: every leg, the VM the mover).
 	fake_kn() {
-		FK=$d/fk.$RANDOM; mkdir -p "$FK"; FK_MODE=$1
+		FK=$d/fk.$SRANDOM$SRANDOM; mkdir -p "$FK"; FK_MODE=$1
 		local g f
 		for g in vm host; do
 			for f in saidDown saidUp eventsKept played took noTake upHeard gaveUp ended keptDown letUp savedBack asked copies joined applied heldNow held kept paraon \
@@ -965,7 +965,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			esac
 		}
 		log_since_mark() { [ "$(<"$FK/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; return 0; }
-		( A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null
+		( A_OUT=$d/fk$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null
 			eval "${FK_LEGS:-knocks_ways vm host}" >/dev/null 2>&1
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' | sed 's/ $//' )
 	}
