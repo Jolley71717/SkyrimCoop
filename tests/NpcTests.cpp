@@ -930,6 +930,17 @@ TEST("npc rules: a friend coming into its space has its state at once, not at th
 	CHECK(!SendsNow(false, false, true));  // at its rate already
 }
 
+TEST("npc rules: from the state a friend coming in has at once, the next ones go at the fast pace")
+{
+	using namespace NpcRules;
+	const Clock::time_point t0{ std::chrono::hours{ 1 } };
+	const auto              due = t0 + std::chrono::milliseconds{ 900 };  // the slow second's end, as the friend comes in
+	CHECK(NextState(t0, due, FAST_EVERY) == t0 + FAST_EVERY);
+	CHECK(NextState(t0, t0, FAST_EVERY) == t0 + FAST_EVERY);
+	CHECK(NextState(t0 + std::chrono::milliseconds{ 10 }, t0, FAST_EVERY) == t0 + FAST_EVERY);  // a frame late: the pace is kept
+	CHECK(NextState(due, t0, FAST_EVERY) == due + FAST_EVERY);                                   // long late: none is made up for
+}
+
 TEST("npc sync: only friends count for how often a state goes, and an NPC with none is looked at each frame for one")
 {
 	const auto root = SourceTree::Root();
@@ -940,6 +951,10 @@ TEST("npc sync: only friends count for how often a state goes, and an NPC with n
 	const auto body = sync.substr(from, sync.find("\n\t\t}\n", from) - from);
 	CHECK(!body.contains("a_here"));
 	CHECK(body.contains("NpcRules::SendsNow(due, npc.alone,") && body.contains("npc.alone = !nearest;"));
+	CHECK(body.contains("npc.nextState = NpcRules::NextState(a_now, npc.nextState, every);"));
+	// Whether it flies is asked before that wait: one that dies just after its take-off is no body on the ground.
+	const auto flies = body.find("npc.flying = Flying(");
+	CHECK(flies != std::string::npos && flies < body.find("NpcRules::SendsNow("));
 }
 
 TEST("npc rules: a far copy loaded here is placed at its runner's once it strayed past FAR_SNAP")

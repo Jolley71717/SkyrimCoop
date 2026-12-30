@@ -2987,8 +2987,11 @@ namespace NpcSync
 						logs::info("NPCs: {:08X} died flying: its copies follow its body until it lies still", npc.id);
 					}
 					npc.crash.Died(npc.flying, a_now);
-				} else if (npc.crash.Started()) {
-					npc.crash.Reset();
+				} else {
+					npc.flying = Flying(actor.get());  // each frame, not with its states: they are a second apart where no friend is
+					if (npc.crash.Started()) {
+						npc.crash.Reset();
+					}
 				}
 				const bool due = a_now >= npc.nextState;
 				if ((dead && !npc.crash.Active()) || !NpcRules::SendsNow(due, npc.alone, !due && npc.alone && WithAFriend(actor.get(), a_friends))) {
@@ -3002,9 +3005,6 @@ namespace NpcSync
 					++counts.crashes;
 					logs::info("NPCs: {:08X}'s body lies still: its copies die there", npc.id);
 					continue;
-				}
-				if (!dead) {
-					npc.flying = (state->flags & Protocol::kFlying) != 0;
 				}
 				const auto graph = GraphOf(actor.get(), npc.kind, dead);
 				if (std::exchange(npc.landing, graph.landing) != graph.landing && flightsLogged++ < FLIGHTS_LOGGED) {
@@ -3022,7 +3022,7 @@ namespace NpcSync
 				}
 				const auto every = NpcRules::SendEvery(actor->IsInCombat(), nearest, npc.crash.Active());
 				npc.alone = !nearest;
-				npc.nextState = a_now - npc.nextState < every ? npc.nextState + every : a_now + every;
+				npc.nextState = NpcRules::NextState(a_now, npc.nextState, every);
 				state->sequence = sequences.Next(key);
 				state->sentMs = Protocol::SentMs(a_now);
 				states.npcs.push_back({ key, BaseOf(actor.get()), *state, graph });

@@ -304,6 +304,13 @@ namespace NpcRules
 		return a_due || (a_wasAlone && a_friendInSpace);
 	}
 
+	// When the one after it is due. One sent before its time (SendsNow) begins its pace anew: held to the old one, the friend who just
+	// came in would have nothing more until the slow second is over.
+	[[nodiscard]] constexpr Clock::time_point NextState(Clock::time_point a_now, Clock::time_point a_wasDue, Clock::duration a_every)
+	{
+		return a_now >= a_wasDue && a_now - a_wasDue < a_every ? a_wasDue + a_every : a_now + a_every;
+	}
+
 	// The numbers of each NPC's states, for the whole session. A copy takes only a state newer than the newest it holds
 	// (StateBuffer::Push), so a runner that let go of an NPC and has it again (a scan that missed it for a moment: a
 	// script disabled it, its 3D was not loaded for a frame; a load; a door there and back) goes on from its last number
