@@ -25,6 +25,7 @@
 #include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
+#include "net/Session.h"
 
 #include <array>
 #include <memory>
@@ -89,6 +90,7 @@ namespace LootSync
 		std::uint32_t                  ourId = 0;
 		LootRules::Ledger              ledger;
 		LootRules::Waiting             waiting;
+		EachRules::Told                leftOut;  // a move that failed: said to our player by Frame
 		LootRules::TakenBook           taken;
 		LootRules::EmptyWatch          empty;
 		LootRules::HolderWatch         holderWatch;  // which body each run-time id was, for the two above
@@ -723,9 +725,10 @@ namespace LootSync
 			return whose;
 		}
 
-		// One move that failed: said, and the next is made (EachRules::Each).
+		// One move that failed: said, and the next is made (EachRules).
 		void LeftOut(const LootEntry& a_move, const char* a_why)
 		{
+			leftOut.Failed();
 			logs::error("Loot: move {} (kind {}, {:08X} x{} at {:08X}) failed and is left out: {}", a_move.number, static_cast<int>(a_move.kind), a_move.itemId, a_move.count, a_move.holderId, a_why);
 		}
 
@@ -1600,6 +1603,7 @@ namespace LootSync
 			ReadAlone();  // what our player did just before
 		}
 		ourId = a_playerId;
+		leftOut.NewSession();
 		ledger.Disconnected();
 		Forget();
 		ledger.Begin();  // from now, moves passed on are held until the catch-up: the ask goes out from the world
@@ -1608,6 +1612,7 @@ namespace LootSync
 	void Frame(const SendFn& a_send)
 	{
 		Packets packets;
+		bool    tell = false;
 		{
 			std::lock_guard guard{ stateLock };
 			const auto      now = Clock::now();
@@ -1661,11 +1666,15 @@ namespace LootSync
 			const bool shut = menuShut.exchange(false);
 			if (waiting.Size() != 0 && (now >= nextRetry || shut)) {
 				nextRetry = now + RETRY_EVERY;
-				waiting.Retry(now, [](const LootEntry& a_move) { return Make(a_move); }, [](std::uint32_t a_id) {
+				waiting.Retry(now, [](const LootEntry& a_move) { return EachRules::Or(a_move, Make, LeftOut, LootRules::Verdict::kSkip); }, [](std::uint32_t a_id) {
 					const auto ref = Find(a_id);
 					return ref ? ref->GetHandle().native_handle() : 0u;
 				});
 			}
+			tell = leftOut.Due();
+		}
+		if (tell) {
+			Session::Tell(Text::Note{ "notice.loot_left_out" });
 		}
 		for (auto& packet : packets) {
 			a_send(std::move(packet));

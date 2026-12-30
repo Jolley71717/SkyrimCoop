@@ -188,8 +188,6 @@ namespace Altars
 			return cell && cell->IsAttached() && !a_ref->IsDeleted();
 		}
 
-		// What our player is owed, handed over; the altars that differ from the session's word, or are owed something, each brought
-		// nearer by one run.
 		// What waits for our player goes to them: what is not given now stays theirs, and is tried again.
 		void GiveBack(Clock::time_point a_now)
 		{
@@ -223,6 +221,8 @@ namespace Altars
 			nextHand = failed ? a_now + AGAIN : a_now;
 		}
 
+		// What our player is owed, handed over; the altars that differ from the session's word, or are owed something, each brought
+		// nearer by one run.
 		void Settle(Clock::time_point a_now)
 		{
 			GiveBack(a_now);
