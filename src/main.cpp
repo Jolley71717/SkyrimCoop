@@ -255,6 +255,7 @@ namespace
 		GameThread::Part("Party::ForgetWorld", [&] { Party::ForgetWorld(); });
 		GameThread::Part("SkillXp::ForgetWorld", [&] { SkillXp::ForgetWorld(); });
 		GameThread::Part("PlayerHits::ForgetWorld", [&] { PlayerHits::ForgetWorld(); });
+		GameThread::Part("Effects::ForgetWorld", [&] { Effects::ForgetWorld(); });
 		GameThread::Part("Beasts::ForgetWorld", [&] { Beasts::ForgetWorld(); });  // an NPC changed for a friend's game: its record is its own again before the load
 		GameThread::Part("Scenes::ForgetWorld", [&] { Scenes::ForgetWorld(); });
 		GameThread::Part("Guards::ForgetWorld", [&] { Guards::ForgetWorld(); });
@@ -340,6 +341,7 @@ namespace
 		GameThread::Part("Party::ForgetWorld", [&] { Party::ForgetWorld(); });
 		GameThread::Part("SkillXp::ForgetWorld", [&] { SkillXp::ForgetWorld(); });
 		GameThread::Part("PlayerHits::ForgetWorld", [&] { PlayerHits::ForgetWorld(); });
+		GameThread::Part("Effects::ForgetWorld", [&] { Effects::ForgetWorld(); });
 		GameThread::Part("Beasts::ForgetWorld", [&] { Beasts::ForgetWorld(); });
 		GameThread::Part("Scenes::ForgetWorld", [&] { Scenes::ForgetWorld(); });
 		GameThread::Part("Guards::ForgetWorld", [&] { Guards::ForgetWorld(); });
@@ -847,6 +849,7 @@ namespace
 		GameThread::Part("Party::ForgetWorld", [&] { Party::ForgetWorld(); });
 		GameThread::Part("SkillXp::ForgetWorld", [&] { SkillXp::ForgetWorld(); });
 		GameThread::Part("PlayerHits::ForgetWorld", [&] { PlayerHits::ForgetWorld(); });
+		GameThread::Part("Effects::ForgetWorld", [&] { Effects::ForgetWorld(); });
 		GameThread::Part("Beasts::ForgetWorld", [&] { Beasts::ForgetWorld(); });
 		GameThread::Part("Scenes::ForgetWorld", [&] { Scenes::ForgetWorld(); });
 		GameThread::Part("Guards::ForgetWorld", [&] { Guards::ForgetWorld(); });

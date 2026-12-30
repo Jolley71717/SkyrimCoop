@@ -199,6 +199,40 @@ namespace EffectRules
 		std::vector<One> told;
 	};
 
+	// Our player's effects held back until this game runs their NPC (Route::kTake). They are of the world they were cast in: a load
+	// ends them (Forget), or the word that the NPC is ours would put one on that NPC in the world loaded meanwhile.
+	template <class One>
+	class Taking
+	{
+	public:
+		static constexpr std::size_t MOST = 128;
+
+		[[nodiscard]] bool Full() const { return waiting.size() >= MOST; }
+		void               Wait(One a_one, Clock::time_point a_until) { waiting.emplace_back(std::move(a_one), a_until); }
+
+		// a_ours(one): this game runs its NPC now: a_put(one) then, and it waits no more. Nor does one whose time is over: a_lost(one).
+		template <class Ours, class Put, class Lost>
+		void Look(Clock::time_point a_now, Ours&& a_ours, Put&& a_put, Lost&& a_lost)
+		{
+			std::erase_if(waiting, [&](const auto& a_one) {
+				if (a_ours(a_one.first)) {
+					a_put(a_one.first);
+					return true;
+				}
+				if (a_now >= a_one.second) {
+					a_lost(a_one.first);
+					return true;
+				}
+				return false;
+			});
+		}
+
+		void Forget() { waiting.clear(); }
+
+	private:
+		std::vector<std::pair<One, Clock::time_point>> waiting;
+	};
+
 	// Whether a change an effect makes here is held back because the same effect took it in its caster's game, whence it
 	// comes as a hit: a friend's effect (a stand-in its caster) taking health of an NPC we run, for good.
 	[[nodiscard]] constexpr bool HoldsHealth(bool a_casterIsStandIn, std::int32_t a_actorValue, float a_change, bool a_recovers)
