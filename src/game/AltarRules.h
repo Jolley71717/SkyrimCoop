@@ -1094,6 +1094,21 @@ namespace AltarRules
 		return true;
 	}
 
+	// What becomes now of a thing an altar owes our player.
+	enum class Handing : std::uint8_t
+	{
+		kHand,
+		kWait,
+		kDrop,  // there is no such thing
+	};
+
+	// a_here: its form is in memory. One that is not is a single thing in the world whose cell the engine has unloaded (LootRules::Absent):
+	// theirs once it is back. a_runtime: made as a game ran, and gone with that world.
+	[[nodiscard]] constexpr Handing HandingOf(bool a_here, bool a_runtime)
+	{
+		return a_here ? Handing::kHand : a_runtime ? Handing::kDrop : Handing::kWait;
+	}
+
 	// Gives our player each of a_hand (a_give: whether it was taken). What was not, or failed (a_failed), is still theirs.
 	template <class Give, class Failed>
 	[[nodiscard]] Laid::Things HandEach(const Laid::Things& a_hand, Give&& a_give, Failed&& a_failed)

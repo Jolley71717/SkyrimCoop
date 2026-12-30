@@ -1664,3 +1664,28 @@ TEST("server: how a thing stands that every world has its own item for is taken 
 	f.fake->Deliver(2, Say(ALTAR + 2, { { MASK, 1 } }));
 	CHECK(heard() == 1);
 }
+
+TEST("altar rules: a thing due to our player waits while it is not in memory, and is handed over once it is")
+{
+	CHECK(AltarRules::HandingOf(false, false) == AltarRules::Handing::kWait);
+	CHECK(AltarRules::HandingOf(false, true) == AltarRules::Handing::kDrop);  // made as a game ran
+	CHECK(AltarRules::HandingOf(true, false) == AltarRules::Handing::kHand);
+	CHECK(AltarRules::HandingOf(true, true) == AltarRules::Handing::kHand);
+
+	// As Altars.cpp has it: each tick what waited is tried again, and what was handed is not.
+	AltarRules::Laid::Things due{ { 0x10, 1 }, { 0x20, 1 }, { 0xFF000030, 1 } };
+	bool                     here = false;
+	std::vector<std::uint32_t> handed;
+	for (int tick = 0; tick < 4; ++tick) {
+		here = tick >= 2;
+		due = AltarRules::HandEach(due, [&](const auto& a_one) {
+			const auto handing = AltarRules::HandingOf(a_one.base == 0x10 || (a_one.base == 0x20 && here), a_one.base >> 24 == 0xFF);
+			if (handing == AltarRules::Handing::kHand) {
+				handed.push_back(a_one.base);
+			}
+			return handing != AltarRules::Handing::kWait;
+		}, [](const auto&, const char*) {});
+		CHECK(due.size() == (here ? 0u : 1u));
+	}
+	CHECK((handed == std::vector<std::uint32_t>{ 0x10, 0x20 }));
+}

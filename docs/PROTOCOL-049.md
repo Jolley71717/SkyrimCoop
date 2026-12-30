@@ -99,6 +99,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
 | `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |
 | `SKLH` | 1 | `LootSync::COSAVE_HOUSES` | the house each waiting move's chest is in: for each its number (4) and the house (4); written right after `SKLT` and read after it |
+| `SKLL` | 1 | `LootSync::COSAVE_LIVES` | which life of its holder each waiting move is of: for each whose life is known its place in `SKLT`'s list (4) and the life (4); written after `SKLT` and read after it (`common/LootWaitRecord.h`). An older version passes over it |
 | `SKLO` | 2 (1 is still read) | `LootSync::COSAVE_OUT` | our player's moves of loot that were on their way as the save was made, with the ledger they belong to and a hash of whose they are (`common/LootSaveRecord.h`); version 2 adds the house a move's chest is in and whether it undoes one |
 | `SKKC` | 1 | `LootSync::COSAVE_KEPT` | containers a script put all of our player's things in: a form id (4) each |
 | `SKKP` | 1 | `Keeps::COSAVE_KEEPS` | what each quest gave our player: a count (4), then the rows of `KeepRules::Ledger` |
@@ -114,6 +115,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKCR` | 2 | `Crossings::COSAVE_CROSSINGS` | who is to be moved later: a count (4), then who (4) and where to (4); who comes along: a count (4), then each (4); where they come to: a cell (4) and a worldspace (4); and what each quest's functions have done here (`CrossingRules`) |
 | `SKFW` | 1 | `Fights::COSAVE_FIGHTS` | the bosses still to be told that their fight began: a form id (4) each |
 | `SKHC` | 1 | `HouseChests::COSAVE_CHESTS` | what our player put in the chests of others' houses: a count (4), then for each the chest (4), the item (4), what marks it (4) and how many (4) |
+| `SKHO` | 1 | `HouseChests::COSAVE_OWED` | what the chests of others' houses and our player owe each other and could not give yet: the length of the first part (4), then two parts as `SKHC` is, what our player is owed and what the chests are. An older version passes over it |
 | `SKHM` | 1 | `NpcSync::COSAVE_HOMES` | NPCs to be taken home, in numbers of 4 bytes: how many, then for each its form id, whether it was awake (not asked any more), and its home and the session's last place, each a cell, a worldspace, a point and a heading |
 | `SKNS` | 1 | `NpcSync::COSAVE_STOPS` | NPCs whose day we stopped and still owe its going on: how many (4), then a form id (4) each |
 | `SKPB` | 1 | `PutBy::COSAVE_PUT_BY` | one byte: the chest at Delphine's is our player's own again |

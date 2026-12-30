@@ -75,6 +75,10 @@ namespace HouseChests
 	// The co-save: what our player put in chests of houses not theirs that no other game has.
 	inline constexpr std::uint32_t COSAVE_CHESTS = 0x43484B53;  // "SKHC"
 	inline constexpr std::uint32_t COSAVE_CHESTS_VERSION = 1;
+	// What the two owe each other and could not give yet (their cell not here), in a record of its own: an older version passes over it.
+	inline constexpr std::uint32_t COSAVE_OWED = 0x4F484B53;  // "SKHO"
+	inline constexpr std::uint32_t COSAVE_OWED_VERSION = 1;
+	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

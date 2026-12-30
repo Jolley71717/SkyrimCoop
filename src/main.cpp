@@ -760,6 +760,8 @@ namespace
 				LootSync::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_HOUSES) {
 				LootSync::ReadCoSaveHouses(a_intf, version, length);
+			} else if (type == LootSync::COSAVE_LIVES) {
+				LootSync::ReadCoSaveLives(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_OUT) {
 				LootSync::ReadCoSaveOut(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {
@@ -784,6 +786,8 @@ namespace
 				LootSync::ReadKept(a_intf, version, length);
 			} else if (type == HouseChests::COSAVE_CHESTS) {
 				HouseChests::ReadCoSave(a_intf, version, length);
+			} else if (type == HouseChests::COSAVE_OWED) {
+				HouseChests::ReadOwed(a_intf, version, length);
 			} else if (type == Altars::COSAVE_ALTARS) {
 				Altars::ReadCoSave(a_intf, version, length);
 			} else if (type == Crossings::COSAVE_CROSSINGS) {

@@ -203,14 +203,20 @@ namespace Altars
 			const auto left = AltarRules::HandEach(hand, [](const Held& a_one) {
 				const auto base = RE::TESForm::LookupByID(a_one.base);
 				const auto thing = base ? base->As<RE::TESObjectREFR>() : nullptr;
-				if (base && !(thing ? Keeps::HandOver(thing) : Keeps::Hand(base, a_one.count, nullptr))) {
+				const auto handing = AltarRules::HandingOf(base != nullptr, FormIds::IsRuntime(a_one.base));
+				if (handing == AltarRules::Handing::kWait) {
+					return false;
+				}
+				if (handing == AltarRules::Handing::kDrop) {
+					logs::warn("Altars: {:08X} is no more in this world: not handed to our player", a_one.base);
+					return true;
+				}
+				if (!(thing ? Keeps::HandOver(thing) : Keeps::Hand(base, a_one.count, nullptr))) {
 					return false;  // the script engine took no call: again next tick
 				}
-				if (base) {
-					std::lock_guard counting{ lock };
-					++counts.handed;
-					logs::info("Altars: {:08X} x{} is our player's own: handed to them", a_one.base, a_one.count);
-				}
+				std::lock_guard counting{ lock };
+				++counts.handed;
+				logs::info("Altars: {:08X} x{} is our player's own: handed to them", a_one.base, a_one.count);
 				return true;
 			}, [&](const Held& a_one, const char* a_why) {
 				failed = true;
