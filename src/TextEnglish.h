@@ -32,6 +32,7 @@ namespace Text
 		{ "reject.refused", "The host did not let you in." },
 		{ "reject.no_answer", "The host did not answer in time. Try again later." },
 		{ "reject.many_waiting", "Too many players are waiting for the host's answer. Try again later." },
+		{ "reject.kept_failing", "What the session sent you kept failing, so your connection was closed. Try again in a minute." },
 
 		// --- Steam: the status line friends see beside our name in their friends list (src/steam/Steam.cpp), in the
 		// language of the player who sets it ---

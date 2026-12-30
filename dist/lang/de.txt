@@ -13,6 +13,7 @@ reject.elsewhere = Du bist diesem Spiel von einem anderen gestarteten Skyrim aus
 reject.refused = Der Host hat dich nicht hereingelassen.
 reject.no_answer = Der Host hat nicht rechtzeitig geantwortet. Versuche es später noch einmal.
 reject.many_waiting = Zu viele Spieler warten auf die Antwort des Hosts. Versuche es später noch einmal.
+reject.kept_failing = Der Austausch mit dir schlug immer wieder fehl, du wurdest getrennt. Versuche es in einer Minute wieder.
 
 steam.status_hosting = Hostet Skyrim im Koop
 steam.status_playing = Spielt Skyrim im Koop

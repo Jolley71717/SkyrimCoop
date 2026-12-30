@@ -13,6 +13,7 @@ reject.elsewhere = 你已从另一个正在运行的 Skyrim 加入了此游戏�
 reject.refused = 主机没有让你加入。
 reject.no_answer = 主机没有及时答复。请稍后再试。
 reject.many_waiting = 等待主机答复的玩家太多。请稍后再试。
+reject.kept_failing = 发送给你的数据一再出错，你的连接已被关闭。请一分钟后再试。
 
 steam.status_hosting = 正在主持 Skyrim 联机
 steam.status_playing = 正在玩 Skyrim 联机

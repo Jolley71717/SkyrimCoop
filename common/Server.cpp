@@ -60,6 +60,7 @@
 #include <array>
 #include <exception>
 #include <format>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -87,8 +88,32 @@ namespace
 	// passed on, and asked for again later. A friend with many large pieces of clothing has a few MB.
 	constexpr std::size_t MAX_PASSED_ON = 32 * 1024 * 1024;
 
+	// What the books say that a game is told anew after a message that failed (ServerVital::After::kToldAgain).
+	enum class Again : std::uint8_t
+	{
+		kMade,       // what made each made NPC
+		kOwners,     // who runs each NPC
+		kDead,       // the dead, then those of them a spell has up
+		kLevels,     // the session's level, the zones, the rolls
+		kRefs,       // doors, moved pieces, puzzles
+		kTriggers,
+		kPickups,
+		kTraps,
+		kRests,      // where things and the dead lie
+		kFollowers,
+		kHorses,
+		kMarks,
+		kRoom,
+		kDowns,      // who is down
+		kCount
+	};
+	constexpr auto AGAINS = static_cast<std::size_t>(Again::kCount);
+	constexpr auto AGAIN_EVERY = std::chrono::seconds(3);  // each of them, however many messages fail
+
 	struct Peer
 	{
+		std::array<bool, AGAINS>              againOwed{};
+		std::array<Clock::time_point, AGAINS> againNext{};
 		Clock::time_point connectedAt;
 		bool              joined = false;
 		// Its player plays their own opening (common/ApartRules.h): it neither says nor hears anything of the world.
@@ -866,6 +891,17 @@ void Server::Serve()
 			it->second.connectedAt = closing ? Clock::time_point::max() : Clock::now();  // it said hello: not dropped again for saying none
 		}
 	};
+	const auto knownAs = [&](const PeerKey& a_key, std::uint64_t a_identity) {
+		const auto account = transports[a_key.first]->Identity(a_key.second);
+		return account != 0 ? Known{ account, 0 } : Known{ 0, a_identity };
+	};
+	// Told no again for a while, for that reason: whom the host turned away or never answered, and whoever was let go of.
+	const auto pause = [&](const Known& a_known, std::string_view a_reason) {
+		if (a_known != Known{} && paused.size() < 4096) {
+			paused[a_known] = { Clock::now() + options.askAgainAfter, a_reason };
+		}
+	};
+	constexpr std::string_view KEPT_FAILING = "reject.kept_failing";
 	// What fails stays where it fails (docs/DESIGN.md, "What fails in the server"): one message, one timed step of one player, one
 	// connection. Without some of them the session can't go on (common/ServerVital.h): it ends in good order.
 	using ServerVital::Step;
@@ -931,7 +967,16 @@ void Server::Serve()
 			} catch (...) {  // no memory for the words
 				return;
 			}
+			if (hostId != 0 && peer.playerId == hostId) {  // the session is its game's own
+				endSession(a_name, why);
+				return;
+			}
 			peer.letGo = true;
+			try {  // told why, so its game does not try to get back in; should even that fail, it hears it with its next hello
+				pause(knownAs(key, peer.identity), KEPT_FAILING);
+				send(key, Protocol::Encode(Protocol::Reject{ Text::GetEnglish(KEPT_FAILING) }), true);
+			} catch (...) {
+			}
 			try {
 				transports[key.first]->Disconnect(key.second);  // its kDisconnect event takes them out of the session
 			} catch (...) {
@@ -955,10 +1000,6 @@ void Server::Serve()
 		} catch (...) {
 		}
 		refuse(a_key, std::move(reason), "something failed as it was looked at");
-	};
-	const auto knownAs = [&](const PeerKey& a_key, std::uint64_t a_identity) {
-		const auto account = transports[a_key.first]->Identity(a_key.second);
-		return account != 0 ? Known{ account, 0 } : Known{ 0, a_identity };
 	};
 	// Rides passed on in messages of at most MAX_RIDES each: to one player (a_to), or to everyone but a_except. a_full: a
 	// joiner's list (its first message says so). a_sender: the game that said them (0: the server's own word).
@@ -1723,6 +1764,28 @@ void Server::Serve()
 		rollsFullSaid = false;
 	};
 
+	const auto sendMade = [&](const PeerKey& a_key) {
+		if (auto all = made.All(); !all.empty()) {
+			for (std::size_t first = 0; first < all.size(); first += Protocol::MAX_NPC_MADES) {
+				Protocol::NpcMades msg{ .full = first == 0 };
+				const auto         end = (std::min)(all.size(), first + Protocol::MAX_NPC_MADES);
+				msg.mades.assign(all.begin() + static_cast<std::ptrdiff_t>(first), all.begin() + static_cast<std::ptrdiff_t>(end));
+				send(a_key, Protocol::Encode(msg), true);
+			}
+		}
+	};
+	const auto sendDead = [&](const PeerKey& a_key, const Peer& a_peer) {
+		if (auto dead = fates.Dead(sessionDays.Now()); !dead.empty()) {
+			send(a_key, Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true);
+		}
+		// Of those dead, the ones a spell has up: to one that said so already (it was apart); a joiner's game asks (kReads).
+		if (a_peer.readsUps) {
+			for (const auto& up : ups.All()) {
+				send(a_key, Protocol::Encode(up), true);
+			}
+		}
+	};
+
 	// The session's world, all of it, to one game: a joiner's after its welcome, or one that was apart and is back.
 	const auto sendWorld = [&](const PeerKey& a_key, Peer& a_peer) {
 		send(a_key, Protocol::Encode(Protocol::PingWord{ .word = Protocol::PingWord::kPassedOn }), true);  // so its game says what its pings mean
@@ -1792,14 +1855,7 @@ void Server::Serve()
 		// What made each NPC the games made as they ran (a full list first, in the order heard, so the joiner's own made
 		// NPCs are told apart from them), then who runs each NPC (a full list; a game forgets what it knew at each
 		// welcome), and their gear. Nothing when there are none: there is nothing to forget.
-		if (auto all = made.All(); !all.empty()) {
-			for (std::size_t first = 0; first < all.size(); first += Protocol::MAX_NPC_MADES) {
-				Protocol::NpcMades msg{ .full = first == 0 };
-				const auto         end = (std::min)(all.size(), first + Protocol::MAX_NPC_MADES);
-				msg.mades.assign(all.begin() + static_cast<std::ptrdiff_t>(first), all.begin() + static_cast<std::ptrdiff_t>(end));
-				send(a_key, Protocol::Encode(msg), true);
-			}
-		}
+		sendMade(a_key);
 		if (auto all = followers.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::FollowerOwners{ std::move(all) }), true);
 		}
@@ -1831,15 +1887,7 @@ void Server::Serve()
 		if (auto said = fates.Healths(); !said.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcHealths{ .npcs = std::move(said) }), true);
 		}
-		if (auto dead = fates.Dead(sessionDays.Now()); !dead.empty()) {
-			send(a_key, Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true);
-		}
-		// Of those dead, the ones a spell has up: to one that said so already (it was apart); a joiner's game asks (kReads).
-		if (a_peer.readsUps) {
-			for (const auto& up : ups.All()) {
-				send(a_key, Protocol::Encode(up), true);
-			}
-		}
+		sendDead(a_key, a_peer);
 		// What is on the NPCs' minds, with what is left of each (after the owners: who runs an NPC goes on with it).
 		for (const auto& packet : Protocol::MindMessages(minds.All(Clock::now()))) {
 			send(a_key, packet, true);
@@ -2028,6 +2076,10 @@ void Server::Serve()
 		// ordinary player.
 		if (!isHost && !options.hostToken.empty() && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
 			refuse(a_key, Text::GetSent("reject.host_identity"), "it has the host's identity, and is not the host's game");
+			return;
+		}
+		if (const auto it = isHost ? paused.end() : paused.find(knownAs(a_key, hello->identity)); it != paused.end() && it->second.reason == KEPT_FAILING && it->second.until > Clock::now()) {
+			refuse(a_key, Text::GetEnglish(KEPT_FAILING), "what the session had for them went on failing a moment ago");
 			return;
 		}
 		const auto password = passwordNow();
@@ -2234,11 +2286,6 @@ void Server::Serve()
 		}
 	};
 
-	const auto pause = [&](const Known& a_known, std::string_view a_reason) {
-		if (a_known != Known{} && paused.size() < 4096) {
-			paused[a_known] = { Clock::now() + options.askAgainAfter, a_reason };
-		}
-	};
 	const auto waiter = [&](std::uint32_t a_request) {
 		return std::ranges::find_if(peers, [&](const auto& a_entry) { return a_entry.second.request == a_request; });
 	};
@@ -4340,8 +4387,11 @@ void Server::Serve()
 		case MT::kAskObjectRests:
 			// After a load: every kept place again, the whole list (a game forgets the places it was waiting to put).
 			if (Protocol::DecodeAskObjectRests(a_data)) {
+				auto& owed = a_peer.againOwed[static_cast<std::size_t>(Again::kRests)];
+				owed = true;  // until it is answered: here, or from the loop
 				sendObjectRests(&a_key, nullptr, objects.All(), true);
 				sendBodies(a_key, deadBodies(), true);
+				owed = false;
 			}
 			break;
 		case MT::kBodies:
@@ -5232,86 +5282,140 @@ void Server::Serve()
 		}
 	};
 
-	// After a message left out that may have changed a book with a game not told (ServerVital::After::kToldAgain): what the book
-	// says goes to all of them anew. This failing too ends the session (Run).
-	const auto tellAgain = [&](MT a_type) {
-		const auto owe = [&](bool Peer::*a_owed) {  // from the loop, as an answer to their ask
-			for (auto& [key, peer] : peers) {
-				if (peer.joined && !peer.apart) {
-					peer.*a_owed = true;
+	// What the books say of a_what, to one game, as one that joins hears it.
+	const auto sayAgain = [&](const PeerKey& a_key, const Peer& a_peer, Again a_what) {
+		switch (a_what) {
+		case Again::kMade:
+			sendMade(a_key);
+			break;
+		case Again::kOwners:
+			send(a_key, Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = npcs.All() }), true);
+			break;
+		case Again::kDead:
+			sendDead(a_key, a_peer);
+			break;
+		case Again::kLevels:
+			send(a_key, Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true);
+			for (const auto& packet : Protocol::ZoneBatches(zoneLevels.All(), false)) {
+				send(a_key, packet, true);
+			}
+			for (const auto& packet : Protocol::RollBatches(rolls.All(), MT::kSessionRolls)) {
+				send(a_key, packet, true);
+			}
+			break;
+		case Again::kRefs:
+			sendRefs(a_key);
+			break;
+		case Again::kTriggers:
+			sendTriggers(a_key);
+			break;
+		case Again::kPickups:
+			sendPickups(a_key, a_peer.playerId);
+			break;
+		case Again::kTraps:
+			sendTraps(a_key, a_peer.playerId);
+			break;
+		case Again::kRests:
+			sendObjectRests(&a_key, nullptr, objects.All(), true);
+			sendBodies(a_key, deadBodies(), true);
+			break;
+		case Again::kFollowers:
+			send(a_key, Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true);
+			break;
+		case Again::kHorses:
+			send(a_key, Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true);
+			break;
+		case Again::kMarks:
+			for (auto& part : mapBook.All()) {
+				send(a_key, Protocol::Encode(Protocol::MapMarkers{ 0, std::move(part) }), true);
+			}
+			break;
+		case Again::kRoom:
+			send(a_key, Protocol::Encode(room.Room()), true);
+			break;
+		case Again::kDowns:
+			for (const auto& [key, other] : peers) {
+				if (other.joined && !other.apart && key != a_key) {
+					send(a_key, Protocol::Encode(other.downed.value_or(Protocol::Downed{ .player = other.playerId })), true);
 				}
 			}
-		};
+			break;
+		case Again::kCount:
+			break;
+		}
+	};
+	const auto oweAgain = [&](std::initializer_list<Again> a_what) {
+		for (auto& [key, peer] : peers) {
+			for (const auto what : a_what) {
+				peer.againOwed[static_cast<std::size_t>(what)] = peer.joined && !peer.apart;  // one apart hears it all as it comes back
+			}
+		}
+	};
+	// After a message left out that may have changed a book with a game not told (ServerVital::After::kToldAgain): what is told
+	// anew, to all of them, from the loop.
+	const auto tellAgain = [&](MT a_type) {
 		switch (a_type) {
-		case MT::kNpcClaims:
 		case MT::kNpcMades:
+			oweAgain({ Again::kMade, Again::kOwners });
+			break;
+		case MT::kNpcClaims:
+			oweAgain({ Again::kOwners });
+			break;
+		case MT::kScene:  // its cast's runners; who leads it goes to the games that ask, and a leader unheard for a while leads no more
+			oweAgain({ Again::kOwners });
+			break;
 		case MT::kNpcUp:
-		case MT::kScene:
-			broadcast(Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = npcs.All() }), true, nullptr);
+			oweAgain({ Again::kOwners, Again::kDead });
+			break;
+		case MT::kNpcDeaths:
+			oweAgain({ Again::kDead });
 			break;
 		case MT::kMyLevel:
 		case MT::kZoneLevels:
 		case MT::kRolls:
-		case MT::kNpcDeaths:
-			broadcast(Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true, nullptr);
-			for (const auto& packet : Protocol::ZoneBatches(zoneLevels.All(), false)) {
-				broadcast(packet, true, nullptr);
-			}
-			for (const auto& packet : Protocol::RollBatches(rolls.All(), MT::kSessionRolls)) {
-				broadcast(packet, true, nullptr);
-			}
-			if (auto dead = fates.Dead(sessionDays.Now()); !dead.empty()) {
-				broadcast(Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true, nullptr);
-			}
+			oweAgain({ Again::kLevels });
 			break;
 		case MT::kRefState:
 		case MT::kUseEffects:
 		case MT::kPieceChanges:
 		case MT::kPuzzles:
-			owe(&Peer::asksOwed);
+			oweAgain({ Again::kRefs });
 			break;
 		case MT::kActivate:
-			owe(&Peer::triggerAsksOwed);
+			oweAgain({ Again::kTriggers });
 			break;
 		case MT::kPickups:
-			owe(&Peer::pickupAsksOwed);
+			oweAgain({ Again::kPickups });
 			break;
 		case MT::kTraps:
-			owe(&Peer::trapAsksOwed);
+			oweAgain({ Again::kTraps });
 			break;
 		case MT::kObjectRests:
 		case MT::kBodies:
-			for (const auto& [key, peer] : peers) {
-				if (peer.joined && !peer.apart) {
-					sendObjectRests(&key, nullptr, objects.All(), true);
-					sendBodies(key, deadBodies(), true);
-				}
-			}
+			oweAgain({ Again::kRests });
 			break;
 		case MT::kFollowers:
-			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+			oweAgain({ Again::kFollowers });
 			break;
 		case MT::kHorses:
 		case MT::kHorseAsk:
-			tellHorses();
+			oweAgain({ Again::kHorses });
 			break;
 		case MT::kMapMarkers:
-			for (auto& part : mapBook.All()) {
-				broadcast(Protocol::Encode(Protocol::MapMarkers{ 0, std::move(part) }), true, nullptr);
-			}
+			oweAgain({ Again::kMarks });
 			break;
 		case MT::kRoomWord:
-			broadcast(Protocol::Encode(room.Room()), true, nullptr);
+			oweAgain({ Again::kRoom });
 			break;
 		case MT::kDowned:
-			for (const auto& [key, peer] : peers) {
-				if (peer.joined && !peer.apart) {
-					broadcast(Protocol::Encode(peer.downed.value_or(Protocol::Downed{ .player = peer.playerId })), true, &key);
-					if (peer.downed) {
+			oweAgain({ Again::kDowns });
+			step("duels", Step::kLasting, [&] {  // of one who is down, over all the same
+				for (const auto& [key, peer] : peers) {
+					if (peer.joined && peer.downed) {
 						tellDuels(duels.Down(peer.playerId));
 					}
 				}
-			}
+			});
 			break;
 		default:
 			break;
@@ -5549,6 +5653,16 @@ void Server::Serve()
 				if (peer.joined && peer.faceOwed && peer.face && peer.faceBudget.Take(now)) {
 					broadcast(Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true, &key);
 					peer.faceOwed = false;
+				}
+			});
+			stepOf(key, "telling the books again", [&] {
+				for (std::size_t i = 0; i < AGAINS && peer.joined && !peer.apart; ++i) {
+					if (peer.againOwed[i] && now >= peer.againNext[i]) {
+						peer.againNext[i] = now + std::chrono::seconds(1);  // should it fail
+						sayAgain(key, peer, static_cast<Again>(i));
+						peer.againOwed[i] = false;
+						peer.againNext[i] = now + AGAIN_EVERY;
+					}
 				}
 			});
 			stepOf(key, "owed mod looks", [&] {

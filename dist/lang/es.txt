@@ -13,6 +13,7 @@ reject.elsewhere = Te has unido a esta partida desde otro Skyrim abierto.
 reject.refused = El anfitrión no te ha dejado entrar.
 reject.no_answer = El anfitrión no ha respondido a tiempo. Inténtalo más tarde.
 reject.many_waiting = Demasiados jugadores esperan la respuesta del anfitrión. Inténtalo más tarde.
+reject.kept_failing = La sesión fallaba una y otra vez contigo y se ha cerrado tu conexión. Inténtalo de nuevo en un minuto.
 
 steam.status_hosting = Organizando una partida cooperativa de Skyrim
 steam.status_playing = Jugando a Skyrim cooperativo

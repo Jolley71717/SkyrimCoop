@@ -7,6 +7,7 @@
 #include "ServerFixture.h"
 #include "ServerVital.h"
 #include "SourceTree.h"
+#include "Text.h"
 
 #include <set>
 
@@ -116,13 +117,100 @@ TEST("server guards: after a claim that failed every game is told anew who runs 
 	CHECK(!f.server.Broke());
 }
 
-TEST("server guards: when the games can't be told anew either, the session ends")
+TEST("server guards: one who can't be told anew either loses the connection alone, is told why, and comes back after a while")
+{
+	Server::Options options;
+	options.askAgainAfter = 4s;
+	Fixture f{ options };
+	Open(f, THREE);
+	f.fake->FailSend(ONE, Type(MT::kNpcOwners), 1000000);
+	const auto from = std::chrono::steady_clock::now();
+	f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcClaims{ { { ProtocolSamples::NPC, Protocol::ClaimWhy::kHave } } }));
+	REQUIRE(f.fake->WaitDisconnected(ONE));
+	CHECK(std::chrono::steady_clock::now() - from >= 5s);
+	const auto told = f.fake->WaitFor(ONE, Type(MT::kReject));
+	REQUIRE(told);
+	CHECK(Protocol::DecodeReject(*told)->reason == Text::GetEnglish("reject.kept_failing"));
+	CHECK(f.fake->WaitFor(TWO, Type(MT::kPlayerLeft)));
+	CHECK(!f.fake->Disconnected(TWO));
+	CHECK(!f.fake->Disconnected(THREE));
+	CHECK(!f.server.Broke());
+	CHECK(Hears(f, THREE, TWO, 5.0f));
+
+	CHECK(f.Refused(11, Fixture::MakeHello("Player 1", 1)) == Text::GetEnglish("reject.kept_failing"));
+	std::this_thread::sleep_for(4s);
+	CHECK(f.Join(21, Fixture::MakeHello("Player 1", 1)));
+}
+
+TEST("server guards: the host's own game that goes on failing ends the session")
+{
+	Server::Options options;
+	options.hostIdentity = 1;
+	Fixture f{ options };
+	f.fake->SetLocal(ONE);
+	Open(f);
+	f.fake->FailSend(ONE, Type(MT::kNpcOwners), 1000000);
+	f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcClaims{ { { ProtocolSamples::NPC, Protocol::ClaimWhy::kHave } } }));
+	CheckEnded(f, "telling the books again");
+}
+
+TEST("server guards: however many messages fail, a game is told anew every few seconds at most")
 {
 	Fixture f;
 	Open(f);
-	f.fake->FailSend(ONE, Type(MT::kNpcOwners), 2);
-	f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcClaims{ { { ProtocolSamples::NPC, Protocol::ClaimWhy::kHave } } }));
-	CheckEnded(f, "the server");
+	const auto from = std::chrono::steady_clock::now();
+	for (int i = 0; i < 40; ++i) {
+		f.fake->FailSend(ONE, Type(MT::kNpcOwners));
+		f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcClaims{ { { ProtocolSamples::NPC, i % 2 == 0 ? Protocol::ClaimWhy::kHave : Protocol::ClaimWhy::kRelease } } }));
+		REQUIRE(f.fake->Settle());
+	}
+	std::size_t full = 0;
+	for (const auto& packet : f.fake->Take(TWO)) {
+		if (const auto owners = packet[0] == Type(MT::kNpcOwners) ? Protocol::DecodeNpcOwners(packet) : std::nullopt) {
+			full += owners->full ? 1 : 0;
+		}
+	}
+	CHECK(full >= 1);
+	CHECK(full <= 2 + static_cast<std::size_t>((std::chrono::steady_clock::now() - from) / 3s));
+	CHECK(!f.server.Broke());
+}
+
+TEST("server guards: told the dead anew, a game hears after them which a spell has up")
+{
+	Fixture f;
+	Open(f);
+	using What = Protocol::UpWhat;
+	const Protocol::NpcKey other{ ProtocolSamples::NPC.id + 1, 0 };
+	f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcUp{}));
+	f.fake->Deliver(ONE, Protocol::Encode(Protocol::NpcClaims{ { { ProtocolSamples::NPC, Protocol::ClaimWhy::kHave }, { other, Protocol::ClaimWhy::kHave } } }));
+	f.fake->Deliver(ONE, Protocol::Encode(Protocol::NpcDeaths{ 0, false, { { ProtocolSamples::NPC, 1, 0 } } }));
+	f.fake->Deliver(ONE, Protocol::Encode(Protocol::NpcUp{ .key = ProtocolSamples::NPC, .what = What::kUp }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(TWO);
+	const auto deadThenUp = [&] {
+		REQUIRE(f.fake->Settle());
+		REQUIRE(f.fake->Settle());
+		bool dead = false, up = false;
+		for (const auto& packet : f.fake->Take(TWO)) {
+			if (packet[0] == Type(MT::kNpcDeaths)) {
+				const auto deaths = Protocol::DecodeNpcDeaths(packet);
+				dead = dead || (deaths && deaths->full);
+			} else if (packet[0] == Type(MT::kNpcUp)) {
+				const auto said = Protocol::DecodeNpcUp(packet);
+				up = up || (dead && said && said->what == What::kUp && said->key == ProtocolSamples::NPC && said->player == 1);
+			}
+		}
+		return dead && up;
+	};
+	f.fake->FailSend(TWO, Type(MT::kNpcDeaths));
+	f.fake->Deliver(ONE, Protocol::Encode(Protocol::NpcDeaths{ 0, false, { { other, 1, 0 } } }));
+	CHECK(deadThenUp());
+
+	std::this_thread::sleep_for(3s);
+	f.fake->FailSend(TWO, Type(MT::kNpcUp));
+	f.fake->Deliver(ONE, Protocol::Encode(Protocol::NpcUp{ .key = ProtocolSamples::NPC, .what = What::kUp, .share = 0.5f }));
+	CHECK(deadThenUp());
+	CHECK(!f.server.Broke());
 }
 
 TEST("server guards: a loot move done by half ends the session, nothing after it is heard, and hosting again works")

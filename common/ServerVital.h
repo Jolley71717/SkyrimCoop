@@ -12,7 +12,7 @@ namespace ServerVital
 	{
 		kNotTaken,   // no message the server takes
 		kEnds,       // the session ends: the books or the games would differ for good, and nothing says it again
-		kToldAgain,  // left out; what the books say of it goes to every game anew, for one may not have heard it
+		kToldAgain,  // left out; what the books say of it goes to every game anew, for one may not have heard it (the server's tellAgain)
 		kLeftOut,    // left out: of the moment, said again by itself, or nothing worse than one player seeing it late
 	};
 
@@ -74,7 +74,7 @@ namespace ServerVital
 		case MT::kObjectRests:  // where things and the dead lie
 		case MT::kBodies:
 		case MT::kNpcUp:
-		case MT::kScene:
+		case MT::kScene:  // its cast's runners alone; a game that plays it asks who leads
 		case MT::kFollowers:  // whole lists, sent whole at every change as well
 		case MT::kHorses:
 		case MT::kHorseAsk:

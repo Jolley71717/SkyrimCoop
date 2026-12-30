@@ -13,6 +13,7 @@ reject.elsewhere = 別に起動中の Skyrim からこのゲームに参加し�
 reject.refused = ホストは参加を許可しませんでした。
 reject.no_answer = ホストから時間内に返事がありませんでした。後でもう一度お試しください。
 reject.many_waiting = ホストの返事を待つプレイヤーが多すぎます。後でもう一度お試しください。
+reject.kept_failing = あなたへの送信に失敗し続けたため、接続を切りました。1分後にもう一度お試しください。
 
 steam.status_hosting = Skyrim Co-opをホスト中
 steam.status_playing = Skyrim Co-opをプレイ中
