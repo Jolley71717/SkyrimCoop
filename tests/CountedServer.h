@@ -246,8 +246,11 @@ namespace CountedProtocol
 #include "../common/server/Duels.cpp"
 #include "../common/server/Horses.cpp"
 #include "../common/server/Loot.cpp"
+#include "../common/server/Npcs.cpp"
 #include "../common/server/Players.cpp"
+#include "../common/server/Quests.cpp"
 #include "../common/server/Say.cpp"
+#include "../common/server/Scenes.cpp"
 #include "../common/server/Things.cpp"
 #include "../common/server/World.cpp"
 #undef SessionServer

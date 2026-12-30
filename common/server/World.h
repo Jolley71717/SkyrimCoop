@@ -507,6 +507,9 @@ namespace SessionServer
 		World(const World&) = delete;
 		World& operator=(const World&) = delete;
 
+		// Blows to be told to an NPC's new runner, by hitter (handOver).
+		using Unsaid = std::map<std::uint32_t, Protocol::NpcHits>;
+
 		void Serve();  // the session, until it is stopped or can't go on (common/Server.cpp)
 
 		// World.cpp. The time and the random numbers: the system's, or what the options say.
@@ -616,6 +619,37 @@ namespace SessionServer
 		void tellLoansEnded();
 		void partHorses(const PeerKey& a_key, const Peer& a_peer);
 		void tendHorses(Clock::time_point now);
+
+		// Npcs.cpp
+		void endChange(const Protocol::NpcKey& a_key);
+		void handOver(std::uint32_t a_player, const Protocol::NpcKey& a_npc, std::uint32_t a_was, Clock::time_point a_now, Protocol::NpcOwners& a_changes, Unsaid& a_unsaid);
+		void sendUnsaid(const PeerKey& a_to, std::uint32_t a_player, const Unsaid& a_unsaid);
+
+		// Quests.cpp. owed...: an answer that waited for its budget, from the loop.
+		void onQuests(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendQuests(const PeerKey& a_to);
+		void onAskQuests(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedQuests(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onQuestPlan(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onQuestRules(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onSideRows(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onOwnSides(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onSideAsk(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void saySides();
+		void onQuestReset(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onQuestResetSeen(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onQuestRun(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onFriendRun(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onFriendRunAnswer(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onQuestReward(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onQuestGifts(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcGuard(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+
+		// Scenes.cpp
+		void onScene(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void scenesLost(const std::vector<std::uint32_t>& a_scenes, const PeerKey* a_except);
+		void onTalk(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onLine(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
