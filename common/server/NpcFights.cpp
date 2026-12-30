@@ -575,7 +575,12 @@ namespace SessionServer
 				due.push_back(body);
 			}
 			if (!due.empty()) {
-				judgeBodies(key, peer, std::move(due), now);
+				try {
+					judgeBodies(key, peer, std::move(due), now);
+				} catch (...) {  // owed no more, and one may not have heard it: where all lies is told anew
+					oweAgain({ Again::kRests });
+					throw;
+				}
 			}
 		}
 	}

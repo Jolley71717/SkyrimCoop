@@ -47,6 +47,7 @@
 #include "RollBook.h"
 #include "RoomBook.h"
 #include "SceneBook.h"
+#include "ServerVital.h"
 #include "SideBook.h"
 #include "SitBook.h"
 #include "TalkBook.h"
@@ -59,6 +60,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -72,10 +74,17 @@
 #include <utility>
 #include <vector>
 
+// Where the tests put a failure in and the bench takes the time (tests/CountedServer.h, tools/server-bench): nothing at all in the
+// server that ships.
+#ifndef SERVER_PROBE
+#	define SERVER_PROBE(...)
+#endif
+
 namespace SessionServer
 {
 	using Clock = std::chrono::steady_clock;
 	using MT = Protocol::MessageType;
+	using ServerVital::Step;
 
 	// A connection, known by the transport it came in on and that transport's id for it.
 	using PeerKey = std::pair<std::size_t, PeerId>;
@@ -509,6 +518,10 @@ namespace SessionServer
 
 		// Blows to be told to an NPC's new runner, by hitter (handOver).
 		using Unsaid = std::map<std::uint32_t, Protocol::NpcHits>;
+		// The loop's guard round a timed step (Serve), for what has steps of its own.
+		using Guard = std::function<void(std::string_view, Step, const std::function<void()>&)>;
+
+		static constexpr std::string_view KEPT_FAILING = "reject.kept_failing";
 
 		void Serve();  // the session, until it is stopped or can't go on (common/Server.cpp)
 
@@ -706,6 +719,62 @@ namespace SessionServer
 		void onSits(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 		void sendSits(const PeerKey* a_to, const PeerKey* a_except, std::vector<Protocol::Sit> a_sits, bool a_full, std::uint32_t a_sender = 0);
 		void owedSits(const PeerKey& key, Peer& peer, Clock::time_point now);
+
+		// Clock.cpp
+		std::uint32_t clockOwner();
+		void onClock(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedClock(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onWeatherAsk(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+
+		// PassedOn.cpp
+		void onTrip(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onBring(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onOpening(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onSkillShare(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onSlowTime(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onCrimeNews(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onBlowDamage(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+
+		// WorldReset.cpp
+		void newWorld();
+		void sendWorld(const PeerKey& a_key, Peer& a_peer);
+		void sayAgain(const PeerKey& a_key, const Peer& a_peer, Again a_what);
+		void oweAgain(std::initializer_list<Again> a_what);
+
+		// Leaving.cpp
+		void leaveWorld(const PeerKey& a_key, const Peer& a_peer, bool a_goodbye = false);
+		void left(const PeerKey& a_key, const Peer& a_peer, std::string_view a_why, bool a_goodbye = false);
+		void onApart(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+
+		// Joining.cpp
+		void shutOut(const PeerKey& a_key, std::string_view a_why);
+		void askHost(const PeerKey& a_key, Peer& a_peer, const Protocol::Hello& a_hello, std::span<const std::uint8_t> a_data);
+		void onHello(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data, bool a_approved = false, bool a_look = false);
+		void hearHello(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data, bool a_approved = false, bool a_look = false);
+		void heldAnswers();
+		void noHello(const PeerKey& key, Peer& peer, Clock::time_point now);
+		std::map<PeerKey, Peer>::iterator waiter(std::uint32_t a_request);
+		void admit(std::uint32_t a_request);
+		void joinAnswer(const PeerKey& a_host, const Protocol::JoinAnswer& a_answer);
+		void joinRule(bool a_ask);
+		void onJoinWord(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void tellRequests(Clock::time_point a_now, const Guard& step);
+		void lateAsks(Clock::time_point now, const Guard& step);
+
+		// Session.cpp
+		std::size_t countPlayers();
+		JoinBook::Known knownAs(const PeerKey& a_key, std::uint64_t a_identity);
+		void pause(const JoinBook::Known& a_known, std::string_view a_reason);
+		void endSession(std::string_view a_what, std::string_view a_why);
+		bool saveBans();
+		void remove(const PeerKey& a_key, bool a_banned);
+		const BanList::Entry* addBan(std::uint64_t a_account, std::uint64_t a_identity, const std::string& a_name);
+		Protocol::HostResult hostCommand(const Protocol::HostCommand& a_command);
+		void onHostCommand(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onRules(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onRoom(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onName(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onHeartbeat(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;

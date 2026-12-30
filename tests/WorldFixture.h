@@ -72,6 +72,9 @@ struct WorldFixture
 
 	SessionServer::Peer& Player(PeerId a_peer) { return world.peers.at({ 0, a_peer }); }
 
+	// What went out since it was last asked.
+	std::vector<Sent> Out() { return std::exchange(wire->sent, {}); }
+
 	// What goes out as a_peer's game says a_packet, or as the loop comes to what it is owed.
 	std::vector<Sent> Hear(PeerId a_peer, Handler a_handler, const std::vector<std::uint8_t>& a_packet)
 	{
