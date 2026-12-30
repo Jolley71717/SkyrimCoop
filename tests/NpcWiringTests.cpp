@@ -77,7 +77,7 @@ namespace
 		{ "void Frame(", "TendPlaces(now,here);Scan(now);TendAway(a_send,now,friends);" },
 		{ "void Frame(", "if(!loaded.contains(key)&&!away.contains(key)&&" },
 		{ "void States(", "if(newer&&!npc.key.IsSpawn()&&(places.size()<Protocol::MAX_NPCS||places.contains(npc.key))){places[npc.key].Said(npc.state,a_msg.runner,now,hours);}" },
-		{ "void SendClaims(", "facts.sent=sentHere.contains(key);" },
+		{ "NpcRules::Facts ClaimFacts(", "facts.sent=sentHere.contains(key);" },
 		{ "bool FreeToGo(", "!Followers::IsFollower(a_key.id)" },
 		{ "bool FreeToGo(", "!a_actor->IsDead()" },
 		{ "bool FreeToGo(", "!a_actor->IsInCombat()&&!a_actor->AsActorState()->IsBleedingOut()" },

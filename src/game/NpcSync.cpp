@@ -2700,6 +2700,194 @@ namespace NpcSync
 			return out;
 		}
 
+		// What the session makes of one that lives or lies here, and what follows of it: a raise on purpose ends the session's death, and a spawn
+		// under a dead one's form id has no part in that death.
+		CopyHealth::DeadLooks LooksHere(const Key& key, Loaded& npc, const RE::NiPointer<RE::Actor>& actor, bool ours, bool reanimated, Clock::time_point a_now)
+		{
+			bool       raisedHere = false;
+			std::optional<CopyHealth::Raises::Word> word;
+			{
+				std::scoped_lock l{ raiseLock };
+				raisedHere = raises.Look(npc.id, actor->IsDead(), reanimated, a_now);
+				word = raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);
+			}
+			if (word && sessionDead.contains(key)) {
+				const bool shared = QuestSync::SharesQuest(word->quest);
+				const bool counts = theDead.RaisedBy(key, *word, shared);
+				logs::info("NPCs: {:08X} lives here by a stage of the quest {:08X} ({}){}", key.id, word->quest, word->friends ? "a friend's" : "ours",
+					counts ? "" : shared ? ": not the session's raise" : ": a quest of one's own, so what was seen here tells");
+				raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts, shared);
+			}
+			const auto looks = CopyHealth::LookOfDead(actor->IsDead(), reanimated, ours, npc.deathSent, raisedHere);
+			// Raised here on purpose (a quest's Resurrect, the console's resurrect: CopyHealth::Raises), in whichever game:
+			// the session's raise. It lives here from now; this game asks to run it (as a fight) and, once it does, its
+			// health says it lives, which ends the session's death in every game (the server's too) and raises its copies.
+			if (raisedHere && looks == CopyHealth::DeadLooks::kSessionsRaise && sessionDead.contains(key)) {
+				++counts.sessionRaises;
+				logs::info("NPCs: {:08X} is dead in the session and was raised here (a script's or the console's): the session's raise{}", key.id,
+					ours ? ", said now" : ", said once this game runs it");
+				theDead.Rose(key);
+				deadHere.Forget(npc.id);
+				SharedRolls::Lives(key.id);
+				health.erase(key);  // a copy's runner's death kills it here no more
+				npc.deathSent = false;
+				npc.reporter.Reset();
+				npc.raisedUnrun = !ours;
+			}
+			if (theDead.Born(key, looks, ourId)) {
+				logs::info("NPCs: our spawn {:08X} lives under the form id of one that died before: that death is not its own", key.id);
+			}
+			if (npc.raisedUnrun) {
+				if (ours || actor->IsDead()) {
+					npc.raisedUnrun = false;
+				} else {
+					NoteFight(npc.id, a_now);  // asked for until it is ours
+				}
+			}
+			return looks;
+		}
+
+		// One the session has dead that lives here is killed. True: it is not asked for this time.
+		bool KillsForSession(const Key& key, const Loaded& npc, const RE::NiPointer<RE::Actor>& actor, CopyHealth::DeadLooks looks, bool reanimated, Clock::time_point a_now)
+		{
+			// The session has it dead (a death said while it was not loaded here, or before we joined) and it lives
+			// here: killed, not asked for (CopyHealth::KillsOnLoad: the host's game keeps its own save's word). A kill
+			// that does not take is tried again, the engine's kill then the one that ignores the essential flag; one seen
+			// dead here that lives again by no word of the session's (this game's respawn of its cell, a script's or the
+			// console's raise in a game that does not run it) is killed again (CopyHealth::DeadHere). Never killed again:
+			// - a deliberate raise in any game (CopyHealth::Raises: the engine's resurrect, or one seen dead here that
+			//   rose while it stayed loaded), or a raise in the game that runs it of one it saw die while it ran it: the
+			//   session's raise, which SendFates says (its health) once this game runs it, and the session has it alive
+			//   again;
+			// - a body a spell or an effect has up for a while (Reanimated: a thrall, a zombie): the caster's summon,
+			//   looked at as the body it still is, and never run.
+			// (CopyHealth::LookOfDead)
+			if (theDead.Kills(key, looks, ourId == hostId)) {
+				const bool alive = looks == CopyHealth::DeadLooks::kRisen;
+				if (alive && StoryWord(key, actor.get()) != StoryLives::Word::kKills) {
+					return true;  // our own story's: never asked for, as one given up
+				}
+				// A copy here its runner's death just found alive: TendCopyHealth kills it, this same frame, by whom its runner
+				// said (once out of a kill move or a crash). Killed here first it would die by nobody when it was our player's.
+				if (const auto copy = health.find(key); CopyHealth::LeftToCopy(alive, copy != health.end() ? &copy->second : nullptr, healthLooks)) {
+					return true;
+				}
+				// (one in a kill move or another pair is left to it, and a copy whose runner's body crashes is left to its
+				// crash, and either is killed after if it lives; meanwhile it stays here, never asked for, so nobody takes
+				// over a falling body)
+				if (!alive || NpcRules::KillsSessionDeadNow(actor->IsInKillMove() || Pairs::Held(actor.get()), CrashHeld(key, a_now))) {
+					const auto risenBefore = deadHere.risen;
+					switch (deadHere.Look(npc.id, alive, a_now)) {
+					case CopyHealth::DeadDo::kKill:
+						{
+							++counts.killsOnLoad;
+							const auto& death = sessionDead[key];
+							const auto  by = RemotePlayers::StandInOf(death.killer);
+							const auto  tries = deadHere.Tries(npc.id);
+							if (tries == 1) {
+								logs::info("NPCs: {:08X} is dead in the session (player {}'s kill) and lives here{}: killed", key.id, death.killer,
+									deadHere.risen != risenBefore ? " again (it rose here after it died)" : " as it loaded");
+							} else {
+								logs::warn("NPCs: {:08X} is dead in the session and still lives here: killed again (try {} of {})", key.id, tries, CopyHealth::KILL_TRIES);
+							}
+							OnWord word;  // the session's word (a copy's kill passes the kill hook as its runner's death does)
+							EndDeferredKill(actor.get());
+							if (tries % 2 == 1) {
+								ActionLog::Did("kill", actor);
+								actor->KillImpl(by.get(), 0.0f, true, false);
+							} else {
+								ActionLog::Did("kill", actor);
+								actor->KillImmediate();
+							}
+							break;
+						}
+					case CopyHealth::DeadDo::kGiveUp:
+						logs::warn("NPCs: {:08X} is dead in the session but this game keeps it alive after {} kills: left alive here, never run (is it essential here only?)", key.id,
+							CopyHealth::KILL_TRIES);
+						break;
+					case CopyHealth::DeadDo::kNothing:
+						break;
+					}
+				}
+				if (alive || reanimated) {
+					return true;  // (a reanimated body is its caster's: never asked for, never run)
+				}
+			} else {
+				deadHere.Forget(npc.id);
+			}
+			return false;
+		}
+
+		// A kill held here while another game ran it, which no blow explains (a script's: a quest here waits on that
+		// death), and its runner never dealt: this game runs it now, so it is put on here. (Our own world's word, not the
+		// session's: also for a leader of a story each world has to itself.)
+		void PutOwedKill(const Key& key, const Loaded& npc, const RE::NiPointer<RE::Actor>& actor, RE::PlayerCharacter* player, Clock::time_point a_now)
+		{
+			if (const auto owed = OwedKill(npc.id, actor->IsDead(), a_now)) {
+				logs::info("NPCs: {:08X} is ours now, and a script's kill held here while another game ran it is still owed: killed", key.id);
+				if (!*owed) {
+					NobodyKills(npc.id, a_now);
+				}
+				OnWord word;
+				ActionLog::Did("kill", actor);
+				actor->KillImpl(*owed ? player : nullptr, 0.0f, true, false);
+			}
+		}
+
+		// All that is asked of one before it is decided whether to run it (NpcRules::Decide). held: whom an open menu of ours holds.
+		NpcRules::Facts ClaimFacts(const Key& key, Loaded& npc, const RE::NiPointer<RE::Actor>& actor, std::map<Key, std::uint32_t>::const_iterator owner, bool sayDeath, RE::PlayerCharacter* player,
+			const std::unordered_set<RE::FormID>& held, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends,
+			std::optional<Clock::duration> a_stopped)
+		{
+			NpcRules::Facts facts;
+			facts.owner = owner == owners.end() ? NpcRules::Owner::kNobody : owner->second == ourId ? NpcRules::Owner::kUs : NpcRules::Owner::kOther;
+			if (facts.owner == NpcRules::Owner::kNobody) {
+				npc.unownedSince = npc.unownedSince.value_or(a_now);
+			} else {
+				npc.unownedSince.reset();
+			}
+			facts.unownedSince = npc.unownedSince;
+			facts.lastClaim = npc.lastClaim;
+			facts.saidFollows = npc.saidFollows;
+			const auto at = Read(actor.get());
+			if (at && a_here && SameSpace(*at, *a_here)) {
+				facts.ours = Distance(*at, *a_here);
+			}
+			for (const auto& state : a_friends) {
+				if (at && SameSpace(*at, state)) {
+					const auto d = Distance(*at, state);
+					facts.nearestFriend = facts.nearestFriend ? (std::min)(*facts.nearestFriend, d) : d;
+				}
+			}
+			const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
+			// Not in a cell our player left: there it may have them as its target for as long as the buffer keeps it.
+			if (target && target.get() == player && (key.IsSpawn() || NpcRules::OursHere(ReadOurs(actor.get())).drawn)) {
+				NoteFight(npc.id, a_now);
+			}
+			// (or a script leads its boss here, and moves it too: one game runs both)
+			const bool shaped = (actor->IsInCombat() || Bosses::AtRefuge(actor.get())) && Bosses::Shaped(actor.get());  // how far his script has come is known where he is run
+			const bool ledHere = Fights::LeadsHere(actor.get()) || (shaped && facts.owner == NpcRules::Owner::kUs);
+			facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped) || ledHere;
+			facts.ledThere = facts.fighting && !ledHere && facts.owner == NpcRules::Owner::kOther &&
+							 FightRules::StaysInFight(Fights::Led(actor.get()) || Bosses::Shaped(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
+			facts.sought = Crime::Concerned(npc.id);
+			facts.sent = sentHere.contains(key);
+			facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
+			const auto ridden = RiddenByOf(actor.get(), player);
+			facts.ridden = ridden == RiddenBy::kOurs;
+			facts.riddenThere = ridden == RiddenBy::kTheirs;
+			facts.followsUs = facts.ridden || (player && FollowsUs(actor.get(), player));
+			facts.spawn = key.IsSpawn();
+			facts.crashing = npc.crash.Active();
+			facts.stopped = a_stopped;
+			facts.held = sayDeath || held.contains(npc.id) || (a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr);
+			// Our horse too, got off or not: a friend's game would have it on its own feet, and it would be gone from beside us.
+			facts.held = facts.held || (a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player));
+			facts.cast = casts.contains(key);
+			facts.inPair = !actor->IsDead() && (actor->IsInKillMove() || Pairs::Held(actor.get()));
+			return facts;
+		}
+
 		// a_friends: those whose own world does not stand still (one in a menu takes no NPC over). a_stopped: how long ours has.
 		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends,
 			std::optional<Clock::duration> a_stopped)
@@ -2733,127 +2921,15 @@ namespace NpcSync
 				const auto owner = owners.find(key);
 				const bool ours = owner != owners.end() && owner->second == ourId;
 				const bool reanimated = Reanimated(actor.get());
-				bool       raisedHere = false;
-				std::optional<CopyHealth::Raises::Word> word;
-				{
-					std::scoped_lock l{ raiseLock };
-					raisedHere = raises.Look(npc.id, actor->IsDead(), reanimated, a_now);
-					word = raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);
-				}
-				if (word && sessionDead.contains(key)) {
-					const bool shared = QuestSync::SharesQuest(word->quest);
-					const bool counts = theDead.RaisedBy(key, *word, shared);
-					logs::info("NPCs: {:08X} lives here by a stage of the quest {:08X} ({}){}", key.id, word->quest, word->friends ? "a friend's" : "ours",
-						counts ? "" : shared ? ": not the session's raise" : ": a quest of one's own, so what was seen here tells");
-					raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts, shared);
-				}
-				const auto looks = CopyHealth::LookOfDead(actor->IsDead(), reanimated, ours, npc.deathSent, raisedHere);
-				// Raised here on purpose (a quest's Resurrect, the console's resurrect: CopyHealth::Raises), in whichever game:
-				// the session's raise. It lives here from now; this game asks to run it (as a fight) and, once it does, its
-				// health says it lives, which ends the session's death in every game (the server's too) and raises its copies.
-				if (raisedHere && looks == CopyHealth::DeadLooks::kSessionsRaise && sessionDead.contains(key)) {
-					++counts.sessionRaises;
-					logs::info("NPCs: {:08X} is dead in the session and was raised here (a script's or the console's): the session's raise{}", key.id,
-						ours ? ", said now" : ", said once this game runs it");
-					theDead.Rose(key);
-					deadHere.Forget(npc.id);
-					SharedRolls::Lives(key.id);
-					health.erase(key);  // a copy's runner's death kills it here no more
-					npc.deathSent = false;
-					npc.reporter.Reset();
-					npc.raisedUnrun = !ours;
-				}
-				if (theDead.Born(key, looks, ourId)) {
-					logs::info("NPCs: our spawn {:08X} lives under the form id of one that died before: that death is not its own", key.id);
-				}
-				if (npc.raisedUnrun) {
-					if (ours || actor->IsDead()) {
-						npc.raisedUnrun = false;
-					} else {
-						NoteFight(npc.id, a_now);  // asked for until it is ours
-					}
-				}
-				// The session has it dead (a death said while it was not loaded here, or before we joined) and it lives
-				// here: killed, not asked for (CopyHealth::KillsOnLoad: the host's game keeps its own save's word). A kill
-				// that does not take is tried again, the engine's kill then the one that ignores the essential flag; one seen
-				// dead here that lives again by no word of the session's (this game's respawn of its cell, a script's or the
-				// console's raise in a game that does not run it) is killed again (CopyHealth::DeadHere). Never killed again:
-				// - a deliberate raise in any game (CopyHealth::Raises: the engine's resurrect, or one seen dead here that
-				//   rose while it stayed loaded), or a raise in the game that runs it of one it saw die while it ran it: the
-				//   session's raise, which SendFates says (its health) once this game runs it, and the session has it alive
-				//   again;
-				// - a body a spell or an effect has up for a while (Reanimated: a thrall, a zombie): the caster's summon,
-				//   looked at as the body it still is, and never run.
-				// (CopyHealth::LookOfDead)
-				if (theDead.Kills(key, looks, ourId == hostId)) {
-					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
-					if (alive && StoryWord(key, actor.get()) != StoryLives::Word::kKills) {
-						continue;  // our own story's: never asked for, as one given up
-					}
-					// A copy here its runner's death just found alive: TendCopyHealth kills it, this same frame, by whom its runner
-					// said (once out of a kill move or a crash). Killed here first it would die by nobody when it was our player's.
-					if (const auto copy = health.find(key); CopyHealth::LeftToCopy(alive, copy != health.end() ? &copy->second : nullptr, healthLooks)) {
-						continue;
-					}
-					// (one in a kill move or another pair is left to it, and a copy whose runner's body crashes is left to its
-					// crash, and either is killed after if it lives; meanwhile it stays here, never asked for, so nobody takes
-					// over a falling body)
-					if (!alive || NpcRules::KillsSessionDeadNow(actor->IsInKillMove() || Pairs::Held(actor.get()), CrashHeld(key, a_now))) {
-						const auto risenBefore = deadHere.risen;
-						switch (deadHere.Look(npc.id, alive, a_now)) {
-						case CopyHealth::DeadDo::kKill:
-							{
-								++counts.killsOnLoad;
-								const auto& death = sessionDead[key];
-								const auto  by = RemotePlayers::StandInOf(death.killer);
-								const auto  tries = deadHere.Tries(npc.id);
-								if (tries == 1) {
-									logs::info("NPCs: {:08X} is dead in the session (player {}'s kill) and lives here{}: killed", key.id, death.killer,
-										deadHere.risen != risenBefore ? " again (it rose here after it died)" : " as it loaded");
-								} else {
-									logs::warn("NPCs: {:08X} is dead in the session and still lives here: killed again (try {} of {})", key.id, tries, CopyHealth::KILL_TRIES);
-								}
-								OnWord word;  // the session's word (a copy's kill passes the kill hook as its runner's death does)
-								EndDeferredKill(actor.get());
-								if (tries % 2 == 1) {
-									ActionLog::Did("kill", actor);
-									actor->KillImpl(by.get(), 0.0f, true, false);
-								} else {
-									ActionLog::Did("kill", actor);
-									actor->KillImmediate();
-								}
-								break;
-							}
-						case CopyHealth::DeadDo::kGiveUp:
-							logs::warn("NPCs: {:08X} is dead in the session but this game keeps it alive after {} kills: left alive here, never run (is it essential here only?)", key.id,
-								CopyHealth::KILL_TRIES);
-							break;
-						case CopyHealth::DeadDo::kNothing:
-							break;
-						}
-					}
-					if (alive || reanimated) {
-						continue;  // (a reanimated body is its caster's: never asked for, never run)
-					}
-				} else {
-					deadHere.Forget(npc.id);
+				const auto looks = LooksHere(key, npc, actor, ours, reanimated, a_now);
+				if (KillsForSession(key, npc, actor, looks, reanimated, a_now)) {
+					continue;
 				}
 				if (reanimated) {
 					continue;  // the same of one the session has no death of, or whose death this game said (KillsOnLoad)
 				}
-				// A kill held here while another game ran it, which no blow explains (a script's: a quest here waits on that
-				// death), and its runner never dealt: this game runs it now, so it is put on here. (Our own world's word, not the
-				// session's: also for a leader of a story each world has to itself.)
 				if (ours) {
-					if (const auto owed = OwedKill(npc.id, actor->IsDead(), a_now)) {
-						logs::info("NPCs: {:08X} is ours now, and a script's kill held here while another game ran it is still owed: killed", key.id);
-						if (!*owed) {
-							NobodyKills(npc.id, a_now);
-						}
-						OnWord word;
-						ActionLog::Did("kill", actor);
-						actor->KillImpl(*owed ? player : nullptr, 0.0f, true, false);
-					}
+					PutOwedKill(key, npc, actor, player, a_now);
 				}
 				// A body is nobody's to run, unless we ran it as it died (its death is ours to say), or it died here while
 				// nobody ran it, after this game saw it alive this session (whoever's blow it was: our player's, an NPC's we
@@ -2868,52 +2944,7 @@ namespace NpcSync
 					}
 					sayDeath = true;
 				}
-				NpcRules::Facts facts;
-				facts.owner = owner == owners.end() ? NpcRules::Owner::kNobody : owner->second == ourId ? NpcRules::Owner::kUs : NpcRules::Owner::kOther;
-				if (facts.owner == NpcRules::Owner::kNobody) {
-					npc.unownedSince = npc.unownedSince.value_or(a_now);
-				} else {
-					npc.unownedSince.reset();
-				}
-				facts.unownedSince = npc.unownedSince;
-				facts.lastClaim = npc.lastClaim;
-				facts.saidFollows = npc.saidFollows;
-				const auto at = Read(actor.get());
-				if (at && a_here && SameSpace(*at, *a_here)) {
-					facts.ours = Distance(*at, *a_here);
-				}
-				for (const auto& state : a_friends) {
-					if (at && SameSpace(*at, state)) {
-						const auto d = Distance(*at, state);
-						facts.nearestFriend = facts.nearestFriend ? (std::min)(*facts.nearestFriend, d) : d;
-					}
-				}
-				const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
-				// Not in a cell our player left: there it may have them as its target for as long as the buffer keeps it.
-				if (target && target.get() == player && (key.IsSpawn() || NpcRules::OursHere(ReadOurs(actor.get())).drawn)) {
-					NoteFight(npc.id, a_now);
-				}
-				// (or a script leads its boss here, and moves it too: one game runs both)
-				const bool shaped = (actor->IsInCombat() || Bosses::AtRefuge(actor.get())) && Bosses::Shaped(actor.get());  // how far his script has come is known where he is run
-				const bool ledHere = Fights::LeadsHere(actor.get()) || (shaped && facts.owner == NpcRules::Owner::kUs);
-				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped) || ledHere;
-				facts.ledThere = facts.fighting && !ledHere && facts.owner == NpcRules::Owner::kOther &&
-								 FightRules::StaysInFight(Fights::Led(actor.get()) || Bosses::Shaped(actor.get()), Fights::Owed(npc.id) || actor->AsActorState()->IsWeaponDrawn());
-				facts.sought = Crime::Concerned(npc.id);
-				facts.sent = sentHere.contains(key);
-				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
-				const auto ridden = RiddenByOf(actor.get(), player);
-				facts.ridden = ridden == RiddenBy::kOurs;
-				facts.riddenThere = ridden == RiddenBy::kTheirs;
-				facts.followsUs = facts.ridden || (player && FollowsUs(actor.get(), player));
-				facts.spawn = key.IsSpawn();
-				facts.crashing = npc.crash.Active();
-				facts.stopped = a_stopped;
-				facts.held = sayDeath || held.contains(npc.id) || (a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr);
-				// Our horse too, got off or not: a friend's game would have it on its own feet, and it would be gone from beside us.
-				facts.held = facts.held || (a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player));
-				facts.cast = casts.contains(key);
-				facts.inPair = !actor->IsDead() && (actor->IsInKillMove() || Pairs::Held(actor.get()));
+				const auto facts = ClaimFacts(key, npc, actor, owner, sayDeath, player, held, a_now, a_here, a_friends, a_stopped);
 				if (facts.owner == NpcRules::Owner::kNobody && placeOwed.contains(key)) {
 					continue;
 				}
