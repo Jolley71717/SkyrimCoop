@@ -523,7 +523,7 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	CHECK(npcs.contains("if (copy.cellOwed && a_now >= copy.nextCellCheck) {"));
 	CHECK(npcs.contains("(it->second.mirror || it->second.cellOwed)"));
 	CHECK(Body(npcs, "void Scan(").contains("||RemotePlayers::IsPutBy(id)){continue;"));
-	CHECK(Body(npcs, "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
+	CHECK(Body(read("NpcSyncParts.h"), "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
 	CHECK(Body(npcs, "void ForgetWorld(").contains("copy.NoBody();"));
 	CHECK(npcs.contains("copy.leftId = 0;"));
 	const auto up = Body(npcs, "bool TakeUp(");
