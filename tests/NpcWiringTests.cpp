@@ -230,13 +230,15 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	// The way back is one body's: the next stand-in starts without it.
 	CHECK(Body(read("RemotePlayers.cpp"), "void TakeAway(std::uint32_t").contains("a_remote.handBack={};"));
 	CHECK(Body(read("RemotePlayers.cpp"), "void ForgetStandIns(").contains("remote.handBack={};"));
-	const auto copies = Body(read("NpcSync.cpp"), "bool UpdateCopy(");
-	CHECK(copies.contains("left=copy.handBack.Took();"));
-	CHECK(copies.contains("if(left){Pairs::NoteHandBack(a_actor,*left);}"));
-	CHECK(copies.contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
-	CHECK(copies.contains("place=copy.handBack.Next("));
-	CHECK(copies.contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},a_actor->GetPosition(),"));
-	CHECK(copies.contains("a_actor->SetHeading(Numbers::Angle(heading,"));
+	const auto npcs = read("NpcSync.cpp");
+	const auto drawing = Body(npcs, "bool TakeDrawing(");
+	const auto put = Body(npcs, "void PutCopy(");
+	CHECK(drawing.contains("left=copy.handBack.Took();"));
+	CHECK(Body(npcs, "bool UpdateCopy(").contains("if(left){Pairs::NoteHandBack(a_actor,*left);}"));
+	CHECK(Body(npcs, "void DropActions(").contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
+	CHECK(drawing.contains("place=copy.handBack.Next("));
+	CHECK(put.contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},a_actor->GetPosition(),"));
+	CHECK(put.contains("a_actor->SetHeading(Numbers::Angle(heading,"));
 }
 
 TEST("house wiring: whose the houses are is said anew each time our game comes into the session's world")

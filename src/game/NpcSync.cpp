@@ -6197,39 +6197,11 @@ namespace NpcSync
 		}
 	}
 
-	bool UpdateCopy(RE::Actor* a_actor, float a_delta)
+	namespace
 	{
-		const auto                          now = Clock::now();
-		Key                                 key;
-		std::optional<StateBuffer::Sampled> sample;
-		Gait::Step                          step;
-		GaitDrive::Values                   legs;
-		WaterRules::SwimTold                swimTold;
-		std::optional<EngineDrive::HandBack::Left> left;  // how a pair just left it
-		EngineDrive::Vec                    velocity;  // how fast its runner's path goes where it is drawn
-		EngineDrive::HandBack::Shift        place;  // out of a pair it goes to its runner's place in a short while, not in one frame
-		std::vector<NpcRules::Event>        events;
-		bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
-		std::size_t                         logLeft = 0;          // its runner's events turned away it may still log
-		bool                                sayFlight = false;    // a line of its flight is due
-		// A copy our player sits on is ridden here: the engine moves it until its runner hands it over (a mount goes
-		// with its rider, NpcRules::Facts::ridden). A copy seated on its mount (Riding.h) is carried by the engine: not
-		// placed, and its walk not told.
-		if (const auto player = RE::PlayerCharacter::GetSingleton(); player && player->IsOnMount()) {
-			if (RE::NiPointer<RE::Actor> rider; a_actor->GetMountedBy(rider) && rider.get() == player) {
-				return false;
-			}
-		}
-		// Getting in or out of furniture (Furniture.h), the engine's own update runs for it (its sit procedure is the AI's),
-		// for a few seconds at most. In it, or waiting by furniture another actor is in, it is not placed, its walk not told.
-		// The same in a paired animation played here (Pairs.h: a kill move): the engine's pairing places both actors.
-		if (Furniture::Assisted(a_actor)) {
-			return false;
-		}
-		// Its runner's actions meanwhile are dropped: they are its walk and its fight from before the pair, and played once
-		// it is let go they would pull it out of the pair's end (its death, or where the pairing left it). The same knocked
-		// down (Knocks.h): the engine's ragdoll and get-up place it, and its runner's own knock is played here.
-		if (Pairs::Held(a_actor) || Knocks::Held(a_actor)) {
+		// The runner's actions a copy held in a pair, or knocked down, does not play.
+		void DropActions(RE::Actor* a_actor)
+		{
 			std::scoped_lock l{ copyLock };
 			if (const auto byActor = copyByActor.find(a_actor); byActor != copyByActor.end()) {
 				if (const auto it = copies.find(byActor->second); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
@@ -6240,23 +6212,29 @@ namespace NpcSync
 					}
 				}
 			}
-			return false;
 		}
-		const bool riding = Riding::Seated(a_actor);
-		const bool furnitureHeld = !riding && Furniture::Held(a_actor);
-		// In furniture, getting in or out as the engine has it (its sit state not normal), or only waiting by the furniture
-		// its runner is in: then held only near its runner (NpcRules::FurnitureHolds).
-		bool inFurniture = false;
-		if (furnitureHeld) {
-			const auto actorState = a_actor->AsActorState();
-			inFurniture = !actorState || actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
-		}
-		bool seated = riding || furnitureHeld;
-		// The graph it has now: a new one once it was unloaded and loaded again.
-		RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
-		a_actor->GetAnimationGraphManager(graph);
-		const bool sneaks = a_actor->IsSneaking();
+
+		// What a copy is drawn as in this update.
+		struct Drawing
 		{
+			Key                                 key;
+			std::optional<StateBuffer::Sampled> sample;
+			Gait::Step                          step;
+			GaitDrive::Values                   legs;
+			WaterRules::SwimTold                swimTold;
+			std::optional<EngineDrive::HandBack::Left> left;  // how a pair just left it
+			EngineDrive::Vec                    velocity;  // how fast its runner's path goes where it is drawn
+			EngineDrive::HandBack::Shift        place;  // out of a pair it goes to its runner's place in a short while, not in one frame
+			std::vector<NpcRules::Event>        events;
+			bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
+			std::size_t                         logLeft = 0;          // its runner's events turned away it may still log
+			bool                                sayFlight = false;    // a line of its flight is due
+		};
+
+		// Where and how its runner has it now. seated: it is on a mount or in furniture, and not placed. False: it is no copy that is moved.
+		bool TakeDrawing(RE::Actor* a_actor, Clock::time_point now, RE::BSAnimationGraphManager* graph, bool sneaks, bool furnitureHeld, bool inFurniture, bool& seated, Drawing& drawing)
+		{
+			auto& [key, sample, step, legs, swimTold, left, velocity, place, events, runnerDrawn, logLeft, sayFlight] = drawing;
 			std::scoped_lock l{ copyLock };
 			const auto       byActor = copyByActor.find(a_actor);
 			if (byActor == copyByActor.end()) {
@@ -6277,7 +6255,7 @@ namespace NpcSync
 				seated = NpcRules::FurnitureHolds(true, inFurniture, std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z));
 				copy.waitPlaced += seated ? 0 : 1;
 			}
-			if (copy.told.New(graph.get())) {
+			if (copy.told.New(graph)) {
 				copy.shown = Gait::Anew(sneaks, sample->state);
 				copy.air = {};
 			}
@@ -6313,55 +6291,50 @@ namespace NpcSync
 				place = copy.handBack.Next(ActorEngine::ToVec(a_actor->GetPosition()), a_actor->GetAngleZ(), { sample->state.x, sample->state.y, sample->state.z }, sample->state.heading, now);
 				left = copy.handBack.Took();
 			}
-		}
-		if (left) {
-			Pairs::NoteHandBack(a_actor, *left);
-		}
-		if (seated) {
-			RemotePlayers::DriveLegs(a_actor, { .speed = step.speed, .direction = step.direction, .drawn = runnerDrawn });
-			a_actor->UpdateNoAI(a_delta);
-			TellCopy(a_actor, key, step, events, runnerDrawn, logLeft);
 			return true;
 		}
-		ActionLog::Often("move", a_actor);
-		const auto after = ActorEngine::NoteAfterStep(a_actor);
-		if (sayFlight && flightsLogged.fetch_add(1, std::memory_order_relaxed) < FLIGHTS_LOGGED) {
+
+		// How it follows its runner's flight, for the log. after: how fast its controller goes after the step.
+		void LogFlight(RE::Actor* a_actor, const EngineDrive::Vec& velocity, const std::optional<float>& after)
+		{
 			const auto   controller = a_actor->GetCharController();
 			std::int32_t graphState = -1;
 			a_actor->GetGraphVariableInt(Name("iState"), graphState);
 			logs::info("NPCs: copy {:08X} follows its runner's flight: path {:.0f} u/s, controller after the step {:.0f} u/s (its state {}, fly state {}, graph iState={})", a_actor->GetFormID(),
 				velocity.Length(), after.value_or(-1.0f), controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1, std::to_underlying(FlyStateOf(a_actor)), graphState);
 		}
-		// Its AI does not run: where its runner has it, turned its way (a flyer pitched too, and a swimmer under water),
-		// its legs its runner's.
-		a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x, sample->state.y + place.off.y, sample->state.z + place.off.z }, a_actor->GetPosition(), "a copy's place"), true);  // engine-direct: its AI is held, so no step of the engine's moves it; this is the game's own placing, +6770A0
-		ActorEngine::NotePlaced(a_actor, velocity);
-		const float heading = sample->state.heading + place.turn;
-		// Its pitch is set every frame (Gait::CopyPitch: a flyer's, a diver's, else level), so a dragon that lands or a
-		// swimmer taken out of the water from under it is level at once.
-		const float pitch = Gait::CopyPitch(sample->state);
-		if (pitch != 0.0f) {
-			a_actor->SetAngle(Numbers::Turn(RE::NiPoint3{ pitch, 0.0f, heading }, a_actor->GetAngle(), "a copy's turn"));  // engine-direct: the same, turned; placed as above, +6770A0
-		} else {
-			a_actor->SetHeading(Numbers::Angle(heading, a_actor->GetAngleZ(), "a copy's heading"));
-			a_actor->data.angle.x = 0.0f;
+
+		// Its AI does not run: put where its runner has it, turned its way (a flyer pitched too, and a swimmer under water).
+		void PutCopy(RE::Actor* a_actor, const std::optional<StateBuffer::Sampled>& sample, const EngineDrive::HandBack::Shift& place, const EngineDrive::Vec& velocity)
+		{
+			a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x, sample->state.y + place.off.y, sample->state.z + place.off.z }, a_actor->GetPosition(), "a copy's place"), true);  // engine-direct: its AI is held, so no step of the engine's moves it; this is the game's own placing, +6770A0
+			ActorEngine::NotePlaced(a_actor, velocity);
+			const float heading = sample->state.heading + place.turn;
+			// Its pitch is set every frame (Gait::CopyPitch: a flyer's, a diver's, else level), so a dragon that lands or a
+			// swimmer taken out of the water from under it is level at once.
+			const float pitch = Gait::CopyPitch(sample->state);
+			if (pitch != 0.0f) {
+				a_actor->SetAngle(Numbers::Turn(RE::NiPoint3{ pitch, 0.0f, heading }, a_actor->GetAngle(), "a copy's turn"));  // engine-direct: the same, turned; placed as above, +6770A0
+			} else {
+				a_actor->SetHeading(Numbers::Angle(heading, a_actor->GetAngleZ(), "a copy's heading"));
+				a_actor->data.angle.x = 0.0f;
+			}
 		}
-		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));
-		legs.speed = step.speed;
-		legs.direction = step.direction;
-		legs.drawn = runnerDrawn;
-		RemotePlayers::DriveLegs(a_actor, legs);
+
 		// Where its graph's landings, take-offs and perchings glide to. The engine's AI tells a graph before each (+6B6920, the
 		// graph's TweenPosition, TweenRotation and TweenEntryDirection), and nobody tells a copy's, whose AI is held.
-		if ((sample->state.flags & Protocol::kFlying) != 0 || Flying(a_actor)) {
+		void TellGlide(RE::Actor* a_actor, const std::optional<StateBuffer::Sampled>& sample)
+		{
 			using func_t = void (*)(RE::Actor*, const RE::NiPoint3*, const RE::NiPoint3*);
 			static REL::Relocation<func_t> glideTo{ RELOCATION_ID(37033, 38061) };  // +6B6920; SE +60F970
 			const auto                     at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), "where a copy's flight goes");
 			const RE::NiPoint3             turn{ 0.0f, 0.0f, Numbers::Angle(sample->state.heading, a_actor->GetAngleZ(), "the way a copy's flight ends") };
 			glideTo(a_actor, &at, &turn);
 		}
+
 		// Its swim as the engine's own update would make it (that update does not run for it): by the water here.
-		if (RemotePlayers::SwimsAsMode(a_actor)) {
+		void SwimCopy(RE::Actor* a_actor, const Key& key, const std::optional<StateBuffer::Sampled>& sample, WaterRules::SwimTold& swimTold)
+		{
 			const auto swam = Water::SwimPlaced(a_actor, (sample->state.flags & Protocol::kSwimming) != 0, swimTold);
 			{
 				std::uint64_t count = 0;
@@ -6380,17 +6353,94 @@ namespace NpcSync
 				}
 			}
 		}
-		a_actor->UpdateNoAI(a_delta);
+
 		// In water: whether the engine kept it at its runner's depth (counted, not put back).
-		float      drift = 0.0f;
-		const bool held = RemotePlayers::OffDepth(a_actor, sample->state, &drift);
-		if ((sample->state.flags & Protocol::kSwimming) != 0) {
-			std::scoped_lock l{ copyLock };
-			if (const auto it = copies.find(key); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
-				it->second.drift = drift;
-				it->second.refloats += held ? 1 : 0;
+		void NoteDepth(RE::Actor* a_actor, const Key& key, const std::optional<StateBuffer::Sampled>& sample)
+		{
+			float      drift = 0.0f;
+			const bool held = RemotePlayers::OffDepth(a_actor, sample->state, &drift);
+			if ((sample->state.flags & Protocol::kSwimming) != 0) {
+				std::scoped_lock l{ copyLock };
+				if (const auto it = copies.find(key); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
+					it->second.drift = drift;
+					it->second.refloats += held ? 1 : 0;
+				}
 			}
 		}
+	}
+
+	bool UpdateCopy(RE::Actor* a_actor, float a_delta)
+	{
+		const auto now = Clock::now();
+		Drawing    drawing;
+		auto& [key, sample, step, legs, swimTold, left, velocity, place, events, runnerDrawn, logLeft, sayFlight] = drawing;
+		// A copy our player sits on is ridden here: the engine moves it until its runner hands it over (a mount goes
+		// with its rider, NpcRules::Facts::ridden). A copy seated on its mount (Riding.h) is carried by the engine: not
+		// placed, and its walk not told.
+		if (const auto player = RE::PlayerCharacter::GetSingleton(); player && player->IsOnMount()) {
+			if (RE::NiPointer<RE::Actor> rider; a_actor->GetMountedBy(rider) && rider.get() == player) {
+				return false;
+			}
+		}
+		// Getting in or out of furniture (Furniture.h), the engine's own update runs for it (its sit procedure is the AI's),
+		// for a few seconds at most. In it, or waiting by furniture another actor is in, it is not placed, its walk not told.
+		// The same in a paired animation played here (Pairs.h: a kill move): the engine's pairing places both actors.
+		if (Furniture::Assisted(a_actor)) {
+			return false;
+		}
+		// Its runner's actions meanwhile are dropped: they are its walk and its fight from before the pair, and played once
+		// it is let go they would pull it out of the pair's end (its death, or where the pairing left it). The same knocked
+		// down (Knocks.h): the engine's ragdoll and get-up place it, and its runner's own knock is played here.
+		if (Pairs::Held(a_actor) || Knocks::Held(a_actor)) {
+			DropActions(a_actor);
+			return false;
+		}
+		const bool riding = Riding::Seated(a_actor);
+		const bool furnitureHeld = !riding && Furniture::Held(a_actor);
+		// In furniture, getting in or out as the engine has it (its sit state not normal), or only waiting by the furniture
+		// its runner is in: then held only near its runner (NpcRules::FurnitureHolds).
+		bool inFurniture = false;
+		if (furnitureHeld) {
+			const auto actorState = a_actor->AsActorState();
+			inFurniture = !actorState || actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+		}
+		bool seated = riding || furnitureHeld;
+		// The graph it has now: a new one once it was unloaded and loaded again.
+		RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+		a_actor->GetAnimationGraphManager(graph);
+		const bool sneaks = a_actor->IsSneaking();
+		if (!TakeDrawing(a_actor, now, graph.get(), sneaks, furnitureHeld, inFurniture, seated, drawing)) {
+			return false;
+		}
+		if (left) {
+			Pairs::NoteHandBack(a_actor, *left);
+		}
+		if (seated) {
+			RemotePlayers::DriveLegs(a_actor, { .speed = step.speed, .direction = step.direction, .drawn = runnerDrawn });
+			a_actor->UpdateNoAI(a_delta);
+			TellCopy(a_actor, key, step, events, runnerDrawn, logLeft);
+			return true;
+		}
+		ActionLog::Often("move", a_actor);
+		const auto after = ActorEngine::NoteAfterStep(a_actor);
+		if (sayFlight && flightsLogged.fetch_add(1, std::memory_order_relaxed) < FLIGHTS_LOGGED) {
+			LogFlight(a_actor, velocity, after);
+		}
+		// Where its runner has it, and its legs its runner's.
+		PutCopy(a_actor, sample, place, velocity);
+		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));
+		legs.speed = step.speed;
+		legs.direction = step.direction;
+		legs.drawn = runnerDrawn;
+		RemotePlayers::DriveLegs(a_actor, legs);
+		if ((sample->state.flags & Protocol::kFlying) != 0 || Flying(a_actor)) {
+			TellGlide(a_actor, sample);
+		}
+		if (RemotePlayers::SwimsAsMode(a_actor)) {
+			SwimCopy(a_actor, key, sample, swimTold);
+		}
+		a_actor->UpdateNoAI(a_delta);
+		NoteDepth(a_actor, key, sample);
 		// Its weapon as its runner has it, before its runner's events: a swing has no way into a graph whose weapon is away.
 		DrawAsRunner(a_actor, key, runnerDrawn, now);
 		TellCopy(a_actor, key, step, events, runnerDrawn, logLeft);
