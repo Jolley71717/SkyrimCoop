@@ -73,7 +73,7 @@ namespace GameThread
 		Guarded(a_name, false, std::forward<F>(a_run));
 	}
 
-	// So too, a part of the session's own tick, which runs in no other: one that goes on failing ends the session (game/TickRules.h, Broken).
+	// So too, a part of the session's own tick, which runs in no other: one that goes on failing ends the session (TickRules.h, Broken).
 	template <class F>
 	void SessionPart(const char* a_name, F&& a_run)
 	{

@@ -10,6 +10,7 @@
 // that hosts (the fast lane: a bot as the host): its rules, removals and bans are taken. A server without it has no host.
 // From any other PC that same identity is an ordinary player, with none of the host's rights, be it the real host or not.
 // Its output names no player: "player 2", a masked address.
+// Exit codes: 0 stopped (Ctrl+C); 1 it could not start; 2 its options; 3 something in it failed and the session was ended (the log says what).
 
 #include "Protocol.h"
 #include "Server.h"
@@ -119,11 +120,15 @@ int main(int argc, char* argv[])
 #endif
 	std::cout << "Press Ctrl+C to stop." << std::endl;
 
-	while (!quit) {
+	while (!quit && !server.Broke()) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 	}
 
+	const bool broke = server.Broke();
 	server.Stop();
+	if (broke) {
+		std::cout << "server: it ends here (exit code 3); start it again to go on playing" << std::endl;
+	}
 	stopped = true;
-	return 0;
+	return broke ? 3 : 0;
 }

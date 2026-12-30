@@ -5,7 +5,7 @@
 #include "game/HookTarget.h"
 #include "game/Pings.h"
 #include "game/QuitContacts.h"
-#include "game/TickRules.h"
+#include "TickRules.h"
 
 #include <Windows.h>
 

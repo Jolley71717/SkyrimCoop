@@ -9,10 +9,12 @@
 #include "Protocol.h"
 #include "Server.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -23,7 +25,11 @@ struct Fixture
 
 	std::mutex               logMutex;
 	std::vector<std::string> logLines;
+	std::atomic<bool>        logFails{ false };  // no line can be written
 	Server                   server{ [this](std::string_view a_line) {
+		if (logFails) {
+			throw std::runtime_error("put in by the test");
+		}
 		std::lock_guard lock{ logMutex };
 		logLines.emplace_back(a_line);
 	} };
@@ -139,6 +145,15 @@ struct Fixture
 	{
 		std::lock_guard lock{ logMutex };
 		return std::ranges::any_of(logLines, [&](const std::string& a_line) { return a_line.find(a_text) != std::string::npos; });
+	}
+
+	// What the server's guards kept from going further (common/Server.cpp): the first such line, or none. A test that puts no failure in
+	// wants none: an error there no longer ends the program.
+	std::string Guarded()
+	{
+		std::lock_guard lock{ logMutex };
+		const auto      it = std::ranges::find_if(logLines, [](const std::string& a_line) { return a_line.contains("failed and is left out") || a_line.contains("as it can't go on"); });
+		return it != logLines.end() ? *it : std::string{};
 	}
 
 	// The server logs from its own thread: waits up to a_timeout for a line that holds a_text.

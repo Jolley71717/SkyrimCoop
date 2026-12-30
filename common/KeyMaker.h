@@ -11,7 +11,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -84,14 +83,17 @@ private:
 
 	void Begin()
 	{
-		making = std::make_shared<Making>();
-		making->job = wanted;
 		try {
+			making = std::make_shared<Making>();
+			making->job = wanted;
 			std::thread([work = making, make = derive] {
-				work->key = make(work->job->password, work->job->salt, work->job->rounds);
+				try {
+					work->key = make(work->job->password, work->job->salt, work->job->rounds);
+				} catch (...) {  // no key could be made: Get says so
+				}
 				work->done.store(true, std::memory_order_release);
 			}).detach();
-		} catch (const std::system_error&) {  // no thread to be had
+		} catch (...) {  // no thread or no memory to be had
 			making = nullptr;
 			made = true;
 		}

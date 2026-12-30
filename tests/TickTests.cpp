@@ -1,14 +1,14 @@
 #include "Test.h"
 
 #include "SourceTree.h"
-#include "game/TickRules.h"
+#include "TickRules.h"
 #include "net/VitalKinds.h"
 
 #include <format>
 #include <regex>
 
 // A part of the tick, or a message, that fails: the others go on, it is said once, and one that goes on failing ends the session
-// (src/game/TickRules.h, GameThread::Part and Message).
+// (common/TickRules.h, GameThread::Part and Message).
 
 namespace
 {
