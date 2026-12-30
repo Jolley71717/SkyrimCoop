@@ -243,6 +243,7 @@ namespace CountedProtocol
 #define SessionServer CountedSessionServer
 #include "../common/Server.cpp"
 #include "../common/server/Drops.cpp"
+#include "../common/server/Loot.cpp"
 #include "../common/server/Players.cpp"
 #include "../common/server/Say.cpp"
 #include "../common/server/Things.cpp"

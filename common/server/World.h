@@ -585,6 +585,20 @@ namespace SessionServer
 		void onDropsSaved(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 		void owedDrops(const PeerKey& key, Peer& peer, Clock::time_point now);
 
+		// Loot.cpp. owed...: what waited for its budget, from the loop.
+		void onLoot(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendLoot(const PeerKey& a_to, std::uint32_t a_player, const Protocol::LootAsk& a_ask);
+		void onAskLoot(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedLoot(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onHouses(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sayHouses(Peer& a_peer, const Protocol::HouseClaim& a_claim);
+		void owedHouses(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onHouseChests(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onHouseDefault(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void tellRights(const PeerKey& a_key, Peer& a_peer);
+		void tellHouses();
+		void forgetHouses(std::uint32_t a_player);
+
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
 		Server::Options&                               options;
