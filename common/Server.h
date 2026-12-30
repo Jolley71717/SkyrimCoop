@@ -133,8 +133,7 @@ public:
 	void SetPassword(std::string a_password);
 
 private:
-	void Run();    // the thread: Serve, and the end in good order
-	void Serve();  // the session, until it is stopped or can't go on
+	void Run();  // the thread: the session (common/server/World.h), and the end in good order
 	void Broken(std::string_view a_what, std::string_view a_why) noexcept;
 
 	LogFn                                         log;
