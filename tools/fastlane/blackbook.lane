@@ -1,0 +1,137 @@
+# A friend's Apocrypha left without the session, and a way there that is no move of ours (docs/DESIGN.md, "Miraak's end", the way home). About six minutes.
+#   tools\fastlane\fastlane.ps1 blackbook
+#
+# CLAIM    Whoever is in Apocrypha gets out by the book there, to a place outside, in a session or not, though they read no book.
+# COVERS   Apocrypha.cpp: LookReader, LookWayHome, BeforeMove; the rules Reader, WayHome.
+# ENGINE   Read in the game's data and code: the books' quest sends home only the reader it holds, to a marker that lies in a cell with no way
+#          out until somebody reads; a quest's aliases are saved only while it runs (+3D1B30, the mark set as it starts, +3D3D10).
+# SCENE    A new character who was never on Solstheim. The bot stands in Tel Mithryn's book, by its last one. "otherway" is a move by the console.
+# HAPPENED Our player came by the friend's ask; the session is left at once; the rewards and the book there are used.
+# ELSE     The reader could be held before the session ended: "atonce" leaves it as our player comes in, and held= counts what we asked for.
+# BREAK    On 0.8.6 it fails in atonce (reader=0), outatonce (still there) and otherway (in the cell of markers).
+# BACK     The lane's own saves only.
+title out of a friend's Apocrypha after the session, and after a way in that is not ours
+
+step setup
+need game
+dev godmode on
+dev quest DLC2BookDungeonController
+dev apocrypha
+need reply 'there=0 .* reader=0 '
+dev console save SkyrimCoopLaneFar
+wait until game 'Save: saving .SkyrimCoopLaneFar' 15
+wait 5
+dev pad stick l 0 0 100
+bot friend --live 1 --cell 040142F4 --worldspace 0 --x 4400 --y -5675 --z 790 --radius 0 --seconds 1500
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+log F bot:friend 'welcomed as player ([0-9]+)'
+wait 5
+
+step atonce
+need game
+tell bot:friend bring
+wait until game 'Bring: player $F asked us to come: went' 40
+dev session leave -- the friend's session ends as our player comes in
+wait 6
+expect engine 14 3d == 1 60
+wait 15
+dev where
+need reply 'cell=040142F4 '
+dev apocrypha
+expect reply 'reader=1 ' -- check: the book knows them, or it takes nobody home
+dev quest DLC2BookDungeonController
+dev console save SkyrimCoopLaneBookA
+wait until game 'Save: saving .SkyrimCoopLaneBookA' 15
+wait 5
+
+step outatonce
+need game
+dev use 040275DC
+wait 35
+dev use 040275DE
+wait 3
+dev boxes
+dev pad button a
+wait 12
+dev use 040275DD
+wait 14
+dev where
+expect reply 'cell=000A0359 ' -- check: home, where they came from
+dev apocrypha
+dev downed
+expect reply 'movement=1 '
+
+step stayed
+need game
+dev console load SkyrimCoopLaneFar
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+wait 6
+tell bot:friend bring
+wait until game 'Bring: player $F asked us to come: went' 40
+wait 12
+expect engine 14 3d == 1 60
+dev apocrypha
+expect reply 'reader=1 '
+dev console save SkyrimCoopLaneBookB
+wait until game 'Save: saving .SkyrimCoopLaneBookB' 15
+wait 5
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneBookB
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+wait 15
+dev where
+dev apocrypha
+expect reply 'reader=1 ' -- check: the save holds it, though the books' quest never ran
+dev quest DLC2BookDungeonController
+dev downed
+expect reply 'movement=1 '
+dev use 040275DC
+wait 35
+dev use 040275DE
+wait 3
+dev boxes
+dev pad button a
+wait 12
+dev use 040275DD
+wait 14
+dev where
+expect reply 'cell=000A0359 ' -- check: home, where they came from
+dev downed
+expect reply 'movement=1 '
+
+step otherway
+need game
+dev console load SkyrimCoopLaneFar
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player [0-9]+' 30
+wait 5
+dev console player.moveto 04017F7B -- scene: in by another way than our own move
+wait 10
+expect engine 14 3d == 1 60
+dev apocrypha
+expect reply 'home=000A0359/00000000 reader=1 ' -- check: the way home is put where they last stood outside
+dev console save SkyrimCoopLaneBookC
+wait until game 'Save: saving .SkyrimCoopLaneBookC' 15
+wait 5
+dev use 040275DC
+wait 35
+dev use 040275DE
+wait 3
+dev boxes
+dev pad button a
+wait 12
+dev use 040275DD
+wait 14
+dev where
+expect reply 'cell=000A0359 ' -- check: home, not in the cell of markers
+dev downed
+expect reply 'movement=1 '
+dev session leave
+dev godmode off

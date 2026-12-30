@@ -60,13 +60,13 @@ TEST("Apocrypha: a player who came by no book is held as its reader, whoever rea
 TEST("Apocrypha: a reader who left by a move to a friend is let go of after half a minute of play, whoever read a book is not")
 {
 	const auto t = Clock::time_point{} + 1h;
-	for (const bool session : { true, false }) {
+	{
 		Reader reader;
 		auto   now = t;
-		CHECK(reader.Look(true, true, false, now, session) == Hold::kNothing);
+		CHECK(reader.Look(true, true, false, now) == Hold::kNothing);
 		const auto away = [&](Clock::duration a_for, bool a_paused) {
 			for (Clock::duration done{}; done < a_for; done += 500ms) {
-				if (reader.Look(false, true, false, now += 500ms, session, a_paused) == Hold::kLetGo) {
+				if (reader.Look(false, true, false, now += 500ms, a_paused) == Hold::kLetGo) {
 					return true;
 				}
 			}
@@ -77,7 +77,7 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 		CHECK(away(2s, false));
 		CHECK(!away(Reader::AWAY - 1s, false));  // not done yet: asked again, not at every look
 		CHECK(away(2s, false));
-		CHECK(reader.Look(false, false, false, now += 1s, session) == Hold::kNothing);
+		CHECK(reader.Look(false, false, false, now += 1s) == Hold::kNothing);
 	}
 	// A book read: held first, there a moment later.
 	Reader reader;
@@ -95,14 +95,76 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 	for (int i = 0; i < 200; ++i) {
 		CHECK(nobody.Look(false, false, false, now += 500ms) == Hold::kNothing);
 	}
-	// Alone nobody is made a reader.
-	Reader alone;
-	CHECK(alone.Look(true, false, false, t, false) == Hold::kNothing);
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Apocrypha.cpp"));
-	CHECK(code.contains("LookReader(RE::PlayerCharacter::GetSingleton(), a_session);"));
-	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_session, ui && ui->GameIsPaused())"));
+	CHECK(code.contains("LookReader(player, a_session, paused, scripted);"));
+	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, now, a_paused, a_scripted, rides)"));
+	CHECK(code.contains("LookWayHome(player, paused || scripted);"));
+}
+
+TEST("Apocrypha: whom the books' quest forgot over a save is held again alone, but for the ride to Miraak")
+{
+	const auto t = Clock::time_point{} + 1h;
+	// BREAK: a session's end before they were held, or a load where that quest does not run: the last book takes nobody home.
+	CHECK(!RidesAlone(false, true, false, false));
+	Reader alone;
+	CHECK(alone.Look(true, false, false, t, false, false, RidesAlone(false, true, false, false)) == Hold::kHold);
+	// The game's own ride, played alone, holds nobody on purpose; a friend in another book meanwhile has to get out.
+	CHECK(RidesAlone(false, true, true, false));
+	CHECK(!RidesAlone(true, true, true, false));
+	CHECK(!RidesAlone(false, false, true, false));  // a book's own dungeon, read before the ride went on
+	CHECK(!RidesAlone(false, true, true, true));
+	Reader rider;
+	CHECK(rider.Look(true, false, false, t, false, false, true) == Hold::kNothing);
+	CHECK(rider.Look(true, false, false, t + 1s) == Hold::kHold);
+}
+
+TEST("Apocrypha: a book's script still at work is not cut short, nor its reader named again as it lets go")
+{
+	const auto t = Clock::time_point{} + 1h;
+	auto       now = t;
+	Reader     reader;
+	for (int i = 0; i < 200; ++i) {
+		CHECK(reader.Look(false, true, false, now += 500ms, false, true) == Hold::kNothing);  // BREAK: a way out that takes longer than AWAY
+	}
+	CHECK(reader.Look(true, false, false, now += 1s, false, true) == Hold::kNothing);
+	CHECK(reader.Look(true, false, false, now += 500ms, false, false) == Hold::kHold);
+	Reader summit;
+	CHECK(summit.Look(true, true, true, t, false, true) == Hold::kLetGo);  // Miraak's fight waits for nothing
+}
+
+TEST("Apocrypha: a way home that leads into the cell of markers is put outside, and whoever stands in it is sent out")
+{
+	CHECK(PlacesWayHome(false, false));
+	CHECK(!PlacesWayHome(true, false));
+	CHECK(!PlacesWayHome(false, true));  // BREAK: a move to a friend from that cell would put the way home in it
+	const auto t = Clock::time_point{} + 1h;
+	WayHome    way;
+	CHECK(way.Look({ .there = true }, t) == Mend::kNothing);
+	CHECK(way.Look({ .there = true, .homeAmong = true }, t + 500ms) == Mend::kMarker);
+	CHECK(way.Look({ .homeAmong = true }, t + 1s) == Mend::kNothing);  // who never read a book, elsewhere: the game's own state
+
+	const auto stay = [](WayHome& a_way, Clock::time_point& a_now, Place a_at, Clock::duration a_for) {
+		auto out = Mend::kNothing;
+		for (Clock::duration done{}; done < a_for && out == Mend::kNothing; done += 500ms) {
+			out = a_way.Look(a_at, a_now += 500ms);
+		}
+		return out;
+	};
+	WayHome stuck;
+	auto    now = t;
+	Place   in{ .amongMarkers = true, .homeAmong = true };
+	CHECK(stay(stuck, now, in, 3s) == Mend::kNothing);
+	in.scripted = true;
+	CHECK(stay(stuck, now, in, 1min) == Mend::kNothing);  // a script has them there on purpose
+	in.scripted = false;
+	CHECK(stay(stuck, now, in, WayHome::STAYS - 1s) == Mend::kNothing);  // counted anew
+	CHECK(stay(stuck, now, in, 2s) == Mend::kMarker);
+	in.homeAmong = false;
+	CHECK(stuck.Look(in, now += 500ms) == Mend::kPlayer);
+	CHECK(stay(stuck, now, in, WayHome::STAYS - 1s) == Mend::kNothing);  // asked once: the move takes its time
+	CHECK(stuck.Look({}, now += 500ms) == Mend::kNothing);
 }
 
 TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
@@ -280,8 +342,8 @@ TEST("Miraak: a ghost takes no blow of a friend's, a script kills it")
 	CHECK(PassesThrough(true, false));
 	CHECK(!PassesThrough(true, true));
 	CHECK(!PassesThrough(false, false));
-	CHECK(PlacesWayHome(false));
-	CHECK(!PlacesWayHome(true));
+	CHECK(PlacesWayHome(false, false));
+	CHECK(!PlacesWayHome(true, false));
 }
 
 TEST("Miraak: the book on his summit gives the controls back to who was never at its first visit, once it has risen")
