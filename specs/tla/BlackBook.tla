@@ -159,8 +159,10 @@ LoadGame ==
 
 Next == Read \/ Script \/ Walk \/ Follow \/ FollowOut \/ TakenIn \/ Ours \/ Join \/ Leave \/ SaveGame \/ LoadGame
 
+(* AskHold is strong: we look every half second and a book waits 1.5 s before it takes the controls, so a   *)
+(* player who reads again and again cannot keep every look away.                                          *)
 Spec == Init /\ [][Next]_vars
-        /\ WF_vars(Script) /\ WF_vars(AskHold) /\ WF_vars(Called) /\ WF_vars(MendMarker) /\ WF_vars(MendPlace)
+        /\ WF_vars(Script) /\ SF_vars(AskHold) /\ WF_vars(Called) /\ WF_vars(MendMarker) /\ WF_vars(MendPlace)
 
 ------------------------------------------------------------------------------
 (* Nothing is under way, and nothing of ours is about to help. *)
