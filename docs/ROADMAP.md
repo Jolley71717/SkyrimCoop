@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.8.6)
+## In the newest version (0.8.7)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -84,6 +84,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Beyond Death and The Gardener of Men (mended in 0.8.5) | The barrier to the Boneyard comes down for everyone and Durnehviir stays alive after he comes back. A friend who is far away is left out of the talk with Hermaeus Mora, and the village scene goes on after Storn's death. Tried on 1.7.104 with a scripted friend |
 | Talking while a fight is on (mended in 0.8.6) | The talk no longer closes as soon as it opens. Tried on 1.7.104 with a bot as the friend |
 | The Eye of Magnus and the end of the Thieves Guild (mended in 0.8.6) | The barrier at the College comes down for everyone and the Eye answers everyone's staff. Nobody is shut in the flooded hall, everyone gets the Nightingale armor once, and the oath goes on. Tried on 1.7.104 with a bot as the friend |
+| Home from a Black Book (mended in 0.8.7) | The book takes you home after you joined a friend in there and left or saved, also when you play alone. Saves that are already stuck come right when you load them. Tried on 1.7.104 with a scripted friend |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -116,7 +117,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.8.6) |
+| Version | Newest version (0.8.7) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |
