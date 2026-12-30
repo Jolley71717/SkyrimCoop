@@ -276,6 +276,7 @@ notice.not_in_trying = 主機沒有回應。正在重試。可以在 SkyrimCoop 
 notice.steam_down = 你的 Steam 與 Steam 伺服器的連線已中斷。Steam 重新連線後，你會回到連線。
 notice.steam_back = Steam 已重新連線。正在嘗試重新加入。
 notice.gave_up = 無法回到連線。請從 SkyrimCoop 選單加入好友，再試一次。
+notice.broke = SkyrimCoop 的一部分不斷出錯，連線已結束。你的遊戲會繼續。
 notice.host_closed = 主機已結束連線。
 notice.lobby_full = 好友的遊戲已沒有空位。
 notice.world_gone = 你現在在另一個世界，因此不會重新加入中斷的連線。如果需要，請從 SkyrimCoop 選單加入好友。

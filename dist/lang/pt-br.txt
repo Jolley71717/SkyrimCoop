@@ -276,6 +276,7 @@ notice.not_in_trying = O anfitrião não respondeu. Tentando de novo. Você pode
 notice.steam_down = Seu Steam perdeu a conexão com os servidores do Steam. Você volta assim que o Steam se conectar de novo.
 notice.steam_back = O Steam está conectado de novo. Tentando voltar.
 notice.gave_up = Não foi possível voltar à sessão. Entre no jogo do seu amigo pelo menu do SkyrimCoop para tentar mais uma vez.
+notice.broke = Uma parte do SkyrimCoop falhava sem parar. A sessão foi encerrada e seu jogo continua.
 notice.host_closed = O anfitrião encerrou a sessão.
 notice.lobby_full = Não há mais lugar na partida do seu amigo.
 notice.world_gone = Você está em outro mundo, por isso não volta à sessão perdida. Você pode entrar pelo menu do SkyrimCoop.

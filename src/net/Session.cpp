@@ -309,6 +309,7 @@ namespace Session
 
 		void Reset()
 		{
+			GameThread::ForgetFailures();
 			challenged.clear();
 			welcomed = false;
 			turnedAway = false;
@@ -484,6 +485,12 @@ namespace Session
 		}
 
 		// A connection to the target begins: a join of the player's, or a try to get back in.
+		// Reliable, in order.
+		void SendSafe(std::vector<std::uint8_t> a_packet)
+		{
+			Send(std::move(a_packet), true);
+		}
+
 		void Connect()
 		{
 			Reset();
@@ -526,6 +533,14 @@ namespace Session
 				names += std::format(" +{}", mods.size() - 1);
 			}
 			RE::SendHUDMessage::ShowHUDMessage(Text::Format("looks.missing", { { "player", RemotePlayers::NameOf(a_player) }, { "mods", names } }).c_str());
+		}
+
+		// Without these nothing of the session is right: the welcome, which plugins its form ids are of, and the way into its world from
+		// our own opening.
+		bool Vital(std::span<const std::uint8_t> a_data)
+		{
+			const auto type = Protocol::PeekType(a_data);
+			return type == Protocol::MessageType::kWelcome || type == Protocol::MessageType::kPluginTable || type == Protocol::MessageType::kApart;
 		}
 
 		// Into the session's world: after the welcome, or once our own opening is over; what the server keeps of it follows.
@@ -614,71 +629,72 @@ namespace Session
 				leftSession = sessionId;
 				dropsKept = true;
 			}
-			PlayerActions::Recording(false);
-			Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
-			Pairs::Clear();   // actors held by a pair let go first
-			Effects::Clear();
-			Minds::Clear();
-			Fights::Clear();
-			HitWord::Clear();
-			Bosses::Clear();
-			Changes::Clear();
-			Dragons::Clear();
-			Allies::Clear();
-			Followers::Clear();  // ours that waited follow again
-			Horses::Clear();
-			Beasts::Clear();
-			Scenes::Clear();
-			Guards::Clear();
-			Apocrypha::Clear();
-			PlayerHits::Clear();
-			Damage::Clear();
-			Duels::Clear();
-			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
-			Crime::Clear();
-			Reactions::Clear();
-			Sneaking::Clear();
-			Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
-			Riding::Clear();  // riders off their mounts before the stand-ins and copies go
-			Furniture::Clear();  // and sitters out of their furniture
-			LooseObjects::Clear();  // what friends held falls
-			Bodies::Clear();
-			SharedRolls::Clear();
-			LootSync::BodiesGo();  // our player's own things out of the bodies NpcSync takes away
-			NpcSync::Clear();
-			RemotePlayers::Clear();
-			WorldRecord::Clear();
-			WorldObjects::Clear();
-			QuestSync::Clear();
-			Awaited::Clear();
-			QuestRewards::Clear();
-			Rest::Clear();
-			QuestGifts::Clear();
-			WorldClock::Clear();
-			Conversations::Clear();
-			LootSync::Clear();
+			// Each under its own guard: one that fails leaves nothing of the others' standing in our world.
+			GameThread::Part("PlayerActions::Recording", [] { PlayerActions::Recording(false); });
+			GameThread::Part("Knocks::Clear", [] { Knocks::Clear(); });  // actors held by a knock let go (their Paralysis values taken back)
+			GameThread::Part("Pairs::Clear", [] { Pairs::Clear(); });  // actors held by a pair let go first
+			GameThread::Part("Effects::Clear", [] { Effects::Clear(); });
+			GameThread::Part("Minds::Clear", [] { Minds::Clear(); });
+			GameThread::Part("Fights::Clear", [] { Fights::Clear(); });
+			GameThread::Part("HitWord::Clear", [] { HitWord::Clear(); });
+			GameThread::Part("Bosses::Clear", [] { Bosses::Clear(); });
+			GameThread::Part("Changes::Clear", [] { Changes::Clear(); });
+			GameThread::Part("Dragons::Clear", [] { Dragons::Clear(); });
+			GameThread::Part("Allies::Clear", [] { Allies::Clear(); });
+			GameThread::Part("Followers::Clear", [] { Followers::Clear(); });  // ours that waited follow again
+			GameThread::Part("Horses::Clear", [] { Horses::Clear(); });
+			GameThread::Part("Beasts::Clear", [] { Beasts::Clear(); });
+			GameThread::Part("Scenes::Clear", [] { Scenes::Clear(); });
+			GameThread::Part("Guards::Clear", [] { Guards::Clear(); });
+			GameThread::Part("Apocrypha::Clear", [] { Apocrypha::Clear(); });
+			GameThread::Part("PlayerHits::Clear", [] { PlayerHits::Clear(); });
+			GameThread::Part("Damage::Clear", [] { Damage::Clear(); });
+			GameThread::Part("Duels::Clear", [] { Duels::Clear(); });
+			GameThread::Part("Downed::Clear", [] { Downed::Clear(); });  // friends' downs forgotten; ours goes on (its clock ends it)
+			GameThread::Part("Crime::Clear", [] { Crime::Clear(); });
+			GameThread::Part("Reactions::Clear", [] { Reactions::Clear(); });
+			GameThread::Part("Sneaking::Clear", [] { Sneaking::Clear(); });
+			GameThread::Part("Shots::Clear", [] { Shots::Clear(); });  // our launches ended while the stand-ins and copies that shot them are still there
+			GameThread::Part("Riding::Clear", [] { Riding::Clear(); });  // riders off their mounts before the stand-ins and copies go
+			GameThread::Part("Furniture::Clear", [] { Furniture::Clear(); });  // and sitters out of their furniture
+			GameThread::Part("LooseObjects::Clear", [] { LooseObjects::Clear(); });  // what friends held falls
+			GameThread::Part("Bodies::Clear", [] { Bodies::Clear(); });
+			GameThread::Part("SharedRolls::Clear", [] { SharedRolls::Clear(); });
+			GameThread::Part("LootSync::BodiesGo", [] { LootSync::BodiesGo(); });  // our player's own things out of the bodies NpcSync takes away
+			GameThread::Part("NpcSync::Clear", [] { NpcSync::Clear(); });
+			GameThread::Part("RemotePlayers::Clear", [] { RemotePlayers::Clear(); });
+			GameThread::Part("WorldRecord::Clear", [] { WorldRecord::Clear(); });
+			GameThread::Part("WorldObjects::Clear", [] { WorldObjects::Clear(); });
+			GameThread::Part("QuestSync::Clear", [] { QuestSync::Clear(); });
+			GameThread::Part("Awaited::Clear", [] { Awaited::Clear(); });
+			GameThread::Part("QuestRewards::Clear", [] { QuestRewards::Clear(); });
+			GameThread::Part("Rest::Clear", [] { Rest::Clear(); });
+			GameThread::Part("QuestGifts::Clear", [] { QuestGifts::Clear(); });
+			GameThread::Part("WorldClock::Clear", [] { WorldClock::Clear(); });
+			GameThread::Part("Conversations::Clear", [] { Conversations::Clear(); });
+			GameThread::Part("LootSync::Clear", [] { LootSync::Clear(); });
 			if (a_lost) {  // our items lying there go back to our world
-				DropSync::LinkLost();
+				GameThread::Part("DropSync::LinkLost", [] { DropSync::LinkLost(); });
 			} else {
-				DropSync::Clear();
+				GameThread::Part("DropSync::Clear", [] { DropSync::Clear(); });
 			}
-			StandInPeace::Clear();
-			Party::Clear();
-			SkillXp::Clear();  // our skills earn what the game gives again
-			FriendMarkers::Clear();
-			MapShare::Clear();
-			TravelTogether::Clear();
-			Pings::Clear();
-			Bring::Clear();
-			GoTo::Clear();
+			GameThread::Part("StandInPeace::Clear", [] { StandInPeace::Clear(); });
+			GameThread::Part("Party::Clear", [] { Party::Clear(); });
+			GameThread::Part("SkillXp::Clear", [] { SkillXp::Clear(); });  // our skills earn what the game gives again
+			GameThread::Part("FriendMarkers::Clear", [] { FriendMarkers::Clear(); });
+			GameThread::Part("MapShare::Clear", [] { MapShare::Clear(); });
+			GameThread::Part("TravelTogether::Clear", [] { TravelTogether::Clear(); });
+			GameThread::Part("Pings::Clear", [] { Pings::Clear(); });
+			GameThread::Part("Bring::Clear", [] { Bring::Clear(); });
+			GameThread::Part("GoTo::Clear", [] { GoTo::Clear(); });
 			if (a_lost) {  // what was taken out of this world stays out: this world's now
-				Pickups::LinkLost();
+				GameThread::Part("Pickups::LinkLost", [] { Pickups::LinkLost(); });
 			} else {
-				Pickups::Clear();
+				GameThread::Part("Pickups::Clear", [] { Pickups::Clear(); });
 			}
-			Traps::Clear();     // what was made here stays made: this world's now
-			Altars::Clear();
-			Held::Clear();
+			GameThread::Part("Traps::Clear", [] { Traps::Clear(); });  // what was made here stays made: this world's now
+			GameThread::Part("Altars::Clear", [] { Altars::Clear(); });
+			GameThread::Part("Held::Clear", [] { Held::Clear(); });
 		}
 
 		// Another player is out of the world we share: they left, or their own opening began.
@@ -1701,15 +1717,15 @@ namespace Session
 					Steam::Leave();
 				}
 			}
-			OpeningGhosts::Clear();
+			GameThread::Part("OpeningGhosts::Clear", [] { OpeningGhosts::Clear(); });
 			if (!door.Shut()) {
 				LeaveWorld(true);
 			}
-			NewGame::Clear();  // the waiting room forgotten; an opening goes on
-			Chat::Clear();  // its lines and who is muted are kept for the same session
-			HostRules::Clear();
-			Houses::Clear();
-			SharedRolls::Busy(false);
+			GameThread::Part("NewGame::Clear", [] { NewGame::Clear(); });  // the waiting room forgotten; an opening goes on
+			GameThread::Part("Chat::Clear", [] { Chat::Clear(); });  // its lines and who is muted are kept for the same session
+			GameThread::Part("HostRules::Clear", [] { HostRules::Clear(); });
+			GameThread::Part("Houses::Clear", [] { Houses::Clear(); });
+			GameThread::Part("SharedRolls::Busy", [] { SharedRolls::Busy(false); });
 			Reset();
 			askOverride.reset();
 			role = Role::kNone;
@@ -1745,6 +1761,46 @@ namespace Session
 				Tell(!ownGame.Empty() ? ownGame :
 				                        Text::Note{ end == End::kHostClosed ? "notice.host_closed" : wasIn ? "notice.lost" : silent ? "notice.no_welcome" : "notice.not_in" });
 			}
+		}
+
+		// What came since the last frame, each message under its own guard: a frame's messages are handed over once, so one that
+		// fails must not take the others with it, the word that the connection ended among them. False: out of the session.
+		bool Read()
+		{
+			for (auto& event : client->Poll()) {
+				switch (event.type) {
+				case ClientConnection::Event::Type::kConnected:
+					GameThread::Message(0, true, [&] {  // no kind of message: the connection itself
+						SayHello();
+						helloSaid = true;
+					});
+					break;
+				case ClientConnection::Event::Type::kPacket:
+					GameThread::Message(event.data.empty() ? 0u : event.data.front(), Vital(event.data), [&] { Handle(event.data); });
+					if (std::exchange(otherSession, false)) {
+						EndNow("another session than the one that was lost");
+						Tell(Text::Note{ "notice.other_session" });
+						return false;
+					}
+					break;
+				case ClientConnection::Event::Type::kDisconnected:
+					logs::info("Session: the connection to the {} ended", role == Role::kHost ? "session server" : "host");
+					Ended(event.hostClosed);
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// Our world by itself: no session, not let in yet, or our own opening.
+		void AloneInOurWorld()
+		{
+			GameThread::Part("PuzzleStates::Alone", [&] { PuzzleStates::Alone(); });
+			GameThread::Part("WorldObjects::Alone", [&] { WorldObjects::Alone(); });
+			GameThread::Part("Traps::Alone", [&] { Traps::Alone(); });
+			GameThread::Part("Altars::Alone", [&] { Altars::Alone(); });
+			GameThread::Part("Held::Alone", [&] { Held::Alone(); });
+			GameThread::Part("QuestSync::Alone", [&] { QuestSync::Alone(); });
 		}
 
 		void TryAgain()
@@ -1884,6 +1940,16 @@ namespace Session
 		EndNow(a_why);
 	}
 
+	void BrokeDown()
+	{
+		if (!Active()) {
+			return;  // no session to end: it was said, and the rest goes on
+		}
+		logs::error("Session: ended, as a part of it goes on failing (said above)");
+		Leave("a part of it goes on failing");
+		Tell(Text::Note{ "notice.broke" });
+	}
+
 	void Quit()
 	{
 		keeper.Stop();  // or Active() stays true, and the player's own settings are not put back
@@ -1929,219 +1995,129 @@ namespace Session
 	{
 		CrashWatch::SetSession(role == Role::kHost ? CrashReport::Session::kHosting : role == Role::kFriend ? CrashReport::Session::kJoined : CrashReport::Session::kNone,
 			welcomed ? static_cast<std::uint32_t>(names.size() + 1) : 0);
-		LookForJoin();
-		GameThread::Stage("SharedRolls::Tend");
-		SharedRolls::Busy(role != Role::kNone);
-		SharedRolls::Tend();  // in a session or not: what one left harder is put back after it
-		GameThread::Stage("HouseChests::Frame");
-		Houses::Look();  // before anything is said or asked of this world
-		LootSync::Alone();
-		HouseChests::Frame();
-		GameThread::Stage("DropSync::Idle");
-		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
-		WorldRecord::Tick();
-		GameThread::Stage("Apocrypha::Frame");
-		Apocrypha::Frame(welcomed && !door.Shut());
-		OutOfSight::Frame();  // 3D made anew since the last frame
-		GameThread::Stage("Crossings::Frame");
-		Crossings::Frame();  // the way home is there alone too
-		Horses::Tick();
-		TryAgain();
+		GameThread::Part("Session::LookForJoin", [&] { LookForJoin(); });
+		GameThread::Part("SharedRolls::Busy", [&] { SharedRolls::Busy(role != Role::kNone); });
+		GameThread::Part("SharedRolls::Tend", [&] { SharedRolls::Tend(); });  // in a session or not: what one left harder is put back after it
+		GameThread::Part("Houses::Look", [&] { Houses::Look(); });  // before anything is said or asked of this world
+		GameThread::Part("LootSync::Alone", [&] { LootSync::Alone(); });
+		GameThread::Part("HouseChests::Frame", [&] { HouseChests::Frame(); });
+		GameThread::Part("DropSync::Idle", [&] { DropSync::Idle(); });  // in a session or not: copies on their way out, our items back after one
+		GameThread::Part("WorldRecord::Tick", [&] { WorldRecord::Tick(); });
+		GameThread::Part("Apocrypha::Frame", [&] { Apocrypha::Frame(welcomed && !door.Shut()); });
+		GameThread::Part("OutOfSight::Frame", [&] { OutOfSight::Frame(); });  // 3D made anew since the last frame
+		GameThread::Part("Crossings::Frame", [&] { Crossings::Frame(); });  // the way home is there alone too
+		GameThread::Part("Horses::Tick", [&] { Horses::Tick(); });
+		GameThread::Part("Session::TryAgain", [&] { TryAgain(); });
 		if (dropsKept && !client && !keeper.Trying()) {
 			dropsKept = false;
 			leftSession = 0;
-			DropSync::Forget();
-			Pickups::Forget();
+			GameThread::Part("DropSync::Forget", [&] { DropSync::Forget(); });
+			GameThread::Part("Pickups::Forget", [&] { Pickups::Forget(); });
 		}
-		GameThread::Stage("Pickups::Idle");
-		Pickups::Idle();
+		GameThread::Part("Pickups::Idle", [&] { Pickups::Idle(); });
 		if (Config::Get().host && !autoHosted && role == Role::kNone && !keeper.Trying() && LocalPlayer::InWorld()) {
 			autoHosted = true;
-			std::string why;
-			if (!Host(why)) {
-				logs::warn("Session: bHost is set but hosting failed: {}", why);
-			}
+			GameThread::Part("Session::Host", [&] {
+				std::string why;
+				if (!Host(why)) {
+					logs::warn("Session: bHost is set but hosting failed: {}", why);
+				}
+			});
 		}
-		const bool opening = NewGame::Look();  // in a session or not
+		bool opening = false;
+		GameThread::Part("NewGame::Look", [&] { opening = NewGame::Look(); });  // in a session or not
 		if (!client) {
-			GameThread::Stage("Downed::Frame");
-			PuzzleStates::Alone();
-			WorldObjects::Alone();  // the world's record is kept outside a session too
-			Traps::Alone();
-			Altars::Alone();
-			Held::Alone();
-			QuestSync::Alone();
-			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
+			AloneInOurWorld();  // the world's record is kept outside a session too
+			GameThread::Part("Downed::Frame", [&] { Downed::Frame(0, {}); });  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
 		}
 		if (welcomed) {
-			GameThread::Stage("Session::WatchOpening");
-			WatchOpening(opening);  // before anything of this frame is said or heard
+			GameThread::Part("Session::WatchOpening", [&] { WatchOpening(opening); });  // before anything of this frame is said or heard
 		}
-		GameThread::Stage("Session::Poll");
-		for (auto& event : client->Poll()) {
-			switch (event.type) {
-			case ClientConnection::Event::Type::kConnected:
-				SayHello();
-				helloSaid = true;
-				break;
-			case ClientConnection::Event::Type::kPacket:
-				Handle(event.data);
-				if (std::exchange(otherSession, false)) {
-					EndNow("another session than the one that was lost");
-					Tell(Text::Note{ "notice.other_session" });
-					return;
-				}
-				break;
-			case ClientConnection::Event::Type::kDisconnected:
-				logs::info("Session: the connection to the {} ended", role == Role::kHost ? "session server" : "host");
-				Ended(event.hostClosed);
-				return;
-			}
+		bool over = true;  // also when the end of the connection fails half way
+		GameThread::Part("Session::Poll", [&] { over = !Read(); });
+		if (over) {
+			return;
 		}
-		AnswerChallenge();
+		GameThread::Part("Session::AnswerChallenge", [&] { AnswerChallenge(); });
 		if (!welcomed || door.Shut()) {
-			PuzzleStates::Alone();
-			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
-			Traps::Alone();
-			Altars::Alone();
-			Held::Alone();
-			QuestSync::Alone();
+			AloneInOurWorld();  // not let in yet, or in our own opening
 		}
 		if (welcomed) {
-			Beat(Clock::now());
-			SayRules();
-			GameThread::Stage("Chat::Frame");
-			Chat::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("NewGame::Frame");
-			SayName(Clock::now());
-			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Part("Session::Beat", [&] { Beat(Clock::now()); });
+			GameThread::Part("Session::SayRules", [&] { SayRules(); });
+			GameThread::Part("Chat::Frame", [&] { Chat::Frame(Send); });
+			GameThread::Part("Session::SayName", [&] { SayName(Clock::now()); });
+			GameThread::Part("NewGame::Frame", [&] { NewGame::Frame(Send); });
 		}
 		if (welcomed && door.Shut()) {
-			GameThread::Stage("OpeningGhosts::Frame");
-			OpeningGhosts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); }, SayModLooksThere);
+			GameThread::Part("OpeningGhosts::Frame", [&] { OpeningGhosts::Frame(Send, SayModLooksThere); });
 		}
 		if (welcomed && !door.Shut()) {
-			GameThread::Stage("PlayerActions::Sample");
-			PlayerActions::Sample();  // what the game shows our player doing, for the rig (dev `actions` seen=)
-			GameThread::Stage("Water::Sample");
-			Water::Sample();          // our player in and out of the water, for the rig (dev `swim`)
-			GameThread::Stage("Session::SendOurs");
-			SendOurs(Clock::now());
-			GameThread::Stage("WorldRecord::Frame");
-			WorldRecord::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("WorldObjects::Frame");
-			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("PuzzleStates::Frame");
-			PuzzleStates::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("QuestSync::Frame");
-			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("QuestGifts::Frame");
-			QuestGifts::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the quests: a stage made comes first
-			GameThread::Stage("QuestRewards::Frame");
-			QuestRewards::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the quests: a reward goes after its stage
-			GameThread::Stage("Rest::Frame");
-			Rest::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // before the clock, which does as it found
-			GameThread::Stage("WorldClock::Frame");
-			WorldClock::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("Conversations::Frame");
-			Conversations::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("LootSync::Frame");
-			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("DropSync::Frame");
-			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("SharedRolls::Frame");
-			SharedRolls::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("Changes::Frame");
-			Changes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Followers::Frame");
-			Followers::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });  // before the claims: whose each is
-			GameThread::Stage("Horses::Frame");
-			Horses::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("NpcSync::Frame");
-			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Fights::Frame");  // after the NPCs that changed hands
-			Fights::Frame();
-			HitWord::Frame();
-			Bosses::Frame();
-			GameThread::Stage("Crime::Frame");
-			Crime::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Riding::Frame");
-			Riding::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Furniture::Frame");
-			Furniture::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Shots::Frame");
-			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Pairs::Frame");
-			Pairs::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Effects::Frame");
-			Effects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Allies::Frame");
-			Allies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Beasts::Frame");
-			Beasts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Scenes::Frame");  // after the NPCs that changed hands
-			Scenes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Guards::Frame");
-			Guards::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("PlayerHits::Frame");
-			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Reactions::Frame");
-			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Sneaking::Frame");  // after the NPCs that changed hands
-			Sneaking::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("HostRules::Frame");
-			HostRules::Frame();
-			GameThread::Stage("Downed::Frame");
-			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Duels::Frame");
-			Duels::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Knocks::Frame");
-			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Minds::Frame");  // after the NPCs that changed hands and the knocks let go of them
-			Minds::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Dragons::Frame");
-			Dragons::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Party::Frame");
-			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("SkillXp::Frame");
-			SkillXp::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("MapShare::Frame");
-			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("TravelTogether::Frame");
-			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Bring::Frame");
-			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("GoTo::Frame");
-			GoTo::Frame();
-			GameThread::Stage("Pings::Frame");
-			Pings::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("LooseObjects::Frame");
-			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Bodies::Frame");
-			Bodies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-			GameThread::Stage("Pickups::Frame");
-			Pickups::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("Traps::Frame");
-			Traps::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
-			GameThread::Stage("Altars::Frame");
-			Altars::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the uses: what one left lying is said after it
-			GameThread::Stage("Held::Frame");
-			Held::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Part("PlayerActions::Sample", [&] { PlayerActions::Sample(); });  // what the game shows our player doing, for the rig (dev `actions` seen=)
+			GameThread::Part("Water::Sample", [&] { Water::Sample(); });  // our player in and out of the water, for the rig (dev `swim`)
+			GameThread::Part("Session::SendOurs", [&] { SendOurs(Clock::now()); });
+			GameThread::Part("WorldRecord::Frame", [&] { WorldRecord::Frame(SendSafe); });
+			GameThread::Part("WorldObjects::Frame", [&] { WorldObjects::Frame(SendSafe); });
+			GameThread::Part("PuzzleStates::Frame", [&] { PuzzleStates::Frame(SendSafe); });
+			GameThread::Part("QuestSync::Frame", [&] { QuestSync::Frame(SendSafe); });
+			GameThread::Part("QuestGifts::Frame", [&] { QuestGifts::Frame(SendSafe); });  // after the quests: a stage made comes first
+			GameThread::Part("QuestRewards::Frame", [&] { QuestRewards::Frame(SendSafe); });  // after the quests: a reward goes after its stage
+			GameThread::Part("Rest::Frame", [&] { Rest::Frame(RemotePlayers::Count(), SendSafe); });  // before the clock, which does as it found
+			GameThread::Part("WorldClock::Frame", [&] { WorldClock::Frame(SendSafe); });
+			GameThread::Part("Conversations::Frame", [&] { Conversations::Frame(SendSafe); });
+			GameThread::Part("LootSync::Frame", [&] { LootSync::Frame(SendSafe); });
+			GameThread::Part("DropSync::Frame", [&] { DropSync::Frame(SendSafe); });
+			GameThread::Part("SharedRolls::Frame", [&] { SharedRolls::Frame(SendSafe); });
+			GameThread::Part("Changes::Frame", [&] { Changes::Frame(Send); });
+			GameThread::Part("Followers::Frame", [&] { Followers::Frame(Send); });  // before the claims: whose each is
+			GameThread::Part("Horses::Frame", [&] { Horses::Frame(Send); });
+			GameThread::Part("NpcSync::Frame", [&] { NpcSync::Frame(Send); });
+			GameThread::Part("Fights::Frame", [&] { Fights::Frame(); });  // after the NPCs that changed hands
+			GameThread::Part("HitWord::Frame", [&] { HitWord::Frame(); });
+			GameThread::Part("Bosses::Frame", [&] { Bosses::Frame(); });
+			GameThread::Part("Crime::Frame", [&] { Crime::Frame(Send); });
+			GameThread::Part("Riding::Frame", [&] { Riding::Frame(Send); });
+			GameThread::Part("Furniture::Frame", [&] { Furniture::Frame(Send); });
+			GameThread::Part("Shots::Frame", [&] { Shots::Frame(Send); });
+			GameThread::Part("Pairs::Frame", [&] { Pairs::Frame(Send); });
+			GameThread::Part("Effects::Frame", [&] { Effects::Frame(Send); });
+			GameThread::Part("Allies::Frame", [&] { Allies::Frame(Send); });
+			GameThread::Part("Beasts::Frame", [&] { Beasts::Frame(Send); });
+			GameThread::Part("Scenes::Frame", [&] { Scenes::Frame(Send); });  // after the NPCs that changed hands
+			GameThread::Part("Guards::Frame", [&] { Guards::Frame(Send); });
+			GameThread::Part("PlayerHits::Frame", [&] { PlayerHits::Frame(Send); });
+			GameThread::Part("Reactions::Frame", [&] { Reactions::Frame(Send); });
+			GameThread::Part("Sneaking::Frame", [&] { Sneaking::Frame(Send); });  // after the NPCs that changed hands
+			GameThread::Part("HostRules::Frame", [&] { HostRules::Frame(); });
+			GameThread::Part("Downed::Frame", [&] { Downed::Frame(RemotePlayers::Count(), Send); });
+			GameThread::Part("Duels::Frame", [&] { Duels::Frame(Send); });
+			GameThread::Part("Knocks::Frame", [&] { Knocks::Frame(Send); });
+			GameThread::Part("Minds::Frame", [&] { Minds::Frame(Send); });  // after the NPCs that changed hands and the knocks let go of them
+			GameThread::Part("Dragons::Frame", [&] { Dragons::Frame(Send); });
+			GameThread::Part("Party::Frame", [&] { Party::Frame(Send); });
+			GameThread::Part("SkillXp::Frame", [&] { SkillXp::Frame(Send); });
+			GameThread::Part("MapShare::Frame", [&] { MapShare::Frame(Send); });
+			GameThread::Part("TravelTogether::Frame", [&] { TravelTogether::Frame(Send); });
+			GameThread::Part("Bring::Frame", [&] { Bring::Frame(Send); });
+			GameThread::Part("GoTo::Frame", [&] { GoTo::Frame(); });
+			GameThread::Part("Pings::Frame", [&] { Pings::Frame(Send); });
+			GameThread::Part("LooseObjects::Frame", [&] { LooseObjects::Frame(Send); });
+			GameThread::Part("Bodies::Frame", [&] { Bodies::Frame(Send); });
+			GameThread::Part("Pickups::Frame", [&] { Pickups::Frame(SendSafe); });
+			GameThread::Part("Traps::Frame", [&] { Traps::Frame(SendSafe); });
+			GameThread::Part("Altars::Frame", [&] { Altars::Frame(SendSafe); });  // after the uses: what one left lying is said after it
+			GameThread::Part("Held::Frame", [&] { Held::Frame(SendSafe); });
 		} else {
-			GameThread::Stage("Downed::Frame");
-			Downed::Frame(0, {});
+			GameThread::Part("Downed::Frame", [&] { Downed::Frame(0, {}); });
 		}
-		GameThread::Stage("RemotePlayers::Frame");
-		RemotePlayers::Frame();
+		GameThread::Part("RemotePlayers::Frame", [&] { RemotePlayers::Frame(); });
 		if (!door.Shut()) {
-			OpeningGhosts::After();  // a figure left of our opening goes in the frame its friend is seen in
+			GameThread::Part("OpeningGhosts::After", [&] { OpeningGhosts::After(); });  // a figure left of our opening goes in the frame its friend is seen in
 		}
-		GameThread::Stage("StandInPeace::Frame");
-		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop
+		GameThread::Part("StandInPeace::Frame", [&] { StandInPeace::Frame(); });  // after the stand-ins are placed: actors fighting one told to stop
 		if (welcomed && !door.Shut()) {
-			GameThread::Stage("FriendMarkers::Frame");
-			FriendMarkers::Frame();  // after the stand-ins are placed: the compass, the maps and the names drawn from them
+			GameThread::Part("FriendMarkers::Frame", [&] { FriendMarkers::Frame(); });  // after the stand-ins are placed: the compass, the maps and the names drawn from them
 		}
 	}
 
