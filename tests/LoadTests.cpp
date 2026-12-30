@@ -98,7 +98,13 @@ namespace
 		{ "a session's world is entered", "src/net/Session.cpp", "void EnterWorld(", "\n\t\t}\n", "Joined|PlayerJoined" },
 		{ "a session's world is left", "src/net/Session.cpp", "void LeaveWorld(", "\n\t\t}\n", "Clear" },
 		{ "another player is gone", "src/net/Session.cpp", "void OtherGone(", "\n\t\t}\n", "Left|PlayerLeft" },
-		{ "a frame", "src/main.cpp", "void OnFrame()", "\n\t}\n", "Frame|Tick|Tend" },
+		{ "a frame", "src/main.cpp", "void OnFrame()", "\n\t}\n", "Frame|Tick|Tend" },  // with the session's: FRAME
+	};
+
+	// The functions that make a frame of a session or without one, besides main's: what each calls is looked for in their bodies alone.
+	constexpr std::pair<std::string_view, std::string_view> FRAME[]{
+		{ "\tvoid Frame()\n", "\n\t}\n" },
+		{ "\t\tvoid AloneInOurWorld()\n", "\n\t\t}\n" },
 	};
 
 	// Not on its list on purpose: who calls it instead, or nobody and why.
@@ -178,7 +184,15 @@ TEST("lists: every module with something to do at a load, a new game, a save, a 
 		auto code = Source(*root, list.file);
 		const auto from = code.find(list.head);
 		REQUIRE(from != std::string::npos);
-		const auto body = list.what == "a frame" ? code + Source(*root, "src/net/Session.cpp") : code.substr(from, code.find(list.tail, from) - from);
+		auto body = code.substr(from, code.find(list.tail, from) - from);
+		if (list.what == "a frame") {
+			const auto session = Source(*root, "src/net/Session.cpp");
+			for (const auto& [head, tail] : FRAME) {
+				const auto at = session.find(head);
+				REQUIRE(at != std::string::npos);
+				body += session.substr(at, session.find(tail, at) - at);
+			}
+		}
 		std::size_t seen = 0;
 		EachModule(*root, [&](const std::string& a_module, const std::string& a_header) {
 			const auto names = Declared(a_header, "(?:\\[\\[nodiscard\\]\\] )?[\\w:<>]+ (" + std::string{ list.names } + ")\\(");
