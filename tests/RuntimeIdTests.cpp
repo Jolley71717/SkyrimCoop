@@ -6,6 +6,7 @@
 #include <cctype>
 #include <format>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -88,6 +89,44 @@ TEST("runtime ids: every engine reference has its 1.5.97 id, or its feature is l
 		// matched to on the same line.
 		if (ref.text.find("SE +") == std::string::npos) {
 			Test::Fail(ref.file.c_str(), ref.line, "an engine reference whose line does not name its SE address (\"SE +RVA\")");
+		}
+	}
+}
+
+TEST("runtime features: a listed feature asks whether it is off, and returns, before it takes an address")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::set<std::string> asked;
+	for (const auto& ref : References(*root)) {
+		static const std::regex off{ R"(SE: off, ([A-Za-z0-9_-]+))" };
+		std::smatch             m;
+		if (!IsZero(ref.seArg) || !std::regex_search(ref.text, m, off)) {
+			continue;
+		}
+		const auto         key = m[1].str();
+		std::istringstream lines{ SourceTree::Read(*root / ref.file) };
+		std::string        text;
+		bool               asks = false;     // in the function the reference is in, so far
+		bool               returns = false;  // ... and the way out after it
+		for (int number = 1; number < ref.line && std::getline(lines, text); ++number) {
+			const std::string code{ CodeOf(text) };
+			if (code == "\t}" || code == "}") {
+				asks = returns = false;  // a function's end
+			}
+			if (code.find("RuntimeFeatures::Off(\"" + key + "\"") != std::string::npos) {
+				asks = true;
+			}
+			returns = returns || (asks && code.find("return") != std::string::npos);
+		}
+		if (!asks || !returns) {
+			Test::Fail(ref.file.c_str(), ref.line, "an engine reference of a feature that is off on the Special Edition, with no RuntimeFeatures::Off(\"" + key + "\") and a return before it in its function");
+		}
+		asked.insert(key);
+	}
+	for (const auto& feature : RuntimeFeatures::OFF_ON_SE) {
+		if (!asked.contains(std::string{ feature.key })) {
+			Test::Fail(__FILE__, __LINE__, std::string{ feature.key } + " is on the list, and no reference is of it");
 		}
 	}
 }

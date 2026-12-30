@@ -4,11 +4,11 @@
 #include <string_view>
 
 // The features turned off on one line of the game alone (docs/DESIGN.md, "Both game lines"). Every engine address the
-// plugin uses names its Special Edition (1.5.97) id and its Anniversary Edition (1.6.317 and later) id; one whose 1.5.97
-// code could not be matched with confidence is not guessed: its feature is listed here, asks Off() before it touches
-// the engine, and says so in the log once. main.cpp logs the whole list at startup. No game code here, so the list is
-// unit-tested, and tests/RuntimeIdTests.cpp checks that every reference with no SE id (RelocationID(0, ...)) is in a
-// feature listed here.
+// plugin uses names its Special Edition (1.5.97) id and its Anniversary Edition (1.6.317 and later) id, but for the features
+// listed here: new ones, as work on 1.5.97 has ended, and those whose 1.5.97 code could not be matched with confidence. Such
+// a feature asks Off() before it touches the engine. main.cpp logs the whole list at startup. No game code here, so the list
+// is unit-tested, and tests/RuntimeIdTests.cpp checks that every reference with no SE id (RelocationID(0, ...)) is in a
+// feature listed here and taken only after Off() was asked.
 namespace RuntimeFeatures
 {
 	struct OffOnSe
@@ -17,7 +17,7 @@ namespace RuntimeFeatures
 		std::string_view what;  // what the player goes without, for the log
 	};
 
-	// Every other engine reference has its 1.5.97 match (docs/DESIGN.md lists how each was matched).
+	// Every other engine reference has its 1.5.97 match (docs/DESIGN.md lists how each was matched), and keeps it.
 	inline constexpr std::array<OffOnSe, 2> OFF_ON_SE{ {
 		{ "quit-contacts", "forgetting the ragdolls that still wait for a contact listener as the game quits" },
 		{ "physics-room", "more room for the physics when too many bodies lie in one heap" },
