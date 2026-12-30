@@ -733,7 +733,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*setav*) echo "${2#console }" >> "$FT_AV"; echo ran ;;
 			console*) echo ran ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/ft$RANDOM; mkdir -p "$A_OUT"; a_init ft >/dev/null; npcs_fight host vm >/dev/null; cut -f1,4 "$A_RESULTS" | tr '\t\n' ': ' )
+		( A_OUT=$d/ft$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init ft >/dev/null; npcs_fight host vm >/dev/null; cut -f1,4 "$A_RESULTS" | tr '\t\n' ': ' )
 	}
 	o=$(fight yes yes)
 	t "fight: the copy plays its runner's events: passes" "$(grep -o 'PASS:0001A67C: played 3 -> 9' <<<"$o")" "PASS:0001A67C: played 3 -> 9"
@@ -762,7 +762,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*'.kill') echo 3 > "$SP"; echo ran ;;
 			console*) echo ran ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/sp$RANDOM; mkdir -p "$A_OUT"; a_init sp >/dev/null; npcs_spawn host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
+		( A_OUT=$d/sp$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init sp >/dev/null; npcs_spawn host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	t "spawn: the pad's summon shared, shown, taken away" "$(spawn pad yes)" "PASS PASS PASS "
 	t "spawn: the console's cast when the pad made none (a HEAL)" "$(spawn console yes)" "HEAL PASS PASS PASS "
@@ -804,7 +804,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*) echo ok ;; esac; }
 		# the walk itself is walk()'s test: here every point is reached and the walker ends 9000 u off
 		npcs_walk_route() { dc "$1" "walkto 0 0" >/dev/null; return 0; }
-		( A_OUT=$d/ho$RANDOM; mkdir -p "$A_OUT"; a_init ho >/dev/null; npcs_handover host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
+		( A_OUT=$d/ho$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init ho >/dev/null; npcs_handover host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	HANDED_H=${HOST_LIST/0001A67C local=0001A67C owner=1 role=run/0001A67C local=0001A67C owner=2 role=copy}
 	HANDED_V=${NEAR_LIST/0001A67C local=0001A67C owner=1 role=copy/0001A67C local=0001A67C owner=2 role=run}

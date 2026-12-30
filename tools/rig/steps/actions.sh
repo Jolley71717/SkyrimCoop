@@ -530,7 +530,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# camera never comes onto the watcher's player), nofill (the console's magicka fill does nothing: a new character's
 	# 100 casts no Bound Bow). As in the game, a cast trigger with the hands down only raises them.
 	fake_actions() {
-		FA=$d/fa.$RANDOM; mkdir -p "$FA"; FA_MODE=$1
+		FA=$d/fa.$SRANDOM$SRANDOM; mkdir -p "$FA"; FA_MODE=$1
 		for k in attack power block bash bow cast shout draw; do echo 0 > "$FA/h_$k"; echo 0 > "$FA/s_$k"; echo 0 > "$FA/p_$k"; done
 		for k in drawn fixes stamina magicka bound walked refused casts magicRefused blows damaged; do echo 0 > "$FA/$k"; done
 		echo 100 > "$FA/mana"
@@ -585,7 +585,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			'console player.restoreav magicka '*) [ "$FA_MODE" = nofill ] || echo 1000 > "$FA/mana"; echo ran ;;
 			console*) echo ran ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fa$RANDOM; mkdir -p "$A_OUT"; a_init fa >/dev/null; actions_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fa$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fa >/dev/null; actions_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok (45): the hook; 13 held by the stand-in (sword, shield, bow, arrows, Bound Bow, the conjured bow and arrows,
 	# Flames, Healing; at the watcher's player Flames, the bow and arrows again; the shout); 12 draws and put-aways;
@@ -612,29 +612,29 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# (the g3 run: X then lowered the hands it had left raised, and Flames' trigger only raised them): its 5 checks short
 	t "way: a Bound Bow the game will not cast is the rig's, and the casts after it are still made" "$(fake_actions nofill)" "PASS:40 RIG:1 "
 	# X is a toggle: hands already as wanted are not pressed the other way
-	t "draw: hands already out are not pressed again" "$(X=$d/x.$RANDOM; dc() { case "$2" in where) echo 'pos=(1,2,3) flags=0x04 modal=0' ;; 'pad button x 100') echo pressed >> "$X" ;; actions) echo "$A" ;; esac; }; ( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); cat "$X" 2>/dev/null)" "PASS "
+	t "draw: hands already out are not pressed again" "$(X=$d/x.$SRANDOM$SRANDOM; dc() { case "$2" in where) echo 'pos=(1,2,3) flags=0x04 modal=0' ;; 'pad button x 100') echo pressed >> "$X" ;; actions) echo "$A" ;; esac; }; ( A_OUT=$d/dr$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); cat "$X" 2>/dev/null)" "PASS "
 
 	# a press the game did not take is pressed once more (gate030n: the shots step's first VM bow, flags=0x00): the second
 	# draws (XD_TAKE=2) and the leg goes on; none takes (XD_TAKE=9) and it is the rig's
 	fake_xdraw() {
-		X=$d/x.$RANDOM; echo 0 > "$X"; XD_TAKE=$1
+		X=$d/x.$SRANDOM$SRANDOM; echo 0 > "$X"; XD_TAKE=$1
 		dc() { case "$2" in
 			where) if [ "$(<"$X")" -ge "$XD_TAKE" ]; then echo 'pos=(1,2,3) flags=0x04 modal=0'; else echo 'pos=(1,2,3) flags=0x00 menus=HUD_Menu modal=0'; fi ;;
 			'pad button x 100') echo $(($(<"$X") + 1)) > "$X" ;;
 			actions) echo "$A" ;; esac; }
-		( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_drawn() { true; }; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); echo "x=$(<"$X")"
+		( A_OUT=$d/dr$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_drawn() { true; }; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); echo "x=$(<"$X")"
 	}
 	t "draw: a press not taken is pressed once more" "$(fake_xdraw 2)" "PASS x=2"
 	t "draw: one taken at once is pressed once" "$(fake_xdraw 1)" "PASS x=1"
 	t "draw: two presses not taken are the rig's" "$(fake_xdraw 9)" "RIG x=2"
 	# heels: lifted passes, flat fails, none and no RaceMenu are only said
-	heels_with() { ( H=$1; dc() { echo "${A/heels=none:0.00\/0.00/heels=$H}"; }; A_OUT=$d/he$RANDOM; mkdir -p "$A_OUT"; a_init he >/dev/null; act_heels host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); }
+	heels_with() { ( H=$1; dc() { echo "${A/heels=none:0.00\/0.00/heels=$H}"; }; A_OUT=$d/he$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init he >/dev/null; act_heels host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); }
 	t "heels: the field read" "$(dc() { echo "$A"; }; act_field host heels)" "none:0.00/0.00"
 	t "heels: lifted passes" "$(heels_with lifted:4.25/4.25)" "PASS "
 	t "heels: flat fails" "$(heels_with flat:4.25/0.00)" "FAIL "
 	t "heels: none worn is only said" "$(heels_with none:0.00/0.00)" ""
 	t "heels: no RaceMenu is only said" "$(heels_with noRaceMenu:4.25/0.00)" ""
-	t "heels: an older build's line is only said" "$( ( dc() { echo "${A/ heels=none:0.00\/0.00/}"; }; A_OUT=$d/ho$RANDOM; mkdir -p "$A_OUT"; a_init ho >/dev/null; act_heels host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ) )" ""
+	t "heels: an older build's line is only said" "$( ( dc() { echo "${A/ heels=none:0.00\/0.00/}"; }; A_OUT=$d/ho$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init ho >/dev/null; act_heels host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ) )" ""
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "actions is a step" "$(case " $STEPS " in *" actions "*) echo yes ;; esac)" yes

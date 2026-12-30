@@ -338,7 +338,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# rig's), notints (the mover reads no tint layer), nopov (the view toggle does nothing: the rig's), povgiveup (in first
 	# person the watcher gives the face up: the bug of before).
 	fake_faces() {
-		FF=$d/ff.$RANDOM; mkdir -p "$FF"; FF_MODE=$1
+		FF=$d/ff.$SRANDOM$SRANDOM; mkdir -p "$FF"; FF_MODE=$1
 		echo 1A2B3C4D > "$FF/hash"; echo 0 > "$FF/nudged"; echo 1A2B3C4D > "$FF/shown"; echo 100 > "$FF/standin"; echo 0 > "$FF/remakes"; echo 0 > "$FF/pov"
 		ff_hex() { printf 'FF000%03X' "$(<"$FF/standin")"; }
 		ff_session() { echo "5${1:1}"; }  # the session hash of a local one (another load order would number it otherwise)
@@ -369,7 +369,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "undone hash=1A2B3C4D" ;;
 			standins) echo "players=1 | player 2 standin=$(ff_hex) placed=1 dressed=1 at=(100,200,0) heading=0.000" ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/ff$RANDOM; mkdir -p "$A_OUT"; a_init ff >/dev/null; faces_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/ff$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init ff >/dev/null; faces_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: the face sent (1), its seven checks (7), first person's four (4), the changed face sent (1), its seven (7), the
 	# stand-in placed again (1), the same hash back and sent again (2), its seven (7): 30
@@ -393,7 +393,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# (the stand-in was not kept out of the save), loading (put back while loading: a WARN), saved (a copy came back from the save),
 	# crash (the VM's game goes down at the save).
 	fake_save() {
-		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1; echo 0 > "$FS/saved"; echo 1 > "$FS/in"
+		FS=$d/fs.$SRANDOM$SRANDOM; mkdir -p "$FS"; FS_MODE=$1; echo 0 > "$FS/saved"; echo 1 > "$FS/in"
 		_rig_stop() { record FAIL "stopped" "$1"; }
 		log_since_mark() { [ "$(<"$FS/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
 		vm_join() { echo 1 > "$FS/in"; }
@@ -415,7 +415,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm strays") echo "strays=0 standins=1 presetActors=1" ;;
 			*" standins") echo "players=1 keptLastSave=$([ "$FS_MODE" = notkept ] && echo 0 || cat "$FS/saved") | player 1 standin=FF000801 placed=1 dressed=1 at=(1,2,3)" ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; faces_save >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fs$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; faces_save >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: lives (1), its log (1), the same stand-in on its copy (1), kept out of the save (1), no stray (1), wears again (1); load: no stray (1), no copy (1);
 	# joins again (1), wears after (1): 10

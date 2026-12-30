@@ -413,7 +413,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# to swing: set-up missing); noevent (the console refuses the attack event: the rig's); late (only the third swing
 	# lands); nopick (no person: set-up missing each leg).
 	fake_st() {
-		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1
+		FS=$d/fs.$SRANDOM$SRANDOM; mkdir -p "$FS"; FS_MODE=$1
 		local g f
 		for g in host vm; do
 			for f in sent judged notOurs notCopies playedHere echoes played heard stag sstag blocking swings; do echo 0 > "$FS/$g.$f"; done
@@ -498,7 +498,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				*) echo ok ;;
 			esac
 		}
-		( A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null
+		( A_OUT=$d/fs$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null
 			eval "${FS_LEGS:-step_stagger}" >/dev/null 2>&1
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' | sed 's/ $//' )
 	}

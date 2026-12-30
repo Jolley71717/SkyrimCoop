@@ -433,7 +433,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# FAIL); known (the copy knew the self spell before: never taught, never removed). FN_SHOW=1 adds the set-up's and the
 	# undo's console and dev lines in order.
 	fake_ns() {
-		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1
+		FN=$d/fn.$SRANDOM$SRANDOM; mkdir -p "$FN"; FN_MODE=$1
 		local f; for f in refused ended now sent played turned launched mback; do echo 0 > "$FN/$f"; done
 		echo 1 > "$FN/refuse"; : > "$FN/undo"
 		# the runner's NPC's hands (r_) and what the host's copy row shows (s_), one read behind
@@ -505,7 +505,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*" console"*) echo ran ;;
 			*" actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null
+		( A_OUT=$d/fn$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null
 			npcspells_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "refuse=$(<"$FN/refuse")"
 			[ -n "${FN_SHOW:-}" ] && echo -n " undo=$(paste -sd, "$FN/undo")" )
 	}

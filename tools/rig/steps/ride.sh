@@ -554,7 +554,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# rides; seat: as far as at rest, a saddle's height), noff (A does not get it off), stuck (nothing gets it off), held (the plugin put it back while it rode), quick (a quick put-on while it rode: a WARN), stuckon (it stays
 	# on after its friend got off), unseated (seated at rest, off its mount while its friend rides).
 	fake_ride() {
-		FR=$d/fr.$RANDOM; mkdir -p "$FR"; FR_MODE=$1
+		FR=$d/fr.$SRANDOM$SRANDOM; mkdir -p "$FR"; FR_MODE=$1
 		echo 0 > "$FR/placed"; echo 0 > "$FR/turns"; echo 0 > "$FR/on"; echo 0 > "$FR/rode"; echo 0 > "$FR/reads"; echo 0 > "$FR/keeps"; echo 0 > "$FR/gone"
 		dc() { local on rode part gap seated eng mk reads mx q h; case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2 host=0 players=2" ;;
@@ -596,7 +596,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "ours on=0 mount=none mountActor=00000000 getting=0 said=0 sent=0$part | rides sent=0 heard=2 notBelieved=0 lacked=0 activates=1 consoles=0 quicks=0 dismounts=0 holds=0 releases=0" ;;
 			*) echo ok ;; esac; }
 		( ride_save() { echo 1 > "$FR/keeps"; }; ride_rejoin() { echo 1 > "$FR/keeps"; RD_ID=2; }
-			A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; ride_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; [ "$(<"$FR/keeps")" = 1 ] && echo -n "kept"; case $(<"$FR/placed")$(<"$FR/gone") in 10) echo -n " left" ;; 12) echo -n " UNDER" ;; esac )
+			A_OUT=$d/fr$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; ride_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; [ "$(<"$FR/keeps")" = 1 ] && echo -n "kept"; case $(<"$FR/placed")$(<"$FR/gone") in 10) echo -n " left" ;; 12) echo -n " UNDER" ;; esac )
 	}
 	# ok: seated (1), on the copy of the mover's horse (1), stays seated (1), in its saddle (1), carried (1), off (1); the
 	# save and rejoin run (kept)
@@ -629,7 +629,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# stand-in out still seated), stray (a stray after the save), noseat (not seated again after the save), rejoinoff
 	# (not seated again after the rejoin), leaverelease (the host's stand-in of the VM left the world still seated).
 	fake_keep() {
-		FK=$d/fk.$RANDOM; mkdir -p "$FK"; FK_MODE=$1; echo 0 > "$FK/saved"; echo 1 > "$FK/in"; echo 0 > "$FK/left"
+		FK=$d/fk.$SRANDOM$SRANDOM; mkdir -p "$FK"; FK_MODE=$1; echo 0 > "$FK/saved"; echo 1 > "$FK/in"; echo 0 > "$FK/left"
 		dc() { local s l rel seated; case "$1 $2" in
 			"vm session status") echo "player=$([ "$(<"$FK/left")" = 1 ] && echo 3 || echo 2)" ;;
 			"host session status") echo "player=1" ;;
@@ -651,7 +651,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*) echo ok ;; esac; }
 		( log_since_mark() { [ "$(<"$FK/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
 			vm_join() { echo 1 > "$FK/in"; }; joined_both() { true; }; gone_from() { true; }; placed() { true; }
-			A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; if [ "$2" = save ]; then ride_save 1 >/dev/null; else ride_rejoin "$3" "$4" >/dev/null; echo -n "id=$RD_ID "; fi
+			A_OUT=$d/fk$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; if [ "$2" = save ]; then ride_save 1 >/dev/null; else ride_rejoin "$3" "$4" >/dev/null; echo -n "id=$RD_ID "; fi
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# save ok: lives (1), its log (1), got off or kept out in its ride (1), no stray (1), seated again (1), and the rest
@@ -675,7 +675,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# mountactor does not seat the person: the rig's), noseat (the host's copy is never seated), kept (the host keeps
 	# running the horse), stuckon (the copy stays on after the person got off).
 	fake_npc() {
-		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/moved"; echo 0 > "$FN/on"
+		FN=$d/fn.$SRANDOM$SRANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/moved"; echo 0 > "$FN/on"
 		dc() { local on owner part seated; case "$1 $2" in
 			"vm session status") echo "player=2" ;;
 			"host session status") echo "player=1" ;;
@@ -702,7 +702,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				[ "$on" = 1 ] && part=" | rider npc=0001A001 on=1 mount=00097E1E mountHere=00097E1E riderHere=0001A001 engineOn=$seated onOther=0 seated=$seated gap=8"
 				echo "ours on=0 mount=none$part | rides sent=0 heard=1" ;;
 			*) echo ok ;; esac; }
-		( pos_of() { echo "0 0 0"; }; A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; ride_npc_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( pos_of() { echo "0 0 0"; }; A_OUT=$d/fn$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; ride_npc_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: seated (1), on the load-order horse (1), the horse goes with its rider (1), off (1)
 	t "npc: all of it works" "$(fake_npc ok)" "PASS:4 "
