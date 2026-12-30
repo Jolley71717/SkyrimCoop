@@ -692,13 +692,17 @@ namespace WorldRecord
 
 	bool NewGame()
 	{
+		kept.NewWorld();  // empty first: should what follows fail, no save of this world has the last one's
+		{
+			std::lock_guard guard{ lock };
+			savedNumber = 0;
+		}
 		Record record;
 		record.world = NewWorldId();
 		const auto world = record.world;
 		kept.NewWorld(std::move(record));
 		std::lock_guard guard{ lock };
 		number.New(world);
-		savedNumber = 0;
 		return WorldChanged(true);
 	}
 

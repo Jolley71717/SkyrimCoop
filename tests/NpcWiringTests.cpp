@@ -237,7 +237,10 @@ TEST("altar wiring: a load, a new world, the host's world and the co-save all re
 	CHECK(session.contains("Altars::HostWorldNew();"));
 	const auto main = read("main.cpp");
 	CHECK(Body(main, "void LoadedWorld(").contains("Altars::AfterLoad(a_worked);"));
-	CHECK(Body(main, "void NewWorld(").contains("Altars::RevertCoSave();Altars::AfterLoad(true);"));
+	const auto fresh = Body(main, "void NewWorld(");
+	const auto emptied = fresh.find("Altars::RevertCoSave();");
+	REQUIRE(emptied != std::string::npos);
+	CHECK(fresh.find("Altars::AfterLoad(true);", emptied) != std::string::npos);  // none was read, so none is there
 	CHECK(Body(main, "void OnSave(").contains("Altars::WriteCoSave(a_intf);"));
 	CHECK(Body(main, "void OnRevert(").contains("Altars::RevertCoSave();"));
 	CHECK(main.contains("Altars::BeforeLoad();"));

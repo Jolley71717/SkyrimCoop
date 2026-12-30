@@ -334,18 +334,25 @@ namespace GameThread
 
 	void PartFailed(const char* a_name, bool a_session, const char* a_why)
 	{
-		const std::string at = stage.load();  // a part can say where in it it is
-		switch (failures.Failed(a_name, Clock::now(), a_session)) {
-		case TickRules::Do::kSay:
-			logs::error("Game thread: {} failed{}: {} (said once; what comes after it goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
-			break;
-		case TickRules::Do::kEnd:
-			broken = true;
-			break;
-		case TickRules::Do::kNothing:
-			break;
+		// Nothing here may cost the parts after it their turn: each in a guard of its own.
+		try {
+			const std::string at = stage.load();  // a part can say where in it it is
+			switch (failures.Failed(a_name, Clock::now(), a_session)) {
+			case TickRules::Do::kSay:
+				logs::error("Game thread: {} failed{}: {} (said once; what comes after it goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
+				break;
+			case TickRules::Do::kEnd:
+				broken = true;
+				break;
+			case TickRules::Do::kNothing:
+				break;
+			}
+		} catch (...) {
 		}
-		Pings::CallOff();  // it may have been the pings' part: the wheel is closed, or our player could not look round any more
+		try {
+			Pings::CallOff();  // it may have been the pings' part: the wheel is closed, or our player could not look round any more
+		} catch (...) {
+		}
 	}
 
 	Heard MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why)

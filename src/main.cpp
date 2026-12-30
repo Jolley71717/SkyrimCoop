@@ -285,8 +285,10 @@ namespace
 		GameThread::Part("SharedRolls::AfterLoad", [&] { SharedRolls::AfterLoad(); });
 		GameThread::Part("RemotePlayers::AfterLoad", [&] { RemotePlayers::AfterLoad(); });  // any stand-in the save brought back goes
 		GameThread::Part("Horses::Loaded", [&] { Horses::Loaded(); });  // our player saved on a friend's horse is got up, should they sit on nothing
-		bool other = true;  // we host and this is another world: the session's doors and traps are not its. Not known: none of them is made in it
-		GameThread::Part("WorldRecord::AfterLoad", [&] { other = WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active()); });
+		bool character = true;  // the save is another character's. Not known: taken for one, whose world is another too
+		GameThread::Part("HostWorld::Loaded", [&] { character = HostWorld::Loaded(a_worked); });
+		bool other = a_worked && WorldRecord::Hosts();  // we host and this is another world: the session's doors and traps are not its. Not known: taken so where we host; a friend's game asks for them as ever
+		GameThread::Part("WorldRecord::AfterLoad", [&] { other = WorldRecord::AfterLoad(a_worked, character, Session::Active()); });
 		GameThread::Part("NewGame::Loaded", [&] { NewGame::Loaded(a_worked); });  // which world the save says it is: another one, or none said, is not the new game begun together
 		GameThread::Part("WorldObjects::AfterLoad", [&] { WorldObjects::AfterLoad(other); });  // the loaded world's doors are the save's: the session's words are asked for again
 		GameThread::Part("Keeps::AfterLoad", [&] { Keeps::AfterLoad(); });  // the script engine's functions that take from our player are asked about again
@@ -356,7 +358,7 @@ namespace
 		GameThread::Part("SharedRolls::AfterLoad", [&] { SharedRolls::AfterLoad(); });
 		GameThread::Part("Conversations::BeforeLoad", [&] { Conversations::BeforeLoad(); });
 		GameThread::Part("HostWorld::New", [&] { HostWorld::New(); });
-		bool other = true;  // as in LoadedWorld
+		bool other = WorldRecord::Hosts();  // as in LoadedWorld
 		GameThread::Part("WorldRecord::NewGame", [&] { other = WorldRecord::NewGame(); });
 		GameThread::Part("WorldObjects::AfterLoad", [&] { WorldObjects::AfterLoad(other); });
 		GameThread::Part("QuestSync::AfterLoad", [&] { QuestSync::AfterLoad(true); });
@@ -370,7 +372,8 @@ namespace
 		GameThread::Part("Pickups::NewGame", [&] { Pickups::NewGame(); });
 		GameThread::Part("Traps::AfterLoad", [&] { Traps::AfterLoad(other); });
 		GameThread::Part("Crossings::RevertCoSave", [&] { Crossings::RevertCoSave(); });
-		GameThread::Part("Altars::RevertCoSave", [&] { Altars::RevertCoSave(); Altars::AfterLoad(true); });  // nothing lies on a new world's altars
+		GameThread::Part("Altars::RevertCoSave", [&] { Altars::RevertCoSave(); });  // nothing lies on a new world's altars
+		GameThread::Part("Altars::AfterLoad", [&] { Altars::AfterLoad(true); });
 		GameThread::Part("Held::RevertCoSave", [&] { Held::RevertCoSave(); });
 		GameThread::Part("Held::AfterLoad", [&] { Held::AfterLoad(true); });
 		CheckSteam();
@@ -680,7 +683,7 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kNewGame:
 			mainMenuSince = false;
-			NewGame::Began();  // in the opening from its first frame
+			GameThread::Part("NewGame::Began", [&] { NewGame::Began(); });  // in the opening from its first frame
 			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:

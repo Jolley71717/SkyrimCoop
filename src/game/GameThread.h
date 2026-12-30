@@ -67,7 +67,8 @@ namespace GameThread
 
 	// A part of the tick under its own guard: when it fails (throws), the parts after it run all the same. Said once with its
 	// name. a_name: as Stage's. So too a module's turn at a load, a new game, a save or the game's reset (main.cpp), which are on the
-	// main thread as the tick is and never at the same time.
+	// main thread as the tick is and never at the same time. What is thrown is caught, and nothing else: a fault inside the engine
+	// (an access violation) ends the game as ever.
 	template <class F>
 	void Part(const char* a_name, F&& a_run)
 	{
