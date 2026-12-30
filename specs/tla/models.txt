@@ -64,3 +64,5 @@ BlackBook_SlowExit.cfg   BlackBook  5   violates NoDeadEnd
 BlackBook_Fix.cfg        BlackBook  5   pass
 BlackBook_OldSave.cfg    BlackBook  5   violates ComesRight
 BlackBook_FixOldSave.cfg BlackBook  5   pass
+BlackBook_NoQuest.cfg    BlackBook  5   violates NoDeadEnd
+BlackBook_FixNoQuest.cfg BlackBook  5   pass

@@ -11,7 +11,8 @@
 (* in. For anybody else the book moves nobody. Then the controls are given *)
 (* back. Until the first book is read the marker lies in a cell of markers *)
 (* with no way out ("limbo"). A save keeps all of it, the script's place   *)
-(* and its calls under way too; what our plugin remembers begins anew.     *)
+(* and its calls under way too, but for the reader where the quest does    *)
+(* not run (seen in a game); what our plugin remembers begins anew.        *)
 (*                                                                          *)
 (* Our part: a move to a friend puts the marker where our player stands    *)
 (* first; who is in Apocrypha and not held is held, in a session only; who *)
@@ -27,6 +28,7 @@ CONSTANTS
     OtherWayIn,   \* something else puts our player there with the marker left alone: a stage shared with a friend near by
     SlowExit,     \* the 30 s of play may pass while the book's script is still at work
     BookFrees,    \* the book is one that gives the controls back
+    QuestRuns,    \* the books' quest runs, begun by the main story on Solstheim: else a save does not keep whom its alias holds
     HoldsAlone,   \* fix: who is not held is held without a session too
     MendsMarker,  \* fix: in Apocrypha with the marker in limbo, it is put at a place on Solstheim
     MendsPlace,   \* fix: a player who stands in limbo is moved to a place on Solstheim
@@ -149,7 +151,7 @@ SaveGame == save' = world /\ UNCHANGED <<place, marker, held, ctrl, step, ask, s
 (* In the session that goes on, or alone. *)
 LoadGame ==
     /\ save # <<>>
-    /\ place' = save[1] /\ marker' = save[2] /\ held' = save[3] /\ ctrl' = save[4] /\ step' = save[5] /\ ask' = save[6]
+    /\ place' = save[1] /\ marker' = save[2] /\ held' = (save[3] /\ QuestRuns) /\ ctrl' = save[4] /\ step' = save[5] /\ ask' = save[6]
     /\ session' \in {session, FALSE}
     /\ UNCHANGED save
 
