@@ -1,7 +1,7 @@
 #pragma once
 
-// common/Server.cpp built once more, with every decoder it calls counted by the type of the message: that a message was sent
-// does not say its handler ever saw it. For one source file of a program (tests/HostileServerTests.cpp,
+// common/Server.cpp and the files of common/server/ built once more, with every decoder they call counted by the type of the
+// message: that a message was sent does not say its handler ever saw it. For one source file of a program (tests/HostileServerTests.cpp,
 // tools/fuzz/ServerFuzz.cpp), where Server and Fixture mean the counted ones from here on.
 
 #define Server CountedServer
@@ -237,8 +237,12 @@ namespace CountedProtocol
 #undef COUNTED
 }
 
+// The code of common/server/ is in the namespace SessionServer, which has another name here too, so that both can be in one program.
+// Each .cpp of that folder is included below the first; HostileServerTests.cpp compares these lines with the folder.
 #define Protocol CountedProtocol
+#define SessionServer CountedSessionServer
 #include "../common/Server.cpp"
+#undef SessionServer
 #undef Protocol
 
 namespace
