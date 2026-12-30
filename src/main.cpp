@@ -49,6 +49,7 @@
 #include "game/MapShare.h"
 #include "game/MemoryGuard.h"
 #include "game/Bring.h"
+#include "game/CartTie.h"
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
@@ -273,6 +274,7 @@ namespace
 		LootSync::BeforeLoad(load.Name());  // which of our moves were on their way as it was made is known by its name
 		QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
 		Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
+		GameThread::Part("CartTie::BeforeLoad", [&] { CartTie::BeforeLoad(); });  // our player off the cart that goes, in a session or not
 	}
 
 	// Our player is in the save's world. a_worked false: the load failed with the old world given up (no such load is known), or
