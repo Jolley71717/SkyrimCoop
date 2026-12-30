@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -96,6 +97,14 @@ public:
 		// How often the server logs the sizes of its books ("server: books players=... npcs=..."); 0: never. The soak
 		// (tools/fastlane/soak.ps1) reads them: a book that only grows is a leak.
 		std::chrono::seconds bookSizes{ 0 };
+
+		// The time and the random numbers the server goes by (none: the system's). Tests set them, so that a run can be the same again
+		// (tests/RecordedRun.h). Asked in the server's thread alone.
+		std::function<std::chrono::steady_clock::time_point()> timeNow;
+		std::function<std::chrono::system_clock::time_point()> dateNow;      // the day a ban was made
+		std::function<bool(std::span<std::uint8_t>)>           randomBytes;  // false: it has none
+		// How long the loop waits for the UDP port before it looks at the other transports. Tests that step the server wait for nothing.
+		std::chrono::milliseconds pollWait{ 5 };
 	};
 
 	using LogFn = std::function<void(std::string_view)>;

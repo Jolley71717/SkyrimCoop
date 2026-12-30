@@ -9,6 +9,8 @@
 #include "Hostile.h"
 #include "CountedServer.h"
 
+#include <filesystem>
+
 namespace
 {
 	using Hostile::Bytes;
@@ -193,6 +195,28 @@ TEST("hostile server: a stranger is not listened to, and one let in by a broken 
 	CheckReads(f, { HOSTS, FRIEND, STRANGER, *in });
 	CHECK(!f.fake->Disconnected(HOSTS));
 	CHECK(!f.fake->Disconnected(FRIEND));
+}
+
+TEST("hostile server: every source of the server is in the one whose decoders are counted")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto                 text = SourceTree::Read(*root / "tests" / "CountedServer.h");
+	std::set<std::string>      built;
+	constexpr std::string_view LINE = "\n#include \"../common/";
+	for (auto at = text.find(LINE); at != std::string::npos; at = text.find(LINE, at + 1)) {
+		const auto begin = at + LINE.size();
+		built.insert(text.substr(begin, text.find('"', begin) - begin));
+	}
+	std::set<std::string> there{ "Server.cpp" };
+	if (const auto folder = *root / "common" / "server"; std::filesystem::exists(folder)) {
+		for (const auto& entry : std::filesystem::recursive_directory_iterator{ folder }) {
+			if (entry.path().extension() == ".cpp") {
+				there.insert("server/" + std::filesystem::relative(entry.path(), folder).generic_string());
+			}
+		}
+	}
+	CHECK(built == there);
 }
 
 TEST("hostile server: the messages with nothing in them are answered, and not with a byte more")

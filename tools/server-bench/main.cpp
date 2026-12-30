@@ -1,29 +1,33 @@
-// How long the session server takes for each kind of message and each timed step: the median, the 99th percentile and the worst, in
-// nanoseconds. For a comparison before and after a change to the server, on the same PC with the same build; the numbers mean
-// nothing by themselves. Built only when asked for, never packaged:
+// How long the session server takes for each kind of message and each timed step. For a comparison before and after a change to the
+// server, on the same PC with the same build; the numbers mean nothing by themselves. Built only when asked for, never packaged:
 //
 //   xmake build SkyrimCoopServerBench && build/windows/x64/releasedbg/SkyrimCoopServerBench [rounds]
 //
-// One server, its host's game and two friends, and nobody else: in each round every message there is (tests/ProtocolSamples.h) comes
-// from the host and from a friend, and every sequence of tools/fuzz/Scenarios.h that needs no other server. The server's clock is the
-// input's (tools/fuzz/FuzzClock.h), so its budgets, waits and rests are the same in every run; the time taken is the real one.
-// common/Server.cpp says where (SERVER_PROBE); a span holds the few nanoseconds of the clock's two readings.
-
-#include <chrono>
-
-namespace
-{
-	using RealClock = std::chrono::high_resolution_clock;  // named before the server's clock takes the steady one's place
-}
-
-#include "../fuzz/FuzzClock.h"
+// Each round is the session of tests/RecordedRun.h from its start to its end, so all of them, before a change and after, are the same
+// messages at the same times by the server's clock; the time taken is the real one. What is printed is the median of the rounds: what
+// one round spends in a span (common/Server.cpp says where: SERVER_PROBE), all its times together. A span holds the few nanoseconds of
+// the clock's two readings. The last line is the one to compare: run it before and after, in turns, some times each.
 
 #include "Test.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <vector>
+
 namespace
 {
-	std::map<std::string, std::vector<std::int64_t>, std::less<>> g_spans;  // the server's thread alone, until it has stopped
-	std::atomic<bool>                                             g_counts{ false };
+	using RealClock = std::chrono::steady_clock;
+
+	struct Spent
+	{
+		std::int64_t all = 0;
+		std::int64_t times = 0;
+	};
+	std::map<std::pair<std::string_view, int>, Spent> g_spans;  // of this round; the server's thread alone, until it has stopped
 
 	struct Span
 	{
@@ -34,101 +38,62 @@ namespace
 		{}
 		~Span()
 		{
+			if (name == "start") {
+				return;  // of the thread that starts the server, which runs by then
+			}
 			const auto took = std::chrono::duration_cast<std::chrono::nanoseconds>(RealClock::now() - from).count();
-			if (!g_counts) {
-				return;
-			}
-			if (kind == 0) {
-				auto it = g_spans.find(name);
-				if (it == g_spans.end()) {
-					it = g_spans.emplace(std::string{ name }, std::vector<std::int64_t>{}).first;
-				}
-				it->second.push_back(took);
-			} else {
-				g_spans[std::format("{} {:3}", name, kind)].push_back(took);
-			}
+			auto&      spent = g_spans[{ name, kind }];
+			spent.all += took;
+			++spent.times;
 		}
-		std::string_view      name;
+		std::string_view      name;  // a literal
 		int                   kind;
 		RealClock::time_point from;
 	};
 }
 
 #define SERVER_PROBE(...) const Span span{ __VA_ARGS__ }
-#include "../fuzz/Scenarios.h"
 #include "CountedServer.h"
+#include "RecordedRun.h"
 
 int main(int a_argc, char** a_argv)
 {
-	const int               rounds = a_argc > 1 ? std::atoi(a_argv[1]) : 400;
-	constexpr std::uint64_t HOST = 0x1122334455667788ull;
-	Server::Options         options;
-	options.hostIdentity = HOST;
+	const int     rounds = a_argc > 1 ? std::max(1, std::atoi(a_argv[1])) : 200;
+	constexpr int WARM = 5;    // the first rounds only fill the caches
+	constexpr int BURST = 50;  // of each message past its budget: enough to be there, and not most of the time taken
+	struct Row
 	{
-		Fixture f{ options };
-		f.fake->SetLocal(1);
-		for (PeerId peer = 1; peer <= 3; ++peer) {
-			auto hello = Fixture::MakeHello(std::format("Player {}", peer), peer == 1 ? HOST : peer);
-			hello.plugins = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Update.esm", "A.esp" }, { "L.esl" });
-			if (!f.Join(peer, hello)) {
-				std::fprintf(stderr, "player %u was not let in\n", peer);
-				return 1;
-			}
+		std::vector<std::int64_t> all;  // of each round
+		std::int64_t              times = 0;
+	};
+	std::map<std::string, Row> rows;
+	std::vector<std::int64_t>  messages, steps, both;
+	for (int round = -WARM; round < rounds; ++round) {
+		g_spans.clear();
+		RecordedRun::Play(nullptr, BURST);
+		if (round < 0) {
+			continue;
 		}
-		std::uint32_t turn = 100;
-		const auto    say = [&](PeerId a_peer, const std::vector<std::uint8_t>& a_packet) {
-			f.fake->Deliver(a_peer, a_packet);
-			f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Apart{ 0, false, ++turn }));  // or nothing after it would be heard
-		};
-		const auto settle = [&] {
-			if (!f.fake->Settle()) {
-				std::fprintf(stderr, "the server stopped\n");
-				std::exit(1);
-			}
-			FuzzClock::Advance(std::chrono::seconds(10));  // the budgets fill again
-			for (PeerId peer = 1; peer <= 3; ++peer) {
-				(void)f.fake->Take(peer);
-			}
-		};
-		for (int round = -20; round < rounds; ++round) {
-			if (round == 0) {
-				g_counts = true;  // the first rounds only fill the books and the caches
-			}
-			for (const PeerId peer : { 1u, 2u }) {
-				for (const auto& sample : ProtocolSamples::Samples()) {
-					const auto type = static_cast<Protocol::MessageType>(sample.packet[0]);
-					if (type != Protocol::MessageType::kHostCommand) {  // it would send a player away
-						say(peer, sample.packet);
-					}
-				}
-				settle();
-			}
-			for (const auto& scenario : Scenarios::All()) {
-				if (scenario.setup != 0 || scenario.name == "door keeper") {
-					continue;
-				}
-				for (const auto& [peer, packet] : scenario.steps) {
-					if (peer != 0) {
-						say(static_cast<PeerId>(peer), packet);
-					}
-				}
-				settle();
-			}
-			if (f.server.Players() != 3) {
-				std::fprintf(stderr, "a player was lost in round %d\n", round);
-				return 1;
-			}
+		std::int64_t message = 0, step = 0;
+		for (const auto& [name, spent] : g_spans) {
+			auto& row = rows[name.second == 0 ? std::string{ name.first } : std::format("{} {:3}", name.first, name.second)];
+			row.all.push_back(spent.all);
+			row.times = spent.times;
+			(name.first == "message" ? message : step) += name.first == "hello" ? 0 : spent.all;
 		}
+		messages.push_back(message);
+		steps.push_back(step);
+		both.push_back(message + step);
 	}
-	std::printf("%-26s %9s %9s %9s %9s %11s\n", "span (ns)", "times", "median", "99%", "worst", "all (us)");
-	std::int64_t messages = 0, steps = 0;
-	for (auto& [name, took] : g_spans) {
-		std::ranges::sort(took);
-		const auto all = std::accumulate(took.begin(), took.end(), std::int64_t{ 0 });
-		(name.starts_with("message") ? messages : steps) += name == "hello" ? 0 : all;
-		std::printf("%-26s %9zu %9lld %9lld %9lld %11lld\n", name.c_str(), took.size(), static_cast<long long>(took[took.size() / 2]),
-			static_cast<long long>(took[took.size() * 99 / 100]), static_cast<long long>(took.back()), static_cast<long long>(all / 1000));
+	const auto median = [](std::vector<std::int64_t>& a_all) {
+		std::ranges::sort(a_all);
+		return a_all[a_all.size() / 2];
+	};
+	std::printf("%-26s %9s %12s %12s\n", "span", "times", "round (us)", "each (ns)");
+	for (auto& [name, row] : rows) {
+		const auto all = median(row.all);
+		std::printf("%-26s %9lld %12.1f %12lld\n", name.c_str(), static_cast<long long>(row.times), static_cast<double>(all) / 1000, static_cast<long long>(all / std::max<std::int64_t>(row.times, 1)));
 	}
-	std::printf("all messages %lld us, all steps %lld us, %d rounds\n", static_cast<long long>(messages / 1000), static_cast<long long>(steps / 1000), rounds);
+	std::printf("a round: messages %.1f us, steps %.1f us, both %.1f us (the median of %d)\n", static_cast<double>(median(messages)) / 1000, static_cast<double>(median(steps)) / 1000, static_cast<double>(median(both)) / 1000, rounds);
 	return 0;
 }
