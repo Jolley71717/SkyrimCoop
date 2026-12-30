@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <format>
 #include <optional>
 #include <span>
@@ -23,17 +24,26 @@ namespace SessionServer
 		}
 	}
 
+	// Said once: one who can't be told does not take it from the others.
 	void World::tellDuels(const DuelBook::Said& a_said)
 	{
+		std::exception_ptr failed;
 		for (const auto& [to, news] : a_said) {
 			if (news.what >= Protocol::DuelWhat::kBegan) {
 				log(std::format("server: duel of players {} and {}: {}", news.first, news.second, Protocol::Name(news.what)));
 			}
-			if (to == 0) {
-				broadcast(Protocol::Encode(news), true, nullptr);
-			} else if (const auto key = peerOf(to)) {
-				send(*key, Protocol::Encode(news), true);
+			try {
+				if (to == 0) {
+					broadcast(Protocol::Encode(news), true, nullptr);
+				} else if (const auto key = peerOf(to)) {
+					send(*key, Protocol::Encode(news), true);
+				}
+			} catch (...) {
+				failed = std::current_exception();
 			}
+		}
+		if (failed) {
+			std::rethrow_exception(failed);
 		}
 	}
 
@@ -121,11 +131,20 @@ namespace SessionServer
 			}
 			seen.push_back(one);
 		}
+		// Said once, as the duels' news.
+		std::exception_ptr failed;
 		for (const auto& start : groupDown.Tick(seen, a_now)) {
 			if (const auto key = peerOf(start.player)) {
 				log(std::format("server: everybody is down: player {} starts again {}", start.player, start.word.spot ? "at a safe spot" : "where they lie"));
-				send(*key, Protocol::Encode(start.word), true);
+				try {
+					send(*key, Protocol::Encode(start.word), true);
+				} catch (...) {
+					failed = std::current_exception();
+				}
 			}
+		}
+		if (failed) {
+			std::rethrow_exception(failed);
 		}
 	}
 
@@ -174,14 +193,20 @@ namespace SessionServer
 	void World::sendRests(Clock::time_point a_now)
 	{
 		using State = Protocol::RestState;
+		// Said once, as the duels' news.
+		std::exception_ptr failed;
 		for (const auto& [to, state] : rests.Take(a_now)) {
 			const auto packet = Protocol::Encode(state);
-			if (to != 0) {
-				if (const auto key = peerOf(to)) {
-					send(*key, packet, true);
+			try {
+				if (to != 0) {
+					if (const auto key = peerOf(to)) {
+						send(*key, packet, true);
+					}
+				} else {
+					broadcast(packet, true, nullptr);
 				}
-			} else {
-				broadcast(packet, true, nullptr);
+			} catch (...) {
+				failed = std::current_exception();
 			}
 			if (state.phase == State::kPassed) {
 				log(std::format("server: rest {}: {:.2f} hours passed, player {}'s of {} agreed; player {} moves the session's clock", state.ask, state.passed, state.asker,
@@ -189,6 +214,9 @@ namespace SessionServer
 			} else if (state.phase == State::kEnded && state.end != State::kTooSoon) {
 				log(std::format("server: rest {}: player {}'s ask for {} hours ended with none passed (why {}, by player {})", state.ask, state.asker, state.hours, state.end, state.by));
 			}
+		}
+		if (failed) {
+			std::rethrow_exception(failed);
 		}
 	}
 }

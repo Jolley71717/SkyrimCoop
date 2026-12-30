@@ -685,7 +685,12 @@ namespace SessionServer
 				due.push_back(rest);
 			}
 			if (!due.empty()) {
-				judgeObjectRests(key, peer, due, now);
+				try {
+					judgeObjectRests(key, peer, due, now);
+				} catch (...) {  // owed no more, and one may not have heard it: where all lies is told anew
+					oweAgain({ Again::kRests });
+					throw;
+				}
 			}
 		}
 	}
