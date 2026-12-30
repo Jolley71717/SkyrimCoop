@@ -3302,22 +3302,226 @@ namespace NpcSync
 			}
 		}
 
+		// What TendCopies found to do for a copy while it held copyLock, done after it: these call the game at length. Each takes the
+		// lock itself, and only for as long as it says.
+		struct Work
+		{
+			Key                   key;
+			bool                  place = false;
+			bool                  body = false;   // ... as a body: with no scripts, killed as it stands there
+			bool                  check = false;  // read its gear back (else: dress it)
+			bool                  magicka = false;  // give back the magicka it spent here (else: its gear)
+			bool                  recell = false;   // keep it in the cell under it (CellKeep.h)
+			bool                  snap = false;     // a far copy: placed at its runner's (at), its AI left running (NpcRules::FarSnaps)
+			std::uint32_t         base = 0;
+			Protocol::PlayerState at;
+		};
+
+		// Places a copy, or a body that is owed. copyLock once the game has placed it, or not.
+		void PlaceCopy(const Work& job, Clock::time_point a_now)
+		{
+			GameThread::Stage("NpcSync::PlaceActor", job.base);
+			const bool bare = NpcRules::OfLoadOrder(job.key) || job.body;
+			placingOurs = { .base = bare ? RE::TESForm::LookupByID(job.base) : nullptr };
+			const auto actor = PlaceActor(job.base, job.at);
+			const bool kept = placingOurs.kept;
+			placingOurs = {};
+			if (actor && bare && !kept) {
+				std::scoped_lock l{ copyLock };
+				const bool       empty = actor->IsDeleted();
+				RemotePlayers::TakeOut(actor, a_now, bare);
+				if (empty) {
+					// Its base's leveled list gave nobody: made deleted (+1DCBA0), and no event is sent for such a one (+2E7400).
+					logs::warn("NPCs: the game made nobody for {} (base {:08X})", KeyText(job.key), job.base);
+					if (const auto it = copies.find(job.key); it != copies.end()) {
+						it->second.placeAfter = a_now + 10s;
+					}
+					return;
+				}
+				// The game took another way than the one read: its story's scripts may be on it. Out, and no more of them.
+				scriptsHooked = false;
+				logs::error("NPCs: the copy of {} was made without the scripts hook seeing it: taken out, and no friend's NPC whose own is elsewhere here is shown from now on, nor any body placed again",
+					KeyText(job.key));
+				return;
+			}
+			std::scoped_lock l{ copyLock };
+			const auto       it = copies.find(job.key);
+			if (!actor) {
+				logs::warn("NPCs: the game placed no actor for {} (base {:08X})", KeyText(job.key), job.base);
+				if (it != copies.end()) {
+					it->second.placeAfter = a_now + 10s;
+				}
+				return;
+			}
+			if (it == copies.end() || it->second.actorId != 0) {
+				RemotePlayers::TakeOut(actor, a_now, bare);  // no longer wanted, or shown already
+				return;
+			}
+			auto& copy = it->second;
+			copy.handle = actor->GetHandle();
+			copy.actorId = actor->GetFormID();
+			Allies::LookSoon();
+			copy.takenUp = false;
+			copy.leftId = 0;  // one that left with its cell goes when it is back
+			copy.spawned = true;
+			copy.placedAt = a_now;
+			copy.placedBase = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
+			copy.geared = false;
+			copy.mirror = !job.body;
+			copy.bodyBack = job.body;
+			copy.asBody = job.body;
+			if (job.body) {
+				logs::info("NPCs: the body of {} placed again where it lay", KeyText(job.key));
+			}
+			copy.bodyAt.reset();
+			copyByActor[actor] = job.key;
+			{
+				std::scoped_lock h{ heldLock };
+				CopyHealth::IdGone(copy.actorId, held, lifts, nobodys, npcMoves);  // (whatever had this id before)
+				held.Back(copy.actorId, { job.key.id, job.key.spawner });
+			}
+			NoteCopyIds();  // before its first kill, which may come this frame (a body back after a save)
+			RemotePlayers::SetCopies(copyByActor.size());
+			++counts.spawnsPlaced;
+			logs::info("NPCs: {} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f}){}", KeyText(job.key), copy.actorId, job.base, job.at.x, job.at.y, job.at.z,
+				job.key.IsSpawn() ? std::string{} : OursText(job.key.id));
+		}
+
+		// Puts a far copy at its runner's, its AI left running. copyLock to find its actor, and again to note its cell; never while it is moved.
+		void SnapCopy(const Work& job, Clock::time_point a_now)
+		{
+			RE::NiPointer<RE::Actor> actor;
+			{
+				std::scoped_lock l{ copyLock };
+				if (const auto it = copies.find(job.key); it != copies.end() && !it->second.mirror && it->second.mode == NpcRules::Mode::kFar && it->second.actorId != 0) {
+					actor = it->second.handle.get();
+				}
+			}
+			if (actor && actor->Is3DLoaded() && !actor->IsDead()) {
+				ActionLog::Did("move", actor);
+				actor->SetPosition(Numbers::Point(RE::NiPoint3{ job.at.x, job.at.y, job.at.z }, actor->GetPosition(), "a far copy's place"), true);  // engine-direct: the game's own placing, +6770A0
+				ActorEngine::NotePlaced(actor.get());
+				actor->SetHeading(Numbers::Angle(job.at.heading, actor->GetAngleZ(), "a far copy's heading"));
+				++counts.farSnaps;
+				bool waits = false;
+				CellKeep::Keep(actor.get(), &waits);
+				std::scoped_lock l{ copyLock };
+				if (const auto it = copies.find(job.key); it != copies.end()) {
+					it->second.cellOwed = waits;
+					it->second.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
+				}
+			}
+		}
+
+		// Keeps a copy in the cell under it (CellKeep.h). copyLock to find its actor, and again to note its cell; never while it is moved.
+		void KeepCopysCell(const Work& job)
+		{
+			RE::NiPointer<RE::Actor> actor;
+			{
+				std::scoped_lock l{ copyLock };
+				if (const auto it = copies.find(job.key); it != copies.end() && (it->second.mirror || it->second.cellOwed) && it->second.actorId != 0) {
+					actor = it->second.handle.get();
+				}
+			}
+			bool       waits = false;
+			const auto moved = actor ? CellKeep::Keep(actor.get(), &waits) : std::nullopt;
+			{
+				std::scoped_lock l{ copyLock };
+				if (const auto it = copies.find(job.key); it != copies.end()) {
+					it->second.cellOwed = it->second.cellOwed && waits;
+				}
+			}
+			if (moved) {
+				++(moved->mount ? counts.recelledMounts : counts.recelled);
+				logs::info("NPCs: copy {:08X} of {:08X}{} moved from cell {:08X} into {:08X}, the one under it", actor->GetFormID(), job.key.id,
+					moved->mount ? std::format(" (its mount {:08X})", moved->actor) : "", moved->from, moved->to);
+			}
+		}
+
+		// Reads back what a copy wears and holds. copyLock once that is read.
+		void CheckCopysGear(const Work& job, const RE::NiPointer<RE::Actor>& actor, const Protocol::NpcGear& gear)
+		{
+			// Read back what it wears and holds now, a while after it was dressed.
+			const auto shown = Gear::Check(gear, actor.get());
+			const bool magic = Gear::HoldsMagic(actor.get());
+			std::scoped_lock l{ copyLock };
+			if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID()) {
+				it->second.holdsMagic = magic;
+			}
+			if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID() && it->second.gear == gear && it->second.geared) {
+				if (!shown.Complete(it->second.gearLacks) && (!it->second.wears || it->second.wears->Complete(it->second.gearLacks))) {
+					logs::info("NPCs: copy {:08X} of {:08X} does not show its runner's gear: wears {}/{} of it, {} left on, hands {}/{}, ammo {} ({} it lacks)", actor->GetFormID(),
+						job.key.id, shown.matched, shown.named, shown.extra, shown.right ? "ok" : "differ", shown.left ? "ok" : "differ", shown.ammo ? "ok" : "differs",
+						it->second.gearLacks);
+				}
+				it->second.wears = shown;
+				if (NpcRules::RedressesHands(shown, it->second.handRedresses)) {
+					++it->second.handRedresses;
+					it->second.geared = false;  // dressed again by the next pass (only its hands change: PlanGear)
+					++counts.handRedresses;
+					logs::info("NPCs: copy {:08X} of {:08X} holds other than its runner's NPC (hands {}/{}): dressed again ({} of {})", actor->GetFormID(), job.key.id,
+						shown.right ? "ok" : "differ", shown.left ? "ok" : "differ", it->second.handRedresses, NpcRules::HAND_REDRESSES);
+				}
+			}
+		}
+
+		// Dresses a copy as its runner's NPC is. copyLock once it is dressed.
+		void DressCopy(const Work& job, Clock::time_point a_now, const RE::NiPointer<RE::Actor>& actor, const Protocol::NpcGear& gear, bool mayAdd)
+		{
+			const auto dressed = Gear::Dress(gear, mayAdd, actor.get());
+			ReadyVoice(gear, mayAdd, actor.get());
+			const bool       magic = Gear::HoldsMagic(actor.get());
+			std::scoped_lock l{ copyLock };
+			if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID() && it->second.gear == gear) {
+				it->second.holdsMagic = magic;
+				it->second.geared = true;
+				it->second.gearLacks = dressed.missing;
+				it->second.wears.reset();
+				it->second.nextWearCheck = a_now + WEAR_CHECK_AFTER;
+			}
+			counts.gearMissing += dressed.missing;
+			counts.gearSkipped += dressed.skipped;
+			counts.gearTakenOff += dressed.unequipped;
+			logs::debug("NPCs: copy {:08X} of {:08X} took off {} and put on {} of its runner's items ({} it lacks, {} left to its runner)", actor->GetFormID(), job.key.id, dressed.unequipped, dressed.equipped,
+				dressed.missing, dressed.skipped);
+		}
+
+		// A copy's gear: read back, or put on. copyLock to find its actor and its gear.
+		void TendCopysGear(const Work& job, Clock::time_point a_now)
+		{
+			RE::NiPointer<RE::Actor> actor;
+			Protocol::NpcGear        gear;
+			bool                     mayAdd = false;
+			{
+				std::scoped_lock l{ copyLock };
+				const auto       it = copies.find(job.key);
+				if (it == copies.end() || !it->second.gear || it->second.actorId == 0) {
+					return;
+				}
+				actor = it->second.handle.get();
+				gear = *it->second.gear;
+				mayAdd = it->second.spawned;
+			}
+			if (!actor || !actor->Is3DLoaded()) {
+				return;
+			}
+			if (!magicHookAsked) {
+				// The effect hook that keeps a copy from making anything here goes in with the first copy dressed, if
+				// no stand-in put it in yet.
+				magicHookAsked = true;
+				RemotePlayers::HookMagic(actor.get());
+			}
+			if (job.check) {
+				CheckCopysGear(job, actor, gear);
+			} else {
+				DressCopy(job, a_now, actor, gear, mayAdd);
+			}
+		}
+
 		// The copies: each one's actor here found (a load-order NPC's own reference, or a spawn's copy placed), whether
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
 		{
-			struct Work
-			{
-				Key                   key;
-				bool                  place = false;
-				bool                  body = false;   // ... as a body: with no scripts, killed as it stands there
-				bool                  check = false;  // read its gear back (else: dress it)
-				bool                  magicka = false;  // give back the magicka it spent here (else: its gear)
-				bool                  recell = false;   // keep it in the cell under it (CellKeep.h)
-				bool                  snap = false;     // a far copy: placed at its runner's (at), its AI left running (NpcRules::FarSnaps)
-				std::uint32_t         base = 0;
-				Protocol::PlayerState at;
-			};
 			std::vector<Work> work;
 			std::vector<std::uint32_t> openHorses;  // copies of friends' horses open to our player's press (Horses::KeepOpen)
 			std::set<std::uint32_t> horsesNear;  // horses of the load order whose copy, a friend's own, stands here (Horses::KeepUnseen)
@@ -3729,187 +3933,16 @@ namespace NpcSync
 			// and a placed actor's first update may come at once.
 			for (const auto& job : work) {
 				if (job.place) {
-					GameThread::Stage("NpcSync::PlaceActor", job.base);
-					const bool bare = NpcRules::OfLoadOrder(job.key) || job.body;
-					placingOurs = { .base = bare ? RE::TESForm::LookupByID(job.base) : nullptr };
-					const auto actor = PlaceActor(job.base, job.at);
-					const bool kept = placingOurs.kept;
-					placingOurs = {};
-					if (actor && bare && !kept) {
-						std::scoped_lock l{ copyLock };
-						const bool       empty = actor->IsDeleted();
-						RemotePlayers::TakeOut(actor, a_now, bare);
-						if (empty) {
-							// Its base's leveled list gave nobody: made deleted (+1DCBA0), and no event is sent for such a one (+2E7400).
-							logs::warn("NPCs: the game made nobody for {} (base {:08X})", KeyText(job.key), job.base);
-							if (const auto it = copies.find(job.key); it != copies.end()) {
-								it->second.placeAfter = a_now + 10s;
-							}
-							continue;
-						}
-						// The game took another way than the one read: its story's scripts may be on it. Out, and no more of them.
-						scriptsHooked = false;
-						logs::error("NPCs: the copy of {} was made without the scripts hook seeing it: taken out, and no friend's NPC whose own is elsewhere here is shown from now on, nor any body placed again",
-							KeyText(job.key));
-						continue;
-					}
-					std::scoped_lock l{ copyLock };
-					const auto       it = copies.find(job.key);
-					if (!actor) {
-						logs::warn("NPCs: the game placed no actor for {} (base {:08X})", KeyText(job.key), job.base);
-						if (it != copies.end()) {
-							it->second.placeAfter = a_now + 10s;
-						}
-						continue;
-					}
-					if (it == copies.end() || it->second.actorId != 0) {
-						RemotePlayers::TakeOut(actor, a_now, bare);  // no longer wanted, or shown already
-						continue;
-					}
-					auto& copy = it->second;
-					copy.handle = actor->GetHandle();
-					copy.actorId = actor->GetFormID();
-					Allies::LookSoon();
-					copy.takenUp = false;
-					copy.leftId = 0;  // one that left with its cell goes when it is back
-					copy.spawned = true;
-					copy.placedAt = a_now;
-					copy.placedBase = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
-					copy.geared = false;
-					copy.mirror = !job.body;
-					copy.bodyBack = job.body;
-					copy.asBody = job.body;
-					if (job.body) {
-						logs::info("NPCs: the body of {} placed again where it lay", KeyText(job.key));
-					}
-					copy.bodyAt.reset();
-					copyByActor[actor] = job.key;
-					{
-						std::scoped_lock h{ heldLock };
-						CopyHealth::IdGone(copy.actorId, held, lifts, nobodys, npcMoves);  // (whatever had this id before)
-						held.Back(copy.actorId, { job.key.id, job.key.spawner });
-					}
-					NoteCopyIds();  // before its first kill, which may come this frame (a body back after a save)
-					RemotePlayers::SetCopies(copyByActor.size());
-					++counts.spawnsPlaced;
-					logs::info("NPCs: {} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f}){}", KeyText(job.key), copy.actorId, job.base, job.at.x, job.at.y, job.at.z,
-						job.key.IsSpawn() ? std::string{} : OursText(job.key.id));
-					continue;
-				}
-				if (job.magicka) {
+					PlaceCopy(job, a_now);
+				} else if (job.magicka) {
 					GiveMagickaBack(job.key);
-					continue;
+				} else if (job.snap) {
+					SnapCopy(job, a_now);
+				} else if (job.recell) {
+					KeepCopysCell(job);
+				} else {
+					TendCopysGear(job, a_now);
 				}
-				if (job.snap) {
-					RE::NiPointer<RE::Actor> actor;
-					{
-						std::scoped_lock l{ copyLock };
-						if (const auto it = copies.find(job.key); it != copies.end() && !it->second.mirror && it->second.mode == NpcRules::Mode::kFar && it->second.actorId != 0) {
-							actor = it->second.handle.get();
-						}
-					}
-					if (actor && actor->Is3DLoaded() && !actor->IsDead()) {
-						ActionLog::Did("move", actor);
-						actor->SetPosition(Numbers::Point(RE::NiPoint3{ job.at.x, job.at.y, job.at.z }, actor->GetPosition(), "a far copy's place"), true);  // engine-direct: the game's own placing, +6770A0
-						ActorEngine::NotePlaced(actor.get());
-						actor->SetHeading(Numbers::Angle(job.at.heading, actor->GetAngleZ(), "a far copy's heading"));
-						++counts.farSnaps;
-						bool waits = false;
-						CellKeep::Keep(actor.get(), &waits);
-						std::scoped_lock l{ copyLock };
-						if (const auto it = copies.find(job.key); it != copies.end()) {
-							it->second.cellOwed = waits;
-							it->second.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
-						}
-					}
-					continue;
-				}
-				if (job.recell) {
-					RE::NiPointer<RE::Actor> actor;
-					{
-						std::scoped_lock l{ copyLock };
-						if (const auto it = copies.find(job.key); it != copies.end() && (it->second.mirror || it->second.cellOwed) && it->second.actorId != 0) {
-							actor = it->second.handle.get();
-						}
-					}
-					bool       waits = false;
-					const auto moved = actor ? CellKeep::Keep(actor.get(), &waits) : std::nullopt;
-					{
-						std::scoped_lock l{ copyLock };
-						if (const auto it = copies.find(job.key); it != copies.end()) {
-							it->second.cellOwed = it->second.cellOwed && waits;
-						}
-					}
-					if (moved) {
-						++(moved->mount ? counts.recelledMounts : counts.recelled);
-						logs::info("NPCs: copy {:08X} of {:08X}{} moved from cell {:08X} into {:08X}, the one under it", actor->GetFormID(), job.key.id,
-							moved->mount ? std::format(" (its mount {:08X})", moved->actor) : "", moved->from, moved->to);
-					}
-					continue;
-				}
-				RE::NiPointer<RE::Actor> actor;
-				Protocol::NpcGear        gear;
-				bool                     mayAdd = false;
-				{
-					std::scoped_lock l{ copyLock };
-					const auto       it = copies.find(job.key);
-					if (it == copies.end() || !it->second.gear || it->second.actorId == 0) {
-						continue;
-					}
-					actor = it->second.handle.get();
-					gear = *it->second.gear;
-					mayAdd = it->second.spawned;
-				}
-				if (!actor || !actor->Is3DLoaded()) {
-					continue;
-				}
-				if (!magicHookAsked) {
-					// The effect hook that keeps a copy from making anything here goes in with the first copy dressed, if
-					// no stand-in put it in yet.
-					magicHookAsked = true;
-					RemotePlayers::HookMagic(actor.get());
-				}
-				if (job.check) {
-					// Read back what it wears and holds now, a while after it was dressed.
-					const auto shown = Gear::Check(gear, actor.get());
-					const bool magic = Gear::HoldsMagic(actor.get());
-					std::scoped_lock l{ copyLock };
-					if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID()) {
-						it->second.holdsMagic = magic;
-					}
-					if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID() && it->second.gear == gear && it->second.geared) {
-						if (!shown.Complete(it->second.gearLacks) && (!it->second.wears || it->second.wears->Complete(it->second.gearLacks))) {
-							logs::info("NPCs: copy {:08X} of {:08X} does not show its runner's gear: wears {}/{} of it, {} left on, hands {}/{}, ammo {} ({} it lacks)", actor->GetFormID(),
-								job.key.id, shown.matched, shown.named, shown.extra, shown.right ? "ok" : "differ", shown.left ? "ok" : "differ", shown.ammo ? "ok" : "differs",
-								it->second.gearLacks);
-						}
-						it->second.wears = shown;
-						if (NpcRules::RedressesHands(shown, it->second.handRedresses)) {
-							++it->second.handRedresses;
-							it->second.geared = false;  // dressed again by the next pass (only its hands change: PlanGear)
-							++counts.handRedresses;
-							logs::info("NPCs: copy {:08X} of {:08X} holds other than its runner's NPC (hands {}/{}): dressed again ({} of {})", actor->GetFormID(), job.key.id,
-								shown.right ? "ok" : "differ", shown.left ? "ok" : "differ", it->second.handRedresses, NpcRules::HAND_REDRESSES);
-						}
-					}
-					continue;
-				}
-				const auto dressed = Gear::Dress(gear, mayAdd, actor.get());
-				ReadyVoice(gear, mayAdd, actor.get());
-				const bool       magic = Gear::HoldsMagic(actor.get());
-				std::scoped_lock l{ copyLock };
-				if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID() && it->second.gear == gear) {
-					it->second.holdsMagic = magic;
-					it->second.geared = true;
-					it->second.gearLacks = dressed.missing;
-					it->second.wears.reset();
-					it->second.nextWearCheck = a_now + WEAR_CHECK_AFTER;
-				}
-				counts.gearMissing += dressed.missing;
-				counts.gearSkipped += dressed.skipped;
-				counts.gearTakenOff += dressed.unequipped;
-				logs::debug("NPCs: copy {:08X} of {:08X} took off {} and put on {} of its runner's items ({} it lacks, {} left to its runner)", actor->GetFormID(), job.key.id, dressed.unequipped, dressed.equipped,
-					dressed.missing, dressed.skipped);
 			}
 		}
 

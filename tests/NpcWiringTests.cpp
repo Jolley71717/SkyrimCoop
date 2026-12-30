@@ -121,7 +121,7 @@ namespace
 		{ "void TendCopies(", "if(unseen||Horses::Named(key.id)){ours={};}" },
 		{ "void TendCopies(", "if(actor&&copy.spawned&&NpcRules::OfLoadOrder(key)){horsesNear.insert(key.id);}" },
 		{ "void TendCopies(", "Horses::KeepUnseen(horsesNear);" },
-		{ "void TendCopies(", "constboolbare=NpcRules::OfLoadOrder(job.key)||job.body;" },
+		{ "void PlaceCopy(", "constboolbare=NpcRules::OfLoadOrder(job.key)||job.body;" },
 		{ "void NoteCopyIds(", "constboolplaced=copy.spawned&&(NpcRules::OfLoadOrder(key)||copy.asBody);" },
 		{ "void Scan(", "constboollentToUs=borrowing&&borrowing->id==id;constboolourHorse=Horses::Name(actor.get());if(!ourHorse&&Horses::IsUnseen(id)){continue;}" },
 		{ "void Scan(", "if(FormIds::IsRuntime(id)||ourHorse){" },
