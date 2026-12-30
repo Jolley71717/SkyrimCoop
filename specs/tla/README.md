@@ -67,6 +67,7 @@ covered and what is not:
 | `SeatLoop` | One copy's seat (`SitRules::Seat::Step`, run each tick by Furniture): rounds (activate, console at 2 s, 8 s rounds, 5 s gaps, 3 rounds), stalls (6 s), out of furniture (stand, quick, free). Time in 1 s steps. The engine gets it in (+7CCDB0, +7CCEA0), stalls, gets it up; optionally its own AI gets it up or sits it elsewhere. | `ActsBounded`: while its runner's sit does not change, the rule asks the engine for a few acts at most. |
 | `Body` | One copy's body: the engine's part (controller state and wanted state, the graph's jump, the swimming bit, sit state, the furniture's reservation) and ours (who drives, what we ask), with the friend's states late, lost or in bursts, rejoins, saves and leaving. Its steps and time limits are rows of `BodyTable.tla`. | `NoTwoDrivers`, `NotAskedInAir`, `NotAskedInJump`, `LeftSeatIsFree`, `OncePerCrossing` (one start or stop of the swim for each its friend's word brings), `StepsAreTheTables`, `RideEndsByGettingOff`; in the end: `LimitsEnd` (a jump, a swim bit without the swim, a wanting, a getting in or up ends), `SeatIsDoneOrGivenUp`, `SettlesTogether`. |
 | `QuestReset` | The quests' host-reset barrier: the host's loads, resets owed by each game, their echoes, reports under way, late joiners, a friend's loading screen (messages are heard, `Frame` does nothing). Merging a quest's entries is not modelled, nor the host's 10 s give-up on an echo. | `BookIsOfOneWorld`, `NoWordCrosses`; at rest `ReportsTakenAtRest`, `OneWorldAtRest`. |
+| `BlackBook` | One player's way into Apocrypha and home: the game's book script and the alias that holds its reader, the way-home marker, our moves to a friend, the holding and letting go of a reader (`Apocrypha.cpp`, `ApocryphaRules.h`), saves and loads at any moment, in a session or alone. Miraak's summit is not modelled. | `NoDeadEnd`: once nothing is under way, whoever is in Apocrypha is taken home by the book, and nobody stands in the cell of markers. `ControlsAreBack`. `ComesRight`: a save that was already stuck comes right by itself. |
 
 **`Body_Engine` is the design, not the code as it is.** It passes for a body the engine moves in the air, whose horse is
 never moved in a way that ends the ride, and whose seat is let go of by the engine's own function. The `Body_Old` models
@@ -166,6 +167,14 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | QuestReset_NoBarrier | violates BookIsOfOneWorld (before the barrier) | 6 steps |
 | QuestReset_TwoLoads | violates ReportsTakenAtRest (F11) | 17 steps |
 | QuestReset_FixTwoLoads | pass | 106,667 |
+| BlackBook_Calm | pass | 546 |
+| BlackBook_Follow | violates NoDeadEnd (0.8.6; seen in a game) | 3 steps |
+| BlackBook_FixFollow | pass | 34,356 |
+| BlackBook_OtherWay | violates NoDeadEnd (0.8.6; seen in a game) | 4 steps |
+| BlackBook_SlowExit | violates NoDeadEnd (0.8.6) | 8 steps |
+| BlackBook_OldSave | violates ComesRight (0.8.6; seen in a game) | 4 steps |
+| BlackBook_NoQuest | violates NoDeadEnd (0.8.6) | 8 steps |
+| BlackBook_Fix, BlackBook_FixOldSave, BlackBook_FixNoQuest | pass | in the run's own table |
 
 ## Findings
 

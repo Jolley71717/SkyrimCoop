@@ -18,7 +18,8 @@
 (* first; who is in Apocrypha and not held is held, in a session only; who *)
 (* is held and has been away for 30 s of play is let go of.                *)
 (*                                                                          *)
-(* Not here: Miraak's summit, where nobody is held until his book rises;   *)
+(* Not here: Miraak's summit and the ride there, where nobody is held      *)
+(* until his book rises;                                                   *)
 (* the crash or the refusal of a save's load, which is no order of events. *)
 (***************************************************************************)
 EXTENDS Naturals
@@ -30,6 +31,7 @@ CONSTANTS
     BookFrees,    \* the book is one that gives the controls back
     QuestRuns,    \* the books' quest runs, begun by the main story on Solstheim: else a save does not keep whom its alias holds
     HoldsAlone,   \* fix: who is not held is held without a session too
+    Waits,        \* fix: nobody is held or let go of while the book's script is at work (it holds the controls)
     MendsMarker,  \* fix: in Apocrypha with the marker in limbo, it is put at a place on Solstheim
     MendsPlace,   \* fix: a player who stands in limbo is moved to a place on Solstheim
     Broken        \* begins in a save that is already stuck
@@ -113,13 +115,13 @@ TakenIn ==
 
 (* Reader::Look, kHold *)
 AskHold ==
-    /\ (session \/ HoldsAlone) /\ place = "apo" /\ ~held /\ ask = "none"
+    /\ (session \/ HoldsAlone) /\ place = "apo" /\ ~held /\ ask = "none" /\ (Waits => step = "idle")
     /\ ask' = "hold"
     /\ UNCHANGED <<place, marker, held, ctrl, step, session, save>>
 
 (* Reader::Look, kLetGo after AWAY *)
 AskLetGo ==
-    /\ held /\ place # "apo" /\ ask = "none" /\ (SlowExit \/ step = "idle")
+    /\ held /\ place # "apo" /\ ask = "none" /\ (SlowExit \/ step = "idle") /\ (Waits => step = "idle")
     /\ ask' = "letgo"
     /\ UNCHANGED <<place, marker, held, ctrl, step, session, save>>
 
