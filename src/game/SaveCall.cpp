@@ -1,6 +1,7 @@
 #include "game/SaveCall.h"
 
 #include "MainThread.h"
+#include "game/GameThread.h"
 #include "game/HookTarget.h"
 #include "game/SaveRound.h"
 
@@ -27,8 +28,10 @@ namespace SaveCall
 				before();
 			} catch (const std::exception& e) {
 				logs::error("Save: what must not be in the save could not all be taken out: {}", e.what());
+				GameThread::SaveFailed();
 			} catch (...) {
 				logs::error("Save: what must not be in the save could not all be taken out");
+				GameThread::SaveFailed();
 			}
 		}
 		void After()

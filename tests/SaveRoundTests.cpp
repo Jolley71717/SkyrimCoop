@@ -2,6 +2,7 @@
 
 #include "SourceTree.h"
 #include "game/SaveRound.h"
+#include "game/SaveTrouble.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -54,4 +55,54 @@ TEST("save round: both of the game's calls that write a save go through it")
 	CHECK(code.contains("returnThrough(nextOther,a_game,a_file);"));
 	CHECK(code.contains("returnround.Around(Before,[&]{returna_next(a_game,a_file);},After);"));
 	CHECK(code.contains("returnafter&&round.Inside()&&MainThread::IsMain();"));  // placed only where it is taken out again
+}
+
+TEST("save trouble: the player is told once for a save that something failed in, and of no failure outside one")
+{
+	SaveTrouble trouble;
+	trouble.Failed();  // a part of the tick, no save's
+	trouble.Begun();
+	CHECK(!trouble.Over());
+	trouble.Begun();
+	trouble.Failed();
+	trouble.Failed();
+	CHECK(trouble.Over());
+	CHECK(!trouble.Over());  // once
+	trouble.Failed();        // after it
+	trouble.Begun();
+	CHECK(!trouble.Over());
+	// Two saves with no frame between them: the first one's is not forgotten, and said once.
+	trouble.Begun();
+	trouble.Failed();
+	trouble.Begun();
+	CHECK(trouble.Over());
+	CHECK(!trouble.Over());
+}
+
+TEST("save trouble, the game side: a failed part and a record that could not be written say so, and the frame after tells the player")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	const auto over = main.find("if (GameThread::SaveOver()) {");
+	REQUIRE(over != std::string::npos);
+	CHECK(main.find("Text::Get(\"notice.save_trouble\")", over) != std::string::npos);
+	const auto save = main.find("case SKSE::MessagingInterface::kSaveGame:");
+	REQUIRE(save != std::string::npos);
+	CHECK(main.find("GameThread::SaveBegun();", save) < main.find("GameThread::Part(", save));
+	const auto thread = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/GameThread.cpp"));
+	const auto failed = thread.find("void PartFailed(");
+	REQUIRE(failed != std::string::npos);
+	CHECK(thread.find("SaveFailed();", failed) < thread.find("try {", failed));
+	std::size_t records = 0;
+	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
+		for (auto at = code.find("\"Co-save: could not "); at != std::string::npos; at = code.find("\"Co-save: could not ", at + 1)) {
+			++records;
+			const auto next = code.find('\n', at) + 1;
+			if (!code.substr(code.find_first_not_of('\t', next)).starts_with("GameThread::SaveFailed();")) {
+				Test::Fail(__FILE__, __LINE__, name + ": a record that could not be written, and the player hears nothing");
+			}
+		}
+	}
+	CHECK(records >= 25);
 }

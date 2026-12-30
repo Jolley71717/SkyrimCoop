@@ -3,6 +3,7 @@
 #include "SourceTree.h"
 #include "game/LoadRules.h"
 
+#include <algorithm>
 #include <format>
 #include <regex>
 #include <set>
@@ -371,6 +372,50 @@ TEST("lists: every record of the co-save is written, read by its tag and forgott
 	});
 	CHECK(tags > 20);
 	CHECK(reads == tags);
+	// Each is read under a guard of its own, so one that fails costs the ones after it nothing.
+	const auto each = load.find("while (a_intf->GetNextRecordInfo(type, version, length)) {\n\t\t\tReadRecord(type, [&] {\n");
+	REQUIRE(each != std::string::npos);
+	const auto end = load.find("\n\t\t\t});\n", each);
+	CHECK(load.substr(0, each).find("ReadCoSave") == std::string::npos);
+	CHECK(load.substr((std::min)(end, load.size())).find("::") == std::string::npos);
+	const auto one = Body(main, "void ReadRecord(");
+	CHECK(one.contains("} catch (const std::exception& e) {"));
+	CHECK(one.contains("} catch (...) {"));
+}
+
+// A reader that fails on its way, or whose record is short, leaves what costs nobody a thing: that is taken first.
+TEST("lists: what a reader of the co-save takes for true before it has read to the end")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto first = [&](const char* a_file, const char* a_head, std::string_view a_safe) {
+		const auto body = Body(Source(*root, a_file), a_head);
+		const auto safe = body.find(a_safe);
+		const auto read = body.find("ReadRecordData(");
+		if (safe == std::string::npos || read == std::string::npos || safe > read) {
+			Test::Fail(__FILE__, __LINE__, std::format("{}: {} is not said before anything is read", a_file, a_safe));
+		}
+	};
+	first("src/game/LootSync.cpp", "void ReadCoSave(", "loadedUnread = true;");
+	first("src/game/LootSync.cpp", "void ReadCoSaveOut(", "loadedOutThere = true;");
+	first("src/game/DropSync.cpp", "void ReadNames(", "loadedNamesShort = true;");
+	first("src/game/SharedRolls.cpp", "void ReadGiftsCoSave(", "book.TouchedAre({}, true);");
+	first("src/game/QuestGifts.cpp", "void ReadCoSave(", "recordLost = true;");
+	first("src/game/HouseChests.cpp", "void ReadOwed(", "toPlayer.clear();");
+	// ... and what is written is made whole before its record is opened.
+	const auto drops = Source(*root, "src/game/DropSync.cpp");
+	const auto owed = Body(drops, "void WriteOwed(");
+	const auto opened = owed.find("Write(a_intf, COSAVE_OWED");
+	REQUIRE(opened != std::string::npos);
+	for (const std::string_view made : { "Protocol::DropToSave(", "DropRules::NamesToBytes(", "DropRules::MadeToBytes(" }) {
+		CHECK(owed.find(made) < opened);
+		CHECK(owed.find(made, opened) == std::string::npos);
+	}
+	const auto record = Body(drops, "void WriteCoSave(");
+	CHECK(record.find("record.Save()") < record.find("Write(a_intf, COSAVE_DROPS"));
+	const auto whole = record.find("if (whole) {");
+	REQUIRE(whole != std::string::npos);
+	CHECK(record.find("saves.Written(") > whole);  // friends let go of nothing this save may lack
 }
 
 TEST("load: one the game refuses leaves the world, and nothing is done after it")

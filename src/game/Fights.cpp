@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "game/FightRules.h"
+#include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
@@ -414,6 +415,7 @@ namespace Fights
 		if (!who.empty() && (!a_intf->OpenRecord(COSAVE_FIGHTS, COSAVE_FIGHTS_VERSION) ||
 								!a_intf->WriteRecordData(who.data(), static_cast<std::uint32_t>(who.size() * sizeof(std::uint32_t))))) {
 			logs::warn("Co-save: could not write which boss is still to be told of his fight");
+			GameThread::SaveFailed();
 		}
 	}
 

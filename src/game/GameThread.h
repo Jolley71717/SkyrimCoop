@@ -101,4 +101,10 @@ namespace GameThread
 	[[nodiscard]] bool Broken();
 	// A session begins or is over: failures are counted and said afresh.
 	void ForgetFailures();
+
+	// A save (SaveTrouble.h): it begins; something of it failed (a part's failure says so itself); it is over, and whether the player
+	// is to be told that something did.
+	void               SaveBegun();
+	void               SaveFailed();
+	[[nodiscard]] bool SaveOver();
 }

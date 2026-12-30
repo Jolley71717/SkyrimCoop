@@ -187,7 +187,8 @@ TEST("tick: every module's turn at a load, a new game, a save, the game's reset 
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
 	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
 	// What is asked in passing there and changes nothing: no module's turn.
-	const std::vector<std::string> asked{ "HangWatch::SetSaveOrLoad", "NewGame::InOpening", "LocalPlayer::InWorld", "UI::GetSingleton", "Session::Active", "WorldRecord::Hosts" };
+	const std::vector<std::string> asked{ "HangWatch::SetSaveOrLoad", "NewGame::InOpening", "LocalPlayer::InWorld", "UI::GetSingleton", "Session::Active", "WorldRecord::Hosts",
+		"GameThread::SaveBegun" };
 	static const std::regex call{ R"((\w+)::(\w+)\()" };
 	static const std::regex guard{ R"re(GameThread::Part\("(\w+::\w+)", \[&\] \{(.*)\}\);)re" };
 	const auto calls = [&](const std::string& a_text) {
@@ -242,6 +243,7 @@ TEST("tick: every module's turn at a load, a new game, a save, the game's reset 
 	look(Body(main, "void WatchNewWorld()"), "the main menu after a world", 4);
 	look(Body(main, "void OnRevert("), "the game reset", 51);
 	look(said("case SKSE::MessagingInterface::kSaveGame:"), "a save", 19);
+	look(Body(main, "void OnSave("), "the co-save, written", 18);
 	look(Body(session, "void OtherGone("), "another player gone", 16);
 	// Seen when it is missing, when one guard holds another call too, another's alone, the same one twice, and none.
 	std::size_t guarded = 0;

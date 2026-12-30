@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/EntryHook.h"
+#include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/PuzzleStates.h"
 #include "game/QuestSync.h"
@@ -724,10 +725,12 @@ namespace WorldRecord
 		});
 		if (!a_intf->OpenRecord(COSAVE_WORLD, version)) {
 			logs::warn("Co-save: could not open the world's record");
+			GameThread::SaveFailed();
 			return;
 		}
 		if (!a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write the world's record");
+			GameThread::SaveFailed();
 			return;
 		}
 		logs::info("Co-save: the world's record written ({} door(s), {} trap(s), {} trigger area(s), {} piece(s) uses moved, {} puzzle(s), {} bytes)", doors, traps, areas, pieces, puzzles, bytes.size());

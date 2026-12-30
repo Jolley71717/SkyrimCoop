@@ -1349,6 +1349,7 @@ TEST("house: what a chest and our player owe each other goes into the save and c
 	CHECK(toChest.Size() == 1u);
 	for (std::size_t n = 0; n < bytes.size(); ++n) {
 		CHECK(!HouseRules::OwedFrom(std::span{ bytes }.first(n), same, toPlayer, toChest));
-		CHECK(toPlayer.Size() + toChest.Size() == 0u);
+		CHECK(toPlayer.Size() == (n >= sizeof(std::uint32_t) + player.Bytes().size() ? player.Size() : 0u));  // whole, or none of it
+		CHECK(toChest.Size() == 0u);
 	}
 }

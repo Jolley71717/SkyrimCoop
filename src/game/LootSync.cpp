@@ -2149,6 +2149,7 @@ namespace LootSync
 		}
 		if (!a_intf->OpenRecord(COSAVE_KEPT, COSAVE_KEPT_VERSION)) {
 			logs::warn("Co-save: could not open the record of the containers that keep our player's things");
+			GameThread::SaveFailed();
 			return;
 		}
 		a_intf->WriteRecordData(all.data(), static_cast<std::uint32_t>(all.size() * sizeof(RE::FormID)));
@@ -2161,9 +2162,9 @@ namespace LootSync
 			return;
 		}
 		std::vector<RE::FormID> all(a_length / sizeof(RE::FormID));
-		if (a_intf->ReadRecordData(all.data(), a_length) != a_length) {
-			logs::warn("Co-save: the record of the containers that keep our player's things ended early");
-			return;
+		if (const auto read = a_intf->ReadRecordData(all.data(), a_length); read != a_length) {
+			all.resize((std::min<std::size_t>)(read / sizeof(RE::FormID), all.size()));
+			logs::warn("Co-save: the record of the containers that keep our player's things ended early: {} of {} read", all.size(), a_length / sizeof(RE::FormID));
 		}
 		std::lock_guard guard{ keptLock };
 		for (const auto saved : all) {
@@ -2193,43 +2194,58 @@ namespace LootSync
 		// Our moves the session has not numbered yet: this save holds them, and the ledger's number does not say so.
 		auto       stillOut = ledger.StillOut();
 		const auto outCount = stillOut.size();
-		HouseChests::Settled(stillOut);  // its record, written after this, leaves out what this one holds
-		saveBook.Note(std::exchange(savingName, {}), mark, stillOut);
+		// Each record in a guard of its own, its bytes made before it is opened.
+		GameThread::Part("Loot: what this run remembers of a save", [&] {
+			HouseChests::Settled(stillOut);  // its record, written after this, leaves out what this one holds
+			saveBook.Note(std::exchange(savingName, {}), mark, stillOut);
+		});
 		// Into the save too, for a game started anew: also when there are none, so that is known.
-		if (mark.logId != 0 || waiting.Size() != 0 || outCount != 0) {
+		GameThread::Part("Loot: our moves on their way, into a save", [&] {
+			if (mark.logId == 0 && waiting.Size() == 0 && outCount == 0) {
+				return;
+			}
 			const auto bytes = LootSaveRecord::Write({ mark.logId, mark.next, LootSaveRecord::Owner(Identity::Get(), mark.logId), std::move(stillOut) });
 			if (!a_intf->OpenRecord(COSAVE_OUT, LootSaveRecord::VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 				logs::warn("Co-save: could not write the record of our moves of loot still on their way");
+				GameThread::SaveFailed();
 			} else if (outCount != 0) {
 				logs::info("Co-save: {} move(s) of loot of ours still on their way written into the save (ledger at {})", outCount, mark.next);
 			}
-		}
+		});
 		if (mark.logId == 0 && waiting.Size() == 0) {
 			return;  // a world that never was in a session
-		}
-		if (!a_intf->OpenRecord(COSAVE_LOOT, LootWaitRecord::VERSION)) {
-			logs::warn("Co-save: could not open the loot record");
-			return;
 		}
 		std::vector<LootEntry> held;
 		waiting.ForEach([&](const LootEntry& a_move) { held.push_back(a_move); });
 		const auto written = LootWaitRecord::Write({ mark.logId, mark.next, held });
+		if (!a_intf->OpenRecord(COSAVE_LOOT, LootWaitRecord::VERSION)) {
+			logs::warn("Co-save: could not open the loot record");
+			GameThread::SaveFailed();
+			return;
+		}
 		if (!a_intf->WriteRecordData(written.data(), static_cast<std::uint32_t>(written.size()))) {
 			logs::warn("Co-save: could not write the loot record");
+			GameThread::SaveFailed();
 			return;
 		}
 		logs::info("Co-save: loot ledger written (next {}, {} move(s) waiting)", mark.next, held.size());
 		// The houses of those moves, in a record of their own: an older version leaves it, and reads the one above as before.
-		const auto houses = LootRules::HousesOf(held);
-		if (!houses.empty() && (!a_intf->OpenRecord(COSAVE_HOUSES, COSAVE_HOUSES_VERSION) ||
-								   !a_intf->WriteRecordData(houses.data(), static_cast<std::uint32_t>(houses.size() * sizeof(LootRules::MoveHouse))))) {
-			logs::warn("Co-save: could not write the houses of the moves of loot that wait");
-		}
+		GameThread::Part("Loot: the houses of what waits, into a save", [&] {
+			const auto houses = LootRules::HousesOf(held);
+			if (!houses.empty() && (!a_intf->OpenRecord(COSAVE_HOUSES, COSAVE_HOUSES_VERSION) ||
+									   !a_intf->WriteRecordData(houses.data(), static_cast<std::uint32_t>(houses.size() * sizeof(LootRules::MoveHouse))))) {
+				logs::warn("Co-save: could not write the houses of the moves of loot that wait");
+				GameThread::SaveFailed();
+			}
+		});
 		// And the lives of their holders, the same way.
-		const auto lives = LootWaitRecord::WriteLives(held);
-		if (!lives.empty() && (!a_intf->OpenRecord(COSAVE_LIVES, LootWaitRecord::LIVES_VERSION) || !a_intf->WriteRecordData(lives.data(), static_cast<std::uint32_t>(lives.size())))) {
-			logs::warn("Co-save: could not write the lives of the moves of loot that wait");
-		}
+		GameThread::Part("Loot: the lives of what waits, into a save", [&] {
+			const auto lives = LootWaitRecord::WriteLives(held);
+			if (!lives.empty() && (!a_intf->OpenRecord(COSAVE_LIVES, LootWaitRecord::LIVES_VERSION) || !a_intf->WriteRecordData(lives.data(), static_cast<std::uint32_t>(lives.size())))) {
+				logs::warn("Co-save: could not write the lives of the moves of loot that wait");
+				GameThread::SaveFailed();
+			}
+		});
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2238,6 +2254,7 @@ namespace LootSync
 		loadedMark.reset();
 		loadedWaiting.clear();
 		loadedPlaces.clear();
+		loadedUnread = true;  // until it is read to its end
 		std::vector<std::uint8_t> bytes;
 		if (a_length <= LootWaitRecord::MAX_BYTES) {  // before anything is read or held
 			bytes.resize(a_length);
@@ -2245,7 +2262,6 @@ namespace LootSync
 		}
 		const auto record = LootWaitRecord::Read(a_version, bytes);
 		if (!record) {
-			loadedUnread = true;
 			logs::warn("Co-save: a loot record that can't be read (version {}, {} bytes); this world asks the session for every move", a_version, a_length);
 			return;
 		}
@@ -2268,6 +2284,7 @@ namespace LootSync
 			loadedPlaces.push_back(static_cast<std::uint32_t>(i));
 		}
 		loadedMark = mark;
+		loadedUnread = false;
 		logs::info("Co-save: this save's loot ledger is at {} with {} move(s) waiting{}", mark.next, loadedWaiting.size(),
 			lacking ? std::format(" ({} of a plugin no longer loaded dropped)", lacking) : "");
 	}
@@ -2309,13 +2326,14 @@ namespace LootSync
 		std::lock_guard guard{ stateLock };
 		loadedOutThere = true;
 		loadedOut.reset();
-		std::vector<std::uint8_t> bytes;
+		std::optional<LootSaveRecord::Record> read;
+		std::vector<std::uint8_t>             bytes;
 		if (a_version != 0 && a_version <= LootSaveRecord::VERSION && a_length <= LootSaveRecord::MAX_BYTES) {  // before anything is read or held
 			bytes.resize(a_length);
 			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
-			loadedOut = LootSaveRecord::Read(a_version, bytes);
+			read = LootSaveRecord::Read(a_version, bytes);
 		}
-		if (!loadedOut) {
+		if (!read) {
 			logs::warn("Co-save: a record of our moves of loot still on their way that can't be read (version {}, {} bytes)", a_version, a_length);
 			return;
 		}
@@ -2325,13 +2343,14 @@ namespace LootSync
 			RE::FormID id = 0;
 			return a_saved != 0 && a_intf->ResolveFormID(a_saved, id) ? id : 0;
 		};
-		for (auto& move : loadedOut->moves) {
+		for (auto& move : read->moves) {
 			move.holderId = move.spawner != 0 && FormIds::IsRuntime(move.holderId) ? move.holderId : now(move.holderId);
 			move.itemId = now(move.itemId);
 			move.stolenFrom = now(move.stolenFrom);
 			move.life = LootEntry::ANY_LIFE;  // as above
 			move.house = now(move.house);
 		}
+		loadedOut = std::move(read);
 		logs::info("Co-save: {} move(s) of loot of ours were still on their way as this save was made (ledger at {})", loadedOut->moves.size(), loadedOut->next);
 	}
 

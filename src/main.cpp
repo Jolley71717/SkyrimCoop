@@ -441,6 +441,12 @@ namespace
 		if (saving) {
 			saving = false;
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
+			if (GameThread::SaveOver()) {
+				GameThread::Part("word of a save's trouble", [] {
+					logs::warn("Save: something of ours failed while it was made: our player is told to keep the older one");
+					RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.save_trouble").c_str());
+				});
+			}
 		}
 		GameThread::Part("BugReport::Frame", [&] { BugReport::Frame(); });
 		// Work other threads handed to the main thread (the developer channel's commands, Papyrus callbacks), first.
@@ -688,6 +694,7 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
 			saving = true;
+			GameThread::SaveBegun();
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kSave);
 			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
 			// The opening saves by itself (its own RequestSave and RequestAutoSave): said apart from a player's.
@@ -735,24 +742,38 @@ namespace
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
-		RemotePlayers::WriteCoSave(a_intf);
-		LootSync::WriteCoSave(a_intf);
-		DropSync::WriteCoSave(a_intf);
-		QuestSync::WriteCoSave(a_intf);
-		SharedRolls::WriteCoSave(a_intf);
-		QuestSync::WriteCaughtUp(a_intf);
-		Keeps::WriteCoSave(a_intf);
-		LootSync::WriteKept(a_intf);
-		HouseChests::WriteCoSave(a_intf);
-		Altars::WriteCoSave(a_intf);
-		Crossings::WriteCoSave(a_intf);
-		Held::WriteCoSave(a_intf);
-		ControlsBack::WriteCoSave(a_intf);
-		Fights::WriteCoSave(a_intf);
-		QuestGifts::WriteCoSave(a_intf);
-		WorldRecord::WriteCoSave(a_intf);
-		NpcSync::WriteCoSave(a_intf);
-		PutBy::WriteCoSave(a_intf);
+		GameThread::Part("RemotePlayers::WriteCoSave", [&] { RemotePlayers::WriteCoSave(a_intf); });
+		GameThread::Part("LootSync::WriteCoSave", [&] { LootSync::WriteCoSave(a_intf); });
+		GameThread::Part("DropSync::WriteCoSave", [&] { DropSync::WriteCoSave(a_intf); });
+		GameThread::Part("QuestSync::WriteCoSave", [&] { QuestSync::WriteCoSave(a_intf); });
+		GameThread::Part("SharedRolls::WriteCoSave", [&] { SharedRolls::WriteCoSave(a_intf); });
+		GameThread::Part("QuestSync::WriteCaughtUp", [&] { QuestSync::WriteCaughtUp(a_intf); });
+		GameThread::Part("Keeps::WriteCoSave", [&] { Keeps::WriteCoSave(a_intf); });
+		GameThread::Part("LootSync::WriteKept", [&] { LootSync::WriteKept(a_intf); });
+		GameThread::Part("HouseChests::WriteCoSave", [&] { HouseChests::WriteCoSave(a_intf); });
+		GameThread::Part("Altars::WriteCoSave", [&] { Altars::WriteCoSave(a_intf); });
+		GameThread::Part("Crossings::WriteCoSave", [&] { Crossings::WriteCoSave(a_intf); });
+		GameThread::Part("Held::WriteCoSave", [&] { Held::WriteCoSave(a_intf); });
+		GameThread::Part("ControlsBack::WriteCoSave", [&] { ControlsBack::WriteCoSave(a_intf); });
+		GameThread::Part("Fights::WriteCoSave", [&] { Fights::WriteCoSave(a_intf); });
+		GameThread::Part("QuestGifts::WriteCoSave", [&] { QuestGifts::WriteCoSave(a_intf); });
+		GameThread::Part("WorldRecord::WriteCoSave", [&] { WorldRecord::WriteCoSave(a_intf); });
+		GameThread::Part("NpcSync::WriteCoSave", [&] { NpcSync::WriteCoSave(a_intf); });
+		GameThread::Part("PutBy::WriteCoSave", [&] { PutBy::WriteCoSave(a_intf); });
+	}
+
+	// One record of the co-save, read under a guard of its own: should it fail, SKSE passes over what is left of it, and the next is
+	// read whole. Each reader takes first what is safe should it not come to its end.
+	template <class F>
+	void ReadRecord(std::uint32_t a_type, F&& a_read)
+	{
+		try {
+			a_read();
+		} catch (const std::exception& e) {
+			logs::error("Co-save: the record {:08X} failed as it was read: {}", a_type, e.what());
+		} catch (...) {
+			logs::error("Co-save: the record {:08X} failed as it was read", a_type);
+		}
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -761,66 +782,68 @@ namespace
 		std::uint32_t version = 0;
 		std::uint32_t length = 0;
 		while (a_intf->GetNextRecordInfo(type, version, length)) {
-			if (type == RemotePlayers::COSAVE_STANDINS) {
-				RemotePlayers::ReadCoSave(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_LOOT) {
-				ControlsBack::WasShared();  // written only for a world that was in a session, by older versions too
-				LootSync::ReadCoSave(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_HOUSES) {
-				LootSync::ReadCoSaveHouses(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_LIVES) {
-				LootSync::ReadCoSaveLives(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_OUT) {
-				LootSync::ReadCoSaveOut(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_DROPS) {
-				DropSync::ReadCoSave(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_OWED) {
-				DropSync::ReadOwed(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_NAMES) {
-				DropSync::ReadNames(a_intf, version, length);
-			} else if (type == DropSync::COSAVE_MADE) {
-				DropSync::ReadMade(a_intf, version, length);
-			} else if (type == QuestSync::COSAVE_RUNS) {
-				QuestSync::ReadCoSave(a_intf, version, length);
-			} else if (type == SharedRolls::COSAVE_HARDER) {
-				SharedRolls::ReadCoSave(a_intf, version, length);
-			} else if (type == SharedRolls::COSAVE_GIFTS) {
-				SharedRolls::ReadGiftsCoSave(a_intf, version, length);
-			} else if (type == QuestSync::COSAVE_CAUGHT_UP) {
-				QuestSync::ReadCaughtUp(a_intf, version, length);
-			} else if (type == Keeps::COSAVE_KEEPS) {
-				Keeps::ReadCoSave(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_KEPT) {
-				LootSync::ReadKept(a_intf, version, length);
-			} else if (type == HouseChests::COSAVE_CHESTS) {
-				HouseChests::ReadCoSave(a_intf, version, length);
-			} else if (type == HouseChests::COSAVE_OWED) {
-				HouseChests::ReadOwed(a_intf, version, length);
-			} else if (type == Altars::COSAVE_ALTARS) {
-				Altars::ReadCoSave(a_intf, version, length);
-			} else if (type == Crossings::COSAVE_CROSSINGS) {
-				Crossings::ReadCoSave(a_intf, version, length);
-			} else if (type == Held::COSAVE_HELD) {
-				Held::ReadCoSave(a_intf, version, length);
-			} else if (type == ControlsBack::COSAVE_CONTROLS) {
-				ControlsBack::ReadCoSave(a_intf, version, length);
-			} else if (type == ControlsBack::COSAVE_SHARED) {
-				ControlsBack::ReadShared(a_intf, version, length);
-			} else if (type == Fights::COSAVE_FIGHTS) {
-				Fights::ReadCoSave(a_intf, version, length);
-			} else if (type == QuestGifts::COSAVE_GIFTS) {
-				QuestGifts::ReadCoSave(a_intf, version, length);
-			} else if (type == WorldRecord::COSAVE_WORLD) {
-				WorldRecord::ReadCoSave(a_intf, version, length);
-			} else if (type == NpcSync::COSAVE_HOMES) {
-				NpcSync::ReadCoSave(a_intf, version, length);
-			} else if (type == NpcSync::COSAVE_STOPS) {
-				NpcSync::ReadStops(a_intf, version, length);
-			} else if (type == PutBy::COSAVE_PUT_BY) {
-				PutBy::ReadCoSave(a_intf, version, length);
-			} else {
-				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
-			}
+			ReadRecord(type, [&] {
+				if (type == RemotePlayers::COSAVE_STANDINS) {
+					RemotePlayers::ReadCoSave(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_LOOT) {
+					ControlsBack::WasShared();  // written only for a world that was in a session, by older versions too
+					LootSync::ReadCoSave(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_HOUSES) {
+					LootSync::ReadCoSaveHouses(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_LIVES) {
+					LootSync::ReadCoSaveLives(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_OUT) {
+					LootSync::ReadCoSaveOut(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_DROPS) {
+					DropSync::ReadCoSave(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_OWED) {
+					DropSync::ReadOwed(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_NAMES) {
+					DropSync::ReadNames(a_intf, version, length);
+				} else if (type == DropSync::COSAVE_MADE) {
+					DropSync::ReadMade(a_intf, version, length);
+				} else if (type == QuestSync::COSAVE_RUNS) {
+					QuestSync::ReadCoSave(a_intf, version, length);
+				} else if (type == SharedRolls::COSAVE_HARDER) {
+					SharedRolls::ReadCoSave(a_intf, version, length);
+				} else if (type == SharedRolls::COSAVE_GIFTS) {
+					SharedRolls::ReadGiftsCoSave(a_intf, version, length);
+				} else if (type == QuestSync::COSAVE_CAUGHT_UP) {
+					QuestSync::ReadCaughtUp(a_intf, version, length);
+				} else if (type == Keeps::COSAVE_KEEPS) {
+					Keeps::ReadCoSave(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_KEPT) {
+					LootSync::ReadKept(a_intf, version, length);
+				} else if (type == HouseChests::COSAVE_CHESTS) {
+					HouseChests::ReadCoSave(a_intf, version, length);
+				} else if (type == HouseChests::COSAVE_OWED) {
+					HouseChests::ReadOwed(a_intf, version, length);
+				} else if (type == Altars::COSAVE_ALTARS) {
+					Altars::ReadCoSave(a_intf, version, length);
+				} else if (type == Crossings::COSAVE_CROSSINGS) {
+					Crossings::ReadCoSave(a_intf, version, length);
+				} else if (type == Held::COSAVE_HELD) {
+					Held::ReadCoSave(a_intf, version, length);
+				} else if (type == ControlsBack::COSAVE_CONTROLS) {
+					ControlsBack::ReadCoSave(a_intf, version, length);
+				} else if (type == ControlsBack::COSAVE_SHARED) {
+					ControlsBack::ReadShared(a_intf, version, length);
+				} else if (type == Fights::COSAVE_FIGHTS) {
+					Fights::ReadCoSave(a_intf, version, length);
+				} else if (type == QuestGifts::COSAVE_GIFTS) {
+					QuestGifts::ReadCoSave(a_intf, version, length);
+				} else if (type == WorldRecord::COSAVE_WORLD) {
+					WorldRecord::ReadCoSave(a_intf, version, length);
+				} else if (type == NpcSync::COSAVE_HOMES) {
+					NpcSync::ReadCoSave(a_intf, version, length);
+				} else if (type == NpcSync::COSAVE_STOPS) {
+					NpcSync::ReadStops(a_intf, version, length);
+				} else if (type == PutBy::COSAVE_PUT_BY) {
+					PutBy::ReadCoSave(a_intf, version, length);
+				} else {
+					logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
+				}
+			});
 		}
 	}
 

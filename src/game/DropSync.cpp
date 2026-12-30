@@ -2198,9 +2198,16 @@ namespace DropSync
 	namespace
 	{
 		template <class T>
-		void Put(SKSE::SerializationInterface* a_intf, const T& a_value)
+		void Put(std::vector<std::uint8_t>& a_bytes, const T& a_value)
 		{
-			a_intf->WriteRecordData(&a_value, sizeof(T));
+			const auto at = a_bytes.size();
+			a_bytes.resize(at + sizeof(T));
+			std::memcpy(a_bytes.data() + at, &a_value, sizeof(T));
+		}
+		// A record of the co-save, its bytes made before it is opened: nothing can fail between the two.
+		bool Write(SKSE::SerializationInterface* a_intf, std::uint32_t a_type, std::uint32_t a_version, const std::vector<std::uint8_t>& a_bytes)
+		{
+			return a_intf->OpenRecord(a_type, a_version) && a_intf->WriteRecordData(a_bytes.data(), static_cast<std::uint32_t>(a_bytes.size()));
 		}
 		template <class T>
 		bool Get(SKSE::SerializationInterface* a_intf, T& a_value)
@@ -2211,7 +2218,8 @@ namespace DropSync
 
 	// Our items without a place in the save's world, whole, in a record of their own: an older game passes over it.
 	// Then the names of their forms, in one more record (COSAVE_NAMES), which 0.3.3 passes over: it reads the first as ever.
-	void WriteOwed(SKSE::SerializationInterface* a_intf)
+	// a_whole: they are all in the save.
+	void WriteOwed(SKSE::SerializationInterface* a_intf, bool& a_whole)
 	{
 		auto items = waiting;  // they wait on: in the next save too
 		// On its way back and not there yet (it failed, or our player is in no world now): in this save's world it is nowhere.
@@ -2220,35 +2228,37 @@ namespace DropSync
 				items.push_back(KeptOf(back.item, true));
 			}
 		}
-		for (auto& item : std::exchange(owed, {})) {
+		for (const auto& item : owed) {
 			items.push_back(KeptOf(item, false));
 		}
 		if (items.empty()) {
+			a_whole = true;
 			return;
 		}
-		if (!a_intf->OpenRecord(COSAVE_OWED, COSAVE_OWED_VERSION)) {
-			logs::error("Co-save: could not open the record of {} item(s) kept for our pack", items.size());
-			return;
-		}
-		Put(a_intf, static_cast<std::uint32_t>(items.size()));
+		std::vector<std::uint8_t> whole;
+		Put(whole, static_cast<std::uint32_t>(items.size()));
 		for (const auto& kept : items) {
 			const auto bytes = Protocol::DropToSave(kept.item);
-			Put(a_intf, static_cast<std::uint32_t>(bytes.size()));
-			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+			Put(whole, static_cast<std::uint32_t>(bytes.size()));
+			whole.insert(whole.end(), bytes.begin(), bytes.end());
 		}
-		if (a_intf->OpenRecord(COSAVE_NAMES, COSAVE_NAMES_VERSION)) {
-			const auto bytes = DropRules::NamesToBytes(items);
-			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
-		} else {
-			logs::error("Co-save: could not open the record of the names of what is kept for our pack");
+		const auto names = DropRules::NamesToBytes(items);
+		const bool anyMade = std::ranges::any_of(items, [](const DropRules::Kept& a_kept) { return a_kept.names[1] == DropRules::MADE_ENCHANTMENT; });
+		const auto made = anyMade ? DropRules::MadeToBytes(items) : std::vector<std::uint8_t>{};
+		if (!Write(a_intf, COSAVE_OWED, COSAVE_OWED_VERSION, whole)) {
+			logs::error("Co-save: could not write the record of {} item(s) kept for our pack", items.size());
+			GameThread::SaveFailed();
+			return;
 		}
-		if (std::ranges::any_of(items, [](const DropRules::Kept& a_kept) { return a_kept.names[1] == DropRules::MADE_ENCHANTMENT; })) {
-			if (a_intf->OpenRecord(COSAVE_MADE, COSAVE_MADE_VERSION)) {
-				const auto bytes = DropRules::MadeToBytes(items);
-				a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
-			} else {
-				logs::error("Co-save: could not open the record of our player's own enchantments on what is kept for our pack");
-			}
+		a_whole = true;
+		owed.clear();
+		if (!Write(a_intf, COSAVE_NAMES, COSAVE_NAMES_VERSION, names)) {
+			logs::error("Co-save: could not write the record of the names of what is kept for our pack");
+			GameThread::SaveFailed();
+		}
+		if (anyMade && !Write(a_intf, COSAVE_MADE, COSAVE_MADE_VERSION, made)) {
+			logs::error("Co-save: could not write the record of our player's own enchantments on what is kept for our pack");
+			GameThread::SaveFailed();
 		}
 		logs::info("Co-save: {} item(s) of ours kept whole for our pack", items.size());
 	}
@@ -2274,12 +2284,14 @@ namespace DropSync
 	{
 		std::lock_guard           guard{ stateLock };
 		constexpr std::uint32_t   MAX_BYTES = 1u << 20;
-		std::vector<std::uint8_t> bytes(a_length <= MAX_BYTES ? a_length : 0);
-		if (a_version != COSAVE_MADE_VERSION || bytes.empty() || a_intf->ReadRecordData(bytes.data(), a_length) != a_length) {
-			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't be read (version {}, {} bytes): those items come back without them", a_version, a_length);
-			return;
+		std::vector<std::uint8_t> bytes(a_version == COSAVE_MADE_VERSION && a_length <= MAX_BYTES ? a_length : 0);
+		if (!bytes.empty()) {
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
 		}
-		DropRules::MadeFromBytes(bytes, loadedNames);  // that record stands before this one
+		if (bytes.empty() || bytes.size() != a_length) {
+			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't all be read (version {}, {} of {} bytes): items without them come back so", a_version, bytes.size(), a_length);
+		}
+		DropRules::MadeFromBytes(bytes, loadedNames);  // that record stands before this one; of a short one, those before the cut
 	}
 
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2320,25 +2332,30 @@ namespace DropSync
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
 		std::lock_guard guard{ stateLock };
-		WriteOwed(a_intf);
+		bool whole = false;
+		GameThread::Part("Drops: ours kept whole, into a save", [&] { WriteOwed(a_intf, whole); });
 		if (record.Empty() && savedOut.empty()) {
 			return;  // a world that never had a drop given
 		}
-		if (!a_intf->OpenRecord(COSAVE_DROPS, COSAVE_DROPS_VERSION)) {
-			logs::warn("Co-save: could not open the dropped items record");
+		const auto                saved = record.Save();
+		std::vector<std::uint8_t> bytes;
+		Put(bytes, static_cast<std::uint32_t>(saved.size()));
+		bytes.insert(bytes.end(), saved.begin(), saved.end());
+		Put(bytes, static_cast<std::uint32_t>(savedOut.size()));
+		for (const auto& [id, base] : savedOut) {
+			Put(bytes, id);
+			Put(bytes, base);
+		}
+		if (!Write(a_intf, COSAVE_DROPS, COSAVE_DROPS_VERSION, bytes)) {
+			logs::warn("Co-save: could not write the dropped items record");
+			GameThread::SaveFailed();
 			return;
 		}
-		const auto bytes = record.Save();
-		Put(a_intf, static_cast<std::uint32_t>(bytes.size()));
-		a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
-		Put(a_intf, static_cast<std::uint32_t>(savedOut.size()));
-		for (const auto& [id, base] : savedOut) {
-			Put(a_intf, id);
-			Put(a_intf, base);
-		}
-		logs::info("Co-save: dropped items record written ({} bytes, {} cop(ies) named)", bytes.size(), savedOut.size());
+		logs::info("Co-save: dropped items record written ({} bytes, {} cop(ies) named)", saved.size(), savedOut.size());
 		savedOut.clear();
-		saves.Written(record.Unsaved(), Clock::now());  // said once the save itself is on the disk (TendSaves)
+		if (whole) {  // else what we took may be on its way back and not in this save: friends go on keeping it
+			saves.Written(record.Unsaved(), Clock::now());  // said once the save itself is on the disk (TendSaves)
+		}
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2367,7 +2384,10 @@ namespace DropSync
 			RE::FormID id = 0;
 			RE::FormID base = 0;
 			if (!Get(a_intf, id) || !Get(a_intf, base)) {
-				break;
+				// Which of ours is which is told from the list's end (DropRules::Record::HeldBySave): cut short, it says nothing.
+				loadedOut.clear();
+				logs::warn("Co-save: the dropped items record ended early, after {} of {} copies: this world is taken to hold none of the session's drops", i, out);
+				return;
 			}
 			RE::FormID resolved = 0;
 			if (!a_intf->ResolveFormID(base, resolved)) {

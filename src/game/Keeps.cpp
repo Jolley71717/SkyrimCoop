@@ -11,6 +11,7 @@
 #include "game/CharacterCalls.h"
 #include "game/ControlsBack.h"
 #include "game/ControlsRule.h"
+#include "game/GameThread.h"
 #include "game/KeepRules.h"
 #include "game/Looks.h"
 #include "game/LootSync.h"
@@ -1563,6 +1564,7 @@ namespace Keeps
 		}
 		if (!a_intf->OpenRecord(COSAVE_KEEPS, COSAVE_KEEPS_VERSION)) {
 			logs::warn("Co-save: could not open the record of what quests gave");
+			GameThread::SaveFailed();
 			return;
 		}
 		const auto count = static_cast<std::uint32_t>(rows.size());

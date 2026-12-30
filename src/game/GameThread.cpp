@@ -5,6 +5,7 @@
 #include "game/HookTarget.h"
 #include "game/Pings.h"
 #include "game/QuitContacts.h"
+#include "game/SaveTrouble.h"
 #include "TickRules.h"
 
 #include <Windows.h>
@@ -31,6 +32,7 @@ namespace GameThread
 		std::atomic<std::int64_t>  stageSince{ 0 };
 		std::atomic<std::int64_t>  lastEnded{ 0 };  // when the last tick ended (the frame hook's stall watch)
 		std::atomic<bool>          over{ false };   // the game quits: no tick any more, and the stall watch ends
+		SaveTrouble                saveTrouble;
 		TickRules::Failures        failures;         // the tick's thread alone, as broken
 		TickRules::Skipped         skipped;          // so too
 		bool                       broken = false;
@@ -334,6 +336,7 @@ namespace GameThread
 
 	void PartFailed(const char* a_name, bool a_session, const char* a_why)
 	{
+		SaveFailed();
 		// Nothing here may cost the parts after it their turn: each in a guard of its own.
 		try {
 			const std::string at = stage.load();  // a part can say where in it it is
@@ -354,6 +357,10 @@ namespace GameThread
 		} catch (...) {
 		}
 	}
+
+	void SaveBegun() { saveTrouble.Begun(); }
+	void SaveFailed() { saveTrouble.Failed(); }
+	bool SaveOver() { return saveTrouble.Over(); }
 
 	Heard MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why)
 	{

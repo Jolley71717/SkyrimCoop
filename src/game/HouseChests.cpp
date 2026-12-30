@@ -3,6 +3,7 @@
 #include "ActionLog.h"
 #include "FormIds.h"
 #include "Text.h"
+#include "game/GameThread.h"
 #include "game/HouseRules.h"
 #include "game/Houses.h"
 #include "game/LocalPlayer.h"
@@ -664,7 +665,10 @@ namespace HouseChests
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		if (!toPlayer.empty() || !toChest.empty()) {
+		GameThread::Part("Houses: what is owed, into a save", [&] {
+			if (toPlayer.empty() && toChest.empty()) {
+				return;
+			}
 			HouseRules::PutBook player;
 			HouseRules::PutBook chests;
 			for (const auto& one : toPlayer) {
@@ -676,8 +680,9 @@ namespace HouseChests
 			const auto bytes = HouseRules::OwedBytes(player, chests);
 			if (!a_intf->OpenRecord(COSAVE_OWED, COSAVE_OWED_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 				logs::warn("Co-save: could not write what the chests of houses and our player owe each other");
+				GameThread::SaveFailed();
 			}
-		}
+		});
 		const auto known = doubts.Without(book);
 		if (known.Size() == 0) {
 			return;
@@ -685,6 +690,7 @@ namespace HouseChests
 		const auto bytes = known.Bytes();
 		if (!a_intf->OpenRecord(COSAVE_CHESTS, COSAVE_CHESTS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write what our player has in the chests of others' houses ({} kinds)", known.Size());
+			GameThread::SaveFailed();
 		}
 	}
 
@@ -709,6 +715,8 @@ namespace HouseChests
 
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
+		toPlayer.clear();  // what is owed is this save's alone, however the reset before it went
+		toChest.clear();
 		std::vector<std::uint8_t> bytes;
 		if (a_version == COSAVE_OWED_VERSION && a_length <= sizeof(std::uint32_t) + 2 * HouseRules::PutBook::MAX_BYTES) {
 			bytes.resize(a_length);
@@ -720,8 +728,7 @@ namespace HouseChests
 				RE::FormID id = 0;
 				return a_intf->ResolveFormID(a_saved, id) ? id : 0;
 			}, player, chests)) {
-			logs::warn("Co-save: the record of what the chests of houses and our player owe each other can't be read (version {}, {} bytes)", a_version, a_length);
-			return;
+			logs::warn("Co-save: the record of what the chests of houses and our player owe each other can't be read to its end (version {}, {} bytes): what our player is owed is kept if it was whole", a_version, a_length);
 		}
 		const auto into = [](std::vector<Owed>& a_owed) {
 			return [&a_owed](std::uint32_t a_chest, const Stack& a_stack) {

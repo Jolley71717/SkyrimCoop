@@ -4,6 +4,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/AltarRules.h"
+#include "game/GameThread.h"
 #include "game/Held.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
@@ -619,6 +620,7 @@ namespace Altars
 		}
 		if (!a_intf->OpenRecord(COSAVE_ALTARS, COSAVE_ALTARS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write what lies on altars");
+			GameThread::SaveFailed();
 		}
 	}
 

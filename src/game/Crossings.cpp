@@ -7,6 +7,7 @@
 #include "game/Bring.h"
 #include "game/CrossingRules.h"
 #include "game/Followers.h"
+#include "game/GameThread.h"
 #include "game/GoTo.h"
 #include "game/LocalPlayer.h"
 #include "game/MapShare.h"
@@ -1051,6 +1052,7 @@ namespace Crossings
 		}
 		if (!a_intf->OpenRecord(COSAVE_CROSSINGS, COSAVE_CROSSINGS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write the quests' crossings");
+			GameThread::SaveFailed();
 		}
 	}
 
