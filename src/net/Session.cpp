@@ -484,13 +484,13 @@ namespace Session
 			}
 		}
 
-		// A connection to the target begins: a join of the player's, or a try to get back in.
 		// Reliable, in order.
 		void SendSafe(std::vector<std::uint8_t> a_packet)
 		{
 			Send(std::move(a_packet), true);
 		}
 
+		// A connection to the target begins: a join of the player's, or a try to get back in.
 		void Connect()
 		{
 			Reset();
