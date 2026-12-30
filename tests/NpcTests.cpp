@@ -2500,8 +2500,14 @@ TEST("npc rules: in the game, a missed take-off is made up, a perched runner ask
 	const auto flying = code.find("if (Flying(actor.get())) {", reset);
 	CHECK(reset != std::string::npos && flying < code.find("IdleForceDefaultState", reset));
 	// What the controller made of its last step is read before the placing sets it to none.
-	const auto after = code.find("ActorEngine::NoteAfterStep(a_actor);");
-	CHECK(after != std::string::npos && after < code.find("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x"));
+	const auto update = code.find("\tbool UpdateCopy(");
+	REQUIRE(update != std::string::npos);
+	const auto after = code.find("ActorEngine::NoteAfterStep(a_actor);", update);
+	const auto put = code.find("PutCopy(a_actor", update);
+	CHECK(after != std::string::npos && put != std::string::npos && after < put);
+	const auto places = code.find("\t\tvoid PutCopy(");
+	REQUIRE(places != std::string::npos);
+	CHECK(code.substr(places, code.find("\n\t\t}", places) - places).contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x"));
 }
 
 TEST("npc rules: in the game, a copy's missed landing is made up, its flight ends before it is killed, and its glides are told where to")
