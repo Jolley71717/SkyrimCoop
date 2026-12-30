@@ -9,17 +9,24 @@
 #include "game/PairRules.h"
 #include "game/PlaceRules.h"
 #include "game/RaisedRules.h"
+#include "game/SpellRules.h"
 #include "game/StandInRules.h"
 #include "game/StateBuffer.h"
+#include "game/StoryLives.h"
 #include "game/WaterRules.h"
 
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 
 // What the files of NpcSync share among themselves, and nobody else: another module asks NpcSync.h. What only one of them
 // uses stays in that one.
@@ -308,5 +315,49 @@ namespace NpcSync
 			std::mutex                                    lock;
 			std::unordered_map<RE::FormID, std::uint32_t> told;
 		};
+
+		// ---- NpcSync.cpp's (main thread, but where it says otherwise) ----
+		extern std::atomic<bool>            active;
+		extern std::uint32_t                ourId;
+		extern std::map<Key, Loaded>        loaded;
+		extern std::map<Key, AwayOne>       away;
+		extern std::map<Key, std::uint32_t> owners;
+		extern std::mutex                   copyLock;
+		extern std::map<Key, Copy>          copies;  // under copyLock
+		extern std::atomic<std::uint64_t>   eventsLost;
+		extern std::atomic<std::uint64_t>   heldActionsDropped;
+		extern std::uint64_t                pairActionsSent;
+
+		extern std::map<Key, CopyHealth::Copy>    health;
+		extern CopyHealth::Counts                 healthCounts;
+		extern std::map<Key, Protocol::NpcDeath>& sessionDead;
+		extern std::map<Key, OurUp>               ourUps;
+		extern std::map<Key, TheirUp>             theirUps;
+		extern std::map<Key, Stood>               stood;
+		extern CopyHealth::DeadHere&              deadHere;
+		extern StoryLives::Left                   storyLeft;
+		extern Counts                             counts;
+		extern DeathSink                          deathSink;
+		extern std::atomic<std::uint64_t>         raisesHooked, keptDead, deathsHeld, deathsHeldOurs, deathsLetMoves, deathsHeldScript, owedKillsPut, deathsHeldEssential, scriptKillsRefused;
+		extern std::atomic<std::uint32_t>         scriptsKept;
+
+		extern std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(SpellRules::CopyMagic::kCount)> copyMagicRefused;
+		extern std::atomic<bool>                                                                               refuseCopyMagic;
+		extern std::set<std::pair<RE::FormID, RE::FormID>>                                                     armTaught;
+
+		extern std::map<RE::FormID, OurMade> ourMade;
+		extern std::map<Key, TheirMade>      theirMade;
+		extern std::map<RE::FormID, Adoptee> adopted;
+		extern MadeCounts                    madeCounts;
+
+		extern bool (*originalNotify)(RE::IAnimationGraphManagerHolder*, const RE::BSFixedString&);
+
+		const RE::BSFixedString&   Name(std::string_view a_text);
+		bool                       FoughtLately(RE::FormID a_id, Clock::time_point a_now, std::optional<Clock::duration> a_stopped = std::nullopt);
+		bool                       Runs(const Key& a_key);
+		bool                       Up(RE::Actor* a_actor);
+		SpellRules::MadeBy         MadeByOf(RE::Actor* a_commander);
+		float                      HealthOf(RE::Actor* a_actor);
+		std::uint16_t*             DeadCountOf(const RE::TESForm* a_base);
 	}
 }
