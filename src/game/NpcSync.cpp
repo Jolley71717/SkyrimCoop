@@ -3518,6 +3518,65 @@ namespace NpcSync
 			}
 		}
 
+		// Its body, and what is owed of one: whether the copy stays for its body. a_here: our player. Under copyLock.
+		bool KeepsBody(const Key& key, Copy& copy, bool theirs, const std::optional<Protocol::PlayerState>& a_here)
+		{
+			// A spawn's copy lying dead near our player is kept (NpcRules::KeepsSpawnBody): its death scripts run.
+			bool keepBody = false;
+			if (key.IsSpawn() || copy.spawned) {
+				const auto held = copy.handle.get();
+				const auto body = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->IsDead() ? held.get() : nullptr;
+				if (body) {
+					// A load-order NPC's stays shut: the session has its things as that reference's, not this copy's, and
+					// what this copy carries is no one's to take.
+					// Nor before it holds what the spawn's body held when a copy of it lay here before.
+					if (!copy.opened && copy.spawned && key.IsSpawn() && LootSync::BodyHolds(key, body)) {
+						// Placed blocked to activation (PlaceActor: a living copy is nothing to say to here). A body
+						// is searched by activating it (TESObjectREFR::ActivateRef +2F11B0, ID 19796, refuses a
+						// reference whose ExtraFlags hold kBlockActivate), and its loot is the session's
+						// (LootSync names the spawn, protocol 43): let it be searched from now.
+						body->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
+							std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
+							std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), false);
+						copy.opened = true;
+						++counts.bodiesOpened;
+						logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} lies dead here: it may be searched (its loot the session's)", copy.actorId, key.spawner, key.id);
+					}
+					copy.bodyBack = false;  // dead here: the body keep holds it from now
+					if (const auto at = Read(body); at && copy.spawned) {
+						copy.bodyLies = at;
+					}
+					const auto fromUs = FromUs(Read(body), a_here);
+					// Kept while our player's container menu shows it, however long (finding F3 of the TLA+ specs).
+					keepBody = NpcRules::KeepsSpawnBody(true, fromUs, LootSync::MenuShows(copy.actorId), copy.gone);
+					// Owed if it goes below, our player far from it.
+					copy.bodyAt = !keepBody && copy.spawned && NpcRules::OwesBody(true, theirs, copy.OldBody(), fromUs) ? copy.bodyLies : std::nullopt;
+				} else if (!held || held->GetFormID() != copy.actorId || held->IsDeleted()) {
+					// Gone from our world, its cell let go of behind our player: they come back to it.
+					if (copy.bodyLies && NpcRules::OwesBody(true, theirs, copy.OldBody(), FromUs(copy.bodyLies, a_here))) {
+						copy.bodyAt = copy.bodyLies;
+					}
+					copy.bodyLies.reset();
+				} else {
+					copy.bodyLies.reset();
+					// It lives, raised before it was killed here or after: its next death is one, and counts.
+					if (const auto told = health.find(key); told != health.end() && !told->second.RunnerDead()) {
+						copy.bodyBack = false;
+					}
+					copy.asBody = copy.asBody && copy.bodyBack;
+					// Raised (TendCopyHealth's kRevive blocks it at once; this catches any other way back to life).
+					if (held && held->GetFormID() == copy.actorId && !held->IsDeleted() && NpcRules::BlocksAgain(copy.opened, held->IsDead())) {
+						BlockActivation(held.get());
+						copy.opened = false;
+						copy.pressable = false;
+						++counts.bodiesClosed;
+						logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} lives again: blocked to activation again", copy.actorId, key.spawner, key.id);
+					}
+				}
+			}
+			return keepBody;
+		}
+
 		// The copies: each one's actor here found (a load-order NPC's own reference, or a spawn's copy placed), whether
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
@@ -3558,59 +3617,7 @@ namespace NpcSync
 						copy.replace = false;
 						copy.NoBody();
 					}
-					// A spawn's copy lying dead near our player is kept (NpcRules::KeepsSpawnBody): its death scripts run.
-					bool keepBody = false;
-					if (key.IsSpawn() || copy.spawned) {
-						const auto held = copy.handle.get();
-						const auto body = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->IsDead() ? held.get() : nullptr;
-						if (body) {
-							// A load-order NPC's stays shut: the session has its things as that reference's, not this copy's, and
-							// what this copy carries is no one's to take.
-							// Nor before it holds what the spawn's body held when a copy of it lay here before.
-							if (!copy.opened && copy.spawned && key.IsSpawn() && LootSync::BodyHolds(key, body)) {
-								// Placed blocked to activation (PlaceActor: a living copy is nothing to say to here). A body
-								// is searched by activating it (TESObjectREFR::ActivateRef +2F11B0, ID 19796, refuses a
-								// reference whose ExtraFlags hold kBlockActivate), and its loot is the session's
-								// (LootSync names the spawn, protocol 43): let it be searched from now.
-								body->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
-									std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
-									std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), false);
-								copy.opened = true;
-								++counts.bodiesOpened;
-								logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} lies dead here: it may be searched (its loot the session's)", copy.actorId, key.spawner, key.id);
-							}
-							copy.bodyBack = false;  // dead here: the body keep holds it from now
-							if (const auto at = Read(body); at && copy.spawned) {
-								copy.bodyLies = at;
-							}
-							const auto fromUs = FromUs(Read(body), a_here);
-							// Kept while our player's container menu shows it, however long (finding F3 of the TLA+ specs).
-							keepBody = NpcRules::KeepsSpawnBody(true, fromUs, LootSync::MenuShows(copy.actorId), copy.gone);
-							// Owed if it goes below, our player far from it.
-							copy.bodyAt = !keepBody && copy.spawned && NpcRules::OwesBody(true, theirs, copy.OldBody(), fromUs) ? copy.bodyLies : std::nullopt;
-						} else if (!held || held->GetFormID() != copy.actorId || held->IsDeleted()) {
-							// Gone from our world, its cell let go of behind our player: they come back to it.
-							if (copy.bodyLies && NpcRules::OwesBody(true, theirs, copy.OldBody(), FromUs(copy.bodyLies, a_here))) {
-								copy.bodyAt = copy.bodyLies;
-							}
-							copy.bodyLies.reset();
-						} else {
-							copy.bodyLies.reset();
-							// It lives, raised before it was killed here or after: its next death is one, and counts.
-							if (const auto told = health.find(key); told != health.end() && !told->second.RunnerDead()) {
-								copy.bodyBack = false;
-							}
-							copy.asBody = copy.asBody && copy.bodyBack;
-							// Raised (TendCopyHealth's kRevive blocks it at once; this catches any other way back to life).
-							if (held && held->GetFormID() == copy.actorId && !held->IsDeleted() && NpcRules::BlocksAgain(copy.opened, held->IsDead())) {
-								BlockActivation(held.get());
-								copy.opened = false;
-								copy.pressable = false;
-								++counts.bodiesClosed;
-								logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} lives again: blocked to activation again", copy.actorId, key.spawner, key.id);
-							}
-						}
-					}
+					const bool keepBody = KeepsBody(key, copy, theirs, a_here);
 					// A friend's own horse that is lent out: whoever rides it says it as theirs, and this copy would stand beside it.
 					const auto horseIs = key.IsSpawn() ? HorseRules::CopyWhile(Horses::LentTo(key), ourId) : HorseRules::CopyIs::kShown;
 					if (horseIs == HorseRules::CopyIs::kGone && copy.spawned && !keepBody) {
