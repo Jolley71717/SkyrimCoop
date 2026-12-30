@@ -1240,18 +1240,35 @@ void Server::Serve()
 	};
 	// To each whose loan of a horse ended from outside that it did.
 	const auto tellLoansEnded = [&] {
+		// Said once: one who can't be told does not take it from the others.
+		std::exception_ptr failed;
 		for (const auto& [horse, by] : horses.TakeEnded()) {
 			for (const auto& [key, peer] : peers) {
 				if (peer.joined && peer.playerId == by) {
-					send(key, Protocol::Encode(Protocol::HorseAnswer{ horse.owner, horse.id, Protocol::HorseWord::kEnded }), true);
+					try {
+						send(key, Protocol::Encode(Protocol::HorseAnswer{ horse.owner, horse.id, Protocol::HorseWord::kEnded }), true);
+					} catch (...) {
+						failed = std::current_exception();
+					}
 				}
 			}
 		}
+		if (failed) {
+			std::rethrow_exception(failed);
+		}
 	};
-	// The book of horses to everyone, then those.
+	// The book of horses to everyone, then those: also when somebody could not be told of the book, as they sit on a horse that is no more.
 	const auto tellHorses = [&] {
-		broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+		std::exception_ptr failed;
+		try {
+			broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+		} catch (...) {
+			failed = std::current_exception();
+		}
 		tellLoansEnded();
+		if (failed) {
+			std::rethrow_exception(failed);
+		}
 	};
 	// The game that led these scenes leads them no more: whoever still plays one asks for it.
 	const auto scenesLost = [&](const std::vector<std::uint32_t>& a_scenes, const PeerKey* a_except) {
@@ -5420,7 +5437,6 @@ void Server::Serve()
 		case MT::kHorses:
 		case MT::kHorseAsk:
 			oweAgain({ Again::kHorses });
-			step("loans ended", Step::kLasting, tellLoansEnded);  // said once: to a borrower who sits on a horse that is no more
 			break;
 		case MT::kMapMarkers:
 			oweAgain({ Again::kMarks });

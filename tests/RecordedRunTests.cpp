@@ -7,8 +7,13 @@
 // tests/recorded/session.txt. recorded-run-full.txt beside it has every message and line: written by the old build and the new one,
 // the two differ in just what changed.
 //
-// What it does not reach: a budget whose messages count only in a state the run never brings about (some 20 of the 86: an answer to a
-// call, a quest's choice, a rest ...). One changed there is seen by that message's own tests, if at all.
+// What it does not reach, to be compared by eye when it is moved:
+//   - the guards: what is left out, tried again or ends the session once something fails, and the refusals that follow from it
+//     ("something failed as it was looked at", reject.kept_failing) - ServerGuardTests.cpp
+//   - refusals of a hello: another version of the mod (it names our protocol's number, and the recording would change with each), no random
+//     numbers for the challenge, a password's key that could not be made, more than MAX_JOIN_WAITING who wait for the host
+//   - a ban file, a password changed while the server runs, Options::hostFirst
+//   - how much of each kind passes between games in their openings (ApartRules::CARRIED): not looked at one by one, as the 86 other budgets were
 //
 // The order in some of the server's books is the standard library's own, so the recording is Visual C++'s; elsewhere two runs are
 // compared with each other.

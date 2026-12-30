@@ -210,9 +210,9 @@ TEST("hostile server: every source of the server is in the one whose decoders ar
 	}
 	std::set<std::string> there{ "Server.cpp" };
 	if (const auto folder = *root / "common" / "server"; std::filesystem::exists(folder)) {
-		for (const auto& entry : std::filesystem::directory_iterator{ folder }) {
+		for (const auto& entry : std::filesystem::recursive_directory_iterator{ folder }) {
 			if (entry.path().extension() == ".cpp") {
-				there.insert("server/" + entry.path().filename().string());
+				there.insert("server/" + std::filesystem::relative(entry.path(), folder).generic_string());
 			}
 		}
 	}

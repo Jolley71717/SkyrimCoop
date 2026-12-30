@@ -2799,3 +2799,104 @@
 4726 time: 1 70b77028
 4732 time: 1 70b77028
 4738 time: 1 70b77028
+4743 1 joins: 10 f7067c14
+4744 1's house: 1 3d1a5f76
+4745 2 joins: 12 12e7fe4d
+4746 2's house: 1 a6746f67
+4747 3 joins: 16 be6515d6
+4748 3's house: 1 4c0827ac
+4749 4 has the host's identity: 3 3c603e7f
+4750 1 opens the room: 3 f12c3f37
+4751 2 often ready, or not: 24 1f478d6d
+4752 1 shuts the room: 3 2c2c3c62
+4753 2 often another name: 8 c052a909
+4754 2 often an answer to a call: 9 389c480a
+4755 2 points: 2 92c8195d
+4756 2 often a word on its own ping: 8 22ced9dd
+4757 2 goes apart: 4 8d36a7fa
+4758 3 goes apart: 4 57429db3
+4759 3 is in the keep: 1 0c69ec1f
+4760 2 often a place in its opening: 2 7c3e8529
+4761 back: 8 f7a60768
+4762 back: 9 215dcb05
+4763 1 runs some: 3 a7d02d81
+4764 2 changes them: 4 c37c88aa
+4765 2 runs one: 3 ac03b434
+4766 2 often a line said near it: 17 247184f9
+4767 2 often what its own sees: 512 7e5d1887
+4768 2 often a line of its own: 33 21f93605
+4769 2 uses it: 2 7af8d041
+4770 2 often a puzzle: 33 8170d64e
+4771 2 moves a piece: 2 d346c8f1
+4772 2 often that piece again: 320 159975e5
+4773 2 often something else picked up: 65 ad1a5980
+4774 2 often shared XP: 11 b5a8303a
+4775 3 is down: 3 a95d9a4b
+4776 2 often a help: 12 c7af2b61
+4777 1 says the stories: 2 ed6ba783
+4778 1 is on no side: 1 e52e3087
+4779 2 is on no side: 1 6c1155ed
+4780 2 often which side: 24 95616e24
+4781 1 often another run: 1025 53a6954a
+4782 1 often its world's quests: 1103 b59a1c7f
+4783 2 asks for a rest: 3 7ce22a3a
+4799 2 asks for a rest: 1 a7f1c8bf
+4808 1 comes, the host: 10 87cdc39f
+4809 2 knocks: 1 e46ed2dc
+4810 2 answers: 12 13a1cc0e
+4811 3 says a hello nobody can read: 3 452322d0
+4812 4 is of another mod: 3 6428d356
+4813 5 has the host's identity: 3 4a5eff55
+4814 6 asks for a challenge: 1 64c9a490
+4815 6 asks for a challenge: 1 df2876f7
+4816 6 asks for a challenge: 1 50ecd733
+4817 6 asks for a challenge: 1 f8f20d1f
+4818 6 asks for a challenge: 3 88a32a35
+4819 7 knocks: 1 1a5e6ad7
+4820 7 answers: 3 7fd9111b
+4822 time: 2 3f1ec083
+4823 30 knocks: 1 f9dbc8c4
+4824 30 answers: 16 fb4a4c32
+4825 1 bans the third: 7 e43c24b3
+4827 30 is back: 3 903cc012
+4828 8 knocks: 1 4acccf2d
+4829 8 answers: 16 2f1fa9ad
+4830 9 knocks: 1 a443c5fe
+4831 9 answers: 3 0425d7ba
+4832 12 knocks: 1 bfc216b0
+4833 12 answers: 21 5b456dce
+4834 time: 3 b48efb65
+4835 1 wants to be asked: 1 2a9948ab
+4836 33 knocks: 1 53dc72a3
+4837 33 answers: 3 eb8984f5
+4839 1 turns the first away: 4 4917b254
+4841 33 knocks: 1 0ca55055
+4842 33 answers: 3 7508a97d
+4843 14 knocks: 1 33361583
+4844 14 answers: 3 ed6f9312
+4846 15 knocks: 1 9c92b160
+4847 15 answers: 5 a70cd876
+4848 time: 5 c314e4cc
+4849 16 knocks: 1 170dbe5d
+4850 16 answers: 2 bff99a19
+4851 time: 1 766db3b2
+4852 1 lets the third in: 17 fea63554
+4853 1 wants to be asked no more: 1 ecc5b9ac
+4854 time: 3 00ddf2ba
+4855 42 knocks: 1 01129687
+4856 42 answers: 3 61e58ffd
+4857 43 knocks: 1 1f712a45
+4858 43 answers: 3 6be19dce
+4859 44 knocks: 1 cf07df7e
+4860 44 answers: 3 e72953df
+4861 45 knocks: 1 3f5faf5b
+4862 45 answers: 3 0ddcf3e0
+4863 46 knocks: 1 85a673c0
+4864 46 answers: 4 be0ba7f9
+4865 47 knocks: 1 33b8398f
+4867 48 knocks: 1 a02b0742
+4869 49 knocks: 1 916d8194
+4871 42 knocks: 1 bc5bdfea
+4872 42 answers: 3 e3ba5952
+4873 time: 20 d1d6e5b8
+4875 time: 3 13c10333
