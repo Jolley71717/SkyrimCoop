@@ -1,0 +1,11 @@
+0.8.8 plays together with every 0.8 version, but everybody should update, because a fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
+Fixed: lost loot. When a friend put things in a chest or took some out while you were somewhere else, your game could leave that out for good. Now it waits until you get there, also through saving, loading and joining again.
+What was already lost with an older version does not come back by itself.
+Things owed to you at a friend's house chest or at an altar now wait until the place is loaded too.
+The menu now says plainly that a bug report file is only saved on your PC. Nobody has it until you attach it to a report on GitHub.
+Your game sends much less when your friends are far away.
+If your game can't use something a friend's game sent, it leaves out that one thing and tells you, and the rest goes on.
+An error in the session you host no longer ends your game. The session ends, a message tells you, and you can host again.
+Not fixed yet. A player told us that Skyrim crashes when they load a save made after opening a Black Book. We haven't been able to make it happen here. If you have such a save, keep it and add your bug report file to issue 365 on our GitHub page.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.8 has only been tried there, in one real game with scripted friends. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
