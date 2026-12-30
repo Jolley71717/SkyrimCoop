@@ -3,8 +3,10 @@
 #   tools\fastlane\fastlane.ps1 guildwalks
 #
 # CLAIM    A copy that a friend holds on its marker ends its walk here. With both held beside their markers none ends here: at 40 both are
-#          counted after half a minute, at 52 after four seconds, and the oath begins. A friend's take from the safe the quest makes the
-#          armour in leaves ours full: our stone gives its pieces, and our own use of it is said to nobody.
+#          counted after half a minute, at 52 after four seconds, and the oath begins. The word an older game sent for a
+#          friend's use of the stone, a take of one piece from the safe, said by a bot, does not take that piece from us: our own use
+#          of the stone then gives it and one other that is counted here (not all four), sets the script's word that it did, and is
+#          said to nobody.
 # COVERS   GuildEndRules::WalkWatch; LootRules::SCRIPT_STASHES.
 # ENGINE   A walk ends by its package (1.7.104 +9DDD80 hands the word on): 0005A143 and 00058EEC are Brynjolf's at 40 and 52.
 # SCENE    By the console: the quest begun and set on, everybody put at their places. Bots are the friends; what they keep stands 90 beside them.

@@ -135,6 +135,7 @@ namespace GuildEndRules
 	// in which that package ends. A friend's copy that its runner has right on the marker ends it here too (seen), but one held 110 or
 	// more beside it does not, and then the count stops short. So whoever sees both stand at their places counts both, whoever
 	// runs them: nobody has to be handed over, and a player who leaves takes nothing along.
+	// Not covered: a copy on its marker can end the same walk twice, seconds apart (seen once, at 40), and each end is counted.
 	struct Walk
 	{
 		std::uint16_t    at;        // the quest's stage they walk at

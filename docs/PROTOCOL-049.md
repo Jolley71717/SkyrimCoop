@@ -1,6 +1,6 @@
 # Protocol 49
 
-The numbers taken by the features of 0.4.0, in one place, so that no two take the same. A new one is written here in the same change that brings it. What each message says is in `common/Protocol.h`.
+The numbers the features have taken since protocol 49, in one place, so that no two take the same. A new one is written here in the same change that brings it; `tests/RegisterTests.cpp` holds both tables against the code. What each message says is in `common/Protocol.h`.
 
 ## Message types
 
@@ -40,7 +40,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
 | 215, 216 | Followers | `kFollowers`, `kFollowerOwners` |
-| 217 to 219 | free | |
+| 217 to 219 | What lies on altars | `kAltars`, `kRemoteAltars`, `kAskAltars` |
 | 220, 221 | Beast forms | `kHover`, `kNpcRace` |
 | 222 to 224 | free | |
 | 225 | Changed targets | `kNpcChanged` |
@@ -50,7 +50,9 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
 | 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
 | 236 | The password, proved | `kChallenge` (the rounds, a salt and a nonce; the answer is in the hello, said again); 237 to 239 kept for joining |
-| 240 to 249 | free | |
+| 240 to 243 | Whose a house is, and what lies in its chests | `kHouses`, `kHouseRights`, `kHouseDefault`, `kHouseChests` |
+| 244 to 247 | Whose a horse is, and asking for it | `kHorses`, `kHorseOwners`, `kHorseAsk`, `kHorseAnswer` |
+| 248, 249 | free | |
 | 250 to 253 | One side for the group (protocol 51) | `kSideRows`, `kOwnSides`, `kSides` (each story's side, whether this player stands apart in it, and whether anybody does or did), `kSideAsk`; 254 kept for it |
 | 255 | free | |
 
@@ -96,6 +98,8 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKST` | 2, as in 0.3.3 | `RemotePlayers::COSAVE_STANDINS` | stand-ins and copies |
 | `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
 | `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |
+| `SKLH` | 1 | `LootSync::COSAVE_HOUSES` | the house each waiting move's chest is in: for each its number (4) and the house (4); written right after `SKLT` and read after it |
+| `SKLO` | 2 (1 is still read) | `LootSync::COSAVE_OUT` | our player's moves of loot that were on their way as the save was made, with the ledger they belong to and a hash of whose they are (`common/LootSaveRecord.h`); version 2 adds the house a move's chest is in and whether it undoes one |
 | `SKKC` | 1 | `LootSync::COSAVE_KEPT` | containers a script put all of our player's things in: a form id (4) each |
 | `SKKP` | 1 | `Keeps::COSAVE_KEEPS` | what each quest gave our player: a count (4), then the rows of `KeepRules::Ledger` |
 | `SKCU` | 1 | `QuestSync::COSAVE_CAUGHT_UP` | quests caught up on: a count (4), then a form id (4) each |
@@ -103,7 +107,16 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKRL` | 1 | `SharedRolls::COSAVE_HARDER` | NPCs rolled above our player's level, to be put back (docs/DESIGN.md, "Shared enemy rolls") |
 | `SKGV` | 1 | `SharedRolls::COSAVE_GIFTS` | levelled NPCs our player gave to or took from |
 | `SKHD` | 1, new | `Held::COSAVE_HELD` | things that hold an item: how each thing stands, a count (4), then for each its reference (4), what lies there or did last (4), its cell (4), and 0 empty, 1 full, 2 full of our player's own, 3 not known, with a run of ours about to fill it, 4 not known, and a friend's if anything lies there, 5 that and 3 at once, 6 as 3, and our player's own if one lies there still (4) |
-| `SKWD` | 3 (1 and 2 are still read) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192; and last the pieces uses moved (version 3): a count (4), then for each its reference (4), its cell (4), enabled or not (1), which parts are owed (1), its last animation's length (1) and name, oldest first, at most 4096. Version 1 has neither areas nor pieces, version 2 no pieces. This layout must not change |
+| `SKWD` | 4 (1 to 3 are still read, and 3 is written while no puzzle is kept) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192; and last the pieces uses moved (version 3): a count (4), then for each its reference (4), its cell (4), enabled or not (1), which parts are owed (1), its last animation's length (1) and name, oldest first, at most 4096; and after them how puzzles stand (version 4): a count (4), then for each whether it is owed (1), its length (4) and the group as `kPuzzles` says it. An older version ends before what it lacks. This layout must not change |
+| `SKAL` | 3 | `Altars::COSAVE_ALTARS` | what our player is still to be handed: a count (4), then each form (4) and how many (4); the altars' scripts under way: a count (4), then for each the altar (4), its user (4), how many things it is told are held (4), and each form (4) and how many (4); and what lies on each altar (`AltarRules::Laid::Save`) |
+| `SKCB` | 1 | `ControlsBack::COSAVE_CONTROLS` | which quests took the controls that are off: each name's length (1) and the name |
+| `SKNT` | 1 | `ControlsBack::COSAVE_SHARED` | one byte: 1 the world was in a session, 2 the controls that are off are another mod's business |
+| `SKCR` | 2 | `Crossings::COSAVE_CROSSINGS` | who is to be moved later: a count (4), then who (4) and where to (4); who comes along: a count (4), then each (4); where they come to: a cell (4) and a worldspace (4); and what each quest's functions have done here (`CrossingRules`) |
+| `SKFW` | 1 | `Fights::COSAVE_FIGHTS` | the bosses still to be told that their fight began: a form id (4) each |
+| `SKHC` | 1 | `HouseChests::COSAVE_CHESTS` | what our player put in the chests of others' houses: a count (4), then for each the chest (4), the item (4), what marks it (4) and how many (4) |
+| `SKHM` | 1 | `NpcSync::COSAVE_HOMES` | NPCs to be taken home, in numbers of 4 bytes: how many, then for each its form id, whether it was awake (not asked any more), and its home and the session's last place, each a cell, a worldspace, a point and a heading |
+| `SKNS` | 1 | `NpcSync::COSAVE_STOPS` | NPCs whose day we stopped and still owe its going on: how many (4), then a form id (4) each |
+| `SKPB` | 1 | `PutBy::COSAVE_PUT_BY` | one byte: the chest at Delphine's is our player's own again |
 
 ## The trampoline
 
