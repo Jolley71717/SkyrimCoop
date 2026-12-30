@@ -2391,6 +2391,153 @@ namespace NpcSync
 			}
 		}
 
+		// The actors that show friends' spawns here.
+		std::set<RE::FormID> SpawnCopies()
+		{
+			std::set<RE::FormID> spawnCopies;
+			{
+				std::scoped_lock l{ copyLock };
+				for (const auto& [key, copy] : copies) {
+					if ((copy.spawned || copy.twin) && copy.actorId != 0) {
+						spawnCopies.insert(copy.actorId);  // a twin too: our own NPC, showing a friend's
+					}
+				}
+			}
+			return spawnCopies;
+		}
+
+		// The actors in high and middle-high process, and our player's commanded actors as its own process lists them
+		// (MiddleHighProcessData::commandedActors, +0x100: every summon, raised corpse and thrall the engine counts as
+		// the player's), so a summon not in either process list yet is found all the same (the rig's summons were
+		// in no `npcs list` after the pad's cast and the console's).
+		std::vector<RE::ActorHandle> ActorsToScan(RE::ProcessLists* lists, RE::PlayerCharacter* player)
+		{
+			std::vector<RE::ActorHandle> scanned;
+			scanned.reserve(lists->highActorHandles.size() + lists->middleHighActorHandles.size() + 8);
+			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
+				scanned.insert(scanned.end(), handles->begin(), handles->end());
+			}
+			std::size_t commanded = 0, commandedOutside = 0;
+			if (const auto process = player->GetActorRuntimeData().currentProcess; process && process->middleHigh) {
+				for (const auto& data : process->middleHigh->commandedActors) {
+					++commanded;
+					if (std::ranges::none_of(scanned, [&](const RE::ActorHandle& a_h) { return a_h.native_handle() == data.commandedActor.native_handle(); })) {
+						++commandedOutside;
+						scanned.push_back(data.commandedActor);
+					}
+				}
+			}
+			counts.ourCommanded = commanded;
+			counts.ourCommandedOutside = commandedOutside;
+			return scanned;
+		}
+
+		// Whether one made as this game ran, or a horse of ours, is shared as our spawn now. madeSeen: ours that nobody commands, seen loaded.
+		// madeHere: ends one a friend's NPC's copy made here.
+		bool SharesMade(const RE::NiPointer<RE::Actor>& actor, RE::FormID id, bool ourHorse, bool lentToUs, RE::PlayerCharacter* player, std::set<RE::FormID>& madeSeen,
+			const std::function<bool(RE::Actor*)>& madeHere, Clock::time_point a_now)
+		{
+			// Another being under the form id of one of ours that the engine deleted since the last scan: not that one.
+			// The old one goes now, as deleted, and its end is said; the next scan finds the new one.
+			const auto before = loaded.find(Key{ id, ourId });
+			const auto madeBefore = ourMade.find(id);
+			if ((before != loaded.end() && NpcRules::Reborn(before->second.handle.get().get(), actor.get())) ||
+				(madeBefore != ourMade.end() && NpcRules::Reborn(madeBefore->second.handle.get().get(), actor.get()))) {
+				logs::info("NPCs: {:08X} is another NPC now, made under the form id of a spawn of ours that is gone: the old one's end first", id);
+				return false;
+			}
+			// Another NPC than the one of ours let go of under this id: that one's end goes out this frame, before
+			// anything of this one, which may not be shared yet.
+			if (leftSpawns.Seen(id, actor->GetHandle().native_handle(), BaseOf(actor.get()), actor->IsDead())) {
+				EndedSince(Key{ id, ourId });
+			}
+			// Made as this game ran: shared as our spawn when our player or an NPC we run commands it (every
+			// summon, raised corpse and thrall, whoever cast it), or a horse of ours (NpcRules::SharedRuntime).
+			// One nobody commands (a quest's created alias, an encounter's, a script's) is said to the server
+			// with what made it first (SeeMade): shared as our spawn once it answers so, or left showing the
+			// friend's NPC it is the twin of (docs/DESIGN.md, "Run-time NPCs").
+			const auto commander = CommanderOf(actor.get(), player);
+			if (!ourHorse && !lentToUs && !loaded.contains(Key{ id, ourId }) && !NpcRules::SharedRuntime(commander, OurMount(actor.get(), player))) {
+				if (commander == NpcRules::Commander::kNobody) {
+					madeSeen.insert(id);
+					if (SeeMade(actor.get(), a_now) != MadeRules::Seen::kShare) {
+						return false;
+					}
+				} else {
+					// One a stand-in or another game's NPC's copy made here: ended after the loop, never shared.
+					if (commander != NpcRules::Commander::kOther || !madeHere(actor.get())) {
+						++counts.unshared;
+					}
+					return false;
+				}
+			} else if (commander == NpcRules::Commander::kNobody && ourMade.contains(id)) {
+				madeSeen.insert(id);
+				static_cast<void>(SeeMade(actor.get(), a_now));  // shared: kept, nothing to say
+			}
+			return true;
+		}
+
+		// One found loaded here, as it is now.
+		void NoteLoaded(const Key& key, RE::FormID id, const RE::NiPointer<RE::Actor>& actor, bool deathOwed, Clock::time_point a_now)
+		{
+			auto& npc = loaded[key];
+			const NpcRules::LeftSpawn asIs{ key.IsSpawn() ? BaseOf(actor.get()) : 0, key.IsSpawn() && actor->IsDead() };
+			if (npc.id != id) {
+				npc = Loaded{ .handle = actor->GetHandle(), .id = id };
+			}
+			npc.asLeft = asIs;
+			npc.kind = KindOf(actor.get());
+			npc.seen = a_now;
+			if (!npc.space || NpcRules::OursHere(ReadOurs(actor.get())).drawn) {
+				npc.space = SpaceNow(actor.get());  // not as it goes: one held here a while may still be listed on the other side of its door
+			}
+			npc.deathOwed = deathOwed;
+			if (!actor->IsDead() && !Reanimated(actor.get())) {
+				const auto owner = owners.find(key);
+				npc.aliveUnrun = owner == owners.end() || owner->second == ourId;
+				npc.life = key.IsSpawn() ? 0 : SharedRolls::AliveHere(id);
+			}
+		}
+
+		// Gone from this game's loaded world: one we ran is let go of (the next scan of the others' games claims it), but for
+		// one that went by itself.
+		void ForgetUnseen(const std::set<Key>& found)
+		{
+			for (auto it = loaded.begin(); it != loaded.end();) {
+				if (!found.contains(it->first)) {
+					GoesAway(it->first, it->second);
+					{
+						std::scoped_lock l{ raiseLock };
+						raises.Unloaded(it->second.id);
+					}
+					// Our own spawn deleted by our engine, not unloaded: a summon's end (SummonCreatureEffect::Finish +5E3540,
+					// AE ID 34991, SetDelete at once for one in a lower process; for one in a high process the fade it starts,
+					// +6FE170, AE ID 39456, does it as the fade ends, +6FE1F0, AE ID 39457). Its handle no longer finds it
+					// once the reference is freed (its form id may be another spawn's by then), or finds it flagged deleted.
+					if (it->first.IsSpawn() && it->first.spawner == ourId) {
+						const auto held = it->second.handle.get();
+						// One of the load order out of memory is only not loaded.
+						const bool lost = !held || held->GetFormID() != it->second.id;
+						if (lost ? !NpcRules::OfLoadOrder(it->first) : held->IsDeleted() || givenBack.contains(it->second.id)) {
+							leftSpawns.Forget(it->second.id);
+							if (Runs(it->first)) {
+								deletedSpawns.insert(it->first);  // said with its release
+								theDead.Ended(it->first);
+								OurIdGone(it->second.id);
+							} else {
+								EndedSince(it->first);  // let go of, come back to and not run again (a dead horse of ours)
+							}
+						} else {
+							leftSpawns.Leave(it->second.id, it->second.handle.native_handle(), it->second.asLeft);
+						}
+					}
+					it = loaded.erase(it);
+				} else {
+					++it;
+				}
+			}
+		}
+
 		void Scan(Clock::time_point a_now)
 		{
 			const auto lists = RE::ProcessLists::GetSingleton();
@@ -2402,15 +2549,7 @@ namespace NpcSync
 				const auto actor = a_one.second.get();
 				return !actor || actor->GetFormID() != a_one.first;  // its id may be another's next
 			});
-			std::set<RE::FormID> spawnCopies;
-			{
-				std::scoped_lock l{ copyLock };
-				for (const auto& [key, copy] : copies) {
-					if ((copy.spawned || copy.twin) && copy.actorId != 0) {
-						spawnCopies.insert(copy.actorId);  // a twin too: our own NPC, showing a friend's
-					}
-				}
-			}
+			const auto spawnCopies = SpawnCopies();
 			std::set<RE::FormID> madeSeen;  // our run-time NPCs nobody commands, seen loaded (TendOurMade)
 			std::set<Key>     found;
 			std::vector<Made> made;  // ended after the loop (EndMades): nothing in it changes the lists it walks
@@ -2433,27 +2572,7 @@ namespace NpcSync
 				}
 				return true;
 			};
-			// The actors in high and middle-high process, and our player's commanded actors as its own process lists them
-			// (MiddleHighProcessData::commandedActors, +0x100: every summon, raised corpse and thrall the engine counts as
-			// the player's), so a summon not in either process list yet is found all the same (the rig's summons were
-			// in no `npcs list` after the pad's cast and the console's).
-			std::vector<RE::ActorHandle> scanned;
-			scanned.reserve(lists->highActorHandles.size() + lists->middleHighActorHandles.size() + 8);
-			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
-				scanned.insert(scanned.end(), handles->begin(), handles->end());
-			}
-			std::size_t commanded = 0, commandedOutside = 0;
-			if (const auto process = player->GetActorRuntimeData().currentProcess; process && process->middleHigh) {
-				for (const auto& data : process->middleHigh->commandedActors) {
-					++commanded;
-					if (std::ranges::none_of(scanned, [&](const RE::ActorHandle& a_h) { return a_h.native_handle() == data.commandedActor.native_handle(); })) {
-						++commandedOutside;
-						scanned.push_back(data.commandedActor);
-					}
-				}
-			}
-			counts.ourCommanded = commanded;
-			counts.ourCommandedOutside = commandedOutside;
+			const auto scanned = ActorsToScan(lists, player);
 			{
 				for (const auto& handle : scanned) {
 					const auto actor = handle.get();
@@ -2489,42 +2608,8 @@ namespace NpcSync
 					}
 					Key key{ id, 0 };
 					if (FormIds::IsRuntime(id) || ourHorse) {
-						// Another being under the form id of one of ours that the engine deleted since the last scan: not that one.
-						// The old one goes now, as deleted, and its end is said; the next scan finds the new one.
-						const auto before = loaded.find(Key{ id, ourId });
-						const auto madeBefore = ourMade.find(id);
-						if ((before != loaded.end() && NpcRules::Reborn(before->second.handle.get().get(), actor.get())) ||
-							(madeBefore != ourMade.end() && NpcRules::Reborn(madeBefore->second.handle.get().get(), actor.get()))) {
-							logs::info("NPCs: {:08X} is another NPC now, made under the form id of a spawn of ours that is gone: the old one's end first", id);
+						if (!SharesMade(actor, id, ourHorse, lentToUs, player, madeSeen, madeHere, a_now)) {
 							continue;
-						}
-						// Another NPC than the one of ours let go of under this id: that one's end goes out this frame, before
-						// anything of this one, which may not be shared yet.
-						if (leftSpawns.Seen(id, actor->GetHandle().native_handle(), BaseOf(actor.get()), actor->IsDead())) {
-							EndedSince(Key{ id, ourId });
-						}
-						// Made as this game ran: shared as our spawn when our player or an NPC we run commands it (every
-						// summon, raised corpse and thrall, whoever cast it), or a horse of ours (NpcRules::SharedRuntime).
-						// One nobody commands (a quest's created alias, an encounter's, a script's) is said to the server
-						// with what made it first (SeeMade): shared as our spawn once it answers so, or left showing the
-						// friend's NPC it is the twin of (docs/DESIGN.md, "Run-time NPCs").
-						const auto commander = CommanderOf(actor.get(), player);
-						if (!ourHorse && !lentToUs && !loaded.contains(Key{ id, ourId }) && !NpcRules::SharedRuntime(commander, OurMount(actor.get(), player))) {
-							if (commander == NpcRules::Commander::kNobody) {
-								madeSeen.insert(id);
-								if (SeeMade(actor.get(), a_now) != MadeRules::Seen::kShare) {
-									continue;
-								}
-							} else {
-								// One a stand-in or another game's NPC's copy made here: ended after the loop, never shared.
-								if (commander != NpcRules::Commander::kOther || !madeHere(actor.get())) {
-									++counts.unshared;
-								}
-								continue;
-							}
-						} else if (commander == NpcRules::Commander::kNobody && ourMade.contains(id)) {
-							madeSeen.insert(id);
-							static_cast<void>(SeeMade(actor.get(), a_now));  // shared: kept, nothing to say
 						}
 						key.spawner = ourId;
 					} else {
@@ -2534,23 +2619,7 @@ namespace NpcSync
 						static_cast<void>(madeHere(actor.get()));
 					}
 					found.insert(key);
-					auto& npc = loaded[key];
-					const NpcRules::LeftSpawn asIs{ key.IsSpawn() ? BaseOf(actor.get()) : 0, key.IsSpawn() && actor->IsDead() };
-					if (npc.id != id) {
-						npc = Loaded{ .handle = actor->GetHandle(), .id = id };
-					}
-					npc.asLeft = asIs;
-					npc.kind = KindOf(actor.get());
-					npc.seen = a_now;
-					if (!npc.space || NpcRules::OursHere(ReadOurs(actor.get())).drawn) {
-						npc.space = SpaceNow(actor.get());  // not as it goes: one held here a while may still be listed on the other side of its door
-					}
-					npc.deathOwed = deathOwed;
-					if (!actor->IsDead() && !Reanimated(actor.get())) {
-						const auto owner = owners.find(key);
-						npc.aliveUnrun = owner == owners.end() || owner->second == ourId;
-						npc.life = key.IsSpawn() ? 0 : SharedRolls::AliveHere(id);
-					}
+					NoteLoaded(key, id, actor, deathOwed, a_now);
 				}
 			}
 			leftBehind.ScanDone();
@@ -2558,41 +2627,7 @@ namespace NpcSync
 			EndMades(made, a_now);
 			TendOurMade(madeSeen, a_now);
 			TendLeft();
-			// Gone from this game's loaded world: one we ran is let go of (the next scan of the others' games claims it), but for
-			// one that went by itself.
-			for (auto it = loaded.begin(); it != loaded.end();) {
-				if (!found.contains(it->first)) {
-					GoesAway(it->first, it->second);
-					{
-						std::scoped_lock l{ raiseLock };
-						raises.Unloaded(it->second.id);
-					}
-					// Our own spawn deleted by our engine, not unloaded: a summon's end (SummonCreatureEffect::Finish +5E3540,
-					// AE ID 34991, SetDelete at once for one in a lower process; for one in a high process the fade it starts,
-					// +6FE170, AE ID 39456, does it as the fade ends, +6FE1F0, AE ID 39457). Its handle no longer finds it
-					// once the reference is freed (its form id may be another spawn's by then), or finds it flagged deleted.
-					if (it->first.IsSpawn() && it->first.spawner == ourId) {
-						const auto held = it->second.handle.get();
-						// One of the load order out of memory is only not loaded.
-						const bool lost = !held || held->GetFormID() != it->second.id;
-						if (lost ? !NpcRules::OfLoadOrder(it->first) : held->IsDeleted() || givenBack.contains(it->second.id)) {
-							leftSpawns.Forget(it->second.id);
-							if (Runs(it->first)) {
-								deletedSpawns.insert(it->first);  // said with its release
-								theDead.Ended(it->first);
-								OurIdGone(it->second.id);
-							} else {
-								EndedSince(it->first);  // let go of, come back to and not run again (a dead horse of ours)
-							}
-						} else {
-							leftSpawns.Leave(it->second.id, it->second.handle.native_handle(), it->second.asLeft);
-						}
-					}
-					it = loaded.erase(it);
-				} else {
-					++it;
-				}
-			}
+			ForgetUnseen(found);
 		}
 
 		bool Runs(const Key& a_key)

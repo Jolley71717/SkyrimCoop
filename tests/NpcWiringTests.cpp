@@ -70,10 +70,10 @@ namespace
 		{ "void KillHook(", "nobodys.Add(a_this->GetFormID(),Clock::now());}}if(a_this&&placedCopyIds.Contains(a_this->GetFormID())" },
 		// What a script's kill still owes goes from one actor that shows the NPC to the next.
 		{ "void TakeAwaySpawn(", "held.Away(a_copy.actorId,{a_key.id,a_key.spawner});}CopyHealth::IdGone(a_copy.actorId," },
-		{ "void Scan(", "npc.deathOwed=deathOwed;" },
+		{ "void NoteLoaded(", "npc.deathOwed=deathOwed;" },
 		{ "void Scan(", "leftBehind.ScanDone();" },
 		// One place for each NPC (src/game/PlaceRules.h).
-		{ "void Scan(", "if(!found.contains(it->first)){GoesAway(it->first,it->second);" },
+		{ "void ForgetUnseen(", "if(!found.contains(it->first)){GoesAway(it->first,it->second);" },
 		{ "void Frame(", "TendPlaces(now,here);Scan(now);TendAway(a_send,now,friends);" },
 		{ "void Frame(", "if(!loaded.contains(key)&&!away.contains(key)&&" },
 		{ "void States(", "if(newer&&!npc.key.IsSpawn()&&(places.size()<Protocol::MAX_NPCS||places.contains(npc.key))){places[npc.key].Said(npc.state,a_msg.runner,now,hours);}" },
@@ -127,8 +127,8 @@ namespace
 		{ "void Scan(", "if(FormIds::IsRuntime(id)||ourHorse){" },
 		// Borrowing: ours isn't run here while a friend rides it, one given back is nobody's and said gone, the one lent to us is ours to say.
 		{ "void Scan(", "if(givenBack.contains(id)||Horses::IsLent(id)){continue;}" },
-		{ "void Scan(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
-		{ "void Scan(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
+		{ "bool SharesMade(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
+		{ "void ForgetUnseen(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
 		{ "void TendCopies(", "constautohorseIs=key.IsSpawn()?HorseRules::CopyWhile(Horses::LentTo(key),ourId):HorseRules::CopyIs::kShown;" },
 		{ "void PlaceOrTakeAway(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
 		{ "bool LetMadeGo(", ".known=!Horses::Friends(key)&&" },
@@ -140,7 +140,7 @@ namespace
 		{ "void OurIdGone(", "Minds::SpawnGone({a_id,ourId});" },
 		{ "void EndedSince(", "OurIdGone(a_key.id);" },
 		{ "void TendOurMade(", "if(gone){theDead.Ended(Key{it->first,ourId});OurIdGone(it->first);}" },
-		{ "void Scan(", "deletedSpawns.insert(it->first);theDead.Ended(it->first);OurIdGone(it->second.id);" },
+		{ "void ForgetUnseen(", "deletedSpawns.insert(it->first);theDead.Ended(it->first);OurIdGone(it->second.id);" },
 		{ "void Owners(", "for(constauto&key:a_msg.gone){if(key.spawner==ourId){continue;}health.erase(key);Minds::SpawnGone(key);" },
 		{ "void Mades(", "Minds::SpawnGone(made.key);LootSync::SpawnGone(made.key);" },
 		{ "bool Install()", "scriptsHooked=VtableHook::Slot<ScriptsFn>(RE::VTABLE_SkyrimVM[SCRIPTS_SINK].address(),1,&ScriptsHook," },
