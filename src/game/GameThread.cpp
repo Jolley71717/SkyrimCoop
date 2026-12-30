@@ -32,6 +32,7 @@ namespace GameThread
 		std::atomic<std::int64_t>  lastEnded{ 0 };  // when the last tick ended (the frame hook's stall watch)
 		std::atomic<bool>          over{ false };   // the game quits: no tick any more, and the stall watch ends
 		TickRules::Failures        failures;         // the tick's thread alone, as broken
+		TickRules::Skipped         skipped;          // so too
 		bool                       broken = false;
 
 		// ---- the frame hook ----
@@ -331,15 +332,10 @@ namespace GameThread
 		return ticks.load();
 	}
 
-	void PartWorked(const char* a_name)
-	{
-		failures.Worked(a_name);
-	}
-
-	void PartFailed(const char* a_name, const char* a_why)
+	void PartFailed(const char* a_name, bool a_session, const char* a_why)
 	{
 		const std::string at = stage.load();  // a part can say where in it it is
-		switch (failures.Failed(a_name, Clock::now())) {
+		switch (failures.Failed(a_name, Clock::now(), a_session)) {
 		case TickRules::Do::kSay:
 			logs::error("Game thread: {} failed{}: {} (said once; the rest of the tick goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
 			break;
@@ -352,27 +348,17 @@ namespace GameThread
 		Pings::CallOff();  // it may have been the pings' part: the wheel is closed, or our player could not look round any more
 	}
 
-	void MessageWorked(std::uint32_t a_kind)
+	Heard MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why)
 	{
-		if (failures.Any()) {
-			failures.Worked(std::format("message {}", a_kind));
+		if (a_vital) {
+			logs::error("Game thread: message {} of the session failed, and it can't go on without it: {}", a_kind, a_why);
+			return Heard::kEnds;
 		}
-	}
-
-	void MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why)
-	{
-		const auto kind = std::format("message {}", a_kind);
-		switch (failures.Failed(kind, Clock::now(), a_vital)) {
-		case TickRules::Do::kSay:
-			logs::error("Game thread: {} of the session failed: {} (said once; the others that came with it are read)", kind, a_why);
-			break;
-		case TickRules::Do::kEnd:
-			logs::error("Game thread: {} of the session failed{}: {}", kind, a_vital ? ", and nothing goes without it" : " again", a_why);
-			broken = true;
-			break;
-		case TickRules::Do::kNothing:
-			break;
+		const auto say = skipped.Failed(a_kind);
+		if (say.log) {
+			logs::error("Game thread: message {} of the session failed and is left out: {} (said once for its kind; the others are read)", a_kind, a_why);
 		}
+		return say.player ? Heard::kFirstSkipped : Heard::kSkipped;
 	}
 
 	bool Broken()
@@ -383,6 +369,7 @@ namespace GameThread
 	void ForgetFailures()
 	{
 		failures.Forget();
+		skipped.Forget();
 		broken = false;
 	}
 

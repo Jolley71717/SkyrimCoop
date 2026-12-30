@@ -277,6 +277,7 @@ notice.steam_down = 你的 Steam 与 Steam 服务器断开了连接。Steam 重�
 notice.steam_back = Steam 已重新连接。正在尝试重新加入。
 notice.gave_up = 无法回到联机。请从 SkyrimCoop 菜单加入好友，再试一次。
 notice.broke = SkyrimCoop 的一部分不断出错，联机已结束。你的游戏会继续。
+notice.skipped = SkyrimCoop 略过了联机中一项无法读取的内容。如果缺少什么，请重新加入。
 notice.host_closed = 主机已结束联机。
 notice.lobby_full = 好友的游戏已没有空位。
 notice.world_gone = 你现在在另一个世界，因此不会重新加入断开的联机。如果需要，请从 SkyrimCoop 菜单加入好友。

@@ -40,44 +40,62 @@ namespace GameThread
 	// is given) it was in. a_stage must be a string literal (it is kept as a pointer). 0 is no form.
 	void Stage(const char* a_stage, std::uint32_t a_form = 0);
 
-	// Part's and Message's own.
-	void PartWorked(const char* a_name);
-	void PartFailed(const char* a_name, const char* a_why);
-	void MessageWorked(std::uint32_t a_kind);
-	void MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why);
+	// What became of a message (Message).
+	enum class Heard : std::uint8_t
+	{
+		kRead,
+		kSkipped,       // left out
+		kFirstSkipped,  // so too, the first of this session: the player is told
+		kEnds,          // the session can't go on without it: nothing after it is to be read
+	};
 
-	// A part of the tick under its own guard: when it fails (throws), the parts after it run all the same. Said once with its
-	// name; one that goes on failing ends the session (game/TickRules.h, Broken). a_name: as Stage's.
+	// Part's and Message's own.
+	void               PartFailed(const char* a_name, bool a_session, const char* a_why);
+	[[nodiscard]] Heard MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why);
 	template <class F>
-	void Part(const char* a_name, F&& a_run)
+	void Guarded(const char* a_name, bool a_session, F&& a_run)
 	{
 		Stage(a_name);
 		try {
 			a_run();
-			PartWorked(a_name);
 		} catch (const std::exception& e) {
-			PartFailed(a_name, e.what());
+			PartFailed(a_name, a_session, e.what());
 		} catch (...) {
-			PartFailed(a_name, "no word why");
+			PartFailed(a_name, a_session, "no word why");
 		}
 	}
 
-	// The same for one message of the session, by its kind: the others that came with it are read. a_vital: the session can't go on
-	// when it fails once.
+	// A part of the tick under its own guard: when it fails (throws), the parts after it run all the same. Said once with its
+	// name. a_name: as Stage's.
 	template <class F>
-	void Message(std::uint32_t a_kind, bool a_vital, F&& a_read)
+	void Part(const char* a_name, F&& a_run)
+	{
+		Guarded(a_name, false, std::forward<F>(a_run));
+	}
+
+	// So too, a part of the session's own tick, which runs in no other: one that goes on failing ends the session (game/TickRules.h, Broken).
+	template <class F>
+	void SessionPart(const char* a_name, F&& a_run)
+	{
+		Guarded(a_name, true, std::forward<F>(a_run));
+	}
+
+	// The same for one message of the session, by its kind: one that fails is left out, and the others that came with it are read.
+	// a_vital: the session can't go on without it (net/VitalKinds.h).
+	template <class F>
+	[[nodiscard]] Heard Message(std::uint32_t a_kind, bool a_vital, F&& a_read)
 	{
 		try {
 			a_read();
-			MessageWorked(a_kind);
+			return Heard::kRead;
 		} catch (const std::exception& e) {
-			MessageFailed(a_kind, a_vital, e.what());
+			return MessageFailed(a_kind, a_vital, e.what());
 		} catch (...) {
-			MessageFailed(a_kind, a_vital, "no word why");
+			return MessageFailed(a_kind, a_vital, "no word why");
 		}
 	}
 
-	// Whether something went on failing since the last call: the session is to end.
+	// Whether a part of the session's went on failing since the last call: the session is to end.
 	[[nodiscard]] bool Broken();
 	// A session begins or is over: failures are counted and said afresh.
 	void ForgetFailures();
