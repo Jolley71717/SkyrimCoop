@@ -4,7 +4,7 @@
 // nobody hosting, a player; 2 and 3 players; 4 a stranger; 0: time passes, by the first byte in half seconds). The players'
 // IDs are 1 to 3 too, as they join in that order.
 
-#include "ProtocolSamples.h"
+#include "../../tests/ProtocolSamples.h"
 
 #include <string>
 #include <utility>

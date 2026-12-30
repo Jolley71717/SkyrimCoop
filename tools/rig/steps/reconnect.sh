@@ -121,7 +121,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	RIG=$(cd "$(dirname "$0")/.." && pwd); . "$RIG/steps.sh"
 	bad=0; d=$(mktemp -d); CHECKS=$d; A_OUT=$d/run; a_init reconnecttest >/dev/null
 	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
-	RECONNECT_BACK=4; RECONNECT_LEFT=3; STRAYS_WAIT=0; wait_until() { "${@:2}"; }; sleep() { :; }; log_mark() { : > "$d/log"; }
+	# wait_until looks once here, so it first lets the hold, a job of its own, come to its end
+	RECONNECT_BACK=4; RECONNECT_LEFT=3; STRAYS_WAIT=0; wait_until() { wait; "${@:2}"; }; sleep() { :; }; log_mark() { : > "$d/log"; }
 	log_since_mark() { echo "a line"; cat "$d/log"; }
 	# The fake: s in, trying, out or left (the friend's), and how the mod behaves (MODE).
 	rc_hold() {
