@@ -3837,6 +3837,78 @@ namespace NpcSync
 			}
 		}
 
+		// Its hook moves it from now, or no more. Under copyLock.
+		void TendMirror(Copy& copy, RE::Actor* actor, bool mirror)
+		{
+			if (copy.mirror && !mirror) {
+				copy.actions.Clear();
+				if (actor) {
+					LetCopyGo(actor);
+				}
+			}
+			if (mirror && !copy.mirror) {
+				// Its own AI may have changed what it wears and holds meanwhile (a torch lit, a weapon drawn): its
+				// runner's gear is put on again.
+				copy.geared = false;
+				copy.told.Forget();  // its graph was its own AI's, or sent back to its default state (ResetLetGo)
+			}
+			copy.mirror = mirror;
+			copy.takenUp = copy.takenUp && !mirror;
+		}
+
+		// Whether it is time to look that it is in the cell under it. Under copyLock.
+		void DueCell(const Key& key, Copy& copy, const RE::Actor* actor, bool mirror, NpcRules::Mode mode, Clock::time_point a_now, std::vector<Work>& work)
+		{
+			// Moved by its position alone, as a stand-in is: kept in the cell under it, or the cell it was in is let
+			// go under it as the group walks on (a friend's follower, the horse a stand-in rides).
+			if (mirror && a_now >= copy.nextCellCheck) {
+				copy.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
+				work.push_back({ .key = key, .recell = true });
+			}
+			// Placed far off by the snap below, and not in the cell under it yet: asked again while it is far.
+			copy.cellOwed = copy.cellOwed && actor && mode == NpcRules::Mode::kFar;
+			if (copy.cellOwed && a_now >= copy.nextCellCheck) {
+				copy.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
+				work.push_back({ .key = key, .recell = true });
+			}
+		}
+
+		// Whether a far copy is to be put at its runner's. Under copyLock.
+		void DueSnap(const Key& key, Copy& copy, RE::Actor* actor, const std::optional<StateBuffer::Sampled>& sample, NpcRules::Mode mode, bool keptOurs, Clock::time_point a_now,
+			std::vector<Work>& work)
+		{
+			// Far, but loaded here: placed at its runner's once it strayed (NpcRules::FarSnaps), then kept in the cell under it.
+			if (actor && sample && a_now >= copy.nextFarSnap) {
+				const auto p = actor->GetPosition();
+				const float off = std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z);
+				if (NpcRules::FarSnaps(mode, !actor->IsDead() && !keptOurs, off, !key.IsSpawn() && (Followers::IsFollower(key.id) || actor->IsPlayerTeammate()))) {
+					copy.nextFarSnap = a_now + NpcRules::FAR_SNAP_EVERY;
+					work.push_back({ .key = key, .snap = true, .at = sample->state });
+				}
+			}
+		}
+
+		// Whether it is to be dressed, or its gear read back; and whether it looks as in its runner's game, said once. Under copyLock.
+		void DueGear(const Key& key, Copy& copy, RE::Actor* actor, bool keptOurs, Clock::time_point a_now, std::vector<Work>& work)
+		{
+			// A body keeps what its own game's death scripts put on it (NpcRules::Dressing).
+			const bool dress = !keptOurs && copy.dressing.Allowed(Up(actor), copy.geared);
+			if (dress && copy.gear && !copy.geared) {
+				work.push_back({ .key = key });
+			} else if (dress && copy.gear && a_now >= copy.nextWearCheck) {
+				copy.nextWearCheck = a_now + WEAR_CHECK_EVERY;
+				work.push_back({ .key = key, .check = true });
+			}
+			if (!copy.saidLook && copy.base != 0 && !key.IsSpawn()) {
+				copy.saidLook = true;
+				if (const auto here = BaseOf(actor); here != copy.base) {
+					++counts.lookDiffers;
+					logs::info("NPCs: {:08X} is made of {:08X} here and of {:08X} in its runner's game (a leveled pick of its own): it looks as this game made it", key.id,
+						here, copy.base);
+				}
+			}
+		}
+
 		// The copies: each one's actor here found (a load-order NPC's own reference, or a spawn's copy placed), whether
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
@@ -3921,58 +3993,11 @@ namespace NpcSync
 					// A body is never moved: it lies where its death left it (ragdolled by its own game).
 					const bool keptOurs = actor && KeptOurs(key, actor, copy.spawned);
 					const bool mirror = actor && mode == NpcRules::Mode::kMirror && !actor->IsDead() && !keptOurs;
-					if (copy.mirror && !mirror) {
-						copy.actions.Clear();
-						if (actor) {
-							LetCopyGo(actor);
-						}
-					}
-					if (mirror && !copy.mirror) {
-						// Its own AI may have changed what it wears and holds meanwhile (a torch lit, a weapon drawn): its
-						// runner's gear is put on again.
-						copy.geared = false;
-						copy.told.Forget();  // its graph was its own AI's, or sent back to its default state (ResetLetGo)
-					}
-					copy.mirror = mirror;
-					copy.takenUp = copy.takenUp && !mirror;
-					// Moved by its position alone, as a stand-in is: kept in the cell under it, or the cell it was in is let
-					// go under it as the group walks on (a friend's follower, the horse a stand-in rides).
-					if (mirror && a_now >= copy.nextCellCheck) {
-						copy.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
-						work.push_back({ .key = key, .recell = true });
-					}
-					// Placed far off by the snap below, and not in the cell under it yet: asked again while it is far.
-					copy.cellOwed = copy.cellOwed && actor && mode == NpcRules::Mode::kFar;
-					if (copy.cellOwed && a_now >= copy.nextCellCheck) {
-						copy.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
-						work.push_back({ .key = key, .recell = true });
-					}
-					// Far, but loaded here: placed at its runner's once it strayed (NpcRules::FarSnaps), then kept in the cell under it.
-					if (actor && sample && a_now >= copy.nextFarSnap) {
-						const auto p = actor->GetPosition();
-						const float off = std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z);
-						if (NpcRules::FarSnaps(mode, !actor->IsDead() && !keptOurs, off, !key.IsSpawn() && (Followers::IsFollower(key.id) || actor->IsPlayerTeammate()))) {
-							copy.nextFarSnap = a_now + NpcRules::FAR_SNAP_EVERY;
-							work.push_back({ .key = key, .snap = true, .at = sample->state });
-						}
-					}
+					TendMirror(copy, actor, mirror);
+					DueCell(key, copy, actor, mirror, mode, a_now, work);
+					DueSnap(key, copy, actor, sample, mode, keptOurs, a_now, work);
 					if (actor) {
-						// A body keeps what its own game's death scripts put on it (NpcRules::Dressing).
-						const bool dress = !keptOurs && copy.dressing.Allowed(Up(actor), copy.geared);
-						if (dress && copy.gear && !copy.geared) {
-							work.push_back({ .key = key });
-						} else if (dress && copy.gear && a_now >= copy.nextWearCheck) {
-							copy.nextWearCheck = a_now + WEAR_CHECK_EVERY;
-							work.push_back({ .key = key, .check = true });
-						}
-						if (!copy.saidLook && copy.base != 0 && !key.IsSpawn()) {
-							copy.saidLook = true;
-							if (const auto here = BaseOf(actor); here != copy.base) {
-								++counts.lookDiffers;
-								logs::info("NPCs: {:08X} is made of {:08X} here and of {:08X} in its runner's game (a leveled pick of its own): it looks as this game made it", key.id,
-									here, copy.base);
-							}
-						}
+						DueGear(key, copy, actor, keptOurs, a_now, work);
 					}
 					++it;
 				}
