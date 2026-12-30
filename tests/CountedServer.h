@@ -79,11 +79,16 @@ namespace
 
 	// Where the next failure is put in (a SERVER_PROBE's name in common/Server.cpp), once; none: nowhere.
 	std::atomic<const char*> g_failAt{ nullptr };
+	// ... and what fails each time.
+	std::atomic<const char*> g_failing{ nullptr };
 
 	struct Probe
 	{
 		explicit Probe(std::string_view a_name, int = 0)
 		{
+			if (const auto always = g_failing.load(); always && a_name == always) {
+				throw std::runtime_error("put in by the test");
+			}
 			auto at = g_failAt.load();
 			if (at && a_name == at && g_failAt.compare_exchange_strong(at, nullptr)) {
 				throw std::runtime_error("put in by the test");

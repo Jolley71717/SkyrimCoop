@@ -249,6 +249,23 @@ TEST("hostile server: the messages with nothing in them are answered, and not wi
 		Test::Checked();
 	}
 	CHECK(asks.size() + 1 == BARE.size());
+	CHECK(CheckReads(f, { HOSTS, FRIEND, PLAYER }) > 5);
+}
+
+TEST("server guards: a step of the session's own that goes on failing ends the session, and not at once")
+{
+	Fixture f{ WithHost() };
+	Open(f);
+	const auto from = std::chrono::steady_clock::now();
+	g_failing = "duels";
+	const bool said = f.LoggedSoon("server: duels failed and is left out: put in by the test");
+	const bool goesOn = !f.server.Broke() && Hears(f, FRIEND, HOSTS, 1.0f);
+	const bool ended = f.LoggedSoon("the session is ended, as it can't go on: duels failed: put in by the test");
+	g_failing = nullptr;
+	CHECK(said);
+	CHECK(goesOn);
+	CHECK(ended);
+	CHECK(std::chrono::steady_clock::now() - from >= std::chrono::seconds(5));
 }
 
 TEST("server guards: a server whose thread can't be started says so, holds nothing, and starts the next time")

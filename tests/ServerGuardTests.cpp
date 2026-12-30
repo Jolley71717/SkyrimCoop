@@ -98,9 +98,16 @@ TEST("server guards: after a claim that failed every game is told anew who runs 
 	f.fake->FailSend(ONE, Type(MT::kNpcOwners));
 	f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcClaims{ { { ProtocolSamples::NPC, Protocol::ClaimWhy::kHave } } }));
 	for (const PeerId peer : { ONE, TWO }) {
-		const auto packet = f.fake->WaitFor(peer, Type(MT::kNpcOwners));
+		auto packet = f.fake->WaitFor(peer, Type(MT::kNpcOwners));
 		REQUIRE(packet);
-		const auto owners = Protocol::DecodeNpcOwners(*packet);
+		auto owners = Protocol::DecodeNpcOwners(*packet);
+		if (peer == TWO) {  // who heard the claim as well
+			REQUIRE(owners);
+			CHECK(!owners->full);
+			packet = f.fake->WaitFor(peer, Type(MT::kNpcOwners));
+			REQUIRE(packet);
+			owners = Protocol::DecodeNpcOwners(*packet);
+		}
 		REQUIRE(owners);
 		CHECK(owners->full);
 		REQUIRE(owners->owners.size() == 1);
@@ -296,7 +303,7 @@ TEST("server guards: what is owed one player and fails is left out, and the othe
 	f.fake->Deliver(TWO, Point(250.0f));
 	f.fake->Deliver(TWO, Point(251.0f));
 	f.fake->Deliver(TWO, Point(252.0f));
-	CHECK(f.LoggedSoon("server: owed waypoint failed and is left out: put in by the test"));
+	CHECK(f.LoggedSoon("server: owed waypoint failed and is left out: put in by the test (player 1;"));
 	CHECK(Hears(f, THREE, ONE, 350.0f));
 	CHECK(!f.server.Broke());
 }
@@ -374,38 +381,109 @@ TEST("server guards: a log that can't be written stops nothing, not even the sta
 	CHECK(!other.Broke());
 }
 
-TEST("server guards: which messages the session can't go on without")
+TEST("server guards: every message the server takes is in one class, and it is known which")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto server = SourceTree::WithoutComments(SourceTree::Read(*root / "common" / "Server.cpp"));
 	const auto vital = SourceTree::WithoutComments(SourceTree::Read(*root / "common" / "ServerVital.h"));
-	// Each named there is one the server takes: a name of a message to the games would never end anything.
-	std::size_t named = 0;
-	for (auto at = vital.find("case MT::"); at != std::string::npos; at = vital.find("case MT::", at + 1)) {
-		const auto name = vital.substr(at, vital.find(':', at + 9) - at);
-		if (name != "case MT::kHello") {
-			CHECK(server.contains("\t\t" + name + ":"));
+	const auto names = [](std::string_view a_code) {
+		std::multiset<std::string> out;
+		constexpr std::string_view LABEL = "\n\t\tcase MT::";
+		for (auto at = a_code.find(LABEL); at != std::string_view::npos; at = a_code.find(LABEL, at + 1)) {
+			const auto begin = at + LABEL.size();
+			out.emplace(a_code.substr(begin, a_code.find(':', begin) - begin));
 		}
-		++named;
-	}
-	std::set<MT> ends;
-	for (int type = 1; type < 256; ++type) {
-		if (ServerVital::Ends(static_cast<MT>(type))) {
-			ends.insert(static_cast<MT>(type));
+		return out;
+	};
+	const auto from = server.find("const auto onPacket");
+	REQUIRE(from != std::string::npos);
+	auto taken = names(std::string_view{ server }.substr(from, server.find("\n\t};", from) - from));
+	CHECK(taken.size() > 100);
+	taken.insert("kHello");  // heard before the switch
+	const auto classed = names(vital);
+	for (const auto& name : taken) {
+		if (classed.count(name) != 1) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} is in {} classes of ServerVital::Of", name, classed.count(name)));
 		}
 	}
-	CHECK(ends.size() == named);
+	for (const auto& name : classed) {
+		if (!taken.contains(name)) {
+			Test::Fail(__FILE__, __LINE__, std::format("ServerVital::Of names {}, which the server does not take", name));
+		}
+	}
+	using ServerVital::After;
 	for (const auto type : { MT::kHello, MT::kApart, MT::kRoomStart, MT::kLoot, MT::kAskLoot, MT::kHouses, MT::kClaimDrop, MT::kDropRecord, MT::kAltars, MT::kAskAltars, MT::kQuestGifts, MT::kQuests,
-			 MT::kQuestWorld, MT::kQuestPlan, MT::kRules, MT::kSideRows, MT::kHostWorld, MT::kQuestReset, MT::kHostCommand, MT::kJoinAnswer }) {
-		CHECK(ends.contains(type));
+			 MT::kQuestWorld, MT::kQuestRun, MT::kQuestPlan, MT::kRules, MT::kSideRows, MT::kHostWorld, MT::kQuestReset, MT::kHostCommand, MT::kJoinAnswer }) {
+		CHECK(ServerVital::Of(type) == After::kEnds);
 	}
-	for (const auto type : { MT::kNpcClaims, MT::kNpcMades, MT::kNpcUp, MT::kScene, MT::kReportDrop, MT::kDropsSaved, MT::kPickups, MT::kTraps, MT::kRefState, MT::kPlayerLooks, MT::kChat, MT::kPlayerState }) {
-		CHECK(!ends.contains(type));
+	for (const auto type : { MT::kNpcClaims, MT::kNpcMades, MT::kNpcUp, MT::kScene, MT::kNpcDeaths, MT::kRolls, MT::kZoneLevels, MT::kPickups, MT::kTraps, MT::kRefState }) {
+		CHECK(ServerVital::Of(type) == After::kToldAgain);
 	}
-	for (const auto type : ends) {
-		CHECK(!ServerVital::OwnersAgain(type));
+	for (const auto type : { MT::kReportDrop, MT::kDropsSaved, MT::kQuestReward, MT::kPlayerLooks, MT::kChat, MT::kPlayerState }) {
+		CHECK(ServerVital::Of(type) == After::kLeftOut);
 	}
+	CHECK(ServerVital::Of(MT::kWelcome) == After::kNotTaken);
+	// Each of the second class has what is told again, and nothing else has.
+	const auto again = server.find("const auto tellAgain");
+	REQUIRE(again != std::string::npos);
+	const auto told = names(std::string_view{ server }.substr(again, server.find("\n\t};", again) - again));
+	const auto begin = vital.find("return After::kEnds;");
+	CHECK(told == names(std::string_view{ vital }.substr(begin, vital.find("return After::kToldAgain;") - begin)));
+	CHECK(told.size() > 10);
+}
+
+TEST("server guards: what one game can't be told, the others are")
+{
+	Fixture f;
+	Open(f, THREE);
+	f.fake->FailSend(ONE, Type(MT::kRemoteQuestReward));
+	f.fake->Deliver(TWO, Protocol::Encode(Protocol::QuestReward{ 0, ProtocolSamples::QUEST, ProtocolSamples::ITEM, 100 }, MT::kQuestReward));
+	CHECK(f.fake->WaitFor(THREE, Type(MT::kRemoteQuestReward)));
+	CHECK(f.LoggedSoon(std::format("message {} failed and is left out", Type(MT::kQuestReward))));
+	CHECK(!f.server.Broke());
+}
+
+TEST("server guards: a word of the books that one game was not told goes to it again")
+{
+	Fixture f;
+	Open(f, THREE);
+	const auto door = [&](std::uint8_t a_open) { return Protocol::Encode(Protocol::RefState{ .refId = ProtocolSamples::REF, .open = a_open, .cell = ProtocolSamples::CELL }, MT::kRefState); };
+	f.fake->FailSend(ONE, Type(MT::kRemoteRefState));
+	f.fake->Deliver(TWO, door(Protocol::RefState::kYes));
+	CHECK(f.fake->WaitFor(ONE, Type(MT::kRemoteRefState)));
+
+	f.fake->FailSend(ONE, Type(MT::kRemotePickups), 2);  // as the answer from the loop too: it stays owed
+	f.fake->Deliver(TWO, Protocol::Encode(Protocol::PickupBatch{ false, { { ProtocolSamples::REF, ProtocolSamples::BASE, Protocol::Pickup::kTaken, 0, 1.0f } } }, MT::kPickups));
+	CHECK(f.fake->WaitFor(ONE, Type(MT::kRemotePickups)));
+
+	f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcClaims{ { { ProtocolSamples::NPC, Protocol::ClaimWhy::kHave } } }));
+	f.fake->FailSend(ONE, Type(MT::kNpcDeaths));
+	f.fake->Deliver(TWO, Protocol::Encode(Protocol::NpcDeaths{ 0, false, { { ProtocolSamples::NPC, 2, 0 } } }));
+	const auto packet = f.fake->WaitFor(ONE, Type(MT::kNpcDeaths));
+	const auto deaths = packet ? Protocol::DecodeNpcDeaths(*packet) : std::nullopt;
+	REQUIRE(deaths);
+	CHECK(deaths->full);
+	CHECK(deaths->deaths.size() == 1);
+	CHECK(!f.server.Broke());
+}
+
+TEST("server guards: one whose steps go on failing loses the connection alone")
+{
+	Fixture f;
+	Open(f, THREE);
+	for (int i = 1; i <= 4; ++i) {
+		REQUIRE(Hears(f, TWO, ONE, static_cast<float>(i)));  // the budget: the next is owed
+	}
+	f.fake->FailSend(ONE, Type(MT::kWaypoint), 1000000);
+	f.fake->Deliver(TWO, Point(250.0f));
+	CHECK(f.fake->WaitDisconnected(ONE, 20s));
+	CHECK(f.LoggedSoon("server: player 1 loses the connection, as owed waypoint goes on failing: put in by the test"));
+	CHECK(f.fake->WaitFor(TWO, Type(MT::kPlayerLeft)));
+	CHECK(!f.fake->Disconnected(TWO));  // whose word it was
+	CHECK(!f.fake->Disconnected(THREE));
+	CHECK(!f.server.Broke());
+	CHECK(Hears(f, THREE, TWO, 5.0f));
 }
 
 TEST("server guards: the host's game looks at its server once a frame and as the connection ends, and says it in its own words")

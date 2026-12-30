@@ -58,6 +58,7 @@
 
 #include <algorithm>
 #include <array>
+#include <exception>
 #include <format>
 #include <iterator>
 #include <map>
@@ -112,6 +113,8 @@ namespace
 		};
 		std::optional<Held> held;
 		std::vector<std::uint8_t> hello;
+		TickRules::Failures       failures;         // of the timed steps that are theirs
+		bool                      letGo = false;    // these went on failing: their connection is closing
 		bool                      refused = false;  // told no, and its connection is closing: nothing more is heard from it
 		bool              anyState = false;
 		std::uint32_t     lastSequence = 0;
@@ -797,16 +800,31 @@ void Server::Serve()
 	// The waiting room of a new game together (common/RoomBook.h): a new session starts it empty.
 	RoomBook::Book room;
 
+	std::optional<PeerKey> unheard;  // whose connection did not take what was last sent
 	const auto send = [&](const PeerKey& a_to, const std::vector<std::uint8_t>& a_packet, bool a_reliable) {
-		transports[a_to.first]->Send(a_to.second, a_packet, a_reliable);
+		try {
+			transports[a_to.first]->Send(a_to.second, a_packet, a_reliable);
+		} catch (...) {
+			unheard = a_to;
+			throw;
+		}
 	};
+	// One it can't be sent to does not take it from the others: it fails once they all have it.
 	const auto broadcast = [&](const std::vector<std::uint8_t>& a_packet, bool a_reliable, const PeerKey* a_except) {
 		const auto type = Protocol::PeekType(a_packet);
 		const bool everyone = type && ApartRules::OfTheSession(*type);  // the world's goes to those in it
+		std::exception_ptr failed;
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && (everyone || !peer.apart) && (!a_except || key != *a_except)) {
-				send(key, a_packet, a_reliable);
+				try {
+					send(key, a_packet, a_reliable);
+				} catch (...) {
+					failed = std::current_exception();
+				}
 			}
+		}
+		if (failed) {
+			std::rethrow_exception(failed);
 		}
 	};
 	const auto endChange = [&](const Protocol::NpcKey& a_key) {
@@ -851,7 +869,7 @@ void Server::Serve()
 	// What fails stays where it fails (docs/DESIGN.md, "What fails in the server"): one message, one timed step of one player, one
 	// connection. Without some of them the session can't go on (common/ServerVital.h): it ends in good order.
 	using ServerVital::Step;
-	TickRules::Failures failures;  // of the timed steps
+	TickRules::Failures failures;  // of the session's own timed steps
 	TickRules::Skipped  skipped;   // the messages left out
 	bool                over = false;
 	bool                entering = false;  // the hello gone through is let in, and changes the session from here on
@@ -881,6 +899,43 @@ void Server::Serve()
 					endSession(a_name, why);
 				}
 			} catch (...) {  // no memory for the words
+			}
+		}
+	};
+	// A timed step of one player's. One whose steps go on failing loses the connection, and the session goes on: that is whoever could
+	// not be told, or else the player whose step it is.
+	const auto stepOf = [&](const PeerKey& a_key, std::string_view a_name, auto&& a_run) {
+		if (over) {
+			return;
+		}
+		unheard.reset();
+		try {
+			SERVER_PROBE(a_name);
+			a_run();
+		} catch (...) {
+			const auto why = Why();
+			const auto it = peers.find(unheard.value_or(a_key));
+			if (it == peers.end() || it->second.letGo) {
+				return;
+			}
+			auto& [key, peer] = *it;
+			try {
+				const auto what = peer.failures.Failed(a_name, Clock::now(), true);
+				if (what == TickRules::Do::kSay) {
+					log(std::format("server: {} failed and is left out: {} (player {}; said once, the rest goes on)", a_name, why, peer.playerId));
+				}
+				if (what != TickRules::Do::kEnd) {
+					return;
+				}
+				log(std::format("server: player {} loses the connection, as {} goes on failing: {}", peer.playerId, a_name, why));
+			} catch (...) {  // no memory for the words
+				return;
+			}
+			peer.letGo = true;
+			try {
+				transports[key.first]->Disconnect(key.second);  // its kDisconnect event takes them out of the session
+			} catch (...) {
+				endSession("closing a connection", Why());
 			}
 		}
 	};
@@ -1553,10 +1608,12 @@ void Server::Serve()
 	};
 
 	const auto dropsSaved = [&](const Peer& a_peer, const Protocol::DropsSaved& a_saved) {
-		for (auto& [owner, ids] : drops.Saved(a_peer.playerId, a_saved.ids)) {
+		// Told first, then written down: one who could not be told hears it with the taker's next save, which says all of them.
+		for (const auto& [owner, ids] : drops.NewlySaved(a_peer.playerId, a_saved.ids)) {
 			if (const auto to = peerOf(owner)) {
-				send(*to, Protocol::Encode(Protocol::DropsSaved{ std::move(ids) }), true);
+				send(*to, Protocol::Encode(Protocol::DropsSaved{ ids }), true);
 			}
+			(void)drops.Saved(a_peer.playerId, ids);
 		}
 	};
 
@@ -2323,11 +2380,10 @@ void Server::Serve()
 					break;  // the same again: nothing for the others, and no budget spent
 				}
 				a_peer.looks = std::move(*looks);
+				a_peer.looksOwed = true;  // until the others have it: now, or the newest once the budget allows
 				if (a_peer.looksBudget.Take(Clock::now())) {
-					a_peer.looksOwed = false;
 					broadcast(Protocol::Encode(Protocol::RemoteLooks{ a_peer.playerId, *a_peer.looks }), true, &a_key);
-				} else {
-					a_peer.looksOwed = true;  // the newest goes once the budget allows
+					a_peer.looksOwed = false;
 				}
 			}
 			break;
@@ -2533,11 +2589,10 @@ void Server::Serve()
 			break;
 		case MT::kAskPickups:
 			if (a_data.size() == 1) {
+				a_peer.pickupAsksOwed = true;  // until it is answered: here, or from the loop once the budget has room
 				if (a_peer.pickupAskBudget.Take(Clock::now())) {
-					a_peer.pickupAsksOwed = false;
 					sendPickups(a_key, a_peer.playerId);
-				} else {
-					a_peer.pickupAsksOwed = true;  // answered from the loop once the budget has room: never dropped
+					a_peer.pickupAsksOwed = false;
 				}
 			}
 			break;
@@ -2646,11 +2701,10 @@ void Server::Serve()
 			break;
 		case MT::kAskTriggers:
 			if (a_data.size() == 1) {
+				a_peer.triggerAsksOwed = true;  // until it is answered: here, or from the loop once the budget has room
 				if (a_peer.triggerAskBudget.Take(Clock::now())) {
-					a_peer.triggerAsksOwed = false;
 					sendTriggers(a_key);
-				} else {
-					a_peer.triggerAsksOwed = true;  // answered from the loop, as the traps
+					a_peer.triggerAsksOwed = false;
 				}
 			}
 			break;
@@ -2757,21 +2811,19 @@ void Server::Serve()
 			break;
 		case MT::kAskTraps:
 			if (a_data.size() == 1) {
+				a_peer.trapAsksOwed = true;  // until it is answered: here, or from the loop once the budget has room
 				if (a_peer.trapAskBudget.Take(Clock::now())) {
-					a_peer.trapAsksOwed = false;
 					sendTraps(a_key, a_peer.playerId);
-				} else {
-					a_peer.trapAsksOwed = true;  // answered from the loop once the budget has room: never dropped
+					a_peer.trapAsksOwed = false;
 				}
 			}
 			break;
 		case MT::kAskRefStates:
 			if (a_data.size() == 1) {
+				a_peer.asksOwed = true;  // until it is answered: here, or from the loop once the budget has room
 				if (a_peer.askBudget.Take(Clock::now())) {
-					a_peer.asksOwed = false;
 					sendRefs(a_key);
-				} else {
-					a_peer.asksOwed = true;  // answered from the loop once the budget has room: never dropped
+					a_peer.asksOwed = false;
 				}
 			}
 			break;
@@ -3137,11 +3189,10 @@ void Server::Serve()
 				sessionClock = *said;
 				sessionDays.Heard(said->playerId, said->daysPassed);
 				dragonWait.Clock(said->playerId, said->daysPassed);
+				a_peer.clockOwed = true;  // until the others have it: now, or the newest once the budget allows
 				if (a_peer.clockBudget.Take(Clock::now())) {
-					a_peer.clockOwed = false;
 					broadcast(Protocol::Encode(*said, MT::kRemoteClock), true, &a_key);
-				} else {
-					a_peer.clockOwed = true;  // the newest goes once the budget allows
+					a_peer.clockOwed = false;
 				}
 			}
 			break;
@@ -3391,11 +3442,10 @@ void Server::Serve()
 					break;
 				}
 				a_peer.face = std::move(*face);
+				a_peer.faceOwed = true;  // until the others have it: now, or the newest once the budget allows
 				if (a_peer.faceBudget.Take(Clock::now())) {
-					a_peer.faceOwed = false;
 					broadcast(Protocol::Encode(Protocol::RemoteFace{ a_peer.playerId, *a_peer.face }), true, &a_key);
-				} else {
-					a_peer.faceOwed = true;
+					a_peer.faceOwed = false;
 				}
 			}
 			break;
@@ -3439,11 +3489,10 @@ void Server::Serve()
 					break;
 				}
 				a_peer.status = *status;
+				a_peer.statusOwed = true;  // until the others have it: now, or the newest once the budget allows
 				if (a_peer.statusBudget.Take(Clock::now())) {
-					a_peer.statusOwed = false;
 					broadcast(Protocol::Encode(Protocol::RemoteStatus{ a_peer.playerId, *a_peer.status }), true, &a_key);
-				} else {
-					a_peer.statusOwed = true;
+					a_peer.statusOwed = false;
 				}
 			}
 			break;
@@ -3662,9 +3711,10 @@ void Server::Serve()
 					break;
 				}
 				a_peer.waypoint = *point;
-				a_peer.waypointOwed = !a_peer.waypointBudget.Take(Clock::now());
-				if (!a_peer.waypointOwed) {
+				a_peer.waypointOwed = true;  // as the looks
+				if (a_peer.waypointBudget.Take(Clock::now())) {
 					broadcast(Protocol::Encode(a_peer.waypoint), true, &a_key);
+					a_peer.waypointOwed = false;
 				}
 			}
 			break;
@@ -3918,9 +3968,10 @@ void Server::Serve()
 			if (auto msg = Protocol::DecodeSneakSelf(a_data)) {
 				msg->player = a_peer.playerId;
 				a_peer.sneaks = *msg;
-				a_peer.sneakOwed = !a_peer.sneakBudget.Take(Clock::now());
-				if (!a_peer.sneakOwed) {
+				a_peer.sneakOwed = true;  // as the looks
+				if (a_peer.sneakBudget.Take(Clock::now())) {
 					broadcast(Protocol::Encode(*msg), true, &a_key);
+					a_peer.sneakOwed = false;
 				}
 			}
 			break;
@@ -5181,6 +5232,92 @@ void Server::Serve()
 		}
 	};
 
+	// After a message left out that may have changed a book with a game not told (ServerVital::After::kToldAgain): what the book
+	// says goes to all of them anew. This failing too ends the session (Run).
+	const auto tellAgain = [&](MT a_type) {
+		const auto owe = [&](bool Peer::*a_owed) {  // from the loop, as an answer to their ask
+			for (auto& [key, peer] : peers) {
+				if (peer.joined && !peer.apart) {
+					peer.*a_owed = true;
+				}
+			}
+		};
+		switch (a_type) {
+		case MT::kNpcClaims:
+		case MT::kNpcMades:
+		case MT::kNpcUp:
+		case MT::kScene:
+			broadcast(Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = npcs.All() }), true, nullptr);
+			break;
+		case MT::kMyLevel:
+		case MT::kZoneLevels:
+		case MT::kRolls:
+		case MT::kNpcDeaths:
+			broadcast(Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true, nullptr);
+			for (const auto& packet : Protocol::ZoneBatches(zoneLevels.All(), false)) {
+				broadcast(packet, true, nullptr);
+			}
+			for (const auto& packet : Protocol::RollBatches(rolls.All(), MT::kSessionRolls)) {
+				broadcast(packet, true, nullptr);
+			}
+			if (auto dead = fates.Dead(sessionDays.Now()); !dead.empty()) {
+				broadcast(Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true, nullptr);
+			}
+			break;
+		case MT::kRefState:
+		case MT::kUseEffects:
+		case MT::kPieceChanges:
+		case MT::kPuzzles:
+			owe(&Peer::asksOwed);
+			break;
+		case MT::kActivate:
+			owe(&Peer::triggerAsksOwed);
+			break;
+		case MT::kPickups:
+			owe(&Peer::pickupAsksOwed);
+			break;
+		case MT::kTraps:
+			owe(&Peer::trapAsksOwed);
+			break;
+		case MT::kObjectRests:
+		case MT::kBodies:
+			for (const auto& [key, peer] : peers) {
+				if (peer.joined && !peer.apart) {
+					sendObjectRests(&key, nullptr, objects.All(), true);
+					sendBodies(key, deadBodies(), true);
+				}
+			}
+			break;
+		case MT::kFollowers:
+			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+			break;
+		case MT::kHorses:
+		case MT::kHorseAsk:
+			tellHorses();
+			break;
+		case MT::kMapMarkers:
+			for (auto& part : mapBook.All()) {
+				broadcast(Protocol::Encode(Protocol::MapMarkers{ 0, std::move(part) }), true, nullptr);
+			}
+			break;
+		case MT::kRoomWord:
+			broadcast(Protocol::Encode(room.Room()), true, nullptr);
+			break;
+		case MT::kDowned:
+			for (const auto& [key, peer] : peers) {
+				if (peer.joined && !peer.apart) {
+					broadcast(Protocol::Encode(peer.downed.value_or(Protocol::Downed{ .player = peer.playerId })), true, &key);
+					if (peer.downed) {
+						tellDuels(duels.Down(peer.playerId));
+					}
+				}
+			}
+			break;
+		default:
+			break;
+		}
+	};
+
 	// What a transport said happened.
 	const auto onEvent = [&](const PeerKey& key, TransportEvent& event) {
 		switch (event.type) {
@@ -5222,14 +5359,14 @@ void Server::Serve()
 				shutOut(a_key, why);
 			} else if (!type) {
 				endSession("a player's leaving", why);  // what they held may still be theirs in the books
-			} else if (ServerVital::Ends(*type)) {
+			} else if (const auto after = ServerVital::Of(*type); after == ServerVital::After::kEnds) {
 				endSession(std::format("message {}", static_cast<unsigned>(*type)), why);
 			} else {
 				if (skipped.Failed(static_cast<std::uint32_t>(*type)).log) {
 					log(std::format("server: message {} failed and is left out: {} (said once for its kind)", static_cast<unsigned>(*type), why));
 				}
-				if (ServerVital::OwnersAgain(*type)) {  // this failing too ends the session (Run)
-					broadcast(Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = npcs.All() }), true, nullptr);
+				if (after == ServerVital::After::kToldAgain) {
+					tellAgain(*type);
 				}
 			}
 		}
@@ -5340,28 +5477,28 @@ void Server::Serve()
 			}
 		});
 		for (auto& [key, peer] : peers) {
-			step("owed looks", Step::kLasting, [&] {
+			stepOf(key, "owed looks", [&] {
 				if (peer.joined && peer.looksOwed && peer.looks && peer.looksBudget.Take(now)) {
-					peer.looksOwed = false;
 					broadcast(Protocol::Encode(Protocol::RemoteLooks{ peer.playerId, *peer.looks }), true, &key);
+					peer.looksOwed = false;
 				}
 			});
-			step("owed doors", Step::kLasting, [&] {
+			stepOf(key, "owed doors", [&] {
 				if (peer.joined && peer.asksOwed && peer.askBudget.Take(now)) {
-					peer.asksOwed = false;
 					sendRefs(key);
+					peer.asksOwed = false;
 				}
 			});
-			step("owed pickups", Step::kLasting, [&] {
+			stepOf(key, "owed pickups", [&] {
 				if (peer.joined && peer.pickupAsksOwed && peer.pickupAskBudget.Take(now)) {
-					peer.pickupAsksOwed = false;
 					sendPickups(key, peer.playerId);
+					peer.pickupAsksOwed = false;
 				}
 			});
-			step("owed triggers", Step::kLasting, [&] {
+			stepOf(key, "owed triggers", [&] {
 				if (peer.joined && peer.triggerAsksOwed && peer.triggerAskBudget.Take(now)) {
-					peer.triggerAsksOwed = false;
 					sendTriggers(key);
+					peer.triggerAsksOwed = false;
 				}
 			});
 			step("owed altars", Step::kEnds, [&] {
@@ -5370,16 +5507,16 @@ void Server::Serve()
 					sendAltars(key, peer.playerId, ask);
 				}
 			});
-			step("owed traps", Step::kLasting, [&] {
+			stepOf(key, "owed traps", [&] {
 				if (peer.joined && peer.trapAsksOwed && peer.trapAskBudget.Take(now)) {
-					peer.trapAsksOwed = false;
 					sendTraps(key, peer.playerId);
+					peer.trapAsksOwed = false;
 				}
 			});
-			step("owed clock", Step::kLasting, [&] {
+			stepOf(key, "owed clock", [&] {
 				if (peer.joined && peer.clockOwed && sessionClock && sessionClock->playerId == peer.playerId && peer.clockBudget.Take(now)) {
-					peer.clockOwed = false;
 					broadcast(Protocol::Encode(*sessionClock, MT::kRemoteClock), true, &key);
+					peer.clockOwed = false;
 				}
 			});
 			step("owed quests", Step::kEnds, [&] {
@@ -5408,36 +5545,36 @@ void Server::Serve()
 					}
 				}
 			});
-			step("owed face", Step::kLasting, [&] {
+			stepOf(key, "owed face", [&] {
 				if (peer.joined && peer.faceOwed && peer.face && peer.faceBudget.Take(now)) {
-					peer.faceOwed = false;
 					broadcast(Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true, &key);
+					peer.faceOwed = false;
 				}
 			});
-			step("owed mod looks", Step::kLasting, [&] {
+			stepOf(key, "owed mod looks", [&] {
 				while (peer.joined && !peer.modLooksOut.Empty() && peer.modLookPace.Take(now)) {
 					send(key, Protocol::Encode(*peer.modLooksOut.Next()), true);
 				}
 			});
-			step("owed sneaking", Step::kLasting, [&] {
+			stepOf(key, "owed sneaking", [&] {
 				if (peer.joined && peer.sneakOwed && peer.sneaks && peer.sneakBudget.Take(now)) {
-					peer.sneakOwed = false;
 					broadcast(Protocol::Encode(*peer.sneaks), true, &key);
+					peer.sneakOwed = false;
 				}
 			});
-			step("owed status", Step::kLasting, [&] {
+			stepOf(key, "owed status", [&] {
 				if (peer.joined && peer.statusOwed && peer.status && peer.statusBudget.Take(now)) {
-					peer.statusOwed = false;
 					broadcast(Protocol::Encode(Protocol::RemoteStatus{ peer.playerId, *peer.status }), true, &key);
+					peer.statusOwed = false;
 				}
 			});
-			step("owed waypoint", Step::kLasting, [&] {
+			stepOf(key, "owed waypoint", [&] {
 				if (peer.joined && peer.waypointOwed && peer.waypointBudget.Take(now)) {
-					peer.waypointOwed = false;
 					broadcast(Protocol::Encode(peer.waypoint), true, &key);
+					peer.waypointOwed = false;
 				}
 			});
-			step("owed rides", Step::kLasting, [&] {
+			stepOf(key, "owed rides", [&] {
 				if (peer.joined && rides.Owes(peer.playerId)) {
 					std::vector<Protocol::Ride> pass;
 					Protocol::Ride              ride;
@@ -5449,7 +5586,7 @@ void Server::Serve()
 					}
 				}
 			});
-			step("owed sits", Step::kLasting, [&] {
+			stepOf(key, "owed sits", [&] {
 				if (peer.joined && sits.Owes(peer.playerId)) {
 					std::vector<Protocol::Sit> pass;
 					Protocol::Sit              sit;
@@ -5461,7 +5598,7 @@ void Server::Serve()
 					}
 				}
 			});
-			step("owed objects", Step::kLasting, [&] {
+			stepOf(key, "owed objects", [&] {
 				if (peer.joined && objects.Owes(peer.playerId)) {
 					std::vector<Protocol::ObjectRest> due;
 					Protocol::ObjectRest              rest;
@@ -5473,7 +5610,7 @@ void Server::Serve()
 					}
 				}
 			});
-			step("owed bodies", Step::kLasting, [&] {
+			stepOf(key, "owed bodies", [&] {
 				if (peer.joined && bodies.Owes(peer.playerId)) {
 					std::vector<Protocol::Body> due;
 					Protocol::Body              body;
