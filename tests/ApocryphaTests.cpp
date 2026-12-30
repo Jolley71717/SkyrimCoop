@@ -165,6 +165,9 @@ TEST("Apocrypha: a way home that leads into the cell of markers is put outside, 
 	CHECK(stuck.Look(in, now += 500ms) == Mend::kPlayer);
 	CHECK(stay(stuck, now, in, WayHome::STAYS - 1s) == Mend::kNothing);  // asked once: the move takes its time
 	CHECK(stuck.Look({}, now += 500ms) == Mend::kNothing);
+	WayHome elsewhere;
+	CHECK(stay(elsewhere, now, {}, 1min) == Mend::kNothing);  // BREAK: a player anywhere else is taken away
+	CHECK(stay(elsewhere, now, { .homeAmong = true }, 1min) == Mend::kNothing);
 }
 
 TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
