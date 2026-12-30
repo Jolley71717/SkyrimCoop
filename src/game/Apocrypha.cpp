@@ -27,6 +27,8 @@ namespace Apocrypha
 		constexpr RE::FormID  WORLD = 0x01C0B2;        // DLC2ApocryphaWorld, with his summit; the game's own scripts ask for both
 		constexpr RE::FormID  SUMMIT = 0x03A1E7;       // DLC2ApocrypaMiraaksTowerLocation, the sixteen cells about him
 		constexpr RE::FormID  WAY_HOME = 0x016E23;     // the marker the Black Books' script puts where their reader stands
+		constexpr RE::FormID  MARKERS = 0x016E1E;      // the cell it lies in till then, with no way out
+		constexpr RE::FormID  OUTSIDE = 0x019AC9;      // where a fast travel to Raven Rock ends
 		constexpr RE::FormID  FIGHT_QUEST = 0x0179D7;  // DLC2MQ06
 		constexpr RE::FormID  DEATH_SCENE = 0x029A5E;  // DLC2MQ06MiraakDeathScene
 		constexpr RE::FormID  STOLEN = 0x0200E0;       // DLC2SoulStealCount
@@ -42,9 +44,22 @@ namespace Apocrypha
 		Reader            reader;
 		Shut              shut;
 		Looks::Watcher    looks{ 500ms };
+		WayHome           wayHome;
 		std::uint32_t     mended = 0;
 		std::uint32_t     given = 0;
 		std::uint32_t     held = 0;
+		std::uint32_t     homes = 0;
+		std::uint32_t     sent = 0;
+
+		// Where our player last stood outside Apocrypha, in this world and since it was loaded.
+		struct Stood
+		{
+			RE::FormID   cell = 0;   // inside
+			RE::FormID   world = 0;  // outside
+			RE::NiPoint3 at;
+			RE::NiPoint3 angle;
+		};
+		std::optional<Stood> stood;
 
 		template <class T>
 		T* FormOf(RE::FormID a_local)
@@ -77,6 +92,15 @@ namespace Apocrypha
 		{
 			const auto summit = FormOf<RE::BGSLocation>(SUMMIT);
 			return a_player && summit && a_player->GetCurrentLocation() == summit;
+		}
+
+		// On a dragon's back, as the ride's own scene asks it (IsOnFlyingMount, +332D70, +6ABB10): the mount the engine has our player
+		// on, and its race flies.
+		bool OnFlyingMount(RE::PlayerCharacter* a_player)
+		{
+			RE::NiPointer<RE::Actor> mount;
+			const auto               race = a_player && a_player->GetMount(mount) && mount ? mount->GetRace() : nullptr;
+			return race && race->data.flags.all(RE::RACE_DATA::Flag::kFlies);
 		}
 
 		// A script on one of a quest's aliases.
@@ -198,7 +222,7 @@ namespace Apocrypha
 		// Our player is in Apocrypha and came by no book: the books' quest is told who its reader is, as it tells itself. Running or not:
 		// the game begins that quest as its player first comes to Solstheim, where a friend's guest may never have been, and Miraak's own
 		// quest names the reader without asking either.
-		void LookReader(RE::PlayerCharacter* a_player, bool a_session)
+		void LookReader(RE::PlayerCharacter* a_player, bool a_session, bool a_scripted)
 		{
 			const auto quest = FormOf<RE::TESQuest>(BOOKS_QUEST);
 			const bool there = There(a_player);
@@ -207,9 +231,11 @@ namespace Apocrypha
 			}
 			const auto ride = QuestSync::StagesHere(QUEST, RIDES, RISES);
 			const auto fight = QuestSync::StagesHere(QUEST, FIGHT, RISES);
-			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second);
+			const bool flying = OnFlyingMount(a_player);
+			const bool leftOut = ride && fight && ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second, flying);
 			const auto bound = BoundOf(quest, READER_SCRIPT);
-			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, looks.Played(), a_session) : Hold::kNothing;
+			const bool rides = ride && RidesAlone(a_session, a_player && a_player->GetWorldspace() && a_player->GetWorldspace() == FormOf<RE::TESWorldSpace>(WORLD), ride->first, ride->second, flying);
+			const auto ask = bound.alias ? reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, looks.Played(), a_scripted, rides) : Hold::kNothing;
 			if (ask == Hold::kNothing) {
 				return;
 			}
@@ -222,9 +248,67 @@ namespace Apocrypha
 			} else {
 				did = vm->DispatchMethodCall2(bound.handle, READER_SCRIPT, "Clear", RE::MakeFunctionArguments(), none);
 			}
-			logs::info("Apocrypha: {}{}", ask == Hold::kHold ? "our player came here by no book: the books' quest is told to send them home" :
+			logs::info("Apocrypha: {}{}", ask == Hold::kHold ? "our player is here, and the books' quest holds no reader: it is told to send them home" :
 				!there ? "our player left by no book: the books' quest lets go of them" : "the fight with Miraak is on: the books' quest takes nobody home from his summit",
 				did ? "" : " (the script machine refused)");
+		}
+
+		bool AmongMarkers(const RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref ? a_ref->GetParentCell() : nullptr;
+			return cell && cell == FormOf<RE::TESObjectCELL>(MARKERS);
+		}
+
+		// The engine's move of a reference to a spot (+A5D370, as Bring.cpp and CellKeep.cpp call it): outside, with no cell, it finds the one under the
+		// spot itself, loaded or not (+2F1E50).
+		void PutAt(RE::TESObjectREFR* a_ref, const Stood& a_spot)
+		{
+			using func_t = void(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&, const RE::NiPoint3&);
+			static REL::Relocation<func_t> func{ RELOCATION_ID(56227, 56626) };  // +A5D370; SE +9AE5C0
+			const auto world = a_spot.world ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_spot.world) : nullptr;
+			const auto cell = a_spot.world ? nullptr : RE::TESForm::LookupByID<RE::TESObjectCELL>(a_spot.cell);
+			func(a_ref, RE::ObjectRefHandle{}, cell, world, Numbers::Point(a_spot.at, a_ref->GetPosition(), "a Black Book's way home"), Numbers::Turn(a_spot.angle, RE::NiPoint3{}, "the way a Black Book's way home faces"));
+		}
+
+		// A way home that leads into the cell of markers, and whoever stands in it (ApocryphaRules::WayHome): in a session or not, so a save made
+		// so comes right by itself.
+		void LookWayHome(RE::PlayerCharacter* a_player, bool a_scripted)
+		{
+			const auto marker = FormOf<RE::TESObjectREFR>(WAY_HOME);
+			const auto cell = a_player ? a_player->GetParentCell() : nullptr;
+			if (!marker || !cell) {
+				return;
+			}
+			const Place at{ .there = There(a_player), .amongMarkers = AmongMarkers(a_player), .homeAmong = AmongMarkers(marker), .scripted = a_scripted, .halted = a_player->GetCurrentScene() != nullptr };
+			if (!at.there && !at.amongMarkers && !a_scripted && !a_player->IsInMidair() && !OnFlyingMount(a_player)) {
+				const auto world = a_player->GetWorldspace();
+				stood = Stood{ .cell = cell->GetFormID(), .world = world ? world->GetFormID() : 0, .at = a_player->GetPosition(), .angle = a_player->GetAngle() };
+			}
+			switch (wayHome.Look(at, looks.Played())) {
+			case Mend::kMarker: {
+				const auto outside = FormOf<RE::TESObjectREFR>(OUTSIDE);
+				if (!stood && !outside) {
+					return;
+				}
+				ActionLog::Did("move to a reference", marker);
+				if (stood) {
+					PutAt(marker, *stood);
+				} else {
+					marker->MoveTo(outside);
+				}
+				++homes;
+				logs::info("Apocrypha: the Black Books' way home led into the cell of markers, which has no way out: put {}", stood ? "where our player last stood outside" : "at Raven Rock");
+				break;
+			}
+			case Mend::kPlayer:
+				ActionLog::Did("move to a reference", a_player);
+				a_player->MoveTo(marker);  // as the books' script sends its reader home
+				++sent;
+				logs::info("Apocrypha: our player stood in the cell of markers, which has no way out: sent where the way home leads");
+				break;
+			case Mend::kNothing:
+				break;
+			}
 		}
 
 		// Our player on the summit, him at his end, and his book not risen: in a session or not.
@@ -301,7 +385,11 @@ namespace Apocrypha
 		}
 		Look(a_session);
 		LookBook(RE::PlayerCharacter::GetSingleton());
-		LookReader(RE::PlayerCharacter::GetSingleton(), a_session);
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto controls = RE::ControlMap::GetSingleton();
+		const bool scripted = controls && !controls->IsMovementControlsEnabled();
+		LookWayHome(player, scripted);
+		LookReader(player, a_session, scripted);
 	}
 
 	void Clear()
@@ -316,6 +404,8 @@ namespace Apocrypha
 		shut.Forget();
 		souls.NewWorld();
 		reader.Forget();
+		wayHome.Forget();
+		stood.reset();
 	}
 
 	bool WaitsTillLeft(std::string_view a_quest, std::uint16_t a_stage)
@@ -327,7 +417,7 @@ namespace Apocrypha
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto marker = FormOf<RE::TESObjectREFR>(WAY_HOME);
-		if (!player || !player->GetParentCell() || !marker || !PlacesWayHome(There(player))) {
+		if (!player || !player->GetParentCell() || !marker || !PlacesWayHome(There(player), AmongMarkers(player))) {
 			return;
 		}
 		ActionLog::Did("move to a reference", marker);
@@ -345,8 +435,8 @@ namespace Apocrypha
 		const auto dead = fight.script ? DeadOf(fight.script) : std::array<bool, DRAGONS>{};
 		const auto counted = fight.script ? CountedOf(fight.script) : std::nullopt;
 		const auto frees = Scripts::Flag(Scripts::Of(FormOf<RE::TESObjectREFR>(HIS_BOOK), BOOK_SCRIPT), GIVES_BACK);
-		return std::format("there={} home={:08X}/{:08X} reader={} dead={} counted={} state={} fought={} paid={} mended={} frees={} souls={} held={}", There(player) ? 1 : 0, cell ? cell->GetFormID() : 0,
+		return std::format("there={} home={:08X}/{:08X} reader={} dead={} counted={} state={} fought={} paid={} mended={} homes={} sent={} frees={} souls={} held={}", There(player) ? 1 : 0, cell ? cell->GetFormID() : 0,
 			world ? world->GetFormID() : 0, books.alias && books.alias->GetReference() ? 1 : 0, std::ranges::count(dead, true), counted ? static_cast<int>(*counted) : -1,
-			!fight.script ? "none" : fight.script->currentState.empty() ? "-" : fight.script->currentState.c_str(), souls.Fought() ? 1 : 0, souls.Paid() ? 1 : 0, mended, frees ? static_cast<int>(*frees) : -1, given, held);
+			!fight.script ? "none" : fight.script->currentState.empty() ? "-" : fight.script->currentState.c_str(), souls.Fought() ? 1 : 0, souls.Paid() ? 1 : 0, mended, homes, sent, frees ? static_cast<int>(*frees) : -1, given, held);
 	}
 }

@@ -60,13 +60,13 @@ TEST("Apocrypha: a player who came by no book is held as its reader, whoever rea
 TEST("Apocrypha: a reader who left by a move to a friend is let go of after half a minute of play, whoever read a book is not")
 {
 	const auto t = Clock::time_point{} + 1h;
-	for (const bool session : { true, false }) {
+	{
 		Reader reader;
 		auto   now = t;
-		CHECK(reader.Look(true, true, false, now, session) == Hold::kNothing);
+		CHECK(reader.Look(true, true, false, now) == Hold::kNothing);
 		const auto away = [&](Clock::duration a_for) {
 			for (Clock::duration done{}; done < a_for; done += 500ms) {
-				if (reader.Look(false, true, false, now += 500ms, session) == Hold::kLetGo) {
+				if (reader.Look(false, true, false, now += 500ms) == Hold::kLetGo) {
 					return true;
 				}
 			}
@@ -76,7 +76,7 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 		CHECK(away(2s));
 		CHECK(!away(Reader::AWAY - 1s));  // not done yet: asked again, not at every look
 		CHECK(away(2s));
-		CHECK(reader.Look(false, false, false, now += 1s, session) == Hold::kNothing);
+		CHECK(reader.Look(false, false, false, now += 1s) == Hold::kNothing);
 	}
 	// A book read: held first, there a moment later.
 	Reader reader;
@@ -94,23 +94,108 @@ TEST("Apocrypha: a reader who left by a move to a friend is let go of after half
 	for (int i = 0; i < 200; ++i) {
 		CHECK(nobody.Look(false, false, false, now += 500ms) == Hold::kNothing);
 	}
-	// Alone nobody is made a reader.
-	Reader alone;
-	CHECK(alone.Look(true, false, false, t, false) == Hold::kNothing);
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Apocrypha.cpp"));
-	CHECK(code.contains("LookReader(RE::PlayerCharacter::GetSingleton(), a_session);"));
-	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, looks.Played(), a_session)"));
+	CHECK(code.contains("LookReader(player, a_session, scripted);"));
+	CHECK(code.contains("reader.Look(there, bound.alias->GetReference() != nullptr, leftOut, looks.Played(), a_scripted, rides)"));
+	CHECK(code.contains("LookWayHome(player, scripted);"));
+	CHECK(code.contains("wayHome.Look(at, looks.Played())"));  // of play, as the reader's
+	CHECK(code.contains("const bool flying = OnFlyingMount(a_player);"));
+	CHECK(code.contains("ReaderLeftOut(AtSummit(a_player), ride->first, fight->first, ride->second, flying);"));
+	CHECK(code.contains("ride->first, ride->second, flying);"));  // BREAK: 330, made in every friend's game, taken for a ride
+	CHECK(code.contains("!a_player->IsInMidair() && !OnFlyingMount(a_player)"));  // BREAK: a way home high in the air
+}
+
+TEST("Apocrypha: whom the books' quest forgot over a save is held again alone, but for the ride to Miraak")
+{
+	const auto t = Clock::time_point{} + 1h;
+	// BREAK: a session's end before they were held, or a load where that quest does not run: the last book takes nobody home.
+	CHECK(!RidesAlone(false, true, false, false, false));
+	Reader alone;
+	CHECK(alone.Look(true, false, false, t, false, RidesAlone(false, true, false, false, false)) == Hold::kHold);
+	// The game's own ride, played alone, holds nobody on purpose; a friend in another book meanwhile has to get out.
+	CHECK(RidesAlone(false, true, true, false, true));
+	CHECK(!RidesAlone(true, true, true, false, true));
+	CHECK(!RidesAlone(false, false, true, false, true));  // a book's own dungeon, read before the ride went on
+	CHECK(!RidesAlone(false, true, true, true, true));
+	// BREAK: a friend began the ride, whose stage is made in every game: whoever is there on foot is shut in once alone.
+	CHECK(!RidesAlone(false, true, true, false, false));
+	Reader onFoot;
+	CHECK(onFoot.Look(true, false, false, t, false, RidesAlone(false, true, true, false, false)) == Hold::kHold);
+	Reader rider;
+	CHECK(rider.Look(true, false, false, t, false, true) == Hold::kNothing);
+	CHECK(rider.Look(true, false, false, t + 1s) == Hold::kHold);
+}
+
+TEST("Apocrypha: a book's script still at work is not cut short, nor its reader named again as it lets go")
+{
+	const auto t = Clock::time_point{} + 1h;
+	auto       now = t;
+	Reader     reader;
+	for (int i = 0; i < 200; ++i) {
+		CHECK(reader.Look(false, true, false, now += 500ms, true) == Hold::kNothing);  // BREAK: a way out that takes longer than AWAY
+	}
+	CHECK(reader.Look(true, false, false, now += 1s, true) == Hold::kNothing);
+	CHECK(reader.Look(true, false, false, now += 500ms, false) == Hold::kHold);
+	Reader summit;
+	CHECK(summit.Look(true, true, true, t, true) == Hold::kLetGo);  // Miraak's fight waits for nothing
+}
+
+TEST("Apocrypha: a way home that leads into the cell of markers is put outside, and whoever stands in it is sent out")
+{
+	CHECK(PlacesWayHome(false, false));
+	CHECK(!PlacesWayHome(true, false));
+	CHECK(!PlacesWayHome(false, true));  // BREAK: a move to a friend from that cell would put the way home in it
+	const auto t = Clock::time_point{} + 1h;
+	WayHome    way;
+	CHECK(way.Look({ .there = true }, t) == Mend::kNothing);
+	CHECK(way.Look({ .there = true, .homeAmong = true }, t + 500ms) == Mend::kMarker);
+	CHECK(way.Look({ .homeAmong = true }, t + 1s) == Mend::kNothing);  // who never read a book, elsewhere: the game's own state
+
+	const auto stay = [](WayHome& a_way, Clock::time_point& a_now, Place a_at, Clock::duration a_for) {
+		auto out = Mend::kNothing;
+		for (Clock::duration done{}; done < a_for && out == Mend::kNothing; done += 500ms) {
+			out = a_way.Look(a_at, a_now += 500ms);
+		}
+		return out;
+	};
+	WayHome stuck;
+	auto    now = t;
+	Place   in{ .amongMarkers = true, .homeAmong = true };
+	CHECK(stay(stuck, now, in, 3s) == Mend::kNothing);
+	in.scripted = true;
+	CHECK(stay(stuck, now, in, 1min) == Mend::kNothing);  // a script has them there on purpose
+	in.halted = true;
+	CHECK(stay(stuck, now, in, 10min) == Mend::kNothing);  // a scene of theirs: no time at all
+	in.halted = false;
+	in.scripted = false;
+	CHECK(stay(stuck, now, in, WayHome::STAYS - 1s) == Mend::kNothing);  // counted anew
+	CHECK(stay(stuck, now, in, 2s) == Mend::kMarker);
+	in.homeAmong = false;
+	CHECK(stuck.Look(in, now += 500ms) == Mend::kPlayer);
+	CHECK(stay(stuck, now, in, WayHome::STAYS - 1s) == Mend::kNothing);  // asked once: the move takes its time
+	CHECK(stuck.Look({}, now += 500ms) == Mend::kNothing);
+	// BREAK: controls that something holds for good keep them there for ever.
+	WayHome held;
+	Place   shut{ .amongMarkers = true, .scripted = true };
+	CHECK(stay(held, now, shut, WayHome::AT_MOST - 1s) == Mend::kNothing);
+	CHECK(stay(held, now, shut, 2s) == Mend::kPlayer);
+	CHECK(stay(held, now, shut, WayHome::AT_MOST - 1s) == Mend::kNothing);  // counted anew
+	WayHome elsewhere;
+	CHECK(stay(elsewhere, now, {}, 10min) == Mend::kNothing);  // BREAK: a player anywhere else is taken away
+	CHECK(stay(elsewhere, now, { .homeAmong = true }, 10min) == Mend::kNothing);
 }
 
 TEST("Miraak: nobody is the books' reader at his summit from the ride to him until his book rises")
 {
-	CHECK(ReaderLeftOut(true, true, false, false));
-	CHECK(ReaderLeftOut(true, false, true, false));    // BREAK: a friend whose game never made the ride's stage: down in the fight, they would be taken home
-	CHECK(!ReaderLeftOut(true, false, false, false));  // their own quest is not there yet: the way home stays
-	CHECK(!ReaderLeftOut(false, true, true, false));   // another Black Book read meanwhile: they must get out of it
-	CHECK(!ReaderLeftOut(true, true, true, true));
+	CHECK(ReaderLeftOut(true, true, false, false, true));
+	CHECK(!ReaderLeftOut(true, true, false, false, false));  // BREAK: a friend on foot, who loses the rider before the fight: shut in, with no fight and no book
+	CHECK(ReaderLeftOut(true, true, true, false, false));
+	CHECK(ReaderLeftOut(true, false, true, false, false));    // BREAK: a friend whose game never made the ride's stage: down in the fight, they would be taken home
+	CHECK(!ReaderLeftOut(true, false, false, false, false));  // their own quest is not there yet: the way home stays
+	CHECK(!ReaderLeftOut(false, true, true, false, true));   // another Black Book read meanwhile: they must get out of it
+	CHECK(!ReaderLeftOut(true, true, true, true, false));
 
 	// A friend brought before their own quest came to the fight: held, let go of as it does, held again once the book rises.
 	Reader     reader;
@@ -118,6 +203,11 @@ TEST("Miraak: nobody is the books' reader at his summit from the ride to him unt
 	CHECK(reader.Look(true, false, false, t) == Hold::kHold);
 	CHECK(reader.Look(true, true, true, t + 10s) == Hold::kLetGo);
 	CHECK(reader.Look(true, false, true, t + 20s) == Hold::kNothing);
+	Reader landed;  // the fight begins as they have just been held
+	CHECK(landed.Look(true, false, false, t) == Hold::kHold);
+	CHECK(landed.Look(true, false, false, t + 1s) == Hold::kNothing);  // the script machine answers later
+	CHECK(landed.Look(true, true, true, t + 2s) == Hold::kLetGo);  // BREAK: down in its first seconds, taken home out of it
+	CHECK(landed.Look(true, true, true, t + 3s) == Hold::kNothing);
 	reader.Forget();  // a load in the fight
 	CHECK(reader.Look(true, false, true, t + 30s) == Hold::kNothing);
 	CHECK(reader.Look(true, false, false, t + 40s) == Hold::kHold);
@@ -277,8 +367,8 @@ TEST("Miraak: a ghost takes no blow of a friend's, a script kills it")
 	CHECK(PassesThrough(true, false));
 	CHECK(!PassesThrough(true, true));
 	CHECK(!PassesThrough(false, false));
-	CHECK(PlacesWayHome(false));
-	CHECK(!PlacesWayHome(true));
+	CHECK(PlacesWayHome(false, false));
+	CHECK(!PlacesWayHome(true, false));
 }
 
 TEST("Miraak: the book on his summit gives the controls back to who was never at its first visit, once it has risen")
