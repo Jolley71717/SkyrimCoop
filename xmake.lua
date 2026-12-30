@@ -58,6 +58,14 @@ option("analyze")
     set_description("Run the MSVC code analyser (/analyze) on our own sources")
 option_end()
 
+-- a build for testing alone: xmake f --compare_rules=y has the plugin ask a decision's old text beside the rule that took its
+-- place, in the game, and log a difference (src/game/NpcSync.cpp, ComparePlaces). Never in a release (tools/package.ps1).
+option("compare_rules")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Compare rules with the code they replaced while the game runs (testing only)")
+option_end()
+
 -- only our own sources are analysed and reported; <...> headers (lib/, enet, the SDK) are external
 local function analyze()
     if has_config("analyze") and is_plat("windows") then
@@ -86,6 +94,9 @@ target("SkyrimCoop")
     -- Some of the library's headers bring in Windows.h. Without this it brings the old winsock.h with it, and ENet's
     -- winsock2.h then fails to compile (every socket type defined twice).
     add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
+    if has_config("compare_rules") then
+        add_defines("SKYRIMCOOP_COMPARE_RULES")
+    end
     add_rules("commonlibsse-ng.plugin", {
         name = "SkyrimCoop",
         author = "Jolley71717",

@@ -169,6 +169,28 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 	CHECK(Body(scenes, "void Clear(").contains("elsewhere.Clear();"));
 }
 
+TEST("npc wiring: the old text of a rule is asked in a build for testing alone")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::istringstream text{ SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp") };
+	bool               inside = false;
+	int                uses = 0;
+	for (std::string line; std::getline(text, line);) {
+		if (line.starts_with("#ifdef SKYRIMCOOP_COMPARE_RULES")) {
+			inside = true;
+		} else if (line.starts_with("#endif") || line.starts_with("#else")) {
+			inside = false;
+		} else if (line.contains("NpcPlaceOld") || line.contains("OldPlaces::") || line.contains("ComparePlaces(")) {
+			++uses;
+			CHECK(inside);
+		}
+	}
+	CHECK(uses == 3);
+	CHECK(SourceTree::Read(*root / "xmake.lua").contains("option(\"compare_rules\")\n    set_default(false)"));
+	CHECK(SourceTree::Read(*root / "tools" / "package.ps1").contains(" --compare_rules=n "));
+}
+
 TEST("held wiring: what a thing that holds an item does near it is no use's effect, nor its state a puzzle piece's")
 {
 	const auto root = SourceTree::Root();

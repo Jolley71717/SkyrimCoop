@@ -3779,6 +3779,39 @@ namespace NpcSync
 			copy.saidWhyNone = std::move(why);
 		}
 
+#ifdef SKYRIMCOOP_COMPARE_RULES
+		// A build for testing alone (xmake.lua, compare_rules): what NpcSync decided before NpcRules::WhatToPlace, asked beside it with
+		// its own questions to the game.
+#	include "game/NpcPlaceOld.inl"
+
+		// A difference is said once per kind, with the facts. So is the first time both give an answer: a run in which one never
+		// came up has shown nothing of it. Under copyLock.
+		void ComparePlaces(const Key& key, NpcRules::Placing before, NpcRules::Placing now, const NpcRules::PlaceFacts& f)
+		{
+			static std::set<std::pair<NpcRules::Placing, NpcRules::Placing>> said;
+			if (!said.emplace(before, now).second) {
+				return;
+			}
+			if (before == now) {
+				logs::info("NPCs: rules compared: both say \"{}\" (first of {})", NpcRules::PlacingName(now), KeyText(key));
+				return;
+			}
+			const auto ms = [](Clock::duration a_time) { return std::chrono::duration_cast<std::chrono::milliseconds>(a_time).count(); };
+			std::string facts;
+			for (const auto& [name, is] : std::initializer_list<std::pair<std::string_view, bool>>{
+					 { "want", f.want }, { "spawn", f.spawn }, { "loadOrder", f.loadOrder }, { "here", f.here },
+					 { "horseHeld", f.horseHeld }, { "scriptsHooked", f.scriptsHooked }, { "mayPlace", f.mayPlace }, { "made", f.made },
+					 { "overLoaded", f.overLoaded }, { "changed", f.changed }, { "oursComing", f.oursComing }, { "comesBack", f.comesBack },
+					 { "bodyOwed", f.bodyOwed }, { "hasBase", f.hasBase }, { "cutShort", f.cutShort }, { "bodyOverLoaded", f.bodyOverLoaded },
+					 { "keepBody", f.keepBody }, { "bodyLies", f.bodyLies }, { "bodyBack", f.bodyBack }, { "takenUp", f.takenUp } }) {
+				facts += is ? std::format(" {}", name) : "";
+			}
+			logs::warn("NPCs: rules compared: DIFFERENT for {}: before \"{}\", now \"{}\"; {}, placing {}, body {:.0f} u, last state {} ms, placed {} ms,{}", KeyText(key),
+				NpcRules::PlacingName(before), NpcRules::PlacingName(now), NpcRules::ModeName(f.mode), f.placing, f.bodyFrom.value_or(-1.0f), f.sinceState ? ms(*f.sinceState) : -1,
+				ms(f.placedFor), facts);
+		}
+#endif
+
 		// A copy only we can show it by: to be placed, alive or as the body it left, or taken away. Under copyLock.
 		void PlaceOrTakeAway(const Key& key, Copy& copy, std::map<Key, std::uint32_t>::const_iterator owner, const std::optional<StateBuffer::Sampled>& sample, HorseRules::CopyIs horseIs,
 			NpcRules::Mode mode, bool keepBody, const std::optional<float>& fromUs, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here,
@@ -3825,6 +3858,9 @@ namespace NpcSync
 				.takenUp = copy.takenUp,
 			};
 			const auto what = NpcRules::WhatToPlace(facts);
+#ifdef SKYRIMCOOP_COMPARE_RULES
+			ComparePlaces(key, OldPlaces::Answer(key, copy, sample, horseIs, mode, keepBody, a_now, a_here, cutShort, showing, placing), what, facts);
+#endif
 			if (want) {
 				copy.bodyAt.reset();
 			}

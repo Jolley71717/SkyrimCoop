@@ -1,6 +1,7 @@
 // How NpcSync decided what to do about a copy before NpcRules::WhatToPlace: its text as it was, but for the lines that
 // took away or logged, which name the answer here. Kept to be compared with the rule, never to decide anything.
-// No header of its own: tests/NpcPlaceTests.cpp includes it among its stand-ins for the game, over every combination.
+// No header of its own: tests/NpcPlaceTests.cpp includes it among its stand-ins for the game, over every combination,
+// and NpcSync.cpp in a build for testing (xmake.lua, compare_rules), beside the rule in the game.
 namespace OldPlaces
 {
 	inline void PlaceOfLoadOrder(const Key& key, Copy& copy, const std::optional<StateBuffer::Sampled>& sample, bool want, Clock::time_point a_now, const Showing& showing, DueWork& due)
