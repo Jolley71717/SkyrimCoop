@@ -244,6 +244,7 @@ namespace CountedProtocol
 #include "../common/Server.cpp"
 #include "../common/server/Players.cpp"
 #include "../common/server/Say.cpp"
+#include "../common/server/Things.cpp"
 #include "../common/server/World.cpp"
 #undef SessionServer
 #undef Protocol

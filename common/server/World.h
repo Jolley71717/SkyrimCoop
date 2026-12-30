@@ -544,6 +544,38 @@ namespace SessionServer
 		void onPing(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 		void onPingWord(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 
+		// Things.cpp. owed...: an answer that waited for its budget, from the loop.
+		void onRefState(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onActivate(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onUseEffects(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onPieceChanges(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onPuzzles(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendRefs(const PeerKey& a_to);
+		void onAskRefStates(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedDoors(const PeerKey& key, Peer& peer, Clock::time_point now);
+		[[nodiscard]] std::optional<double> sessionDay();
+		void onPickups(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendPickups(const PeerKey& a_to, std::uint32_t a_playerId);
+		void onAskPickups(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedPickups(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onTraps(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendTraps(const PeerKey& a_to, std::uint32_t a_playerId);
+		void onAskTraps(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedTraps(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void sendTriggers(const PeerKey& a_to);
+		void onAskTriggers(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedTriggers(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onAltars(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendAltars(const PeerKey& a_to, std::uint32_t a_player, const Protocol::AltarAsk& a_ask);
+		void onAskAltars(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void owedAltars(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onHostRecord(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onObjectHolds(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onObjectRests(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendObjectRests(const PeerKey* a_to, const PeerKey* a_except, const std::vector<Protocol::ObjectRest>& a_rests, bool a_full, std::uint32_t a_sender = 0);
+		void judgeObjectRests(const PeerKey& a_key, const Peer& a_peer, const std::vector<Protocol::ObjectRest>& a_rests, Clock::time_point a_now);
+		void owedObjects(const PeerKey& key, Peer& peer, Clock::time_point now);
+
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
 		Server::Options&                               options;
