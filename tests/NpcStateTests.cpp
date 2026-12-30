@@ -137,11 +137,31 @@ namespace
 		return out;
 	}
 
-	// The body of a function of NpcSync's own, one tab in.
+	// The body of a function: of NpcSync's own, one tab in, or of those its files share, two.
 	std::string Body(const std::string& a_code, const std::string& a_head)
 	{
-		const auto at = a_code.find("\n\t" + a_head + "\n");
-		return at == std::string::npos ? std::string{} : a_code.substr(at, a_code.find("\n\t}", at) - at);
+		for (const std::string tabs : { "\n\t", "\n\t\t" }) {
+			if (const auto at = a_code.find(tabs + a_head + "\n"); at != std::string::npos) {
+				return a_code.substr(at, a_code.find(tabs + "}", at) - at);
+			}
+		}
+		return {};
+	}
+
+	// ... and of each function without a value that it calls on a line of its own: a file's own part of a clean-up.
+	std::string WithParts(const std::string& a_code, const std::string& a_head)
+	{
+		const auto         body = Body(a_code, a_head);
+		auto               out = body;
+		std::istringstream lines{ body };
+		for (std::string line; std::getline(lines, line);) {
+			const auto from = line.find_first_not_of('\t');
+			const auto to = line.find("();");
+			if (from != std::string::npos && to != std::string::npos && std::ranges::all_of(line.substr(from, to - from), [](unsigned char a_char) { return std::isalnum(a_char) != 0; })) {
+				out += Body(a_code, "void " + line.substr(from, to - from) + "()");
+			}
+		}
+		return out;
 	}
 
 	// Whether a body sets a variable anew: given a value, emptied, counted on, or handed to what forgets a world.
@@ -174,17 +194,17 @@ TEST("npc state: every variable is set anew as the session ends and as the world
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	std::vector<std::string> names;
-	std::string              end;
-	std::string              world;
+	std::string              code;
 	for (const auto& entry : std::filesystem::directory_iterator(*root / "src" / "game")) {
 		if (entry.path().extension() != ".cpp" || !entry.path().stem().string().starts_with("NpcSync")) {
 			continue;
 		}
-		const auto code = SourceTree::WithoutComments(SourceTree::Read(entry.path()));
-		std::ranges::move(Variables(code), std::back_inserter(names));
-		end += Body(code, "void Clear()");
-		world += Body(code, "void ForgetWorld()");
+		const auto one = SourceTree::WithoutComments(SourceTree::Read(entry.path()));
+		std::ranges::move(Variables(one), std::back_inserter(names));
+		code += one;
 	}
+	const auto end = WithParts(code, "void Clear()");
+	const auto world = WithParts(code, "void ForgetWorld()");
 	REQUIRE(names.size() > 80);
 	REQUIRE(end.size() > 1000);
 	REQUIRE(world.size() > 1000);

@@ -16,7 +16,7 @@
 
 // One place for each NPC of the load order, in every game (docs/DESIGN.md, "One place for each NPC"). The game that runs it says
 // where it is, its cell included; another game's own of it is taken there when it would be seen, or run, somewhere else. No game
-// here: tests/PlaceTests.cpp; the game's side is NpcSync.cpp (TendPlaces, TendAway).
+// here: tests/PlaceTests.cpp; the game's side is NpcSyncPlaces.cpp (TendPlaces, TendAway).
 namespace PlaceRules
 {
 	using Clock = std::chrono::steady_clock;

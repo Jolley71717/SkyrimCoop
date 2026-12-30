@@ -37,6 +37,8 @@ namespace NpcSync
 		using Clock = std::chrono::steady_clock;
 		using Key = Protocol::NpcKey;
 
+		constexpr auto SCAN_EVERY = 250ms;   // the loaded NPCs are looked over this often
+
 		// One this game has loaded and shares (loaded).
 		struct Loaded
 		{
@@ -216,6 +218,15 @@ namespace NpcSync
 			bool            inSave = false;  // written dead into a save: up again next frame
 		};
 
+		// Who rides a mount here (docs/DESIGN.md, "Riding"): our player or an NPC we run (kOurs), a friend's stand-in or a
+		// copy of an NPC another game runs (kTheirs), or nobody (an NPC nobody runs is nobody's word).
+		enum class RiddenBy
+		{
+			kNobody,
+			kOurs,
+			kTheirs,
+		};
+
 		// Counts for the developer channel.
 		struct Counts
 		{
@@ -319,9 +330,10 @@ namespace NpcSync
 		// ---- NpcSync.cpp's (main thread, but where it says otherwise) ----
 		extern std::atomic<bool>            active;
 		extern std::uint32_t                ourId;
+		extern std::uint32_t                hostId;
 		extern std::map<Key, Loaded>        loaded;
-		extern std::map<Key, AwayOne>       away;
 		extern std::map<Key, std::uint32_t> owners;
+		extern NpcRules::Sequences          sequences;
 		extern std::mutex                   copyLock;
 		extern std::map<Key, Copy>          copies;  // under copyLock
 		extern std::atomic<std::uint64_t>   eventsLost;
@@ -350,6 +362,8 @@ namespace NpcSync
 		extern std::map<RE::FormID, Adoptee> adopted;
 		extern MadeCounts                    madeCounts;
 
+		extern std::set<Key> kept, standing;  // Hold, Stand
+
 		extern bool (*originalNotify)(RE::IAnimationGraphManagerHolder*, const RE::BSFixedString&);
 
 		const RE::BSFixedString&   Name(std::string_view a_text);
@@ -359,5 +373,29 @@ namespace NpcSync
 		SpellRules::MadeBy         MadeByOf(RE::Actor* a_commander);
 		float                      HealthOf(RE::Actor* a_actor);
 		std::uint16_t*             DeadCountOf(const RE::TESForm* a_base);
+
+		std::optional<Protocol::PlayerState> Space(const RE::Actor* a_actor);
+		bool                                 OverLoadedCell(const Protocol::PlayerState& a_state);
+		NpcRules::OursRead                   ReadOurs(RE::Actor* a_actor);
+		std::uint32_t                        BaseOf(RE::Actor* a_actor);
+		bool                                 Reanimated(RE::Actor* a_actor);
+		RiddenBy                             RiddenByOf(RE::Actor* a_mount, RE::PlayerCharacter* a_player);
+
+		// ---- NpcSyncPlaces.cpp's (main thread; what the co-save reads is its own) ----
+		extern std::map<Key, AwayOne>          away;
+		extern std::map<Key, PlaceRules::Word> places;
+		extern std::set<Key>                   sentHere;
+		extern std::set<Key>                   placeOwed;
+
+		std::optional<PlaceRules::Space> SpaceNow(RE::Actor* a_actor);
+		float                            HoursNow();
+		void                             GoesAway(const Key& a_key, const Loaded& a_npc);
+		void                             TendAway(const SendFn& a_send, Clock::time_point a_now, const std::vector<Protocol::PlayerState>& a_friends);
+		void                             SetRest(RE::FormID a_id, RE::Actor* a_actor, bool a_rest);
+		void                             TendPlaces(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here);
+		void                             RestAgain();        // Frame's
+		void                             WakeHomes();        // Clear's and ForgetWorld's, first
+		void                             ClearPlaces();      // Clear's
+		void                             PlacesWorldGone();  // ForgetWorld's
 	}
 }

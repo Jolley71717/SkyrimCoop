@@ -99,14 +99,18 @@ namespace
 		{ "void TendHomes(", "facts.free=!talk&&FreeToGo(Key{id,0},own,now);" },
 		{ "void WriteCoSave(", "PlaceRules::WriteHomes(homes.homes)" },
 		{ "void TendPlaces(", "SetRest(key.id,own,word.Rests(facts.owner,!stands.on||stands.has3D||stands.attached||stands.attaching," },
-		{ "void Clear(", "WakeAll();" },
-		{ "void ForgetWorld(", "WakeAll();" },
+		{ "void WakeHomes(", "WakeAll();" },
+		{ "void Clear(", "WakeHomes();" },
+		{ "void ForgetWorld(", "WakeHomes();" },
 		{ "void WakeForSave(", "rested.insert(stops.Now().begin(),stops.Now().end());}WakeAll();std::scoped_lockl{stopsLock};restAgain=std::move(rested);" },
 		{ "void BeforeSave(", "WakeForSave();" },
-		{ "void Frame(", "again.swap(restAgain);}for(constautoid:again){SetRest(id,nullptr,true);}" },
+		{ "void Frame(", "RestAgain();" },
+		{ "void RestAgain(", "again.swap(restAgain);}for(constautoid:again){SetRest(id,nullptr,true);}" },
 		{ "void RevertCoSave(", "homes.homes.clear();" },
 		{ "void RevertCoSave(", "stops.Forget();" },
-		{ "void ForgetWorld(", "word.World(owner!=owners.end()&&owner->second!=ourId);" },
+		{ "void ForgetWorld(", "PlacesWorldGone();" },
+		{ "void Clear(", "ClearPlaces();" },
+		{ "void PlacesWorldGone(", "word.World(owner!=owners.end()&&owner->second!=ourId);" },
 		{ "void TendPlaces(", "if(!MovedAsCopy(key)&&" },
 		{ "void TendPlaces(", "else{placeOwed.insert(key);}" },
 		{ "void SendClaims(", "if(facts.owner==NpcRules::Owner::kNobody&&placeOwed.contains(key)){continue;}constautoask=" },
@@ -151,7 +155,12 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp"));
+	std::string code;  // every file of NpcSync's: which of them a function stands in is not asked
+	for (const auto& entry : std::filesystem::directory_iterator(*root / "src" / "game")) {
+		if (entry.path().extension() == ".cpp" && entry.path().stem().string().starts_with("NpcSync")) {
+			code += SourceTree::WithoutComments(SourceTree::Read(entry.path()));
+		}
+	}
 	for (const auto& call : CALLS) {
 		Test::Checked();
 		if (!Body(code, call.in).contains(call.what)) {
