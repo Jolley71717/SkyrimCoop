@@ -12,8 +12,8 @@
 # SCENE    By the console: the quest begun and set on, everybody put at their places. Bots are the friends; what they keep stands 90 beside them.
 # BREAK    The unit tests, red without each rule. At 66936424 a use of the stone was said to the session as four takes from the safe.
 # RUN      On 1.7.104 at 44a69828, in a build with test commands added: alone in its start all 37 checks passed. After another lane, at 0.8.6 and at
-#          44a69828, `circle` failed as it then was: Karliah's copy pulled the gate's bar here before the lane set 52. At cfbb5f51 all 37 passed there too.
-#          In one start of five, at 44a69828 after a lane with planted failures, Brynjolf's copy did not end its walk in `copy` within 45 s; why is not known.
+#          44a69828, `circle` failed as it then was: Karliah's copy pulled the gate's bar here before the lane set 52. At cfbb5f51 all 37 passed there too, and at f03da8c0 as it is now.
+#          In one start of six, at 44a69828 after a lane with planted failures (not at f03da8c0 after another such), Brynjolf's copy did not end its walk in `copy` within 45 s; why is not known.
 #          1.5.97 was not played.
 # BACK     It writes a save of its own (SkyrimCoopLaneWalksClean). Load a save after it.
 # Not in the lane: real friends' games, and friends who counted a walk and then left; the walk at 10.
