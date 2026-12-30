@@ -624,6 +624,33 @@ namespace SessionServer
 		void endChange(const Protocol::NpcKey& a_key);
 		void handOver(std::uint32_t a_player, const Protocol::NpcKey& a_npc, std::uint32_t a_was, Clock::time_point a_now, Protocol::NpcOwners& a_changes, Unsaid& a_unsaid);
 		void sendUnsaid(const PeerKey& a_to, std::uint32_t a_player, const Unsaid& a_unsaid);
+		void onNpcClaims(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcStates(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcMades(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void mergeMade(Clock::time_point a_now);
+		void sendMade(const PeerKey& a_key);
+		void endLife(const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded);
+		void endNpc(const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded);
+		void onNpcActions(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcGear(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcChanged(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcRace(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendRacesEnded(const std::vector<Protocol::NpcKey>& a_npcs);
+		void onHover(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onLooks(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onMyLevel(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void updateLevel(std::uint32_t a_except = 0);
+		void onZoneLevels(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onRolls(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void nextLives(std::uint32_t a_player, const std::vector<Protocol::Roll>& a_rolls, Clock::time_point a_now);
+		std::uint32_t lifeOf(const Protocol::NpcKey& a_npc);
+		void onNpcMinds(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onDragonAttacks(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onDragonWait(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onDragonsUp(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onAllies(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onFollowers(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void partFollowers(const PeerKey& a_key, const Peer& a_peer, bool a_goodbye);
 
 		// Quests.cpp. owed...: an answer that waited for its budget, from the loop.
 		void onQuests(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
@@ -650,6 +677,35 @@ namespace SessionServer
 		void scenesLost(const std::vector<std::uint32_t>& a_scenes, const PeerKey* a_except);
 		void onTalk(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 		void onLine(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+
+		// NpcFights.cpp. owed...: what waited for its budget, from the loop.
+		void onNpcHits(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcReactions(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcHitAnswers(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onPlayerHits(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onHealsRestored(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onShots(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcEffects(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onMadeEffects(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onKnocks(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onPairs(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcHealths(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onNpcDeaths(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendDead(const PeerKey& a_key, const Peer& a_peer);
+		void onNpcUp(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendDowns(const std::vector<Protocol::NpcKey>& a_npcs, std::uint32_t a_player, Protocol::UpEnd a_end, const PeerKey* a_except);
+		void onBodies(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void judgeBodies(const PeerKey& a_key, const Peer& a_peer, std::vector<Protocol::Body> a_bodies, Clock::time_point a_now);
+		void owedBodies(const PeerKey& key, Peer& peer, Clock::time_point now);
+		std::vector<Protocol::Body> deadBodies();
+		void sendBodies(const PeerKey& a_to, std::vector<Protocol::Body> a_bodies, bool a_full);
+		void onAskObjectRests(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void onRides(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendRides(const PeerKey* a_to, const PeerKey* a_except, std::vector<Protocol::Ride> a_rides, bool a_full, std::uint32_t a_sender = 0);
+		void owedRides(const PeerKey& key, Peer& peer, Clock::time_point now);
+		void onSits(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
+		void sendSits(const PeerKey* a_to, const PeerKey* a_except, std::vector<Protocol::Sit> a_sits, bool a_full, std::uint32_t a_sender = 0);
+		void owedSits(const PeerKey& key, Peer& peer, Clock::time_point now);
 
 		// The server's own (common/Server.h).
 		const Server::LogFn&                           log;
