@@ -133,10 +133,10 @@ The rig is the sister project's: a host PC and a virtual machine, each with its 
 ### Both game lines in one DLL (docs/DESIGN.md, "Both game lines")
 
 - One SkyrimCoop.dll runs on 1.5.97 (the Special Edition line, "SE") and on 1.6.317 and later (the Anniversary Edition
-  line, "AE"; 1.7.104 is the tested build). Work on 1.5.97 has ended: what is matched there stays and is kept working
-  through a change, and nothing new has to be matched for it.
-- An engine reference that is matched names both versions: `REL::RelocationID(seId, aeId)` with a comment giving both
-  addresses, the AE one and the SE one marked SE (`// +6AC260; SE +605F70`). Each is read in its own game's decompile, matched by
+  line, "AE"; 1.7.104 is the tested build). Every new engine reference supports both as it is written, never one now
+  and the other later.
+- Every engine reference names both versions: `REL::RelocationID(seId, aeId)` with a comment giving both addresses, the
+  AE one and the SE one marked SE (`// +6AC260; SE +605F70`). Each is read in its own game's decompile, matched by
   callers, strings, structure and references, never guessed from neighbouring ids. The maintainer's decompiles are
   local only, never in the repository or online: `tools/skyrim-text` (1.7.104) and `tools/skyrim-text-1597` (1.5.97),
   the same layout (`decomp/*.c` headed `// +RVA (ID n) name`, `functions.tsv`, `refs.tsv`, `strings.tsv`,
@@ -145,12 +145,10 @@ The rig is the sister project's: a host PC and a virtual machine, each with its 
   have their SE value, read in the 1.5.97 exe. Struct members whose offset differs between the lines go through
   CommonLibSSE-NG's runtime-data accessors (`GetActorRuntimeData()`, `GetPlayerRuntimeData()`), never a fixed offset.
   Vtable slots are checked in both decompiles' `vtables.tsv`.
-- A new feature may go on `src/RuntimeFeatures.h`'s off-on-SE list from the start, and what cannot be matched with
-  confidence goes there too, never guessed. Its reference is written `RelocationID(0, aeId)` with `// SE: off, <key>` on
-  the line, the function that takes it asks `RuntimeFeatures::Off("<key>", ...)` first and returns, before it touches the
-  engine, and the plugin logs it at startup. A reference that has its SE id does not go back to 0.
-  `tests/RuntimeIdTests.cpp` fails on any other 0 SE id, on one taken before `Off` was asked, and on a reference whose
-  line names no SE address.
+- What cannot be matched with confidence is not guessed: its feature goes on `src/RuntimeFeatures.h`'s off-on-SE list,
+  its reference is written `RelocationID(0, aeId)` with `// SE: off, <key>` on the line, and the plugin logs it at
+  startup. `tests/RuntimeIdTests.cpp` fails the build's tests on any other 0 SE id, or a reference whose line names no
+  SE address.
 
 ### Engine work
 
