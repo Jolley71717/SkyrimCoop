@@ -2091,7 +2091,7 @@ TEST("loot waiting: what was taken from a body a spell has up waits for its fall
 	CHECK(waiting.Size() == 0);
 }
 
-TEST("loot waiting: a body alive here is waited for LIVING_WAIT, counted from when it was first seen alive; past MAX_WAITING the oldest goes")
+TEST("loot waiting: a body alive here is waited for LIVING_WAIT, counted from when it was first seen alive; past MAX_WAITING the oldest is handed back")
 {
 	Waiting waiting;
 	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0);
@@ -2113,9 +2113,12 @@ TEST("loot waiting: a body alive here is waited for LIVING_WAIT, counted from wh
 
 	waiting.Clear();
 	for (std::uint32_t i = 0; i <= Waiting::MAX_WAITING; ++i) {
-		waiting.Add(Numbered(Take(0xA, 0xF, 1), i + 1, 2), T0);
+		const auto lost = waiting.Add(Numbered(Take(i % 2 == 0 ? 0xB : 0xA, 0xF, 1), i + 1, 2), T0);
+		CHECK(lost.has_value() == (i == Waiting::MAX_WAITING));
+		CHECK((!lost || lost->number == 1u));  // the oldest of all, whichever holder's
 	}
 	CHECK(waiting.Size() == Waiting::MAX_WAITING);
+	CHECK(Waiting::MAX_WAITING >= Protocol::MAX_LOOT_LOG);  // a whole session's log fits
 	CHECK(waiting.Dropped() == 1);
 	std::uint32_t first = 0;
 	waiting.ForEach([&](const LootEntry& a_move) {
@@ -2124,6 +2127,100 @@ TEST("loot waiting: a body alive here is waited for LIVING_WAIT, counted from wh
 		}
 	});
 	CHECK(first == 2);
+}
+
+TEST("loot waiting: a holder that is not in memory is waited for if a plugin here numbers it, and passed over if none does")
+{
+	CHECK(Absent(false, true, false) == Verdict::kFar);
+	CHECK(Absent(false, false, false) == Verdict::kSkip);  // its plugin is not here
+	CHECK(Absent(true, false, false) == Verdict::kSkip);   // made as a game ran
+	CHECK(Absent(false, true, true) == Verdict::kSkip);    // a stash or a trader's chest: never shared
+}
+
+TEST("loot waiting: a far holder is not tried until it came; then its moves are made in order, once")
+{
+	Waiting waiting;
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0);
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 2, 2), T0);
+	waiting.Add(Numbered(Take(0xB, 0xF, 1), 3, 2), T0);
+	int                        tries = 0;
+	bool                       here = false;
+	std::vector<std::uint32_t> made;
+	const auto                 look = [&](const LootEntry& a_move) {
+        ++tries;
+        if (a_move.holderId == 0xA && here) {
+            made.push_back(a_move.number);
+            return Verdict::kMake;
+        }
+        return Verdict::kFar;
+	};
+	waiting.Retry(T0, look);
+	CHECK(tries == 2);  // each holder's first
+	CHECK(waiting.FarCount() == 2u);
+	waiting.Retry(T0 + 1s, look);
+	CHECK(tries == 2);
+	CHECK(waiting.Has(0xA));  // a new move goes behind them
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 4, 2), T0);
+	waiting.Retry(T0 + 2s, look);
+	CHECK(tries == 2);
+
+	// The word came before the cell reads attached: tried for a while all the same.
+	waiting.Came(0xA, T0 + 3s);
+	waiting.Came(0xC, T0 + 3s);  // nobody waits for it
+	waiting.Retry(T0 + 3s, look);
+	CHECK(tries == 3);
+	here = true;
+	waiting.Retry(T0 + 4s, look);
+	CHECK((made == std::vector<std::uint32_t>{ 1, 2, 4 }));
+	CHECK(waiting.Size() == 1u);
+	CHECK(!waiting.Has(0xA));
+
+	// It came and went: far again after NEAR_FOR.
+	waiting.Came(0xB, T0 + 5s);
+	waiting.Retry(T0 + 5s + Waiting::NEAR_FOR, look);
+	CHECK(waiting.FarCount() == 1u);
+}
+
+TEST("loot waiting: a far holder whose word did not come is found by the sweep, round all of them")
+{
+	Waiting waiting;
+	for (std::uint32_t i = 1; i <= 10; ++i) {
+		waiting.Add(Numbered(Take(i, 0xF, 1), i, 2), T0);
+	}
+	waiting.Retry(T0, [](const LootEntry&) { return Verdict::kFar; });
+	int        looked = 0;
+	const auto here = [&](std::uint32_t a_id) { ++looked; return a_id == 9; };
+	waiting.Sweep(4, T0, here);
+	waiting.Sweep(4, T0, here);
+	CHECK(waiting.FarCount() == 10u);
+	waiting.Sweep(4, T0, here);
+	CHECK(waiting.FarCount() == 9u);
+	CHECK(looked == 12);
+	std::vector<std::uint32_t> made;
+	waiting.Retry(T0, [&](const LootEntry& a_move) { made.push_back(a_move.number); return Verdict::kMake; });
+	CHECK((made == std::vector<std::uint32_t>{ 9 }));
+	waiting.Sweep(100, T0, here);  // each once at most
+	CHECK(looked == 21);
+}
+
+TEST("loot waiting: a holder that never comes leaves the list with all its moves, and they are named; a save keeps the far ones")
+{
+	Waiting waiting;
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0);
+	waiting.Add(Numbered(Take(0xB, 0xF, 1), 2, 2), T0);
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 3, 2), T0);
+	waiting.Retry(T0, [](const LootEntry&) { return Verdict::kFar; });
+	CHECK((waiting.Far() == std::vector<std::uint32_t>{ 0xA, 0xB }));
+	std::size_t saved = 0;
+	waiting.ForEach([&](const LootEntry&) { ++saved; });
+	CHECK(saved == 3u);
+	const auto out = waiting.LeaveOut(0xA);
+	REQUIRE(out.size() == 2u);
+	CHECK(out[0].number == 1u);
+	CHECK(out[1].number == 3u);
+	CHECK(waiting.LeaveOut(0xA).empty());
+	CHECK(waiting.Size() == 1u);
+	CHECK((waiting.Far() == std::vector<std::uint32_t>{ 0xB }));
 }
 
 // ---- the emptied marker -------------------------------------------------------------------------------------------

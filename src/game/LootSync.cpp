@@ -11,6 +11,7 @@
 #include "game/CallHook.h"
 #include "game/DropSync.h"
 #include "game/EachRules.h"
+#include "game/FarHolders.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -112,6 +113,7 @@ namespace LootSync
 		bool                           installed = false;
 		Clock::time_point              lastBarter{};
 		Clock::time_point              nextRetry{};
+		Clock::time_point              nextSweep{};
 		// Read from the co-save at a load, taken by AfterLoad.
 		std::optional<LootRules::Ledger::Mark> loadedMark;
 		std::vector<LootEntry>                 loadedWaiting;
@@ -621,14 +623,46 @@ namespace LootSync
 			}
 		}
 
+		// Whether a plugin of this load order numbers a_id.
+		bool HasPlugin(RE::FormID a_id)
+		{
+			const auto place = FormIds::PlaceOf(a_id);
+			const auto data = RE::TESDataHandler::GetSingleton();
+			return place && data && (place->light ? data->LookupLoadedLightModByIndex(place->index) : data->LookupLoadedModByIndex(static_cast<std::uint8_t>(place->index)));
+		}
+
+		// Known by its id alone: a holder whose things are never shared, wherever it is.
+		bool KeepsOwnThings(RE::FormID a_id)
+		{
+			std::lock_guard guard{ keptLock };
+			return vendorChests.contains(a_id) || LootRules::IsStash(a_id, jailChests, kept);
+		}
+
+		// One move that failed: said, and the next is made (EachRules).
+		void LeftOut(const LootEntry& a_move, const char* a_why)
+		{
+			leftOut.Failed();
+			logs::error("Loot: move {} (kind {}, {:08X} x{} at {:08X}) failed and is left out: {}", a_move.number, static_cast<int>(a_move.kind), a_move.itemId, a_move.count, a_move.holderId, a_why);
+		}
+
 		// Makes a move of the session's here, or says why not now.
 		LootRules::Verdict Make(const LootEntry& a_move)
 		{
 			const auto ref = Find(a_move.holderId);
 			const auto item = a_move.kind == LootEntry::kEmptied ? nullptr : RE::TESForm::LookupByID<RE::TESBoundObject>(a_move.itemId);
-			if (!ref || (a_move.kind != LootEntry::kEmptied && !item)) {
+			if (a_move.kind != LootEntry::kEmptied && !item) {
 				++counts.skipped;
 				return LootRules::Verdict::kSkip;  // a form this game lacks (FormTranslate leaves those out)
+			}
+			const bool runtime = FormIds::IsRuntime(a_move.holderId);
+			if (!ref) {
+				const auto verdict = LootRules::Absent(runtime, HasPlugin(a_move.holderId), KeepsOwnThings(a_move.holderId));
+				counts.skipped += verdict == LootRules::Verdict::kSkip ? 1 : 0;
+				return verdict;
+			}
+			if (!runtime && ref->IsDeleted()) {
+				LeftOut(a_move, "its holder is deleted here");  // for good: no cell brings it back
+				return LootRules::Verdict::kSkip;
 			}
 			if (Loaded(ref)) {
 				if (const auto other = LootRules::OfAnotherLife(a_move.life, LifeOf(ref))) {
@@ -643,7 +677,7 @@ namespace LootSync
 				++counts.skipped;
 			}
 			if (judged.verdict != LootRules::Verdict::kMake) {
-				return judged.verdict;
+				return !runtime && !Loaded(ref) && judged.verdict == LootRules::Verdict::kWait ? LootRules::Verdict::kFar : judged.verdict;
 			}
 			if (ShownInMenu(a_move.holderId) || HouseChests::Watching(a_move.holderId)) {
 				// Held until the menu shuts (its close event makes the tick retry at once); the moves after it at this holder
@@ -725,25 +759,27 @@ namespace LootSync
 			return whose;
 		}
 
-		// One move that failed: said, and the next is made (EachRules).
-		void LeftOut(const LootEntry& a_move, const char* a_why)
+		// Waits; what there is no room for any more is said.
+		void Wait(const LootEntry& a_move, Clock::time_point a_now, const LootRules::Waiting::For& a_for)
 		{
-			leftOut.Failed();
-			logs::error("Loot: move {} (kind {}, {:08X} x{} at {:08X}) failed and is left out: {}", a_move.number, static_cast<int>(a_move.kind), a_move.itemId, a_move.count, a_move.holderId, a_why);
+			if (const auto lost = waiting.Add(a_move, a_now, a_for)) {
+				LeftOut(*lost, "too many wait for their holder");
+			}
 		}
 
 		// A move to make: now, or after the ones for its holder that wait already.
 		void MakeOrWait(const LootEntry& a_move, Clock::time_point a_now, const LootRules::SpawnBook::Key& a_spawn = {})
 		{
 			if (waiting.Has(a_move.holderId) || !LocalPlayer::InWorld()) {
-				waiting.Add(a_move, a_now, WaitsFor(a_move, a_spawn));
+				Wait(a_move, a_now, WaitsFor(a_move, a_spawn));
 				++counts.waited;
 				return;
 			}
 			switch (Make(a_move)) {
 			case LootRules::Verdict::kWait:
+			case LootRules::Verdict::kFar:
 			case LootRules::Verdict::kDead:
-				waiting.Add(a_move, a_now, WaitsFor(a_move, a_spawn));
+				Wait(a_move, a_now, WaitsFor(a_move, a_spawn));
 				++counts.waited;
 				break;
 			default:
@@ -1441,6 +1477,64 @@ namespace LootSync
 
 		// The container menu's open and close, on the UI's thread: which holder it shows (no move is made there while it
 		// does), and that it shut (the moves held for it are made at once). Atomics only: no lock taken on the UI's thread.
+		// The references whose cell the engine attached (+2CB870 sends one event for each), while moves wait for one that is far.
+		std::mutex              attachLock;
+		std::vector<RE::FormID> attached;  // under attachLock
+		std::atomic<bool>       anyFar{ false };
+		constexpr std::size_t   MAX_ATTACHED = 16384;  // past it the sweep finds them
+
+		class AttachSink : public RE::BSTEventSink<RE::TESCellAttachDetachEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent* a_event, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override
+			{
+				if (anyFar && a_event && a_event->attached && a_event->reference) {
+					const auto base = a_event->reference->GetBaseObject();
+					if (base && (base->Is(RE::FormType::Container) || base->Is(RE::FormType::NPC))) {
+						std::lock_guard guard{ attachLock };
+						if (attached.size() < MAX_ATTACHED) {
+							attached.push_back(a_event->reference->GetFormID());
+						}
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		AttachSink attachSink;
+
+		constexpr std::size_t SWEEP = 256;  // far holders looked at each second
+
+		// Those far holders that came, or never will.
+		void TendFar(Clock::time_point a_now)
+		{
+			std::vector<RE::FormID> came;
+			{
+				std::lock_guard guard{ attachLock };
+				came.swap(attached);
+			}
+			for (const auto id : came) {
+				waiting.Came(id, a_now);
+			}
+			if (!came.empty()) {
+				nextRetry = {};  // before our player opens what they walked up to
+			}
+			if (waiting.FarCount() != 0 && a_now >= nextSweep) {
+				nextSweep = a_now + RETRY_EVERY;
+				waiting.Sweep(SWEEP, a_now, [](std::uint32_t a_id) { return Loaded(Find(a_id)); });
+				for (const auto id : FarHolders::Never(a_now, [] {
+						 auto away = waiting.Far();
+						 std::erase_if(away, [](std::uint32_t a_id) { return Find(a_id) != nullptr; });
+						 return away;
+					 })) {
+					if (!Find(id)) {
+						for (const auto& move : waiting.LeaveOut(id)) {
+							LeftOut(move, "its holder is in no plugin here, or deleted by one");
+						}
+					}
+				}
+			}
+		}
+
 		class MenuSink : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
 		{
 		public:
@@ -1549,6 +1643,7 @@ namespace LootSync
 			logs::warn("Loot: a tempered, enchanted or named thing our player moves is told as a plain one of its kind");
 		}
 		events->AddEventSink<RE::TESContainerChangedEvent>(&sink);
+		events->AddEventSink<RE::TESCellAttachDetachEvent>(&attachSink);
 		if (const auto ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&menuSink);
 		} else {
@@ -1664,6 +1759,7 @@ namespace LootSync
 			// The moves that wait: every RETRY_EVERY, and at once when our container menu shuts (the moves held while it
 			// showed their holder go in then).
 			const bool shut = menuShut.exchange(false);
+			TendFar(now);
 			if (waiting.Size() != 0 && (now >= nextRetry || shut)) {
 				nextRetry = now + RETRY_EVERY;
 				waiting.Retry(now, [](const LootEntry& a_move) { return EachRules::Or(a_move, Make, LeftOut, LootRules::Verdict::kSkip); }, [](std::uint32_t a_id) {
@@ -1671,6 +1767,7 @@ namespace LootSync
 					return ref ? ref->GetHandle().native_handle() : 0u;
 				});
 			}
+			anyFar = waiting.FarCount() != 0;
 			tell = leftOut.Due();
 		}
 		if (tell) {
@@ -1981,7 +2078,7 @@ namespace LootSync
 		taken.Clear();
 		const auto now = Clock::now();
 		for (const auto& move : loadedWaiting) {
-			waiting.Add(move, now);
+			Wait(move, now, {});
 		}
 		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder, {} of ours not numbered yet{}", loadedMark ? "the save's" : "none",
 			ledger.Saved().next, loadedWaiting.size(), ledger.StillOut().size(),
@@ -2522,11 +2619,11 @@ namespace LootSync
 				}
 			}
 			const auto mark = ledger.Saved();
-			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} "
+			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} far={} "
 							   "takes={} puts={} emptied={} removed={} short={} oldLife={} own={} undone={} takenBack={} markersLeft={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
 							   "busy={} full={} refused={} closed={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={} spawnBooks={} placedAgain={} bookFull={} stolenSaid={} stolenPuts={} othersId={} bodies={} bodiesGiven={} bodyThingsLost={} ownBack={} ownBackFailed={}",
 				installed ? 1 : 0, static_cast<std::uint32_t>(mark.logId), mark.next, ledger.Asking() ? 1 : 0, ledger.Out(), waiting.Size(), ledger.Unsent(),
-				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made),
+				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made), waiting.FarCount(),
 				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.oldLife), Counted(counts.own),
 				Counted(counts.undone), Counted(counts.takenBack), Counted(counts.markersLeft),
 				Counted(counts.had), Counted(counts.held), Counted(counts.voided), Counted(counts.waited), Counted(counts.skipped), Counted(counts.asks),

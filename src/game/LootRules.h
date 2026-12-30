@@ -444,6 +444,7 @@ namespace LootRules
 	{
 		kMake,  // make it here now
 		kWait,  // the holder is not loaded here (or its inventory not made yet), or a body a spell has up: wait for it
+		kFar,   // the holder's cell is not here: wait until the engine attaches it (Waiting::Came)
 		kDead,  // the holder is an actor alive here: wait for its death (up to LIVING_WAIT)
 		kSkip,  // not this game's to make (Judge's scope says why)
 	};
@@ -1183,15 +1184,31 @@ namespace LootRules
 
 	// ---- moves that wait ----------------------------------------------------------------------------------------------
 
+	// What becomes of a move whose holder no form here has. The engine keeps a reference in memory only while its cell is: all but the
+	// persistent ones are freed as the cell is unloaded (+2C5890 through +2CF840 and +64DAB0), and of the base game's containers 93 in
+	// 100 are of that kind. So "not there" says nothing of a holder a plugin of this load order numbers (a_plugin): its moves wait until its cell comes in. Never to be made: at one made as a game ran (its id is this run's), one
+	// of a plugin that is not here, and one whose things are never shared (a_ownThings: a stash, a trader's chest).
+	[[nodiscard]] constexpr Verdict Absent(bool a_runtime, bool a_plugin, bool a_ownThings)
+	{
+		return a_runtime || !a_plugin || a_ownThings ? Verdict::kSkip : Verdict::kFar;
+	}
+
 	// The session's moves this game can't make yet: their holder is not loaded here (or a body still alive here). Each
 	// holder's in the order heard: a put that waits holds back the takes after it, or a take would find nothing and the
 	// put would leave more than the session has. A move for a living body is given up on after LIVING_WAIT (the session
-	// said it died; this game never saw it: another game's own fight). Past MAX_WAITING the oldest is dropped.
+	// said it died; this game never saw it: another game's own fight).
+	//
+	// A holder whose cell is not here (kFar) is not tried again and again: its moves lie by until the engine says its reference
+	// is attached (Came), and a few are looked at each second for a word that did not come (Sweep). One that is in no plugin
+	// here, or deleted there, never comes: LeaveOut. There is room for all a session's log can hold; past it the oldest is
+	// handed back (Add), for the player to be told.
 	class Waiting
 	{
 	public:
-		static constexpr std::size_t MAX_WAITING = 4096;
+		static constexpr std::size_t MAX_WAITING = Protocol::MAX_LOOT_LOG;
 		static constexpr auto        LIVING_WAIT = std::chrono::minutes(10);
+		// A holder that came is tried each time for this long, though its cell does not read attached yet.
+		static constexpr auto NEAR_FOR = std::chrono::seconds(10);
 
 		// Whose copy a move waits for: a friend's spawn (its id, its spawner) and the very reference, as another spawn's copy may
 		// have the id of this one next. None: a holder that keeps its id. saved: that holder stays in a save (StaysInSave).
@@ -1206,24 +1223,33 @@ namespace LootRules
 		// and so is one kept as ours when its maker let it go (a_kept). Our own is in it, one that shows a friend's (a twin) too.
 		[[nodiscard]] static constexpr bool StaysInSave(bool a_placed, bool a_kept) { return !a_placed && !a_kept; }
 
-		void Add(const LootEntry& a_move, Clock::time_point a_now) { Add(a_move, a_now, For{}); }  // no default argument: g++ takes none of a struct of this class with defaults of its own
-		void Add(const LootEntry& a_move, Clock::time_point a_now, const For& a_for)
+		// The move there was no more room for, if any: the oldest of all.
+		std::optional<LootEntry> Add(const LootEntry& a_move, Clock::time_point a_now) { return Add(a_move, a_now, For{}); }  // no default argument: g++ takes none of a struct of this class with defaults of its own
+		std::optional<LootEntry> Add(const LootEntry& a_move, Clock::time_point, const For& a_for)
 		{
-			if (held.size() >= MAX_WAITING) {
-				held.pop_front();
+			std::optional<LootEntry> lost;
+			if (size >= MAX_WAITING) {
+				const auto oldest = std::ranges::min_element(holders, {}, [](const auto& a_one) { return a_one.second.moves.front().order; });
+				lost = oldest->second.moves.front().move;
+				oldest->second.moves.pop_front();
+				--size;
 				++dropped;
+				Tidy(oldest);
 			}
-			held.push_back({ a_move, a_now, {}, a_for });
+			const auto [it, first] = holders.try_emplace(a_move.holderId);
+			it->second.moves.push_back({ a_move, ++orders, {}, a_for });
+			++size;
+			if (first) {
+				hot.insert(a_move.holderId);
+			}
+			return lost;
 		}
 
 		// Whether a move for a_holder waits already: a new one for it waits behind it.
-		[[nodiscard]] bool Has(std::uint32_t a_holder) const
-		{
-			return std::ranges::any_of(held, [&](const Held& a_held) { return a_held.move.holderId == a_holder; });
-		}
+		[[nodiscard]] bool Has(std::uint32_t a_holder) const { return holders.contains(a_holder); }
 
-		// Tries each, in order: a_try(move) says what became of it. A holder whose move still waits has its later moves
-		// left to wait too, untried this time.
+		// Tries each, a holder's in order: a_try(move) says what became of it. A holder whose move still waits has its later moves
+		// left to wait too, untried this time, and one that is far is not tried until it came.
 		template <class Try>
 		void Retry(Clock::time_point a_now, Try a_try)
 		{
@@ -1235,80 +1261,174 @@ namespace LootRules
 		template <class Try, class HandleOf>
 		void Retry(Clock::time_point a_now, Try a_try, HandleOf a_handleOf)
 		{
-			std::unordered_set<std::uint32_t> blocked;
-			for (auto it = held.begin(); it != held.end();) {
-				if (it->whose.handle != 0) {
-					if (const std::uint32_t now = a_handleOf(it->move.holderId); now != 0 && now != it->whose.handle) {
-						++othersId;
-						it = held.erase(it);
-						continue;
-					}
-				}
-				if (blocked.contains(it->move.holderId)) {
-					++it;
+			for (const auto id : std::vector<std::uint32_t>(hot.begin(), hot.end())) {
+				const auto it = holders.find(id);
+				if (it == holders.end()) {
 					continue;
 				}
-				switch (a_try(it->move)) {
-				case Verdict::kMake:
-				case Verdict::kSkip:
-					it = held.erase(it);
-					continue;
-				case Verdict::kDead:
-					if (!it->livingSince) {
-						it->livingSince = a_now;
+				auto& [moves, triedTill] = it->second;
+				if (std::ranges::any_of(moves, [](const Held& a_held) { return a_held.whose.handle != 0; })) {
+					if (const std::uint32_t now = a_handleOf(id); now != 0) {
+						const auto gone = std::erase_if(moves, [&](const Held& a_held) { return a_held.whose.handle != 0 && a_held.whose.handle != now; });
+						othersId += gone;
+						size -= gone;
 					}
-					if (a_now - *it->livingSince > LIVING_WAIT) {
-						++expired;
-						it = held.erase(it);
-						continue;
-					}
-					break;
-				case Verdict::kWait:
-					it->livingSince.reset();
-					break;
 				}
-				blocked.insert(it->move.holderId);
-				++it;
+				while (!moves.empty() && Done(moves.front(), a_try(moves.front().move), id, triedTill, a_now)) {
+					moves.pop_front();
+					--size;
+				}
+				Tidy(it);
 			}
+		}
+
+		// The engine attached a_holder's reference: tried from the next Retry on.
+		void Came(std::uint32_t a_holder, Clock::time_point a_now)
+		{
+			if (const auto it = holders.find(a_holder); it != holders.end()) {
+				it->second.triedTill = a_now + NEAR_FOR;
+				hot.insert(a_holder);
+			}
+		}
+
+		// The next a_count holders, round them all: one that a_loaded(id) says is here came without a word of it.
+		template <class Loaded>
+		void Sweep(std::size_t a_count, Clock::time_point a_now, Loaded a_loaded)
+		{
+			for (auto left = (std::min)(a_count, holders.size()); left != 0; --left) {
+				auto it = holders.upper_bound(swept);
+				if (it == holders.end()) {
+					it = holders.begin();
+				}
+				swept = it->first;
+				if (!hot.contains(swept) && a_loaded(swept)) {
+					Came(swept, a_now);
+				}
+			}
+		}
+
+		// The holders that are far.
+		[[nodiscard]] std::vector<std::uint32_t> Far() const
+		{
+			std::vector<std::uint32_t> away;
+			for (const auto& [id, holder] : holders) {
+				if (!hot.contains(id)) {
+					away.push_back(id);
+				}
+			}
+			return away;
+		}
+		[[nodiscard]] std::size_t FarCount() const { return holders.size() - hot.size(); }
+
+		// A holder that never comes: its moves, out of the list.
+		std::vector<LootEntry> LeaveOut(std::uint32_t a_holder)
+		{
+			std::vector<LootEntry> out;
+			if (const auto it = holders.find(a_holder); it != holders.end()) {
+				for (const auto& held : it->second.moves) {
+					out.push_back(held.move);
+				}
+				size -= out.size();
+				it->second.moves.clear();
+				Tidy(it);
+			}
+			return out;
 		}
 
 		// The moves for a friend's spawn whose copy is another now, which is given them all (SpawnBook). By the spawn, never by the
 		// old copy's id: that may be another spawn's copy already.
 		void Forget(const std::pair<std::uint32_t, std::uint32_t>& a_spawn)
 		{
-			std::erase_if(held, [&](const Held& a_held) { return a_held.whose.handle != 0 && a_held.whose.spawn == a_spawn; });
+			for (auto it = holders.begin(); it != holders.end();) {
+				size -= std::erase_if(it->second.moves, [&](const Held& a_held) { return a_held.whose.handle != 0 && a_held.whose.spawn == a_spawn; });
+				Tidy(it++);
+			}
 		}
 
-		// Each move that waits, in order (for the co-save): not those whose holder is taken out before the save, whose id is anybody's
-		// in the world loaded. One in the save (a twin) needs its own there: the ledger is past them, and nobody gives them again.
+		// Each move that waits, a holder's in order (for the co-save): not those whose holder is taken out before the save, whose id is
+		// anybody's in the world loaded. One in the save (a twin) needs its own there: the ledger is past them, and nobody gives them again.
 		template <class Fn>
 		void ForEach(Fn a_fn) const
 		{
-			for (const auto& h : held) {
-				if (h.whose.saved) {
-					a_fn(h.move);
+			for (const auto& [id, holder] : holders) {
+				for (const auto& h : holder.moves) {
+					if (h.whose.saved) {
+						a_fn(h.move);
+					}
 				}
 			}
 		}
 
-		[[nodiscard]] std::size_t   Size() const { return held.size(); }
+		[[nodiscard]] std::size_t   Size() const { return size; }
 		[[nodiscard]] std::uint64_t Dropped() const { return dropped; }
 		[[nodiscard]] std::uint64_t Expired() const { return expired; }
 		[[nodiscard]] std::uint64_t OthersId() const { return othersId; }  // dropped, their holder's id another reference's by then
-		void                        Clear() { held.clear(); }
+		void                        Clear()
+		{
+			holders.clear();
+			hot.clear();
+			size = 0;
+		}
 
 	private:
 		struct Held
 		{
 			LootEntry                        move;
-			Clock::time_point                since;
+			std::uint64_t                    order = 0;  // as heard, over all holders
 			std::optional<Clock::time_point> livingSince;  // waiting for a death since
 			For                              whose;
 		};
-		std::list<Held> held;
-		std::uint64_t   dropped = 0;
-		std::uint64_t   expired = 0;
-		std::uint64_t   othersId = 0;
+		struct Holder
+		{
+			std::deque<Held>  moves;
+			Clock::time_point triedTill{};  // it came: tried until then though it reads far
+		};
+		using Holders = std::map<std::uint32_t, Holder>;
+
+		// Whether a move is out of the list with what became of it.
+		bool Done(Held& a_held, Verdict a_verdict, std::uint32_t a_holder, Clock::time_point a_near, Clock::time_point a_now)
+		{
+			switch (a_verdict) {
+			case Verdict::kMake:
+			case Verdict::kSkip:
+				return true;
+			case Verdict::kDead:
+				if (!a_held.livingSince) {
+					a_held.livingSince = a_now;
+				}
+				if (a_now - *a_held.livingSince > LIVING_WAIT) {
+					++expired;
+					return true;
+				}
+				return false;
+			case Verdict::kFar:
+				if (a_now >= a_near) {
+					hot.erase(a_holder);
+				}
+				[[fallthrough]];
+			case Verdict::kWait:
+				a_held.livingSince.reset();
+				return false;
+			}
+			return false;
+		}
+
+		void Tidy(Holders::iterator a_it)
+		{
+			if (a_it->second.moves.empty()) {
+				hot.erase(a_it->first);
+				holders.erase(a_it);
+			}
+		}
+
+		Holders                 holders;
+		std::set<std::uint32_t> hot;  // those tried each time: all but the far ones
+		std::size_t             size = 0;
+		std::uint32_t           swept = 0;
+		std::uint64_t           orders = 0;
+		std::uint64_t           dropped = 0;
+		std::uint64_t           expired = 0;
+		std::uint64_t           othersId = 0;
 	};
 
 	// ---- the emptied marker -------------------------------------------------------------------------------------------

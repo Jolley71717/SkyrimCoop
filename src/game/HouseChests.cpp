@@ -257,7 +257,8 @@ namespace HouseChests
 				std::erase_if(a_owed, [&](const Owed& a_one) {
 					const auto chest = Chest(a_one.chest);
 					if (!chest) {
-						return true;
+						// Not in memory while its cell is not: owed until it is (LootRules::Absent). Anything else has nothing to pay.
+						return FormIds::IsRuntime(a_one.chest) || RE::TESForm::LookupByID(a_one.chest);
 					}
 					if (!Loaded(chest) || a_one.chest == a_open) {
 						return false;
