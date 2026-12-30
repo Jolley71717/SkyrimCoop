@@ -8,6 +8,9 @@
 // What comes of a part of the tick, or a kind of message, that fails (throws): GameThread::Part and Message guard each by
 // itself, so the rest of the tick and of the messages goes on. Failing on, it would leave a session half working for as long as
 // it lasts, so then the session ends. The game is not in here (tests/TickTests.cpp).
+// Seen in a game at 44a69828 with throws put in for it: said once, the rest of the tick and the later messages went on, and the
+// session ended: for a kind of message after five seconds of them, for a part as it failed on some seconds after its first. Our player
+// could join again after it.
 namespace TickRules
 {
 	using Clock = std::chrono::steady_clock;
