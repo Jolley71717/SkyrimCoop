@@ -814,6 +814,7 @@ namespace
 
 	void OnRevert(SKSE::SerializationInterface*)
 	{
+		PathTo::ForgetWorld("the game is reset");
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
