@@ -480,7 +480,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# calmfoe (the sweep stops it: a FAIL), dupes (the host's game takes a hit twice: a FAIL), nocopy (the rig's).
 	# FP_SHOW_HEALTH=1 adds the player's health commands in order.
 	fake_peace() {
-		FP=$d/fp.$RANDOM; mkdir -p "$FP"; FP_MODE=$1
+		FP=$d/fp.$SRANDOM$SRANDOM; mkdir -p "$FP"; FP_MODE=$1
 		local f; for f in hits wounds magic bounty attack magicka refused calmed placed finds forced fighting elsewhere kneel struck dupes; do echo 0 > "$FP/$f"; done
 		echo 100.0 > "$FP/hp"; : > "$FP/health"
 		[ "$FP_MODE" = fighting ] && echo 1 > "$FP/fighting"
@@ -547,7 +547,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console player.modav health -5000") echo take >> "$FP/health"; echo ran ;;
 			"vm console"*) echo ran ;;
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fp$RANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null
+		( A_OUT=$d/fp$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null
 			"${FP_LEG:-peace_fire}" vm >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "bounty=$(<"$FP/bounty")"
 			[ -n "${FP_SHOW_HEALTH:-}" ] && echo -n " health=$(paste -sd, "$FP/health")" )
 	}

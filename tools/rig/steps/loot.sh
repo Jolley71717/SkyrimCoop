@@ -689,7 +689,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# A spawn's body: the host's spawn FF000A01 (player 1), the VM's copy FF000B02. SPAWN: ok, blocked (the copy's menu
 	# never opens), noshare (no move reaches the other game), alive (the copy never dies), nocopy.
 	fake_spawn() {
-		FK=$d/spawn.$RANDOM; mkdir -p "$FK"; SPAWN=$1
+		FK=$d/spawn.$SRANDOM$SRANDOM; mkdir -p "$FK"; SPAWN=$1
 		echo 0 > "$FK/placed"; echo 0 > "$FK/hdead"; echo 00000000 > "$FK/menu"
 		echo 0 > "$FK/raised"; echo 0 > "$FK/ras"; echo 0 > "$FK/opens"; echo 0 > "$FK/lose"
 		echo 3 > "$FK/host.FF000A01.0000000F"; echo 2 > "$FK/vm.FF000B02.0000000F"; echo 10 > "$FK/host.14.0000000F"

@@ -538,7 +538,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# rig's, no bleed-out); hostdies (the host's down reads dead: a FAIL, its game closed, the run stopped); othersave (the death loads
 	# another character's save: B4b FAIL).
 	fake_dn() {
-		FD=$d/fd.$RANDOM; mkdir -p "$FD"; FD_MODE=$1
+		FD=$d/fd.$SRANDOM$SRANDOM; mkdir -p "$FD"; FD_MODE=$1
 		# the state: one file of assignments, read by sourcing it (no fork: a selftest of hundreds of replies)
 		local g f
 		: > "$FD/s"
@@ -636,7 +636,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		log_since_mark() { grep -aE -- "$2" "$FD/$1.log"; return 0; }
 		down_close_host() { fd_set host_closed 1; }
 		a_on_stop() { :; }; a_summary() { :; }
-		( A_OUT=$d/fd$RANDOM; mkdir -p "$A_OUT"; a_init fd >/dev/null
+		( A_OUT=$d/fd$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fd >/dev/null
 			eval "${FD_LEGS:-step_downed}" >/dev/null 2>&1
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' | sed 's/ $//'
 			[ "$(fd_val host_closed)" = 1 ] && printf ' closed'

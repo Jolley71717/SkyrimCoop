@@ -240,7 +240,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# bank), copynoswim (the companion's copy never swims), nocompanion (placeatme makes no NPC: the rig's), dry (the
 	# swimmer never swims: the rig's), loner (the companion never follows into the water: the rig's for it).
 	fake_probe() {
-		FP=$d/fp.$RANDOM; mkdir -p "$FP"; FP_MODE=$1
+		FP=$d/fp.$SRANDOM$SRANDOM; mkdir -p "$FP"; FP_MODE=$1
 		echo 0 > "$FP/clock"; echo bank > "$FP/where"; echo -1 > "$FP/in"; echo -1 > "$FP/out"; echo 0 > "$FP/placed"
 		sp_now() { local c; c=$(( $(<"$FP/clock") + 1 )); echo "$c" > "$FP/clock"; echo "$c"; }
 		# fp_sw <delay readings> <from in>: 1 while in the swim that many readings after the swimmer's
@@ -271,7 +271,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "npcs=2 | 0001A67C local=0001A67C owner=1 role=copy kind=human at=(1,2,3) dead=0 child=0$( [ "$(<"$FP/placed")" = 1 ] && echo " | FF000801 spawner=1 local=FF000922 owner=1 role=copy kind=follower at=(60,0,-100) dead=0 child=0 swimming=$s charState=0 submerged=0.8 waterRef=1")" ;;
 			*) echo ran ;; esac; }
 		doors_coc() { :; }
-		( A_OUT=$d/fp$RANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null; SWIM_FALLBACK=; swimprobe_way host vm >/dev/null 2>&1; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fp$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fp >/dev/null; SWIM_FALLBACK=; swimprobe_way host vm >/dev/null 2>&1; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: the stand-in in, its gap, out (3); the companion's copy in, its gap, out (3): 6
 	t "way: all of it works" "$(fake_probe ok)" "PASS:6 "

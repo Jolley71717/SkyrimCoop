@@ -249,7 +249,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	FALLUP="600 0 0 engine 0 2|500 600 2 engine 0 9|300 600 2 engine 0 3|0 0 0 engine 0 2|0 300 0 engine 0 2"
 	# way <function> <rows> [<inJumpState after>] [<the watcher's log since the mark>]: the leg on those readings
 	way() {
-		( A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init jt >/dev/null; rows=$2 after=${3:-0} logs=${4:-a line}
+		( A_OUT=$d/o$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init jt >/dev/null; rows=$2 after=${3:-0} logs=${4:-a line}
 		  jp_go() { :; }; jp_walk() { :; }; walk_wait() { :; }; still() { :; }; log_mark() { :; }; shield_on() { :; }; shield_off() { :; }; held_by() { echo held; }
 		  pos_of() { echo "0 0 0"; }; wait_until() { shift; "$@"; }
 		  dc() { [ "$2" = "describe standin" ] && echo "inJumpState=$after" || echo ran; }

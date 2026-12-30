@@ -567,7 +567,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# is never put in), wrongfurn (put in other furniture), nokept (no event kept: a WARN), stuck (the stand-in stays in
 	# after its friend got up), noup (the mover does not get up: the rig's).
 	fake_sit() {
-		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1
+		FS=$d/fs.$SRANDOM$SRANDOM; mkdir -p "$FS"; FS_MODE=$1
 		echo 0 > "$FS/turns"; echo 0 > "$FS/in"; echo 0 > "$FS/was"; echo 0 > "$FS/keeps"
 		dc() { local in part seated found kept st occ k; case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2 host=0 players=2" ;;
@@ -603,7 +603,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "ours in=0 state=0 furn=00000000 base=00000000 kind=- marker=255 said=0 sent=0$part | sits sent=0 heard=2 releases=0 stands=$sa standsWritten=$sw standsWaiting=$((sa - sw)) quicks=0 eventsKept=0" ;;
 			*) echo ok ;; esac; }
 		( sit_save() { echo 1 > "$FS/keeps"; }; sit_cell() { echo 2 > "$FS/keeps"; }
-			A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; sit_way vm host "${FS_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "keeps=$(<"$FS/keeps")" )
+			A_OUT=$d/fs$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; sit_way vm host "${FS_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "keeps=$(<"$FS/keeps")" )
 	}
 	# SIT_SPOTS: the player is put before the furniture of its row, no walk; a row's that is not the free one there gives way to
 	# the next; a cell with no row, or none aimed at, walks as before
@@ -640,7 +640,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# seat, a WARN for the others), nosit (the console's activate puts no one in: the rig's for a seat, a WARN for the
 	# others), noseat (the host's copy is never put in), stuck (the copy stays in after the person got up).
 	fake_npc_sit() {
-		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/in"; echo 0 > "$FN/was"; echo 0 > "$FN/q"
+		FN=$d/fn.$SRANDOM$SRANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/in"; echo 0 > "$FN/was"; echo 0 > "$FN/q"
 		dc() { local in part seated; case "$1 $2" in
 			"vm session status") echo "player=2" ;;
 			"host session status") echo "player=1" ;;
@@ -661,7 +661,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				[ "$in" = 0 ] && [ "$FN_MODE" = outloop ] && part=" | sitter npc=0001A001 on=0 kind=sleep furn=0001A2E0 state=0 occupies=00000000 inWanted=0 inOther=1 seated=0 quicks=$q stalls=0 stands=0 rounds=0"
 				echo "ours in=0 state=0$part | sits sent=0 heard=1" ;;
 			*) echo ok ;; esac; }
-		( pos_of() { echo "0 0 0"; }; A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; sit_npc_way vm host "${FN_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( pos_of() { echo "0 0 0"; }; A_OUT=$d/fn$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; sit_npc_way vm host "${FN_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: in it (1), the same furniture (1), the hold (1), its rounds (1), up (1), up held (1)
 	t "npc: all of it works, and the copy stays in its seat" "$(fake_npc_sit ok)" "PASS:6 "

@@ -751,7 +751,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# each one-shot press), nonative (the stand-in's replays launch nothing of their own: a WARN), nomana (a cast the
 	# graph began spends no magicka and launches nothing: the rig's, never the mod's).
 	fake_shots() {
-		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1
+		FS=$d/fs.$SRANDOM$SRANDOM; mkdir -p "$FS"; FS_MODE=$1
 		for k in arrow missile flame beam lobber cone; do echo 0 > "$FS/o_$k"; echo 0 > "$FS/t_$k"; done
 		for k in bow cast shout sent launched seen natives odual tdual left hp_lost onplayer mana heal; do echo 0 > "$FS/$k"; done
 		echo none > "$FS/right"; echo none > "$FS/lefthand"
@@ -803,7 +803,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo ok ;;
 			"vm pad button rb 300") [ "$FS_MODE" = deaf ] || fs_shot cone shout; echo ok ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; shots_way vm host >/dev/null; cat "$FS/heal" > "$d/fs.heal"; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fs$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; shots_way vm host >/dev/null; cat "$FS/heal" > "$d/fs.heal"; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: hooked (1); the arrow, the bolt, the four spells and the shout: said and launched (2 each, 14); one each for
 	# the arrow, the bolt, the missile and the rune (4); the dual cast said, launched as one, once (3); natives ended
@@ -837,7 +837,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			[ "$FE_MODE" = aimed ] && left=20.0; [ "$FE_MODE" = failed ] && failed=1; [ "$FE_MODE" = lingers ] && live=1
 			[ "$FE_MODE" = survived ] && survived=1; [ "$FE_MODE" = missed ] && missed=1
 			echo "shots active=1 hooked=7/7 | theirs launched=4 launchFailed=$failed noShooter=0 far=0 late=0 | hits hit=1 onPlayer=1 | natives ended=1 survived=$survived lingering=0 | flying live=$live endMissed=$missed untracked=0 | aim reaimed=1 left=$left"; }
-		( A_OUT=$d/fe$RANDOM; mkdir -p "$A_OUT"; a_init fe >/dev/null; shots_end host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fe$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fe >/dev/null; shots_end host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	t "end: aim, no failed launch, all ended, nothing survived" "$(fake_end ok)" "PASS:6 "
 	t "end: a launch left off its shooter's aim fails" "$(fake_end aimed)" "FAIL:1 PASS:5 "
@@ -852,7 +852,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# health lost), nospawn (a summon's said as a load-order NPC's), harmspawn (a summon's hit takes health:
 	# a friend's companion harmed the watcher). With a spawn the hit spares the watcher's player (friendly fire is off)
 	fake_npc_cast() {
-		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; FN_SPAWN=${2:-}; echo 0 > "$FN/cast"
+		FN=$d/fn.$SRANDOM$SRANDOM; mkdir -p "$FN"; FN_MODE=$1; FN_SPAWN=${2:-}; echo 0 > "$FN/cast"
 		dc() { local c; c=$(<"$FN/cast"); case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2" ;;
 			"vm standins") echo "players=1 | player 1 standin=FF000801 placed=1" ;;
@@ -869,7 +869,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				local hp=5120; [ "$c" = 1 ] && [ "$FN_MODE" != harmless ] && [ "$FN_MODE" != miss ] && { [ -z "$FN_SPAWN" ] || [ "$FN_MODE" = harmspawn ]; } && hp=5095
 				echo "actions hooked=1 byKind=none hp=$hp.0/5120.0 | player 2 standin=FF0008AE damaged=0 undone=0.0" ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; sh_npc_cast vm host "npc" 0001A001 0001A001 ${2:-} >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fn$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; sh_npc_cast vm host "npc" 0001A001 0001A001 ${2:-} >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: said (1), launched (1), none too far (1), hit once and harmed (1)
 	t "npc: said by its runner, launched from the copy, not too far, hits the watcher's player once" "$(fake_npc_cast ok)" "PASS:4 "
@@ -889,7 +889,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# cast: the rig's), nosummon (neither the pad nor the console made one: the rig's), unshown (no copy of the summon), nocreature (none
 	# near: a WARN)
 	fake_npc_legs() {
-		FL_MODE=$1; FLC=$d/flc.$RANDOM; echo "" > "$FLC"
+		FL_MODE=$1; FLC=$d/flc.$SRANDOM$SRANDOM; echo "" > "$FLC"
 		sh_npc_cast() { echo "$3 $4 $5 ${6:-}" >> "$FLC"; }
 		sh_pick() { case "$5" in human) [ "$FL_MODE" = noperson ] || echo "0001A001 0001A001 human" ;; *) [ "$FL_MODE" = nocreature ] || echo "0001A690 0001A690 creature" ;; esac; }
 		_npcs_spawned() { [ "$FL_MODE" != nosummon ]; }
@@ -898,7 +898,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		npc_rows() { :; }; pos_of() { echo "0 0 0"; }
 		sh_clear() { [ "$FL_MODE" != noclear ] && return 0; rig_fault walk "$2: clear" "ended 150 u from it"; return 1; }
 		dc() { case "$1 $2" in "vm session status") echo "role=client connection=up welcomed=1 player=2" ;; "vm walkto") echo "not walking" ;; *) echo "$1 $2" >> "$FLC.dc"; echo ran ;; esac; }
-		( A_OUT=$d/fl$RANDOM; mkdir -p "$A_OUT"; a_init fl >/dev/null; shots_npc vm host >/dev/null
+		( A_OUT=$d/fl$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fl >/dev/null; shots_npc vm host >/dev/null
 		  echo "$(cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}')casts=$(grep -c . "$FLC")$(grep -q 'FF000900:2 FF000900 spawn' "$FLC" && echo ' spawn') heal=$(cat "$FLC.dc" 2>/dev/null | grep -c 'host console player.modav healratemult')" )
 	}
 	# heal=2: the watcher's own healing stopped for the casts and given back after
@@ -917,13 +917,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "away turned 90: a quarter turn left (north becomes west)" "$(sh_away_turned "100 100 0" "100 400 0" 1000 90)" "-900 100"
 	t "away turned -90: a quarter turn right (north becomes east)" "$(sh_away_turned "100 100 0" "100 400 0" 1000 -90)" "1100 100"
 	fake_clear() {
-		FC=$d/fc.$RANDOM; mkdir -p "$FC"; echo "150 0 0" > "$FC/me"; FC_MODE=$1
+		FC=$d/fc.$SRANDOM$SRANDOM; mkdir -p "$FC"; echo "150 0 0" > "$FC/me"; FC_MODE=$1
 		pos_of() { cat "$FC/me"; }; standin_at() { echo "0 0 0"; }; still() { :; }; sleep() { :; }
 		dc() { case "$2" in
 			"walkto 1000 0 1 60 30") [ "$FC_MODE" = refused ] && { echo "refused"; return; }; [ "$FC_MODE" = stuck ] && echo "400 0 0" > "$FC/me" || echo "990 0 0" > "$FC/me"; echo "walking to 1000,0" ;;
 			walkto) echo "not walking" ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/fc$RANDOM; mkdir -p "$A_OUT"; a_init fc >/dev/null; sh_clear vm x >/dev/null && echo -n "clear "; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fc$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fc >/dev/null; sh_clear vm x >/dev/null && echo -n "clear "; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	t "clear: the runner walks 1000 u off the target" "$(fake_clear ok)" "clear "
 	t "clear: a walk that ends near the target is the rig's" "$(fake_clear stuck)" "RIG:1 "
@@ -939,7 +939,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# norecord (no lobbed spell's record: the load not tried, the rig's); refused (the engine would refuse the save: the save and
 	# the load not tried); unsaved (the console ran, the engine saved nothing: no load of an older save after it)
 	fake_save() {
-		FV=$d/fv.$RANDOM; mkdir -p "$FV"; FV_MODE=$1; echo 0 > "$FV/saved"; echo 0 > "$FV/live"; echo 0 > "$FV/ended"
+		FV=$d/fv.$SRANDOM$SRANDOM; mkdir -p "$FV"; FV_MODE=$1; echo 0 > "$FV/saved"; echo 0 > "$FV/live"; echo 0 > "$FV/ended"
 		act_equip() { return 0; }; act_draw() { return 0; }
 		log_since_mark() { [ "$(<"$FV/saved")" = 1 ] && echo "Save: saving \"$SAVE_NAME\""; }
 		_rig_stop() { :; }; gone_from() { return 0; }; in_world() { return 0; }; vm_join() { echo joined; }; joined_both() { return 0; }; placed() { return 0; }
@@ -955,7 +955,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm shots strays 00000B04") [ "$FV_MODE" = kept ] && echo "strays=1 killed=1 projectiles=3 FF000A10:record=00000B04:shooter=none:killed" || echo "strays=0 killed=0 projectiles=2" ;;
 			"vm shots strays") echo "strays=0 killed=0 projectiles=2" ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/fv$RANDOM; mkdir -p "$A_OUT"; a_init fv >/dev/null; SHOTS_WAIT=1 shots_save >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fv$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fv >/dev/null; SHOTS_WAIT=1 shots_save >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: lives (1), its log (1), ended for the save (1), none live (1), none missed (1), no stray stand-in (1); the load:
 	# no rune came back (1), no stray stand-in (1), joins again (1)

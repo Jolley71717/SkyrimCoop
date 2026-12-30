@@ -242,11 +242,17 @@ namespace CountedProtocol
 #define Protocol CountedProtocol
 #define SessionServer CountedSessionServer
 #include "../common/Server.cpp"
+#include "../common/server/Players.cpp"
+#include "../common/server/Say.cpp"
+#include "../common/server/Things.cpp"
+#include "../common/server/World.cpp"
 #undef SessionServer
 #undef Protocol
 
 namespace
 {
+	using MT = Protocol::MessageType;
+
 	// The types a server hears from the host's game alone: it looks at no other's.
 	const std::set<MT> HOST_ONLY{ MT::kHostWorld, MT::kHostForgot, MT::kHostRefs, MT::kHostTraps, MT::kHostTriggers, MT::kHostMarks,
 		MT::kRules, MT::kHostCommand, MT::kJoinRule, MT::kJoinAnswer, MT::kHouseDefault };

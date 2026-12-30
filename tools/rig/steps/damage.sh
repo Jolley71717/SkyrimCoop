@@ -1019,7 +1019,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# (the runner's loses it twice), never (the runner's loses none, the copy is given it back), miss (nothing taken),
 	# other (taken by a blow alone), noburn (nothing more after the release), apart (the copy keeps its own health).
 	fake_kind() {
-		DK=$d/dk.$RANDOM; mkdir -p "$DK"; DK_MODE=$1; echo 0 > "$DK/lasting"; echo 0 > "$DK/blow"; echo 1.000 > "$DK/rhp"; echo 1.000 > "$DK/whp"
+		DK=$d/dk.$SRANDOM$SRANDOM; mkdir -p "$DK"; DK_MODE=$1; echo 0 > "$DK/lasting"; echo 0 > "$DK/blow"; echo 1.000 > "$DK/rhp"; echo 1.000 > "$DK/whp"
 		dm_do() {
 			DM_RELEASED=""
 			case $DK_MODE in miss) return 0 ;; other) echo 10 > "$DK/blow"; return 0 ;; noburn) DM_RELEASED=35.0 ;; *) DM_RELEASED=24.0 ;; esac
@@ -1036,7 +1036,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host npcs "*) echo "npcs=1 | 0001A690 role=run hp=$(<"$DK/rhp") max=350" ;;
 			"vm npcs "*) echo "npcs=1 | 0001A690 role=copy hp=$(<"$DK/whp") max=350" ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/dk$RANDOM; mkdir -p "$A_OUT"; a_init dk >/dev/null; dm_kind host 0001A690 vm 0001A690 flames t >/dev/null; verdicts )
+		( A_OUT=$d/dk$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dk >/dev/null; dm_kind host 0001A690 vm 0001A690 flames t >/dev/null; verdicts )
 	}
 	t "kind: taken as ours, goes on, the same in both, once" "$(fake_kind ok)" "PASS PASS PASS PASS "
 	t "kind: counted twice fails" "$(fake_kind twice)" "PASS PASS PASS FAIL "
@@ -1050,7 +1050,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# given back meanwhile: counted, never lost), friend (a stand-in's
 	# effect took some).
 	fake_hurt() {
-		DH=$d/dh.$RANDOM; DH_MODE=$1; echo 0 > "$DH"
+		DH=$d/dh.$SRANDOM$SRANDOM; DH_MODE=$1; echo 0 > "$DH"
 		dc() { local c hp=400 p=0 s=0 b=0.0; c=$(<"$DH"); [ "$DH_MODE" = miss ] && c=0
 			if [ "$c" != 0 ]; then p=25; hp=375; [ "$DH_MODE" = double ] && hp=350; [ "$DH_MODE" = friend ] && { s=5; hp=370; }; [ "$DH_MODE" = back ] && b=19.6; fi
 			case "$2" in
@@ -1058,7 +1058,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				actions) echo "actions hooked=1 hp=$hp.0/400.0 | player 1 standin=FF000801" ;;
 				*.cast*) echo 1 > "$DH"; echo ran ;;
 				*) echo ran ;; esac; }
-		( A_OUT=$d/dh$RANDOM; mkdir -p "$A_OUT"; a_init dh >/dev/null; dm_hurt vm t copy host 0001A690 FF000801 >/dev/null; verdicts )
+		( A_OUT=$d/dh$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dh >/dev/null; dm_hurt vm t copy host 0001A690 FF000801 >/dev/null; verdicts )
 	}
 	t "hurt: once, from the copy" "$(fake_hurt ok)" "PASS PASS "
 	t "hurt: more lost than counted fails" "$(fake_hurt double)" "FAIL PASS "
@@ -1080,7 +1080,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# A target-actor spell at a friend, faked (protocol 39's pipe). DS_MODE: ok, none (no such spell), unsent (the runner
 	# sent nothing), lost (sent, never put on), resisted (heard, not taken), dupe (heard twice), uncounted (its loss not counted).
 	fake_sent() {
-		DS=$d/ds.$RANDOM; DS_MODE=$1; echo 0 > "$DS"
+		DS=$d/ds.$SRANDOM$SRANDOM; DS_MODE=$1; echo 0 > "$DS"
 		dc() { local c s=0 a=0 n=0 u=0 hp=400 p=0; c=$(<"$DS")
 			if [ "$c" != 0 ]; then
 				[ "$DS_MODE" != unsent ] && s=1
@@ -1097,7 +1097,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				*.cast*" instant") echo 1 > "$DS"; echo ran ;;
 				*.cast*) echo "error: the game refused it: it did not compile" ;;
 				*) echo ran ;; esac; }
-		( A_OUT=$d/ds$RANDOM; mkdir -p "$A_OUT"; a_init ds >/dev/null; dm_sent host 0001A690 vm FF000801 t >/dev/null; verdicts )
+		( A_OUT=$d/ds$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init ds >/dev/null; dm_sent host 0001A690 vm FF000801 t >/dev/null; verdicts )
 	}
 	t "sent: sent, put on once, counted" "$(fake_sent ok)" "PASS PASS PASS PASS "
 	t "sent: no such spell is a WARN" "$(fake_sent none)" "WARN "
@@ -1112,7 +1112,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# (the hitter's game took the NPC over: the runner's console would change a copy), missed (the stream never reached
 	# the copy), elsewhere (it dies with nothing of ours taken).
 	fake_burn() {
-		DB=$d/db.$RANDOM; DB_MODE=$1; echo 0 > "$DB"; echo 6 > "$DB.u"
+		DB=$d/db.$SRANDOM$SRANDOM; DB_MODE=$1; echo 0 > "$DB"; echo 6 > "$DB.u"
 		dm_hold() { return 0; }; dm_near() { :; }
 		act_press() { [ "$DB_MODE" = missed ] || [ "$DB_MODE" = elsewhere ] || echo $(($(<"$DB.u") + 5)) > "$DB.u"; [ "$DB_MODE" = alive ] || [ "$DB_MODE" = missed ] || echo 1 > "$DB"; }
 		dc() { local x k=2 role=copy; x=$(<"$DB"); [ "$1" = host ] && [ "$DB_MODE" != handed ] && role=run; [ "$1" = vm ] && [ "$DB_MODE" = copylives ] && x=0; [ "$1" = host ] && [ "$DB_MODE" = nobody ] && k=0
@@ -1120,7 +1120,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				'npcs '*) echo "npcs=1 | 0001A690 role=$role hp=0.100 dead=$x sessionDead=$x killer=$k health=50 max=50" ;;
 				'damage on '*) echo "0001A690: us.lasting=3/$(<"$DB.u").0" ;;
 				*) echo ran ;; esac; }
-		( A_OUT=$d/db$RANDOM; mkdir -p "$A_OUT"; a_init db >/dev/null; dm_burn_kill host 0001A690 vm 0001A690 2 t >/dev/null; verdicts )
+		( A_OUT=$d/db$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init db >/dev/null; dm_burn_kill host 0001A690 vm 0001A690 2 t >/dev/null; verdicts )
 	}
 	t "killing burn: dead in both, the hitter its killer" "$(fake_burn ok)" "PASS PASS PASS PASS "
 	t "killing burn: it never dies fails" "$(fake_burn alive)" "FAIL "
@@ -1135,7 +1135,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# stuck (the runner's walk sticks, a side-step gets it round), wall (it sticks each time). Prints gathered, or the
 	# fault's signal and the code dm_gather gave (1: another NPC may do); no verdict is recorded by dm_gather itself.
 	fake_gather() {
-		DG=$d/dg.$RANDOM; DG_MODE=$1; echo 3284 > "$DG"; echo 900 > "$DG.h"; echo 0 > "$DG.s"
+		DG=$d/dg.$SRANDOM$SRANDOM; DG_MODE=$1; echo 3284 > "$DG"; echo 900 > "$DG.h"; echo 0 > "$DG.s"
 		_combat_reach() { [ "$1" = host ] && cat "$DG" || echo 400; }
 		dm_near() {
 			if [ "$1" = host ]; then
@@ -1150,7 +1150,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		[ "$DG_MODE" = ok ] && echo 300 > "$DG"
 		dc() { case "$2" in standins) echo "standins=1 standin=FF000801 at=(1,1,1)" ;; "walkto "*" "*" 0.7 150 "*) echo 1 > "$DG.s"; echo "walking" ;;
 			walkto) echo "not walking; last: arrived" ;; *) echo ran ;; esac; }
-		( A_OUT=$d/dg$RANDOM; mkdir -p "$A_OUT"; a_init dg >/dev/null; local rc=0; dm_gather host 0001A690 vm 0001A690 t >/dev/null || rc=$?
+		( A_OUT=$d/dg$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dg >/dev/null; local rc=0; dm_gather host 0001A690 vm 0001A690 t >/dev/null || rc=$?
 			[ $rc = 0 ] && echo gathered || echo "${DM_FAULT[0]}:$rc"; verdicts )
 	}
 	t "gather: it comes, the hitter walks up" "$(fake_gather ok)" "gathered"
@@ -1213,11 +1213,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# Ready: an NPC whose walks fall short is put back and the next tried; DAMAGE_TRIES short is the rig's, once.
 	# DR_SHORT: how many picks fall short before one gathers.
 	fake_ready() {
-		DR=$d/dr.$RANDOM; echo 0 > "$DR"; DR_SHORT=$1
+		DR=$d/dr.$SRANDOM$SRANDOM; echo 0 > "$DR"; DR_SHORT=$1
 		dm_choose() { local n; n=$(($(wc -w <<<"$5") + 1)); [ "$n" -le 3 ] || return 1; COMBAT_KEY=0001A69$n; COMBAT_R=$COMBAT_KEY; COMBAT_W=$COMBAT_KEY; COMBAT_KIND=human; }
 		combat_engage() { :; }; npccombat_putback() { echo $(($(<"$DR") + 1)) > "$DR"; }; dm_steady() { :; }; dm_holding() { shift 2; "$@"; }
 		dm_gather() { if [ "${2: -1}" -le "$DR_SHORT" ]; then DM_FAULT=(walk "$5: gather" "short of $2"); return 1; fi; DM_FAULT=(); }
-		( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; DAMAGE_TRIES=3 dm_ready host vm 1 t >/dev/null && echo "ready $COMBAT_KEY"; echo "putback=$(<"$DR")"; verdicts )
+		( A_OUT=$d/dr$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; DAMAGE_TRIES=3 dm_ready host vm 1 t >/dev/null && echo "ready $COMBAT_KEY"; echo "putback=$(<"$DR")"; verdicts )
 	}
 	t "ready: the first gathers" "$(fake_ready 0 | tr '\n' ' ')" "ready 0001A691 putback=0 "
 	t "ready: the first short, the second gathers" "$(fake_ready 1 | tr '\n' ' ')" "ready 0001A692 putback=1 "
@@ -1226,7 +1226,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# ... with the real fight's set-up and put-back: every health and healing given is taken back, whichever NPC gathered. The
 	# fight's own 5000 was not counted once: each NPC tried left 5000 on the runner's player, and its healing at none.
 	fake_even() {
-		( dm_short=$1; HP=$d/ev$RANDOM; : > "$HP"; A_OUT=$d/ev$RANDOM; mkdir -p "$A_OUT"; a_init ev >/dev/null
+		( dm_short=$1; HP=$d/ev$SRANDOM$SRANDOM; : > "$HP"; A_OUT=$d/ev$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init ev >/dev/null
 		  dc() { echo "$1 $2" >> "$HP"; case "$2" in npcs*) echo "npcs=1 | 0001A691 local=0001A691 combat=1 weapon=1 confidence=0 aggression=0" ;; actions) echo "actions hp=90000.0/90000.0" ;; *startcombat*) [ "$dm_short" = refused ] && echo "error: refused" || echo ran ;; *) echo ran ;; esac; }
 		  dm_choose() { local n; n=$(($(wc -w <<<"$5") + 1)); [ "$n" -le 3 ] || return 1; COMBAT_KEY=0001A69$n; COMBAT_R=$COMBAT_KEY; COMBAT_W=$COMBAT_KEY; COMBAT_KIND=human; }
 		  wait_until() { shift; "$@"; }; dm_holding() { shift 2; "$@"; }; _dm_apart() { :; }
@@ -1246,13 +1246,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# An NPC an earlier deed killed is raised by its runner and the deed goes on; one that stays dead is the rig's.
 	# DK_MODE: up (the resurrect takes in both games), stays (it never lives again).
 	fake_raise() {
-		DK=$d/dk.$RANDOM; DK_MODE=$1; echo 1 > "$DK"
+		DK=$d/dk.$SRANDOM$SRANDOM; DK_MODE=$1; echo 1 > "$DK"
 		dc() { case "$2" in
 			'npcs '*) local x; x=$(<"$DK"); echo "npcs=1 | 0001A690 local=0001A690 owner=1 role=run dead=$x sessionDead=$x hp=0.5" ;;
 			*resurrect*) [ "$DK_MODE" = up ] && echo 0 > "$DK"; echo ran ;;
 			*) echo ran ;; esac; }
 		wait_until() { local s=$1; shift; "$@"; }
-		( A_OUT=$d/dk$RANDOM; mkdir -p "$A_OUT"; a_init dk >/dev/null; dm_kept host 0001A690 t vm FF000901 >/dev/null && echo kept; verdicts )
+		( A_OUT=$d/dk$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dk >/dev/null; dm_kept host 0001A690 t vm FF000901 >/dev/null && echo kept; verdicts )
 	}
 	t "kept: a dead NPC is raised, the deed goes on" "$(fake_raise up)" "kept"
 	t "kept: a raised NPC still dead is the rig's" "$(fake_raise stays)" "RIG "
@@ -1260,7 +1260,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# A way's deeds on NPCs some of which no walk gets to: the deed is made on a fresh one, no kind left out. The NPCs are N1,
 	# N2, ... in turn; FAR those the hitter's walk sticks short of; MISS: a kind that misses though its NPC is in reach.
 	fake_way() {
-		( FAR=$1 HAVE=${2:-9} MISS=${3:-}; W=$d/fw$RANDOM; A_OUT=$W; mkdir -p "$W"; a_init fw >/dev/null; N=0; DAMAGE_KINDS="flames poison"
+		( FAR=$1 HAVE=${2:-9} MISS=${3:-}; W=$d/fw$SRANDOM$SRANDOM; A_OUT=$W; mkdir -p "$W"; a_init fw >/dev/null; N=0; DAMAGE_KINDS="flames poison"
 		  dc() { case "$2" in 'session status') echo "player=1" ;; *) echo ran ;; esac; }
 		  dm_ready() { local n; for ((n = 1; n <= HAVE; n++)); do case " $5 " in *" N$n "*) ;; *) COMBAT_KEY=N$n; COMBAT_R=N$n; COMBAT_W=N$n; DM_KEY=N$n; dm_tried "N$n"; return 0 ;; esac; done; rig_fault walk "$4" "no other"; return 1; }
 		  at() { DM_WALK="walkto: arrived"; case " $FAR " in *" $1 "*) DM_WALK="walkto: stuck to $1 dist=225" ;; esac; }
@@ -1281,13 +1281,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: without it (DAMAGE_GIVE_UP=0) every deed is lost on the one NPC, as before" "$(DAMAGE_GIVE_UP=0 fake_way N1)" "flames:N1 poison:N1 made:N1 burn:N1 | PASS=1 RIG=5 | 1/1"
 	t "the summary has the count" "$(A_OUT=$d/rs; mkdir -p "$A_OUT"; printf 'way\t1\t3\tN1: stuck\n' > "$A_OUT/reach.tsv"; reach_summary | tail -1)" "  way: 1 of 3 (N1: stuck)"
 	# dm_swing: at one no walk gets to, nothing is swung; at one in reach DAMAGE_SWINGS are
-	fake_swing() { ( SW=$d/sw$RANDOM; : > "$SW"; dm_walk() { DM_WALK="walkto: $1"; }; pos_of() { echo "0 0 0"; }; _dm_at() { echo "$FAR_AT 0 0"; }; dm_clear_line() { :; }; act_press() { echo p >> "$SW"; }; _dm_us() { echo 0; }; _dm_up() { return 1; }
+	fake_swing() { ( SW=$d/sw$SRANDOM$SRANDOM; : > "$SW"; dm_walk() { DM_WALK="walkto: $1"; }; pos_of() { echo "0 0 0"; }; _dm_at() { echo "$FAR_AT 0 0"; }; dm_clear_line() { :; }; act_press() { echo p >> "$SW"; }; _dm_us() { echo 0; }; _dm_up() { return 1; }
 		dm_walk() { DM_WALK="walkto: stuck"; }; FAR_AT=$1; dm_swing vm N1; grep -c p "$SW" ); }
 	t "swing: none at a copy it can't get to, all of them at one 140 u off" "$(fake_swing 225) $(fake_swing 140)" "0 $DAMAGE_SWINGS"
 
 	# What a player made, faked. DP_MODE: ok, miss, lost (sent, never put on), elsewhere (the blow landed on another NPC).
 	fake_made() {
-		DP=$d/dp.$RANDOM; DP_MODE=$1; echo 0 > "$DP"
+		DP=$d/dp.$SRANDOM$SRANDOM; DP_MODE=$1; echo 0 > "$DP"
 		dm_hold() { return 0; }; dm_swing() { [ "$DP_MODE" = miss ] || echo 1 > "$DP"; }
 		dc() { local n a o; n=$(<"$DP"); a=$n; [ "$DP_MODE" = lost ] && a=0
 			case "$2" in
@@ -1296,7 +1296,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				'npcs '*) echo "npcs=1 | 0001A690 role=run hp=1.000" ;;
 				effects) echo "active=1 ours: sent=7 | made: sent=$n applied=$a full=0 | looks: sent=0" ;;
 				*) echo ran ;; esac; }
-		( A_OUT=$d/dp$RANDOM; mkdir -p "$A_OUT"; a_init dp >/dev/null; dm_made_leg host 0001A690 vm 0001A690 t >/dev/null; verdicts )
+		( A_OUT=$d/dp$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init dp >/dev/null; dm_made_leg host 0001A690 vm 0001A690 t >/dev/null; verdicts )
 	}
 	t "made: put on by the runner" "$(fake_made ok)" "PASS "
 	t "made: a miss is the rig's" "$(fake_made miss)" "RIG "
@@ -1306,7 +1306,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# Healing Hands, faked. DE_MODE: ok, refused (the help turned away), nopress (nothing cast), far (the walk fell short), unseen (the
 	# healer's game shows the wound and never the heal), never (it shows neither), weak (too little health to wound).
 	fake_heal() {
-		DE=$d/de.$RANDOM; DE_MODE=$1; DE_TOOK=$d/de.wound; echo 0 > "$DE"; echo 0 > "$DE.m"; echo 0 > "$DE.w"; DAMAGE_WAIT=1
+		DE=$d/de.$SRANDOM$SRANDOM; DE_MODE=$1; DE_TOOK=$d/de.wound; echo 0 > "$DE"; echo 0 > "$DE.m"; echo 0 > "$DE.w"; DAMAGE_WAIT=1
 		dm_hold() { return 0; }; dm_near() { DM_AIM="looking off=1 pitchOff=2 on=FF000801"; }; _dm_aimed() { return 0; }
 		pos_of() { echo "0 0 0"; }; standin_at() { [ "$DE_MODE" = far ] && echo "1156 0 0" || echo "90 0 0"; }
 		act_press() { [ "$DE_MODE" = nopress ] && return; echo 40 > "$DE.m"; [ "$DE_MODE" = refused ] || echo 1 > "$DE"; }
@@ -1319,7 +1319,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ "$1" = host ]; then echo "ours health=$o travelling=0 | player 2 health=77 heard=1"; else echo "ours health=77 travelling=0 | player 1 health=$t travelling=0 heard=3"; fi ;;
 			actions) echo "actions hp=$([ "$DE_MODE" = weak ] && echo 50 || echo $(((100 - $(<"$DE.w") + n * 30) * ${DE_MAX:-100} / 100))).0/${DE_MAX:-100}.0 magickaSpent=$(<"$DE.m") | player 1 standin=FF000801" ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/de$RANDOM; mkdir -p "$A_OUT"; a_init de >/dev/null; dm_heal vm host t >/dev/null; verdicts )
+		( A_OUT=$d/de$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init de >/dev/null; dm_heal vm host t >/dev/null; verdicts )
 	}
 	t "heal: a friend's hands heal" "$(fake_heal ok)" "PASS PASS PASS "
 	t "heal: a heal the healer's game never shows fails" "$(fake_heal unseen)" "PASS PASS FAIL "

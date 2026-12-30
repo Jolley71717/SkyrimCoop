@@ -522,7 +522,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# nofight (startcombat never starts a fight), taken (the hits take the NPC over), refused (the console refuses every cast),
 	# noown (the runner's own blow dealt but never said as one).
 	fake_fight() {
-		FK=$d/fk.$RANDOM; mkdir -p "$FK"; echo 1.000 > "$FK/rhp"; echo 1.000 > "$FK/whp"; echo 0 > "$FK/dead"; echo 0 > "$FK/killer"
+		FK=$d/fk.$SRANDOM$SRANDOM; mkdir -p "$FK"; echo 1.000 > "$FK/rhp"; echo 1.000 > "$FK/whp"; echo 0 > "$FK/dead"; echo 0 > "$FK/killer"
 		echo 0 > "$FK/sent"; echo 0 > "$FK/applied"; echo 0 > "$FK/in"; echo 0 > "$FK/kills"; echo 0 > "$FK/combat"; echo 1 > "$FK/owner"; FK_MODE=$1
 		echo 0 > "$FK/gb"; echo 0 > "$FK/tb"; echo 0 > "$FK/own"
 		fk_line() {  # fk_line <who> <id>: the one NPC's line, in that game
@@ -572,7 +572,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			console*) echo ran ;;
 			actions) echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; npccombat_way host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
+		( A_OUT=$d/fk$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; npccombat_way host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	t "way: all of it works" "$(fake_fight ok)" "PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS "
 	for x in ok miss refused noapply nofight taken; do t "way: the health given for the fight taken back ($x)" "$(fake_fight $x >/dev/null; shield_sum "$d/fk.hp")" "given=5000 host=0 vm=0"; done
@@ -597,7 +597,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the session's dead reach a game that joins: the VM out, the host kills, the VM joins and has it dead. FR_MODE: ok, or
 	# noload (the VM's game keeps it alive).
 	fake_rejoin() {
-		FR=$d/fr.$RANDOM; mkdir -p "$FR"; echo 0 > "$FR/hdead"; echo 0 > "$FR/vdead"; echo 1 > "$FR/vin"; echo 3 > "$FR/kol"; FR_MODE=$1
+		FR=$d/fr.$SRANDOM$SRANDOM; mkdir -p "$FR"; echo 0 > "$FR/hdead"; echo 0 > "$FR/vdead"; echo 1 > "$FR/vin"; echo 3 > "$FR/kol"; FR_MODE=$1
 		dc() { local dd vin; case "$2" in
 			'npcs list') if [ "$1" = host ]; then echo "$RUN_LIST"; else echo "$SEE_LIST"; fi ;;
 			'npcs '*) if [ "$1" = host ]; then dd=$(<"$FR/hdead"); else dd=$(<"$FR/vdead"); fi
@@ -613,7 +613,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			console*) echo ran ;;
 			actions) echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
-		( A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; JOIN=dev; npccombat_rejoin >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
+		( A_OUT=$d/fr$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; JOIN=dev; npccombat_rejoin >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	t "rejoin: killed while the VM was out, dead in its game when it joins; raised, alive in both" "$(fake_rejoin ok)" "PASS PASS PASS PASS "
 	t "rejoin: a joiner whose game keeps the session's dead alive fails" "$(fake_rejoin noload)" "PASS PASS FAIL PASS "

@@ -155,7 +155,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		esac
 	}
 	moved() { if [ $MODE = shared ] || [ $MODE = sent ]; then put $1.sent $(($(v $1.sent) + 3)); fi; [ $MODE = shared ] || put $1.stash $(($(v $1.stash) + 3)); }
-	run() { ( A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init jl >/dev/null; A_RIG_STOPPED=""; "$@" >/dev/null 2>&1; cp "$A_RESULTS" "$d/last"; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}' ); }
+	run() { ( A_OUT=$d/o$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; a_init jl >/dev/null; A_RIG_STOPPED=""; "$@" >/dev/null 2>&1; cp "$A_RESULTS" "$d/last"; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}' ); }
 	has() { grep -cE "$1" "$d/last"; }
 	fake good;    t "both in, both out with their own" "$(run jail_both_way host vm)" "PASS=15 "
 	fake good;    t "the VM out first" "$(run jail_both_way vm host)" "PASS=15 "

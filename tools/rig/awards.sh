@@ -249,13 +249,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ] && [ -z "${AWARDS_S
 
 	# a run's own: a load asks for it again, and a game that lost it ends every later command of the run
 	. "$here/assert.sh"; . "$here/steps.sh"
-	load() { ( A_OUT=$d/load$RANDOM; mkdir -p "$A_OUT"; ENCOUNTERS=on; AWARDS_WAIT=0; A=$1; vm() { echo "$*" >> "$A_OUT/told"; case "$*" in where) echo "cell=1 modal=0" ;; "keeps awards off") echo "$A" ;; *) echo ran ;; esac; }
+	load() { ( A_OUT=$d/load$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; ENCOUNTERS=on; AWARDS_WAIT=0; A=$1; vm() { echo "$*" >> "$A_OUT/told"; case "$*" in where) echo "cell=1 modal=0" ;; "keeps awards off") echo "$A" ;; *) echo ran ;; esac; }
 		awards_gone() { return 1; }; awards_close() { echo closed >> "$A_OUT/told"; }
 		dc vm "console load x" >/dev/null; in_world vm && echo there || echo not; [ "$(dc vm ping)" = ran ] && echo answers || echo silent
 		grep -c awards "$A_OUT/told"; grep -c closed "$A_OUT/told"; [ -s "$A_OUT/awards-lost" ] && echo lost ) | tr '\n' ' '; }
 	t "after a load: asked once, then on" "$(load "$OK")" "there answers 1 0 "
 	t "after a load: not kept: closed, and no later command is sent" "$(load "awards=on asked=0 exit=0")" "not silent 1 1 lost "
-	guard() { ( A_OUT=$d/guard$RANDOM; mkdir -p "$A_OUT"; A=$1; [ -z "$2" ] || echo "$2" > "$A_OUT/awards-lost"; awards_check() { AWARDS_WHY="$1: why"; [ "$A" = 1 ]; }; _rig_stop() { echo "STOP $1: $2"; }; awards_guard "after see" && echo on ); }
+	guard() { ( A_OUT=$d/guard$SRANDOM$SRANDOM; mkdir -p "$A_OUT"; A=$1; [ -z "$2" ] || echo "$2" > "$A_OUT/awards-lost"; awards_check() { AWARDS_WHY="$1: why"; [ "$A" = 1 ]; }; _rig_stop() { echo "STOP $1: $2"; }; awards_guard "after see" && echo on ); }
 	t "a step's guard: kept: on" "$(guard 1 "")" on
 	t "a step's guard: not kept: the run stops" "$(guard 0 "")" "STOP achievements not kept out: after see: why"
 	t "a step's guard: lost in the step: the run stops" "$(guard 1 "vm: after a load")" "STOP achievements not kept out: vm: after a load"
