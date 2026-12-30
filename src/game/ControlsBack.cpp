@@ -1,6 +1,7 @@
 #include "game/ControlsBack.h"
 
 #include "game/ControlsRule.h"
+#include "game/GameThread.h"
 #include "game/Looks.h"
 #include "game/NewGame.h"
 #include "game/QuestFlags.h"
@@ -372,9 +373,11 @@ namespace ControlsBack
 		}();
 		if (world != 0 && (!a_intf->OpenRecord(COSAVE_SHARED, COSAVE_SHARED_VERSION) || !a_intf->WriteRecordData(&world, 1))) {
 			logs::warn("Co-save: could not write whether this world was in a session");
+			GameThread::SaveFailed();
 		}
 		if (!bytes.empty() && (!a_intf->OpenRecord(COSAVE_CONTROLS, COSAVE_CONTROLS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size())))) {
 			logs::warn("Co-save: could not write which quest holds our player's controls");
+			GameThread::SaveFailed();
 		}
 	}
 

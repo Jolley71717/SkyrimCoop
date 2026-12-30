@@ -6254,17 +6254,20 @@ namespace NpcSync
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		std::set<RE::FormID> stopped;
-		{
-			std::scoped_lock l{ stopsLock };
-			stopped = stops.ForSave(restAgain);
-		}
-		if (!stopped.empty()) {
-			const auto words = PlaceRules::WriteStops(stopped);
-			if (!a_intf->OpenRecord(COSAVE_STOPS, PlaceRules::STOPS_VERSION) || !a_intf->WriteRecordData(words.data(), static_cast<std::uint32_t>(words.size() * sizeof(words[0])))) {
-				logs::warn("Co-save: could not write whose day we stopped: they go on in the save itself");
+		GameThread::Part("NPCs: whose day we stopped, into a save", [&] {
+			std::set<RE::FormID> stopped;
+			{
+				std::scoped_lock l{ stopsLock };
+				stopped = stops.ForSave(restAgain);
 			}
-		}
+			if (!stopped.empty()) {
+				const auto words = PlaceRules::WriteStops(stopped);
+				if (!a_intf->OpenRecord(COSAVE_STOPS, PlaceRules::STOPS_VERSION) || !a_intf->WriteRecordData(words.data(), static_cast<std::uint32_t>(words.size() * sizeof(words[0])))) {
+					logs::warn("Co-save: could not write whose day we stopped: they go on in the save itself");
+					GameThread::SaveFailed();
+				}
+			}
+		});
 		std::scoped_lock l{ homesLock };
 		if (homes.homes.empty()) {
 			return;
@@ -6272,6 +6275,7 @@ namespace NpcSync
 		const auto words = PlaceRules::WriteHomes(homes.homes);
 		if (!a_intf->OpenRecord(COSAVE_HOMES, PlaceRules::HOMES_VERSION) || !a_intf->WriteRecordData(words.data(), static_cast<std::uint32_t>(words.size() * sizeof(words[0])))) {
 			logs::warn("Co-save: could not write where our own NPCs stood before the session: after a load of this save they stay where it had them");
+			GameThread::SaveFailed();
 			return;
 		}
 		logs::info("Co-save: {} of our own NPCs, elsewhere for the session, are noted, to be put back", homes.homes.size());

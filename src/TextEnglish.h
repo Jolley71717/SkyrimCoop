@@ -301,6 +301,7 @@ namespace Text
 		{ "notice.steam_back", "Steam is connected again. Trying to get back in." },
 		{ "notice.gave_up", "The session could not be reached. To try again, join your friend from the SkyrimCoop menu." },
 		{ "notice.broke", "A part of SkyrimCoop failed, so the session was ended. Your game goes on." },
+		{ "notice.save_trouble", "Something went wrong while saving. Keep your older save too, and please send us a bug report file." },
 		{ "notice.server_broke", "The session you host failed, so it was ended for everyone. Your game goes on, and you can host again." },
 		{ "notice.skipped", "SkyrimCoop left out something the session sent, as it could not be read. Something may be missing in your game." },
 		{ "notice.loot_left_out", "SkyrimCoop could not move an item as a friend did. It may be missing or be there twice." },

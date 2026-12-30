@@ -41,6 +41,8 @@ namespace Effects
 	void Heard(const Protocol::SlowTime& a_msg);
 	// The session ended: nothing noted or known.
 	void Clear();
+	// The world our player is in goes (a load, a new game), the session goes on: what was noted or waits is of the old one.
+	void ForgetWorld();
 
 	// For the effect hook (any thread): whether an effect a_caster puts on a_target here is held back, its runner's game
 	// to deal: a_caster is our player and a_target a copy of an NPC another game runs, and the effect is of a kind that

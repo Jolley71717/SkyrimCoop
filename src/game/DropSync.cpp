@@ -178,6 +178,7 @@ namespace DropSync
 		std::vector<DroppedItem> owed;        // our items the save being written keeps whole: no place for them in its world
 		std::vector<std::optional<DroppedItem>> loadedOwed;   // ... those the save being loaded kept, in its order (none: can't be read)
 		std::vector<DropRules::Kept>            loadedNames;  // ... and the names of their forms, in the same order
+		bool                                    loadedNamesShort = false;  // ... which were there, and could not all be read
 		// Our items that could not come back as they were (a mod of theirs is gone, or the pack did not take them): in no world, and
 		// whole in every save of this one until a load can bring them back.
 		std::vector<DropRules::Kept> waiting;
@@ -968,49 +969,62 @@ namespace DropSync
 		// no physics, nobody's hand and no tick of ours ever finds one.
 		void PlaceForSave()
 		{
-			const auto items = DropRules::InSave(SaveCall::Inside(), record, lying, unconfirmed, ourId, lent);
+			auto items = DropRules::GatheredOrAgain([] { return DropRules::InSave(SaveCall::Inside(), record, lying, unconfirmed, ourId, lent); });
 			if (items.empty()) {
 				return;
 			}
-			const auto  start = Clock::now();
-			std::size_t told = 0;
-			std::vector<std::uint64_t> held;
-			held.reserve(items.size());
-			forSave.reserve(forSave.size() + items.size());
-			savedOut.reserve(savedOut.size() + items.size() + 1);
-			savedOut.push_back(DropRules::OURS_FROM_HERE);
-			const auto made = [&](RE::TESObjectREFR* a_ref) {
-				const auto base = a_ref->GetBaseObject();
-				std::erase_if(savedOut, [&](const auto& a_named) { return a_named.first == a_ref->GetFormID(); });  // an ID freed and given anew is ours now
-				forSave.emplace_back(a_ref->GetFormID(), base ? base->GetFormID() : 0);
-				savedOut.push_back(forSave.back());
-			};
-			for (const auto& item : items) {
-				try {
-					if (const auto ref = PlaceItem(item, [&](RE::TESObjectREFR* a_ref) {
-							made(a_ref);
-							held.push_back(item.nonce);
-						})) {
-						if (++told <= 5) {
-							logs::info("Save: ours ({:08X} x {}) is in it as {:08X}: {}", item.base, item.count, ref->GetFormID(), SpotText(ref));
+			DropRules::PlacedOrOwed(std::move(items), owed, [&](const std::vector<DroppedItem>& a_items) {
+				const auto  start = Clock::now();
+				std::size_t told = 0;
+				std::vector<std::uint64_t> held;
+				held.reserve(a_items.size());
+				forSave.reserve(forSave.size() + a_items.size());
+				savedOut.reserve(savedOut.size() + a_items.size() + 1);
+				savedOut.push_back(DropRules::OURS_FROM_HERE);
+				const auto made = [&](RE::TESObjectREFR* a_ref) {
+					const auto base = a_ref->GetBaseObject();
+					std::erase_if(savedOut, [&](const auto& a_named) { return a_named.first == a_ref->GetFormID(); });  // an ID freed and given anew is ours now
+					forSave.emplace_back(a_ref->GetFormID(), base ? base->GetFormID() : 0);
+					savedOut.push_back(forSave.back());
+				};
+				for (const auto& item : a_items) {
+					try {
+						if (const auto ref = PlaceItem(item, [&](RE::TESObjectREFR* a_ref) {
+								made(a_ref);
+								held.push_back(item.nonce);
+							})) {
+							if (++told <= 5) {
+								logs::info("Save: ours ({:08X} x {}) is in it as {:08X}: {}", item.base, item.count, ref->GetFormID(), SpotText(ref));
+							}
+							continue;
 						}
-						continue;
+					} catch (const std::exception& e) {
+						logs::error("Save: an item of ours lying in the session ({:08X} x {}) failed: {}", item.base, item.count, e.what());
 					}
-				} catch (const std::exception& e) {
-					logs::error("Save: an item of ours lying in the session ({:08X} x {}) failed: {}", item.base, item.count, e.what());
+					// One made and then failed is out of this save's world before the co-save has it: never both.
+					if (!held.empty() && held.back() == item.nonce) {
+						BuryNow(Ref(forSave.back().first, forSave.back().second), forSave.back().second, Clock::now());
+					}
+					owed.push_back(item);
 				}
-				// One made and then failed is out of this save's world before the co-save has it: never both.
-				if (!held.empty() && held.back() == item.nonce) {
-					BuryNow(Ref(forSave.back().first, forSave.back().second), forSave.back().second, Clock::now());
+				record.HeldBySave(held);  // the order they are named in
+				placedIn = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start);
+				counts.inSaves += forSave.size();
+				if (!owed.empty()) {
+					logs::warn("Save: {} of our {} item(s) lying in the session have no place to lie in this save; it keeps them for our pack", owed.size(), a_items.size());
 				}
-				owed.push_back(item);
-			}
-			record.HeldBySave(held);  // the order they are named in
-			placedIn = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start);
-			counts.inSaves += forSave.size();
-			if (!owed.empty()) {
-				logs::warn("Save: {} of our {} item(s) lying in the session have no place to lie in this save; it keeps them for our pack", owed.size(), items.size());
-			}
+			}, [&] {
+				// None of ours is named any more, so a load removes any of these that is still there: each comes back once, for our pack.
+				std::erase(savedOut, DropRules::OURS_FROM_HERE);
+				std::erase_if(forSave, [&](const auto& a_placed) {
+					bool out = false;
+					Quietly([&] {
+						BuryNow(Ref(a_placed.first, a_placed.second), a_placed.second, Clock::now());
+						out = true;
+					});
+					return out;  // else AfterSave tries again
+				});
+			});
 		}
 
 		void Send(std::vector<std::uint8_t> a_packet)
@@ -1915,53 +1929,74 @@ namespace DropSync
 	void BeforeSave(std::string_view a_name)
 	{
 		std::lock_guard guard{ stateLock };
-		const auto      file = SaveFile(a_name);
-		saves.Begin(file, WriteTime(file));
 		savedOut.clear();
 		owed.clear();
-		TendReturns();  // ours on their way back after a session are in our world before it is saved
-		std::size_t taken = 0;
+		// Each step in a guard of its own: whatever fails, our items lying in the session are placed for this save or kept whole in it.
+		bool begun = false;
+		GameThread::Part("Drops: the save's file", [&] {
+			const auto file = SaveFile(a_name);
+			saves.Begin(file, WriteTime(file));
+			begun = true;
+		});
+		if (!begun) {
+			saves.Clear();  // this save is not taken for the one begun before it: friends go on keeping what they hold of ours
+		}
+		GameThread::Part("Drops: ours on their way back, before a save", [] { TendReturns(); });  // in our world before it is saved
 		// A lent item dropped by hand and not taken out of the world yet goes now (TendPending: buried, and named below with the rest):
 		// the save would keep a copy of what the friend still has.
-		bool lentQueued = false;
-		{
-			std::lock_guard queueGuard{ queueLock };
-			lentQueued = std::ranges::any_of(dropQueue, [](const DropEvent& a_event) { return a_event.lent != 0; });
-		}
-		if (naming.SaveHoldsLent(lentQueued)) {
-			TendPending(Clock::now(), true);
-		}
-		FinishGrants("the save is made");
-		for (auto it = copies.begin(); it != copies.end();) {
-			if (const auto base = BaseOf(it->second); base != 0) {
-				Bury(it->second, base);
-				++taken;
+		GameThread::Part("Drops: a lent one dropped before a save", [] {
+			bool lentQueued = false;
+			{
+				std::lock_guard queueGuard{ queueLock };
+				lentQueued = std::ranges::any_of(dropQueue, [](const DropEvent& a_event) { return a_event.lent != 0; });
 			}
-			it = copies.erase(it);
+			if (naming.SaveHoldsLent(lentQueued)) {
+				TendPending(Clock::now(), true);
+			}
+		});
+		GameThread::Part("Drops: takes under way at a save", [] { FinishGrants("the save is made"); });
+		std::size_t taken = 0;
+		for (auto it = copies.begin(); it != copies.end();) {
+			RE::FormID base = 0;
+			bool       out = false;
+			GameThread::Part("Drops: a copy out of a save", [&] {
+				base = BaseOf(it->second);
+				if (base != 0) {
+					Bury(it->second, base);
+					++taken;
+				}
+				out = true;
+			});
+			if (out) {
+				it = copies.erase(it);
+			} else {
+				Quietly([&] { savedOut.emplace_back(it->second, base); });  // it stays where it is: a load of this save removes it
+				++it;
+			}
 		}
 		// Each is disabled now, so none is in the world the save is made of; deleted later (Retire.h), and named in the
 		// co-save so a load of this save removes any it kept.
-		TendGraveyard(Clock::now(), true);
-		TendAway();  // those just found gone with their cell, and one back since the last look
-		TendGraveyard(Clock::now(), true);
-		for (const auto& out : graveyard) {
-			savedOut.emplace_back(out.id, out.base);
-		}
-		for (const auto& back : returns) {
-			if (back.copy != 0) {
-				savedOut.emplace_back(back.copy, back.item.base);  // still a copy: the item itself is written whole (WriteOwed)
+		GameThread::Part("Drops: copies disabled for a save", [] { TendGraveyard(Clock::now(), true); });
+		GameThread::Part("Drops: copies gone with their cell, at a save", [] {
+			TendAway();  // those just found gone with their cell, and one back since the last look
+			TendGraveyard(Clock::now(), true);
+		});
+		GameThread::Part("Drops: copies named for a save", [] {
+			for (const auto& out : graveyard) {
+				savedOut.emplace_back(out.id, out.base);
 			}
-		}
-		for (const auto& body : away.All()) {
-			savedOut.emplace_back(body.id, body.base);  // with a cell that is not loaded: in the save, enabled as it went
-		}
+			for (const auto& back : returns) {
+				if (back.copy != 0) {
+					savedOut.emplace_back(back.copy, back.item.base);  // still a copy: the item itself is written whole (WriteOwed)
+				}
+			}
+			for (const auto& body : away.All()) {
+				savedOut.emplace_back(body.id, body.base);  // with a cell that is not loaded: in the save, enabled as it went
+			}
+		});
+		GameThread::Part("Drops: ours placed for a save", [] { PlaceForSave(); });
 		if (taken > 0) {
 			logs::info("Save: {} dropped item cop(ies) taken out of the world before the save; placed again after", taken);
-		}
-		try {
-			PlaceForSave();
-		} catch (const std::exception& e) {
-			logs::error("Save: our items lying in the session could not be put into this save: {}", e.what());  // the save goes on without them
 		}
 	}
 
@@ -1994,10 +2029,23 @@ namespace DropSync
 			loadedOut.clear();
 			loadedOwed.clear();
 			loadedNames.clear();
+			loadedNamesShort = false;
 			logs::warn("Drops: the load failed; what we know of this world's dropped items stays as it was ({} session(s) in the record, {} lying)", record.Sessions(),
 				lying.Size());
 			return;
 		}
+		// What was read is taken here, whatever comes of it: none of it is the next load's.
+		const auto bytes = std::exchange(loadedRecord, std::nullopt);
+		const auto named = std::exchange(loadedOut, {});
+		auto       owedNow = std::exchange(loadedOwed, {});
+		auto       names = std::exchange(loadedNames, {});
+		const bool namesShort = std::exchange(loadedNamesShort, false);
+		// First of all what the world before had in every save of its own: whatever fails below, none of it goes into this one's.
+		record.Clear();
+		waiting.clear();
+		owed.clear();
+		savedOut.clear();
+		returns.clear();
 		// The world before the load is gone, its references with it: none of ours is touched again.
 		copies.clear();
 		copyBases.clear();
@@ -2005,7 +2053,6 @@ namespace DropSync
 		away.Clear();
 		forSave.clear();
 		saves.Clear();   // their takes are of that world
-		lent.FromLoad();
 		grants.clear();  // the record decides: a take the save lacks lies there again
 		claims.Clear();
 		++worldNonce;  // a world of its own: a grant of a claim made before it is not ours
@@ -2015,7 +2062,6 @@ namespace DropSync
 		pending.clear();
 		reported.Clear();
 		unconfirmed.Clear();
-		returns.clear();
 		devDrops.clear();
 		naming.Clear();
 		{
@@ -2024,91 +2070,93 @@ namespace DropSync
 			callQueue.clear();
 			activateQueue.clear();
 		}
-		if (loadedRecord && record.Load(*loadedRecord)) {
-			logs::info("Load: this save's record of dropped items holds {} session(s)", record.Sessions());
-		} else {
-			if (loadedRecord) {
-				logs::warn("Load: a dropped items record that can't be read; this world is taken to hold none of the session's drops");
-			}
+		// Each step from here in a guard of its own: the items the save keeps whole have their turn whatever becomes of the others'.
+		GameThread::Part("Drops: what friends hold, after a load", [] { lent.FromLoad(); });
+		bool read = false;
+		GameThread::Part("Drops: the save's record", [&] { read = bytes && record.Load(*bytes); });
+		if (!read) {
 			record.Clear();
 		}
-		loadedRecord.reset();
+		GameThread::Part("Drops: word of the save's record", [&] {
+			if (read) {
+				logs::info("Load: this save's record of dropped items holds {} session(s)", record.Sessions());
+			} else if (bytes) {
+				logs::warn("Load: a dropped items record that can't be read; this world is taken to hold none of the session's drops");
+			}
+		});
 		// What the save names: the session's copies go; our own items that lay in the session are ours again, unless this is
 		// that session (DropRules::JudgeAtLoad).
-		std::vector<std::size_t> kept;  // by their places from the end of the list (DropRules::Record::HeldBySave)
-		const auto               firstOurs = DropRules::FirstOurs(loadedOut);
-		std::size_t              removed = 0;
-		std::size_t              waited = 0;
-		for (std::size_t i = 0; i < loadedOut.size(); ++i) {
-			const auto& [id, base] = loadedOut[i];
-			if (id == 0 || base == 0 || !FormIds::IsRuntime(id)) {
-				continue;
-			}
-			const auto ref = Ref(id, base);
-			const bool there = ref || (!RE::TESForm::LookupByID(id) && InChanges(id));
-			switch (DropRules::JudgeAtLoad(i >= firstOurs, there, ref && ref->IsDisabled(), book, record.Newest())) {
-			case DropRules::AtLoad::kNothing:
-				break;
-			case DropRules::AtLoad::kKeep:
-				logs::info("Drops: ours ({:08X}) is back as {:08X}, by the save: {}", base, id, ref ? SpotText(ref) : "kept for a cell not loaded");
-				kept.push_back(loadedOut.size() - 1 - i);
-				break;
-			case DropRules::AtLoad::kRemove:
-				if (ref) {
-					BuryNow(ref, base, Clock::now());
-					++removed;
-					++counts.swept;
-				} else {
-					away.Add(id, base);  // with a cell that is not loaded: out as soon as it is
-					++waited;
+		GameThread::Part("Drops: what the save names", [&] {
+			std::vector<std::size_t> kept;  // by their places from the end of the list (DropRules::Record::HeldBySave)
+			const auto               firstOurs = DropRules::FirstOurs(named);
+			std::size_t              removed = 0;
+			std::size_t              waited = 0;
+			for (std::size_t i = 0; i < named.size(); ++i) {
+				const auto& [id, base] = named[i];
+				if (id == 0 || base == 0 || !FormIds::IsRuntime(id)) {
+					continue;
 				}
-				break;
+				GameThread::Part("Drops: one the save names", [&, id = id, base = base] {
+					const auto ref = Ref(id, base);
+					const bool there = ref || (!RE::TESForm::LookupByID(id) && InChanges(id));
+					switch (DropRules::JudgeAtLoad(i >= firstOurs, there, ref && ref->IsDisabled(), book, record.Newest())) {
+					case DropRules::AtLoad::kNothing:
+						break;
+					case DropRules::AtLoad::kKeep:
+						kept.push_back(named.size() - 1 - i);
+						logs::info("Drops: ours ({:08X}) is back as {:08X}, by the save: {}", base, id, ref ? SpotText(ref) : "kept for a cell not loaded");
+						break;
+					case DropRules::AtLoad::kRemove:
+						if (ref) {
+							BuryNow(ref, base, Clock::now());
+							++removed;
+							++counts.swept;
+						} else {
+							away.Add(id, base);  // with a cell that is not loaded: out as soon as it is
+							++waited;
+						}
+						break;
+					}
+				});
 			}
-		}
-		if (!loadedOut.empty()) {
-			logs::info("Load: of the dropped items the save named, {} of ours are in our world again, {} removed, {} to be removed when their place loads", kept.size(), removed, waited);
-		}
-		loadedOut.clear();
-		counts.keptAtLoad += kept.size();
-		record.NewestBack(kept);
-		waiting.clear();  // the world before the load's
-		auto names = std::exchange(loadedNames, {});
-		if (!names.empty() && names.size() != loadedOwed.size()) {  // a damaged save: both are in one order, so those there are go together
-			logs::error("Load: {} item(s) for our pack, but the names of {}", loadedOwed.size(), names.size());
-		}
+			counts.keptAtLoad += kept.size();
+			record.NewestBack(kept);
+			if (!named.empty()) {
+				logs::info("Load: of the dropped items the save named, {} of ours are in our world again, {} removed, {} to be removed when their place loads", kept.size(), removed, waited);
+			}
+		});
 		const auto find = [](const DropRules::FormName& a_name) -> std::uint32_t {
 			const auto data = RE::TESDataHandler::GetSingleton();
 			const auto form = data ? data->LookupForm(a_name.local, a_name.plugin) : nullptr;
 			return form ? form->GetFormID() : 0;
 		};
-		const auto owedNow = std::exchange(loadedOwed, {});
-		for (std::size_t i = 0; i < owedNow.size(); ++i) {
-			if (!owedNow[i]) {
-				continue;
+		const auto newest = record.Newest();
+		const auto itemCount = owedNow.size();
+		const auto nameCount = names.size();
+		const auto failed = DropRules::EachOwed(std::move(owedNow), std::move(names), namesShort, DropRules::OwedAtLoad(book, newest), waiting, [&](DropRules::Kept& a_kept) {
+			if (!DropRules::ComesBack(a_kept, find)) {
+				logs::warn("Load: ours ({:08X} x {}) lacks a mod it is of, or was stolen by: our saves keep it whole until that is back", a_kept.item.base, a_kept.item.count);
+				return false;
 			}
-			auto kept = i < names.size() ? std::move(names[i]) : DropRules::Kept{};
-			auto made = std::exchange(kept.item.made, {});
-			kept.item = *owedNow[i];
-			kept.item.made = std::move(made);
-			if (!kept.waits && !DropRules::OwedAtLoad(book, record.Newest())) {
-				continue;  // it lies in the session
+			const bool bare = DropRules::LostMade(a_kept);
+			if (bare) {
+				logs::warn("Load: ours ({:08X} x {}) comes back without its player's own enchantment: this save no longer says what that did", a_kept.item.base, a_kept.item.count);
 			}
-			if (DropRules::ComesBack(kept, find)) {
-				const bool bare = DropRules::LostMade(kept);
-				if (bare) {
-					logs::warn("Load: ours ({:08X} x {}) comes back without its player's own enchantment: this save no longer says what that did", kept.item.base, kept.item.count);
-				}
-				returns.push_back({ .item = kept.item, .session = record.Newest(), .bare = bare });
-				continue;
-			}
-			logs::warn("Load: ours ({:08X} x {}) lacks a mod it is of, or was stolen by: our saves keep it whole until that is back", kept.item.base, kept.item.count);
-			record.Unmade(record.Newest(), kept.item.nonce);  // our saves have it: a rejoin must not lay it down too
-			kept.waits = true;
-			waiting.push_back(std::move(kept));
+			returns.push_back({ .item = a_kept.item, .session = newest, .bare = bare });  // last: one that failed is not on its way back too
+			return true;
+		});
+		for (const auto& kept : waiting) {
+			record.Unmade(newest, kept.item.nonce);  // our saves have it: a rejoin must not lay it down too
 		}
 		if (ourId != 0) {
 			record.Bind(book);
 			recordDue = book != 0;
+		}
+		if (failed != 0) {
+			logs::error("Load: {} item(s) for our pack failed to come back: our saves keep them whole", failed);
+		}
+		if (nameCount != 0 && nameCount != itemCount) {  // a damaged save: both are in one order, so those there are go together
+			logs::error("Load: {} item(s) for our pack, but the names of {}", itemCount, nameCount);
 		}
 	}
 
@@ -2120,6 +2168,7 @@ namespace DropSync
 			loadedOut.clear();
 			loadedOwed.clear();
 			loadedNames.clear();
+			loadedNamesShort = false;
 		}
 		AfterLoad(true);
 	}
@@ -2149,9 +2198,16 @@ namespace DropSync
 	namespace
 	{
 		template <class T>
-		void Put(SKSE::SerializationInterface* a_intf, const T& a_value)
+		void Put(std::vector<std::uint8_t>& a_bytes, const T& a_value)
 		{
-			a_intf->WriteRecordData(&a_value, sizeof(T));
+			const auto at = a_bytes.size();
+			a_bytes.resize(at + sizeof(T));
+			std::memcpy(a_bytes.data() + at, &a_value, sizeof(T));
+		}
+		// A record of the co-save, its bytes made before it is opened: nothing can fail between the two.
+		bool Write(SKSE::SerializationInterface* a_intf, std::uint32_t a_type, std::uint32_t a_version, const std::vector<std::uint8_t>& a_bytes)
+		{
+			return a_intf->OpenRecord(a_type, a_version) && a_intf->WriteRecordData(a_bytes.data(), static_cast<std::uint32_t>(a_bytes.size()));
 		}
 		template <class T>
 		bool Get(SKSE::SerializationInterface* a_intf, T& a_value)
@@ -2162,7 +2218,8 @@ namespace DropSync
 
 	// Our items without a place in the save's world, whole, in a record of their own: an older game passes over it.
 	// Then the names of their forms, in one more record (COSAVE_NAMES), which 0.3.3 passes over: it reads the first as ever.
-	void WriteOwed(SKSE::SerializationInterface* a_intf)
+	// a_whole: they are all in the save.
+	void WriteOwed(SKSE::SerializationInterface* a_intf, bool& a_whole)
 	{
 		auto items = waiting;  // they wait on: in the next save too
 		// On its way back and not there yet (it failed, or our player is in no world now): in this save's world it is nowhere.
@@ -2171,35 +2228,37 @@ namespace DropSync
 				items.push_back(KeptOf(back.item, true));
 			}
 		}
-		for (auto& item : std::exchange(owed, {})) {
+		for (const auto& item : owed) {
 			items.push_back(KeptOf(item, false));
 		}
 		if (items.empty()) {
+			a_whole = true;
 			return;
 		}
-		if (!a_intf->OpenRecord(COSAVE_OWED, COSAVE_OWED_VERSION)) {
-			logs::error("Co-save: could not open the record of {} item(s) kept for our pack", items.size());
-			return;
-		}
-		Put(a_intf, static_cast<std::uint32_t>(items.size()));
+		std::vector<std::uint8_t> whole;
+		Put(whole, static_cast<std::uint32_t>(items.size()));
 		for (const auto& kept : items) {
 			const auto bytes = Protocol::DropToSave(kept.item);
-			Put(a_intf, static_cast<std::uint32_t>(bytes.size()));
-			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+			Put(whole, static_cast<std::uint32_t>(bytes.size()));
+			whole.insert(whole.end(), bytes.begin(), bytes.end());
 		}
-		if (a_intf->OpenRecord(COSAVE_NAMES, COSAVE_NAMES_VERSION)) {
-			const auto bytes = DropRules::NamesToBytes(items);
-			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
-		} else {
-			logs::error("Co-save: could not open the record of the names of what is kept for our pack");
+		const auto names = DropRules::NamesToBytes(items);
+		const bool anyMade = std::ranges::any_of(items, [](const DropRules::Kept& a_kept) { return a_kept.names[1] == DropRules::MADE_ENCHANTMENT; });
+		const auto made = anyMade ? DropRules::MadeToBytes(items) : std::vector<std::uint8_t>{};
+		if (!Write(a_intf, COSAVE_OWED, COSAVE_OWED_VERSION, whole)) {
+			logs::error("Co-save: could not write the record of {} item(s) kept for our pack", items.size());
+			GameThread::SaveFailed();
+			return;
 		}
-		if (std::ranges::any_of(items, [](const DropRules::Kept& a_kept) { return a_kept.names[1] == DropRules::MADE_ENCHANTMENT; })) {
-			if (a_intf->OpenRecord(COSAVE_MADE, COSAVE_MADE_VERSION)) {
-				const auto bytes = DropRules::MadeToBytes(items);
-				a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
-			} else {
-				logs::error("Co-save: could not open the record of our player's own enchantments on what is kept for our pack");
-			}
+		a_whole = true;
+		owed.clear();
+		if (!Write(a_intf, COSAVE_NAMES, COSAVE_NAMES_VERSION, names)) {
+			logs::error("Co-save: could not write the record of the names of what is kept for our pack");
+			GameThread::SaveFailed();
+		}
+		if (anyMade && !Write(a_intf, COSAVE_MADE, COSAVE_MADE_VERSION, made)) {
+			logs::error("Co-save: could not write the record of our player's own enchantments on what is kept for our pack");
+			GameThread::SaveFailed();
 		}
 		logs::info("Co-save: {} item(s) of ours kept whole for our pack", items.size());
 	}
@@ -2208,25 +2267,31 @@ namespace DropSync
 	{
 		std::lock_guard guard{ stateLock };
 		loadedNames.clear();
+		loadedNamesShort = true;  // until all of them are read: an item without its names waits, and is not taken to lie in the session
 		constexpr std::uint32_t   MAX_BYTES = 1u << 20;
-		std::vector<std::uint8_t> bytes(a_length <= MAX_BYTES ? a_length : 0);
-		if (a_version != COSAVE_NAMES_VERSION || bytes.empty() || a_intf->ReadRecordData(bytes.data(), a_length) != a_length) {
-			logs::warn("Co-save: the names of what is kept for our pack can't be read (version {}, {} bytes)", a_version, a_length);
-			return;
+		std::vector<std::uint8_t> bytes(a_version == COSAVE_NAMES_VERSION && a_length <= MAX_BYTES ? a_length : 0);
+		if (!bytes.empty()) {
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
 		}
-		loadedNames = DropRules::NamesFromBytes(bytes);
+		if (bytes.empty() || bytes.size() != a_length) {
+			logs::warn("Co-save: the names of what is kept for our pack can't all be read (version {}, {} of {} bytes)", a_version, bytes.size(), a_length);
+		}
+		loadedNames = DropRules::NamesFromBytes(bytes);  // those read whole before the cut
+		loadedNamesShort = bytes.empty() || bytes.size() != a_length;
 	}
 
 	void ReadMade(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
 		std::lock_guard           guard{ stateLock };
 		constexpr std::uint32_t   MAX_BYTES = 1u << 20;
-		std::vector<std::uint8_t> bytes(a_length <= MAX_BYTES ? a_length : 0);
-		if (a_version != COSAVE_MADE_VERSION || bytes.empty() || a_intf->ReadRecordData(bytes.data(), a_length) != a_length) {
-			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't be read (version {}, {} bytes): those items come back without them", a_version, a_length);
-			return;
+		std::vector<std::uint8_t> bytes(a_version == COSAVE_MADE_VERSION && a_length <= MAX_BYTES ? a_length : 0);
+		if (!bytes.empty()) {
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
 		}
-		DropRules::MadeFromBytes(bytes, loadedNames);  // that record stands before this one
+		if (bytes.empty() || bytes.size() != a_length) {
+			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't all be read (version {}, {} of {} bytes): items without them come back so", a_version, bytes.size(), a_length);
+		}
+		DropRules::MadeFromBytes(bytes, loadedNames);  // that record stands before this one; of a short one, those before the cut
 	}
 
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2267,25 +2332,30 @@ namespace DropSync
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
 		std::lock_guard guard{ stateLock };
-		WriteOwed(a_intf);
+		bool whole = false;
+		GameThread::Part("Drops: ours kept whole, into a save", [&] { WriteOwed(a_intf, whole); });
 		if (record.Empty() && savedOut.empty()) {
 			return;  // a world that never had a drop given
 		}
-		if (!a_intf->OpenRecord(COSAVE_DROPS, COSAVE_DROPS_VERSION)) {
-			logs::warn("Co-save: could not open the dropped items record");
+		const auto                saved = record.Save();
+		std::vector<std::uint8_t> bytes;
+		Put(bytes, static_cast<std::uint32_t>(saved.size()));
+		bytes.insert(bytes.end(), saved.begin(), saved.end());
+		Put(bytes, static_cast<std::uint32_t>(savedOut.size()));
+		for (const auto& [id, base] : savedOut) {
+			Put(bytes, id);
+			Put(bytes, base);
+		}
+		if (!Write(a_intf, COSAVE_DROPS, COSAVE_DROPS_VERSION, bytes)) {
+			logs::warn("Co-save: could not write the dropped items record");
+			GameThread::SaveFailed();
 			return;
 		}
-		const auto bytes = record.Save();
-		Put(a_intf, static_cast<std::uint32_t>(bytes.size()));
-		a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
-		Put(a_intf, static_cast<std::uint32_t>(savedOut.size()));
-		for (const auto& [id, base] : savedOut) {
-			Put(a_intf, id);
-			Put(a_intf, base);
-		}
-		logs::info("Co-save: dropped items record written ({} bytes, {} cop(ies) named)", bytes.size(), savedOut.size());
+		logs::info("Co-save: dropped items record written ({} bytes, {} cop(ies) named)", saved.size(), savedOut.size());
 		savedOut.clear();
-		saves.Written(record.Unsaved(), Clock::now());  // said once the save itself is on the disk (TendSaves)
+		if (whole) {  // else what we took may be on its way back and not in this save: friends go on keeping it
+			saves.Written(record.Unsaved(), Clock::now());  // said once the save itself is on the disk (TendSaves)
+		}
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2314,7 +2384,10 @@ namespace DropSync
 			RE::FormID id = 0;
 			RE::FormID base = 0;
 			if (!Get(a_intf, id) || !Get(a_intf, base)) {
-				break;
+				// Which of ours is which is told from the list's end (DropRules::Record::HeldBySave): cut short, it says nothing.
+				loadedOut.clear();
+				logs::warn("Co-save: the dropped items record ended early, after {} of {} copies: this world is taken to hold none of the session's drops", i, out);
+				return;
 			}
 			RE::FormID resolved = 0;
 			if (!a_intf->ResolveFormID(base, resolved)) {
@@ -2332,6 +2405,7 @@ namespace DropSync
 		loadedOut.clear();
 		loadedOwed.clear();  // a load that failed after them: the next save's are its own
 		loadedNames.clear();
+		loadedNamesShort = false;
 	}
 
 	namespace

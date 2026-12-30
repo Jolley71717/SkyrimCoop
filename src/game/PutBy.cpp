@@ -1,6 +1,7 @@
 #include "game/PutBy.h"
 
 #include "Text.h"
+#include "game/GameThread.h"
 #include "game/Keeps.h"
 #include "game/Looks.h"
 #include "game/PutByRules.h"
@@ -168,6 +169,7 @@ namespace PutBy
 		constexpr std::uint8_t SETTLED = 1;
 		if (settled && (!a_intf->OpenRecord(COSAVE_PUT_BY, COSAVE_PUT_BY_VERSION) || !a_intf->WriteRecordData(&SETTLED, sizeof(SETTLED)))) {
 			logs::warn("Co-save: could not write that the chest at Delphine's is our player's own");
+			GameThread::SaveFailed();
 		}
 	}
 

@@ -17,6 +17,7 @@
 #include <map>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -2060,6 +2061,70 @@ TEST("loot waiting: a waiting move that fails is left out of the list and of the
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/LootSync.cpp"));
 	CHECK(code.contains("return EachRules::Or(a_move, Make, LeftOut, LootRules::Verdict::kSkip);"));
+}
+
+// What is thrown on the way of a load, at each of its points, leaves no ledger but an unknown one: the world before's would go into
+// the next save, and the moves that world had would never be asked for in this one.
+TEST("loot load: whatever fails on its way, the ledger of the world before is gone and every move is asked for")
+{
+	for (int at = 0; at < 4; ++at) {
+		Ledger  ledger;
+		Waiting waiting;
+		ledger.Loaded({ .logId = 5, .next = 160 });  // the world before
+		waiting.Add(Numbered(Take(0xA, 0xF, 1), 150, 2), T0);
+		const auto fails = [&](int a_point) {
+			if (at == a_point) {
+				throw std::runtime_error("planted");
+			}
+		};
+		bool thrown = false;
+		try {
+			TakeWorld(ledger, waiting, true, T0, [&] {
+				CHECK(ledger.Saved().logId == 0u);  // before anything that can fail
+				CHECK(waiting.Size() == 0);
+				fails(0);
+				ledger.Loaded({ .logId = 5, .next = 100 }, {}, T0);
+				fails(1);
+				waiting.Add(Numbered(Take(0xB, 0xF, 1), 90, 2), T0);
+				fails(2);
+			});
+		} catch (const std::exception&) {
+			thrown = true;
+		}
+		CHECK(thrown == (at < 3));
+		const auto ask = ledger.AskDue();
+		REQUIRE(ask);  // from the world, once
+		CHECK(!ledger.AskDue());
+		CHECK(ledger.Asking());
+		if (at < 3) {
+			CHECK((ledger.Saved().logId == 0u && ledger.Saved().next == 1u));
+			CHECK((ask->logId == 0u && ask->from == 1u));
+			CHECK(waiting.Size() == 0);  // each comes with the ask: none twice
+		} else {
+			CHECK((ledger.Saved().logId == 5u && ledger.Saved().next == 100u));
+			CHECK(ask->from == 100u);
+			CHECK(waiting.Size() == 1);
+		}
+	}
+	Ledger  alone;
+	Waiting none;
+	alone.Loaded({ .logId = 5, .next = 160 });
+	TakeWorld(alone, none, false, T0, [&] { alone.Loaded({ .logId = 6, .next = 3 }); });
+	CHECK(!alone.Asking());  // no session: nobody to ask
+	CHECK(alone.Saved().logId == 6u);
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/LootSync.cpp"));
+	const auto from = code.find("void AfterLoad(bool a_worked)");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const auto taken = body.find("LootRules::TakeWorld(ledger, waiting, ourId != 0, Clock::now(), [&] {");
+	REQUIRE(taken != std::string::npos);
+	for (const std::string_view step : { "Forget();", "LootRules::JudgeOut(", "ledger.Loaded(mark, out.moves", "Wait(move, now, {});" }) {
+		const auto at = body.find(step);
+		CHECK((at != std::string::npos && at > taken && at < body.find("\n\t\t});", taken)));
+	}
 }
 
 TEST("loot: our player is told once a session that a move was left out")

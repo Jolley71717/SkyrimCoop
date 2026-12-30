@@ -278,6 +278,7 @@ notice.steam_down = Steam がサーバーとの接続を失いました。Steam 
 notice.steam_back = Steam が再接続しました。セッションに戻っています。
 notice.gave_up = セッションに戻れませんでした。もう一度試すには、SkyrimCoopメニューからフレンドに参加してください。
 notice.broke = SkyrimCoopの一部で問題が起きたため、セッションを終了しました。ゲームは続けられます。
+notice.save_trouble = セーブ中に問題が起きました。以前のセーブも残し、バグ報告のファイルをお送りください。
 notice.server_broke = ホスト中のセッションで問題が起きたため、全員のセッションを終了しました。ゲームは続けられ、もう一度ホストできます。
 notice.skipped = SkyrimCoopはセッションから届いた読み取れない情報を省きました。ゲーム内で何かが足りないかもしれません。
 notice.loot_left_out = SkyrimCoopはフレンドが動かしたアイテムを反映できませんでした。足りないか、二重にあるかもしれません。

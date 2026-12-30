@@ -72,7 +72,7 @@ namespace Effects
 			std::uint8_t  casting = 0;
 			std::uint32_t base = 0;        // its magic effect, for the copy's scripts (Tell)
 		};
-		std::vector<std::pair<Noted, Clock::time_point>> taking;  // main thread: until when
+		EffectRules::Taking<Noted> taking;  // main thread
 
 		// A look the hook noted.
 		struct NotedLook
@@ -369,13 +369,18 @@ namespace Effects
 	{
 		active = false;
 		ourId = 0;
+		ForgetWorld();
+	}
+
+	void ForgetWorld()
+	{
 		{
 			std::scoped_lock l{ notedLock };
 			noted.clear();
 			fails.clear();
 			slowNoted.reset();
 			looksNoted.clear();
-			taking.clear();
+			taking.Forget();
 			lookBook.Clear();
 		}
 		repeats.Clear();
@@ -637,18 +642,10 @@ namespace Effects
 			}
 		};
 		// Those that waited for their NPC to be ours.
-		std::erase_if(taking, [&](const auto& a_one) {
-			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_one.first.target);
-			if (actor && NpcSync::RunnerOf({ a_one.first.target, 0 }) == ourId) {
-				Crossed(actor, a_one.first);
-				return true;
-			}
-			if (now >= a_one.second) {
-				logs::info("Effects: {:08X} #{} on {:08X} is lost: the NPC did not become ours", a_one.first.item, a_one.first.index, a_one.first.target);
-				return true;
-			}
-			return false;
-		});
+		taking.Look(
+			now, [&](const Noted& a_one) { return RE::TESForm::LookupByID<RE::Actor>(a_one.target) && NpcSync::RunnerOf({ a_one.target, 0 }) == ourId; },
+			[](const Noted& a_one) { Crossed(RE::TESForm::LookupByID<RE::Actor>(a_one.target), a_one); },
+			[](const Noted& a_one) { logs::info("Effects: {:08X} #{} on {:08X} is lost: the NPC did not become ours", a_one.item, a_one.index, a_one.target); });
 		for (const auto& one : onlyTold) {
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(one.target);
 			const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
@@ -674,11 +671,11 @@ namespace Effects
 				continue;
 			}
 			if (one.route == EffectRules::Route::kTake && runner != ourId) {
-				if (taking.size() < MAX_NOTED) {
+				if (!taking.Full()) {
 					Protocol::NpcClaims claim;
 					claim.claims.push_back({ *key, Protocol::ClaimWhy::kChange });
 					a_send(Protocol::Encode(claim), true);
-					taking.emplace_back(one, now + ChangeRules::TAKE_WAIT);
+					taking.Wait(one, now + ChangeRules::TAKE_WAIT);
 				}
 				continue;
 			}

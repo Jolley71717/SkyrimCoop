@@ -138,7 +138,7 @@ TEST("tick: every module's call of a frame, and of the end of a session, has a g
 	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
 	// What is asked in passing there: no module's work.
 	const std::vector<std::string> asked{ "Config::Get", "LocalPlayer::InWorld", "HangWatch::SetLoading", "HangWatch::SetSaveOrLoad", "CrashWatch::SetSession", "UI::GetSingleton", "Steam::Available", "Steam::StopHosting",
-		"Steam::Leave", "GameThread::Broken", "Session::BrokeDown", "RemotePlayers::Count", "Clock::now", "GameThread::Part", "GameThread::SessionPart" };
+		"Steam::Leave", "GameThread::Broken", "GameThread::SaveOver", "Session::BrokeDown", "RemotePlayers::Count", "Clock::now", "GameThread::Part", "GameThread::SessionPart" };
 	static const std::regex module{ R"((\w+::\w+)\()" };
 	std::size_t             guarded = 0;
 	const auto              look = [&](const std::string& a_body, std::string_view a_where) {
@@ -176,6 +176,94 @@ TEST("tick: every module's call of a frame, and of the end of a session, has a g
 	const auto thread = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/GameThread.cpp"));
 	CHECK(Body(thread, "\tvoid PartFailed(").contains("Pings::CallOff();"));
 	CHECK(Body(thread, "void GuardedTick()").contains("Pings::CallOff();"));
+}
+
+// By the text alone: a call without its module's name (CheckSteam) is not seen here, and a guard catches what is thrown, not a
+// fault inside the engine (an access violation).
+TEST("tick: every module's turn at a load, a new game, a save, the game's reset and a player's leaving has a guard of its own")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	const auto session = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
+	// What is asked in passing there and changes nothing: no module's turn.
+	const std::vector<std::string> asked{ "HangWatch::SetSaveOrLoad", "NewGame::InOpening", "LocalPlayer::InWorld", "UI::GetSingleton", "Session::Active", "WorldRecord::Hosts",
+		"GameThread::SaveBegun" };
+	static const std::regex call{ R"((\w+)::(\w+)\()" };
+	static const std::regex guard{ R"re(GameThread::Part\("(\w+::\w+)", \[&\] \{(.*)\}\);)re" };
+	const auto calls = [&](const std::string& a_text) {
+		std::vector<std::string> out;
+		for (auto it = std::sregex_iterator(a_text.begin(), a_text.end(), call); it != std::sregex_iterator(); ++it) {
+			const auto by = (*it)[1].str();
+			const auto whole = by + "::" + (*it)[2].str();
+			if (by != "logs" && by != "std" && std::ranges::find(asked, whole) == asked.end()) {
+				out.push_back(whole);
+			}
+		}
+		return out;
+	};
+	// What is wrong with a body's lines, and how many good guards it has: each holds one call, the one it is named for.
+	const auto wrong = [&](const std::string& a_body, std::size_t& a_guarded) {
+		std::string        out;
+		std::istringstream lines{ a_body };
+		for (std::string line; std::getline(lines, line);) {
+			std::smatch part;
+			if (std::regex_search(line, part, guard)) {
+				const auto held = calls(part[2].str());
+				if (held.size() == 1 && held[0] == part[1].str()) {
+					++a_guarded;
+				} else {
+					out += std::format("{} holds {} call(s){} ", part[1].str(), held.size(), held.empty() ? "" : ", first " + held[0]);
+				}
+				continue;
+			}
+			for (const auto& one : calls(line)) {
+				out += one + " ";
+			}
+		}
+		return out;
+	};
+	const auto look = [&](const std::string& a_body, std::string_view a_where, std::size_t a_count) {
+		std::size_t guarded = 0;
+		if (const auto out = wrong(a_body, guarded); !out.empty()) {
+			Test::Fail(__FILE__, __LINE__, std::format("{}: no guard of its own: {}", a_where, out));
+		}
+		if (guarded != a_count) {
+			Test::Fail(__FILE__, __LINE__, std::format("{}: {} guards, not {}: one is gone, or a new one is to be counted here", a_where, guarded, a_count));
+		}
+	};
+	const auto said = [&](std::string_view a_case) {
+		const auto from = main.find(a_case);
+		return from == std::string::npos ? std::string{} : main.substr(from, main.find("\n\t\t\tbreak;", from) - from);
+	};
+	look(Body(main, "void LeaveWorld()"), "a load, the world left", 51);
+	look(Body(main, "void LoadedWorld("), "a load, over", 21);
+	look(Body(main, "void NewWorld("), "a new game", 60);
+	look(said("case SKSE::MessagingInterface::kNewGame:"), "a new game, said by SKSE", 1);
+	look(Body(main, "void WatchNewWorld()"), "the main menu after a world", 4);
+	look(Body(main, "void OnRevert("), "the game reset", 51);
+	look(said("case SKSE::MessagingInterface::kSaveGame:"), "a save", 19);
+	look(Body(main, "void OnSave("), "the co-save, written", 18);
+	look(Body(session, "void OtherGone("), "another player gone", 16);
+	// Seen when it is missing, when one guard holds another call too, another's alone, the same one twice, and none.
+	std::size_t guarded = 0;
+	const auto  part = [](std::string_view a_name, std::string_view a_held) { return std::format("\t\tGameThread::Part(\"{}\", [&] {{ {} }});\n", a_name, a_held); };
+	CHECK(wrong("\t\tRiding::ForgetWorld();\n", guarded) == "Riding::ForgetWorld ");
+	CHECK(!wrong(part("Riding::ForgetWorld", "Riding::ForgetWorld(); Pairs::ForgetWorld();"), guarded).empty());
+	CHECK(!wrong(part("Riding::ForgetWorld", "Riding::Loaded();"), guarded).empty());
+	CHECK(!wrong(part("Riding::ForgetWorld", "Riding::ForgetWorld(); Riding::ForgetWorld();"), guarded).empty());
+	CHECK(!wrong(part("Riding::ForgetWorld", ""), guarded).empty());
+	CHECK(guarded == 0);
+	CHECK(wrong(part("Riding::ForgetWorld", "Riding::ForgetWorld();"), guarded).empty());
+	CHECK(guarded == 1);
+	// What is not known after a failure is taken so that nothing of another world stays: a friend's game still asks for the doors.
+	CHECK(Body(main, "void LoadedWorld(").contains("bool other = a_worked && WorldRecord::Hosts();"));
+	CHECK(Body(main, "void NewWorld(").contains("bool other = WorldRecord::Hosts();"));
+	const auto record = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/WorldRecord.cpp"));
+	const auto fresh = record.find("bool NewGame()");
+	REQUIRE(fresh != std::string::npos);
+	CHECK(record.find("kept.NewWorld();", fresh) < record.find("NewWorldId()", fresh));  // empty before anything that can fail
+	CHECK(record.find("number.New(0);", fresh) < record.find("NewWorldId()", fresh));
 }
 
 TEST("tick: only what runs in a session and nowhere else can end it")

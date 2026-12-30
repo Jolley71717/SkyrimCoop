@@ -3,6 +3,7 @@
 #include "TaughtRows.h"
 
 #include "FormIds.h"
+#include "game/GameThread.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -476,6 +477,7 @@ namespace QuestGifts
 		}
 		if (!a_intf->OpenRecord(COSAVE_GIFTS, COSAVE_GIFTS_VERSION)) {
 			logs::warn("Co-save: could not open the quest gifts record");
+			GameThread::SaveFailed();
 			return;
 		}
 		const auto count = static_cast<std::uint32_t>(had.size());
@@ -494,11 +496,13 @@ namespace QuestGifts
 	{
 		constexpr std::uint32_t ENTRY = 6 * sizeof(std::uint32_t) + 2 * sizeof(std::uint16_t);
 		std::uint32_t           count = 0;
+		{
+			std::lock_guard guard{ lock };
+			recordLost = true;  // until it is read to its end
+		}
 		if (a_version != COSAVE_GIFTS_VERSION || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) || count > GiftRules::MAX_HAD ||
 			a_length != sizeof(count) + count * ENTRY) {
 			logs::warn("Co-save: a quest gifts record that can't be read (version {}, {} bytes)", a_version, a_length);
-			std::lock_guard guard{ lock };
-			recordLost = true;
 			return;
 		}
 		std::vector<Had> had;

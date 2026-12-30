@@ -5,6 +5,7 @@
 #include "game/HookTarget.h"
 #include "game/Pings.h"
 #include "game/QuitContacts.h"
+#include "game/SaveTrouble.h"
 #include "TickRules.h"
 
 #include <Windows.h>
@@ -31,6 +32,7 @@ namespace GameThread
 		std::atomic<std::int64_t>  stageSince{ 0 };
 		std::atomic<std::int64_t>  lastEnded{ 0 };  // when the last tick ended (the frame hook's stall watch)
 		std::atomic<bool>          over{ false };   // the game quits: no tick any more, and the stall watch ends
+		SaveTrouble                saveTrouble;
 		TickRules::Failures        failures;         // the tick's thread alone, as broken
 		TickRules::Skipped         skipped;          // so too
 		bool                       broken = false;
@@ -334,19 +336,31 @@ namespace GameThread
 
 	void PartFailed(const char* a_name, bool a_session, const char* a_why)
 	{
-		const std::string at = stage.load();  // a part can say where in it it is
-		switch (failures.Failed(a_name, Clock::now(), a_session)) {
-		case TickRules::Do::kSay:
-			logs::error("Game thread: {} failed{}: {} (said once; the rest of the tick goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
-			break;
-		case TickRules::Do::kEnd:
-			broken = true;
-			break;
-		case TickRules::Do::kNothing:
-			break;
+		SaveFailed();
+		// Nothing here may cost the parts after it their turn: each in a guard of its own.
+		try {
+			const std::string at = stage.load();  // a part can say where in it it is
+			switch (failures.Failed(a_name, Clock::now(), a_session)) {
+			case TickRules::Do::kSay:
+				logs::error("Game thread: {} failed{}: {} (said once; what comes after it goes on)", a_name, at == a_name ? "" : " in " + at, a_why);
+				break;
+			case TickRules::Do::kEnd:
+				broken = true;
+				break;
+			case TickRules::Do::kNothing:
+				break;
+			}
+		} catch (...) {
 		}
-		Pings::CallOff();  // it may have been the pings' part: the wheel is closed, or our player could not look round any more
+		try {
+			Pings::CallOff();  // it may have been the pings' part: the wheel is closed, or our player could not look round any more
+		} catch (...) {
+		}
 	}
+
+	void SaveBegun() { saveTrouble.Begun(); }
+	void SaveFailed() { saveTrouble.Failed(); }
+	bool SaveOver() { return saveTrouble.Over(); }
 
 	Heard MessageFailed(std::uint32_t a_kind, bool a_vital, const char* a_why)
 	{

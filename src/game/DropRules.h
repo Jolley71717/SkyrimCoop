@@ -1020,6 +1020,32 @@ namespace DropRules
 		return a_session == 0 || a_session != a_saved;
 	}
 
+	// What a_gather gives, tried once more should it fail: it only reads. A second failure is passed on.
+	template <class Gather>
+	[[nodiscard]] auto GatheredOrAgain(Gather&& a_gather)
+	{
+		try {
+			return a_gather();
+		} catch (...) {
+		}
+		return a_gather();
+	}
+
+	// Our items are placed for a save by a_place, which puts one that has no place into a_owed (the save keeps it whole). Should it
+	// fail on its way, all of them are owed, those placed already too, which a_undo takes out of the world again: whatever fails, each
+	// of a_items is in the save, once. The failure is passed on.
+	template <class Place, class Undo>
+	void PlacedOrOwed(std::vector<Protocol::DroppedItem> a_items, std::vector<Protocol::DroppedItem>& a_owed, Place&& a_place, Undo&& a_undo)
+	{
+		try {
+			a_place(std::as_const(a_items));
+		} catch (...) {
+			a_owed = std::move(a_items);
+			a_undo();
+			throw;
+		}
+	}
+
 	// The way into the pack. A pick-up is what the game does with a thing of our player's own. It is a theft for one stolen from
 	// somebody: whoever sees it raises the alarm a second time (+681DE0, from +74C560). And it takes nothing the game calls
 	// unplayable, but leaves it lying. Those two are added to the pack as they are, with nobody's hand on them.
@@ -1100,6 +1126,47 @@ namespace DropRules
 			}
 		}
 		return whole;
+	}
+
+	// At a load: what becomes of each item the co-save keeps whole (nullopt: it can't be read, but keeps its place for the names).
+	// a_home: those that lay in a session come back here too (OwedAtLoad). a_back(kept) brings one back, or says false: it goes on
+	// waiting in a_waiting, which every save writes whole. So does one whose turn fails: it is lost to no save, and costs the others
+	// nothing. a_namesShort: the names were there and could not all be read, so whether an item without them waits is not known; it is
+	// taken to: rather there twice than gone. How many failed.
+	template <class Back>
+	std::size_t EachOwed(std::vector<std::optional<Protocol::DroppedItem>> a_items, std::vector<Kept> a_names, bool a_namesShort, bool a_home,
+		std::vector<Kept>& a_waiting, Back&& a_back)
+	{
+		std::size_t failed = 0;
+		a_waiting.reserve(a_waiting.size() + a_items.size());  // from here nothing but a_back can fail
+		for (std::size_t i = 0; i < a_items.size(); ++i) {
+			if (!a_items[i]) {
+				continue;
+			}
+			Kept kept;
+			if (i < a_names.size()) {
+				kept = std::move(a_names[i]);
+			} else {
+				kept.waits = a_namesShort;
+			}
+			auto made = std::move(kept.item.made);
+			kept.item = std::move(*a_items[i]);
+			kept.item.made = std::move(made);
+			if (!kept.waits && !a_home) {
+				continue;  // it lies in the session
+			}
+			bool back = false;
+			try {
+				back = a_back(kept);
+			} catch (...) {
+				++failed;
+			}
+			if (!back) {
+				kept.waits = true;
+				a_waiting.push_back(std::move(kept));
+			}
+		}
+		return failed;
 	}
 
 	// The names, in a record of their own beside the items' (in the same order): that one stays as 0.3.3 writes and reads it.
