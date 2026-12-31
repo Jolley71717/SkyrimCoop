@@ -56,4 +56,7 @@ namespace Downed
 	// Developer channel `downed`: ours (phase, flag, life state, seconds left, counts) and each friend's (said, kneel,
 	// help). For the rig.
 	[[nodiscard]] std::string Describe();
+	// Developer channel `downed mark`: our player marked as another co-op mod leaves them in a save (unkillable, their own
+	// getting up turned off). For the rig.
+	std::string MarkAsLeft();
 }

@@ -107,6 +107,35 @@ namespace DownRules
 		return "?";
 	}
 
+	// What makes our player unkillable now, and which of it is ours. The engine works an actor's essential and protected flags out
+	// from its base and from the aliases that hold it, and from nothing else (+673F30).
+	struct Marks
+	{
+		bool baseEssential = false;
+		bool baseProtected = false;
+		bool actorEssential = false;
+		bool actorProtected = false;
+		bool baseOurs = false;    // the base's essential flag was turned on by us
+		bool actorOurs = false;   // the actor's was
+		bool questHolds = false;  // an essential or protected alias of a running quest holds our player
+	};
+	enum class Holder : std::uint8_t
+	{
+		kNobody,  // nothing, or our own flag alone
+		kQuest,   // a quest's own down (a brawl's, a first night as a werewolf): it ends that itself
+		kStray,   // a mark no quest answers for: another co-op mod's, left in the save, the console's
+	};
+	[[nodiscard]] constexpr Holder HolderOf(const Marks& a_marks)
+	{
+		const bool others = a_marks.baseProtected || a_marks.actorProtected || (a_marks.baseEssential && !a_marks.baseOurs) || (a_marks.actorEssential && !a_marks.actorOurs);
+		return !others ? Holder::kNobody : a_marks.questHolds ? Holder::kQuest : Holder::kStray;
+	}
+	// With a friend here a stray mark is taken off, and ours put in its place: else a down under it had no message, no help and no
+	// end, and both players lay there until they loaded (a player's log). Alone, everything stays as it is.
+	[[nodiscard]] constexpr bool TakesMark(bool a_friends, const Marks& a_marks) { return a_friends && HolderOf(a_marks) == Holder::kStray; }
+	// The engine's recovery turned off by somebody else: no down would ever end, a quest's neither. Off for good.
+	[[nodiscard]] constexpr bool TakesNoRecovery(bool a_friends, bool a_noRecovery, bool a_ours) { return a_friends && a_noRecovery && !a_ours; }
+
 	// What our game shows of our player this frame.
 	struct Facts
 	{
@@ -114,7 +143,7 @@ namespace DownRules
 		bool duel = false;           // our player fights a duel (Duels::Fighting)
 		std::chrono::seconds downFor{ BLEED_OUT };  // the host's rule (HostRules::DownFor)
 		bool ours = false;           // our essential flag is on (set by us)
-		bool elsewise = false;       // essential (or protected) for another reason: a quest, a mod, the console
+		bool elsewise = false;       // essential (or protected) by a quest's alias (Holder::kQuest)
 		bool down = false;           // the engine's bleedout (its life state: essential down or bleeding out)
 		bool noRecovery = false;     // the engine's own recovery from it is off (kNoBleedoutRecovery)
 		bool dead = false;           // dying or dead
