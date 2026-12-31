@@ -153,7 +153,7 @@ namespace NpcSync
 	// The copies this game moves by their runners' states now, with their actors (knockdowns: src/game/Knocks.h). Main
 	// thread.
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> CopyActors();
-	// For the effect hook (RemotePlayers.cpp; any thread, no lock): whether an effect of a_caster's is refused because
+	// For the effect hook (RemotePlayersMagic.cpp; any thread, no lock): whether an effect of a_caster's is refused because
 	// a_caster is a copy of an NPC another game runs and the effect makes or moves something here (SpellRules::
 	// JudgeCopyMagic); counted by kind when it is.
 	[[nodiscard]] bool                                                             RefusesCopyMagic(const RE::Actor* a_caster, std::int32_t a_archetype);

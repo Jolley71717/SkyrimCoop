@@ -21,7 +21,7 @@ namespace RE
 // - Every other game launches the same from the actor that shows its shooter there (a friend's stand-in, the copy of
 //   the NPC), at the moment that actor is drawn at, from the shooter's origin and on its aim (turned back to it when the
 //   engine aims it elsewhere). What it hits there is that game's business: a stand-in deals no harm (its attack damage
-//   and its spells are refused, RemotePlayers.cpp), a copy's deals what the local game runs (as its blows do).
+//   and its spells are refused, RemotePlayersMagic.cpp), a copy's deals what the local game runs (as its blows do).
 // - A projectile a stand-in's or a moved copy's own graph launches (its replayed release or cast) is ended before it
 //   moves: the wire's launch is the one that flies. One still there and not ended after a while is counted (survived=).
 // - The launches of this game are ended once their flight is over (an arrow that stuck after a short while, a rune

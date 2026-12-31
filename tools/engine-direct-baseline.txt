@@ -22,10 +22,10 @@ src/game/NpcSync.cpp|graph|if (actor->NotifyAnimationGraph(Name("IdleForceDefaul
 src/game/NpcSync.cpp|placement|a_actor->data.angle.x = 0.0f;
 src/game/Pickups.cpp|form-flags|a_ref->formFlags |= RE::TESObjectREFR::RecordFlags::kHarvested;
 src/game/QuestSync.cpp|raw-offset|std::memcpy(reinterpret_cast<std::byte*>(r.alias) + r.offset, r.bytes.data(), r.size);
-src/game/RemotePlayers.cpp|actor-state|auto& flags = state->actorState1;
-src/game/RemotePlayers.cpp|form-flags|a_form->formFlags = *flags;
-src/game/RemotePlayers.cpp|form-flags|form->formFlags = ThroughSave::Without(form->formFlags);
-src/game/RemotePlayers.cpp|graph|const bool taken = actor->NotifyAnimationGraph(Name(words[2]));
+src/game/RemotePlayersDev.cpp|graph|const bool taken = actor->NotifyAnimationGraph(Name(words[2]));
+src/game/RemotePlayersGraph.cpp|actor-state|auto& flags = state->actorState1;
+src/game/RemotePlayersLeaving.cpp|form-flags|a_form->formFlags = *flags;
+src/game/RemotePlayersLeaving.cpp|form-flags|form->formFlags = ThroughSave::Without(form->formFlags);
 src/game/Riding.cpp|quick|a_actor->StopInteractingQuick(true);
 src/game/Riding.cpp|quick|actor->StopInteractingQuick(true);
 src/game/Riding.cpp|quick|actor->StopInteractingQuick(true);

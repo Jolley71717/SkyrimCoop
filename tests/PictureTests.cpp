@@ -130,7 +130,7 @@ TEST("pictures: RaceMenu is asked for a stand-in's only through the rule, and th
 	CHECK(!racemenu.contains("overlays->Add(a_actor"));
 	CHECK(!racemenu.contains("overlays->Erase("));
 
-	const auto players = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RemotePlayers.cpp"));
+	const auto players = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RemotePlayersLeaving.cpp"));
 	const auto tend = players.find("void TendGraveyard()");
 	REQUIRE(tend != std::string::npos);
 	const auto again = players.find("RaceMenu::AfterSave();", tend);
