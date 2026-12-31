@@ -430,11 +430,16 @@ namespace NpcSync
 			return owed;
 		}
 
-		RE::MiddleHighProcessData* ScriptsHoldOn(RE::Actor* a_actor)  // null: no script holds its death back
+		struct DeathHold
+		{
+			std::uint32_t waiting = 0;  // the kills that wait, one for the hold itself
+			std::uint8_t  whose = 0;    // CopyHealth::SCRIPTS_HOLD, or the engine's
+		};
+		DeathHold DeathHoldOn(RE::Actor* a_actor)
 		{
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			const auto high = process ? process->middleHigh : nullptr;
-			return high && CopyHealth::HeldByScript(high->unk2F8, *reinterpret_cast<const std::uint8_t*>(&high->inDeferredKill)) ? high : nullptr;
+			return high ? DeathHold{ high->unk2F8, *reinterpret_cast<const std::uint8_t*>(&high->inDeferredKill) } : DeathHold{};
 		}
 
 		// A quest's script may hold an actor's death back (its StartDeferredKill) until it says so, a boss's in every game as his hall
@@ -445,9 +450,9 @@ namespace NpcSync
 		{
 			using EndFn = void (*)(RE::Actor*, std::uint8_t);
 			static REL::Relocation<EndFn> end{ REL::RelocationID(37664, 38618) };  // +6CC950; SE +6282A0
-			if (const auto high = ScriptsHoldOn(a_actor)) {
+			if (const auto hold = DeathHoldOn(a_actor); CopyHealth::HeldByScript(hold.waiting, hold.whose)) {
 				logs::info("NPCs: {:08X}'s death was held back by a script here: it dies as its runner says", a_actor->GetFormID());
-				high->unk2F8 = 1;  // engine-direct: the hold alone. With a kill waiting its end kills at once, in our own player's name (+728620); the kill after this names who did it
+				a_actor->GetActorRuntimeData().currentProcess->middleHigh->unk2F8 = 1;  // engine-direct: the hold alone. With a kill waiting its end kills at once, in our own player's name (+728620); the kill after this names who did it
 				end(a_actor, CopyHealth::SCRIPTS_HOLD);
 			}
 		}
@@ -509,8 +514,8 @@ namespace NpcSync
 		}
 
 		// Kills a_actor, dead by the session's word or by a friend's own player's blow, by a_by (none: nobody). One only a player may
-		// kill dies too (CopyHealth::OnSaidKill). Inside OnWord.
-		void KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by, float a_damage)
+		// kill dies too (CopyHealth::OnSaidKill). a_blow: a friend's fresh blow, not the session's word. Inside OnWord.
+		void KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by, float a_damage, bool a_blow)
 		{
 			const auto how = CopyHealth::OnSaidKill(EssentialNow(a_actor), ProtectedNow(a_actor), a_by && a_by->IsPlayerRef());
 			// The kill works the actor's own flags out anew as it starts, from the base record and the aliases (+673F30, called by
@@ -526,12 +531,14 @@ namespace NpcSync
 			}
 			if (how == CopyHealth::SaidKill::kUnprotected) {
 				// Protected by a quest's alias as well: the kill that asks nobody, now and not at the next try.
-				const bool again = CopyHealth::KillsPastAlias(a_actor->IsDead(), ScriptsHoldOn(a_actor) != nullptr, a_actor->IsChild());
+				const auto hold = DeathHoldOn(a_actor);
+				const bool again = CopyHealth::KillsPastAlias(a_actor->IsDead(), a_blow, hold.waiting, hold.whose, a_actor->IsChild());
 				if (again) {
 					a_actor->KillImmediate();
 				}
 				if (!a_actor->IsDead()) {
-					logs::info("NPCs: {:08X}, which only a player may kill, lives on: a script holds its death back, or it is a child", a_actor->GetFormID());
+					logs::info("NPCs: {:08X}, which only a player may kill, lives on: {}", a_actor->GetFormID(),
+						again ? "no kill took" : a_actor->IsChild() ? "it is a child" : hold.whose == CopyHealth::SCRIPTS_HOLD ? "a script holds its death back" : "the engine holds its death back, in flight or in a pair");
 					return;
 				}
 				logs::info("NPCs: {:08X}, which only a player may kill, killed as the session has it{}: dead={}", a_actor->GetFormID(), again ? " (an alias protects it)" : "", a_actor->IsDead());

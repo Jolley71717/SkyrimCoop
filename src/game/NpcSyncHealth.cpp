@@ -741,7 +741,7 @@ namespace NpcSync
 				ActionLog::Did("kill", actor);
 				told = HitWord::Kills(actor.get(), by, hit.flags);
 				if (theirs) {
-					KillAsSaid(actor.get(), by, damage);  // killed first, so the friend is its killer; their blow is a player's, for one only a player may kill
+					KillAsSaid(actor.get(), by, damage, true);  // killed first, so the friend is its killer; their blow is a player's, for one only a player may kill
 				} else {
 					actor->KillImpl(nullptr, damage, true, false);
 				}

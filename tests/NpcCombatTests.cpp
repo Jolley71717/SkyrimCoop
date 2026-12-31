@@ -2020,28 +2020,37 @@ TEST("copy health: one only a player may kill dies by a friend's stand-in as the
 	CHECK(CopyHealth::OnSaidKill(true, false, false) == SK::kPlain);
 }
 
-TEST("copy health: a kill goes past an alias's protection, never past a script's hold on the death nor on a child")
+TEST("copy health: a kill goes past an alias's protection, never past a hold on the death nor on a child")
 {
-	CHECK(CopyHealth::KillsPastAlias(false, false, false));
-	CHECK(!CopyHealth::KillsPastAlias(true, false, false));  // dead already
-	CHECK(!CopyHealth::KillsPastAlias(false, true, false));
-	CHECK(!CopyHealth::KillsPastAlias(false, false, true));
+	constexpr std::uint8_t engines = 0;
+	for (const bool blow : { true, false }) {
+		CHECK(CopyHealth::KillsPastAlias(false, blow, 0, engines, false));
+		CHECK(CopyHealth::KillsPastAlias(false, blow, 0, CopyHealth::SCRIPTS_HOLD, false));  // whose it was stays written, the hold is over
+		CHECK(!CopyHealth::KillsPastAlias(true, blow, 0, engines, false));                    // dead already
+		CHECK(!CopyHealth::KillsPastAlias(false, blow, 2, CopyHealth::SCRIPTS_HOLD, false));
+		CHECK(!CopyHealth::KillsPastAlias(false, blow, 0, engines, true));
+	}
+	CHECK(!CopyHealth::KillsPastAlias(false, true, 2, engines, false));  // a dragon hit in the air comes down first
+	CHECK(CopyHealth::KillsPastAlias(false, false, 2, engines, false));  // the session has it dead: now
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncKills.cpp"));
 	const auto said = code.find("void KillAsSaid(");
 	REQUIRE(said != std::string::npos);
-	const auto asked = code.find("const bool again = CopyHealth::KillsPastAlias(a_actor->IsDead(), ScriptsHoldOn(a_actor) != nullptr, a_actor->IsChild());", said);
-	const auto killed = code.find("KillImmediate();", said);
+	const auto asked = code.find("const bool again = CopyHealth::KillsPastAlias(a_actor->IsDead(), a_blow, hold.waiting, hold.whose, a_actor->IsChild());", said);
+	const auto killed = code.find("if (again) {\n\t\t\t\t\ta_actor->KillImmediate();", said);
 	CHECK(asked != std::string::npos);
 	CHECK(killed != std::string::npos);
 	CHECK(asked < killed);
-	CHECK(code.find("KillImmediate();", killed + 1) == std::string::npos);
+	const auto first = code.find("KillImmediate();", said);
+	CHECK(first != std::string::npos);
+	CHECK(code.find("KillImmediate();", first + 1) == std::string::npos);
 	const auto health = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
 	const auto plays = health.find("bool MoveStillPlays(");
 	REQUIRE(plays != std::string::npos);
 	const auto move = health.find("if (!Pairs::KillForMove(actor.get(), by) && kill.by != 0 && !EssentialNow(actor.get())) {", plays);
 	const auto then = health.find("KillAsSaid(actor.get(), by);", plays);
+	CHECK(then < health.find("\n\t\t}\n", plays));  // in this function, not a later one's
 	CHECK(move != std::string::npos);
 	CHECK(then != std::string::npos);
 	CHECK(move < then);

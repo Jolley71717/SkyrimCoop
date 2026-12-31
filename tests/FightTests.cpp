@@ -244,7 +244,7 @@ TEST("fights: the game's side asks these rules where it has to")
 	// A kill by the session's word ends what holds the copy's death back first, so its killer stays named.
 	CHECK(has(healths, "EndDeferredKill(actor.get());ActionLog::Did(\"kill\",actor);KillAsSaid(actor.get(),by);"));
 	CHECK(has(npcs, "EndDeferredKill(actor.get());if(tries%2==1){"));
-	CHECK(has(kills, "high->unk2F8=1;"));  // no kill in our own player's name
+	CHECK(has(kills, "middleHigh->unk2F8=1;"));  // no kill in our own player's name
 	CHECK(has(kills, "end(a_actor,CopyHealth::SCRIPTS_HOLD);"));
 	CHECK(session.find("NpcSync::Frame(") < session.find("Fights::Frame()"));
 	CHECK(has(session, "Fights::Clear();"));

@@ -400,7 +400,7 @@ Written (protocol 14), not run in a game yet; the rig step `npcs` is ready for i
 
 ## NPC health and deaths
 
-One only a player may kill (the Protected flag: the Alik'r, most followers) dies here by whoever its runner's game named, a friend's stand-in too: the engine lets such a one die only by this game's own player (+674030), so the flag is off its record for that one kill (`CopyHealth::OnSaidKill`; the fast lane `protected`). So does one we run by a friend's own blow or kill move, as they are a player (`protectedblow`). One whose death a script holds back lives on through it, as in their own game (`CopyHealth::KillsPastAlias`; `helddeath`).
+One only a player may kill (the Protected flag: the Alik'r, most followers) dies here by whoever its runner's game named, a friend's stand-in too: the engine lets such a one die only by this game's own player (+674030), so the flag is off its record for that one kill (`CopyHealth::OnSaidKill`; the fast lane `protected`). So does one we run by a friend's own blow or kill move, as they are a player (`protectedblow`). One whose death a script holds back lives on through it, as in their own game, and one in flight comes down first (`CopyHealth::KillsPastAlias`; `helddeath`).
 
 Written (protocol 14), not run in a game yet; the rig step `npccombat` is ready for it. The sister project's health design (its `docs/HEALTH-SYNC.md`, reached after five rounds of "heal on hit"), carried over: the game that runs an NPC is the only truth of its health and its death, and no game ever undoes a hit it is still waiting on.
 

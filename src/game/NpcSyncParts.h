@@ -367,7 +367,7 @@ namespace NpcSync
 		extern StoryLives::Left                   storyLeft;
 		extern Counts                             counts;
 		extern DeathSink                          deathSink;
-		extern std::atomic<std::uint64_t>         raisesHooked, keptDead, deathsHeld, deathsHeldOurs, deathsLetMoves, deathsHeldScript, owedKillsPut, deathsHeldEssential, scriptKillsRefused;
+		extern std::atomic<std::uint64_t>         raisesHooked, keptDead;
 		extern std::atomic<std::uint32_t>         scriptsKept;
 
 		extern std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(SpellRules::CopyMagic::kCount)> copyMagicRefused;
@@ -448,6 +448,7 @@ namespace NpcSync
 		void  HealthWorldGone();  // ForgetWorld's
 
 		// ---- NpcSyncKills.cpp's (main thread, but for its hooks) ----
+		extern std::atomic<std::uint64_t> deathsHeld, deathsHeldOurs, deathsLetMoves, deathsHeldScript, owedKillsPut, deathsHeldEssential, scriptKillsRefused;
 		// This thread kills a copy on its runner's (or the session's) word while one of these lives: the kill hook lets it through.
 		class OnWord
 		{
@@ -469,7 +470,7 @@ namespace NpcSync
 		std::optional<bool>        OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now);
 		void                       EndDeferredKill(RE::Actor* a_actor);
 		std::string                KillEssential(RE::Actor* a_actor, RE::Actor* a_killer, float a_damage);
-		void                       KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by, float a_damage = 0.0f);
+		void                       KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by, float a_damage = 0.0f, bool a_blow = false);
 		NpcRules::Kill             LastKill(RE::FormID a_id);
 		void                       HeldIdGone(RE::FormID a_id, const Key* a_key = nullptr);  // these three: under copyLock or not
 		void                       HeldAway(RE::FormID a_id, const Key& a_key);

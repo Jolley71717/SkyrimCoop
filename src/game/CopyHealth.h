@@ -908,9 +908,13 @@ namespace CopyHealth
 	[[nodiscard]] constexpr bool HeldByScript(std::uint32_t a_waiting, std::uint8_t a_whose) { return a_waiting != 0 && a_whose == SCRIPTS_HOLD; }
 
 	// One only a player may kill lived through its said kill with the flag off its record (OnSaidKill). By an alias's protection: the
-	// kill that asks nobody follows. The engine's kill refuses two others itself (+6A9E50), a death a script holds back and a child:
-	// these live on. One the session has dead has its script's hold ended before its kill, so only a friend's fresh blow meets one.
-	[[nodiscard]] constexpr bool KillsPastAlias(bool a_dead, bool a_heldByScript, bool a_child) { return !a_dead && !a_heldByScript && !a_child; }
+	// kill that asks nobody follows. The engine's kill refuses two others itself (+6A9E50), a death held back and a child: these live on.
+	// a_blow: a friend's fresh blow, for which any hold counts: the kill waits and is done as the hold ends, the engine's own too (one that
+	// flies comes down first, +6AE9C0). For one the session has dead only a script's does, and that was ended before its kill.
+	[[nodiscard]] constexpr bool KillsPastAlias(bool a_dead, bool a_blow, std::uint32_t a_waiting, std::uint8_t a_whose, bool a_child)
+	{
+		return !a_dead && !(a_blow ? a_waiting != 0 : HeldByScript(a_waiting, a_whose)) && !a_child;
+	}
 
 	enum class DeadDo : std::uint8_t
 	{

@@ -117,7 +117,7 @@ TEST("hit words: the blow that kills is told before it does, magic too, and no k
 	const auto npcs = SourceTree::Read("src/game/NpcSyncHealth.cpp");
 	const auto hits = npcs.find("void Hits(const Protocol::NpcHits& a_msg)");
 	const auto told = npcs.find("HitWord::Kills(actor.get(), by, hit.flags);", hits);
-	const auto kill = npcs.find("KillAsSaid(actor.get(), by, damage);", hits);
+	const auto kill = npcs.find("KillAsSaid(actor.get(), by, damage, true);", hits);
 	CHECK(hits != std::string::npos && told != std::string::npos && kill != std::string::npos && told < kill);
 	const auto once = npcs.find("if (!told) {", kill);  // left alive by it, his scripts do not hear of it twice
 	const auto landed = npcs.find("HitWord::Landed(actor.get(), by, hit.flags);", hits);
