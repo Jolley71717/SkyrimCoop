@@ -2520,5 +2520,6 @@ TEST("npc rules: in the game, a copy's missed landing is made up, its flight end
 	CHECK(code.contains("at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), \"where a copy's flight goes\");"));
 	const auto kill = code.find("case CopyHealth::Do::kKill:");
 	const auto ends = code.find("EndFlight(actor.get());", kill);
-	CHECK(kill != std::string::npos && ends < code.find("actor->KillImpl(by, 0.0f, true, false);", kill));
+	const auto dies = code.find("KillAsSaid(actor.get(), by);", kill);
+	CHECK(kill != std::string::npos && dies != std::string::npos && ends < dies);
 }
