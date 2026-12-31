@@ -557,6 +557,65 @@ TEST("downed rules: a save made while down, loaded, is a down no flag holds: sto
 	CHECK(quest.Now() == Phase::kUp);
 }
 
+TEST("downed rules: a mark that no quest answers for is taken while a friend is here; a quest's and our own are left")
+{
+	using DownRules::HolderOf;
+	using DownRules::Holder;
+	using DownRules::Marks;
+	CHECK(HolderOf(Marks{}) == Holder::kNobody);
+	CHECK(HolderOf(Marks{ .baseEssential = true, .actorEssential = true, .baseOurs = true, .actorOurs = true }) == Holder::kNobody);
+	// Another co-op mod's, left in the save: on the base, on the actor, or both; protected is never ours.
+	for (const auto& left : { Marks{ .baseEssential = true }, Marks{ .actorEssential = true }, Marks{ .baseEssential = true, .actorEssential = true }, Marks{ .baseProtected = true },
+			 Marks{ .actorProtected = true }, Marks{ .baseEssential = true, .actorEssential = true, .actorOurs = true },
+			 Marks{ .baseEssential = true, .actorEssential = true, .actorProtected = true, .baseOurs = true, .actorOurs = true } }) {
+		CHECK(HolderOf(left) == Holder::kStray);
+		CHECK(DownRules::TakesMark(true, left));
+		CHECK(!DownRules::TakesMark(false, left));  // alone nothing changes
+		auto quest = left;  // a brawl, a first night as a werewolf
+		quest.questHolds = true;
+		CHECK(HolderOf(quest) == Holder::kQuest);
+		CHECK(!DownRules::TakesMark(true, quest));
+	}
+	CHECK(HolderOf(Marks{ .baseEssential = true, .actorEssential = true, .baseOurs = true, .actorOurs = true, .questHolds = true }) == Holder::kNobody);  // ours came first
+	// Turned off by the console while ours stood on the same bit: not given back.
+	CHECK(DownRules::Cured(Marks{ .actorEssential = true, .baseOurs = true, .actorOurs = true }));
+	CHECK(!DownRules::Cured(Marks{ .baseEssential = true, .actorEssential = true, .baseOurs = true, .actorOurs = true }));
+	CHECK(!DownRules::Cured(Marks{}));
+	// No down would end with the engine's recovery off, a quest's neither.
+	CHECK(DownRules::TakesNoRecovery(true, true, false));
+	CHECK(!DownRules::TakesNoRecovery(true, true, true));
+	CHECK(!DownRules::TakesNoRecovery(false, true, false));
+	CHECK(!DownRules::TakesNoRecovery(true, false, false));
+}
+
+TEST("downed rules: with a stray mark taken, a killing blow is a down like any other: said, waited out, helped or ended")
+{
+	const auto marks = DownRules::Marks{ .baseEssential = true, .actorEssential = true };
+	REQUIRE(DownRules::TakesMark(true, marks));
+	// As Downed::Frame does it: taken off first, then the facts are read.
+	const auto after = DownRules::Marks{};
+	auto       facts = DownRules::Facts{ .friends = true, .elsewise = DownRules::HolderOf(after) != DownRules::Holder::kNobody };
+	DownRules::Self self;
+	const auto      t = Steady::now();
+	CHECK(self.Frame(facts, t).essential == std::optional<bool>{ true });
+	const auto step = self.Frame(Down(), t + 1s);
+	CHECK(step.wentDown);
+	CHECK(step.say);
+	CHECK(self.Says() == Said::kWaiting);
+	CHECK(self.Help(t + 5s));
+	CHECK(self.Says() == Said::kGettingUp);
+	DownRules::Self alone;  // nobody comes: it ends
+	(void)alone.Frame(facts, t);
+	(void)alone.Frame(Down(), t + 1s);
+	CHECK(alone.Frame(Down(), t + 47s).kill);
+	// Already lying there as the friend comes (the mark gone, no flag of ours yet): stood up.
+	DownRules::Self lying;
+	facts.down = true;
+	(void)lying.Frame(facts, t);
+	(void)lying.Frame(facts, t + 1s);
+	CHECK(lying.Frame(facts, t + 2s).standUp);
+}
+
 TEST("downed rules: a save took our no-recovery flag off while down: the next frame puts it back")
 {
 	DownRules::Self self;

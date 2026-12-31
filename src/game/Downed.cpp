@@ -36,11 +36,22 @@ namespace Downed
 		std::optional<std::uint32_t>             enabledAtDown;  // ControlMap's controls on as our player went down (LostOnUp)
 		std::uint64_t                            storedFixed = 0, controlsBack = 0;
 		bool                                     oursOn = false;  // our flag is on the player (we set it)
-		// Which of the flags are ours: only those we turned on are ever turned off by us, so another mod's or a quest's
-		// essential flag set before ours stays (one set on the same flag while ours is on cannot be told apart).
+		// Which of the flags are ours. A quest's flag set before ours stays; a mark no quest answers for is taken off while a friend
+		// is here (TakeMarks) and put back after (one set on the same flag while ours is on cannot be told apart).
 		bool                                     baseOurs = false;
 		bool                                     actorOurs = false;
 		bool                                     noRecoveryOurs = false;  // kNoBleedoutRecovery set by us
+		struct Taken
+		{
+			bool baseEssential = false;
+			bool baseProtected = false;
+			bool actorEssential = false;
+			bool actorProtected = false;
+			bool any() const { return baseEssential || baseProtected || actorEssential || actorProtected; }
+		};
+		Taken                                    taken;  // another's marks, off while ours stands in for them
+		std::uint64_t                            marksTaken = 0;
+		std::uint64_t                            recoveriesBack = 0;  // the engine's recovery, turned off by somebody else, on again
 		std::unordered_map<std::uint32_t, Friend> friends;
 		std::uint64_t                            downsHeard = 0;
 		std::uint64_t                            helpsIn = 0;
@@ -145,16 +156,106 @@ namespace Downed
 			noRecoveryOurs = a_on;
 		}
 
+		// Whether an essential or protected alias of a running quest holds our player, as the engine asks it (+673F30, +1888B0).
+		bool QuestHolds(RE::PlayerCharacter* a_player)
+		{
+			const auto held = a_player->extraList.GetByType<RE::ExtraAliasInstanceArray>();
+			if (!held) {
+				return false;
+			}
+			RE::BSReadLockGuard guard{ held->lock };
+			return std::ranges::any_of(held->aliases, [](const auto* a_one) { return a_one && a_one->alias && (a_one->alias->IsEssential() || a_one->alias->IsProtected()); });
+		}
+
+		DownRules::Marks MarksOf(RE::PlayerCharacter* a_player)
+		{
+			const auto  base = a_player->GetActorBase();
+			const auto& flags = a_player->GetActorRuntimeData().boolFlags;
+			return DownRules::Marks{ .baseEssential = base && base->IsEssential(),
+				.baseProtected = base && base->IsProtected(),
+				.actorEssential = flags.all(RE::Actor::BOOL_FLAGS::kEssential),
+				.actorProtected = flags.all(RE::Actor::BOOL_FLAGS::kProtected),
+				.baseOurs = baseOurs,
+				.actorOurs = actorOurs,
+				.questHolds = QuestHolds(a_player) };
+		}
+
+		// Another's marks off (a_on false) or back on.
+		void Mark(RE::PlayerCharacter* a_player, const Taken& a_marks, bool a_on)
+		{
+			using BaseFlag = RE::ACTOR_BASE_DATA::Flag;
+			using ActorFlag = RE::Actor::BOOL_FLAGS;
+			const auto put = [a_on](auto& a_flags, auto a_flag, bool a_of) {
+				if (a_of && a_on) {
+					a_flags.set(a_flag);
+				} else if (a_of) {
+					a_flags.reset(a_flag);
+				}
+			};
+			if (const auto base = a_player->GetActorBase()) {
+				put(base->actorData.actorBaseFlags, BaseFlag::kEssential, a_marks.baseEssential);
+				put(base->actorData.actorBaseFlags, BaseFlag::kProtected, a_marks.baseProtected);
+			}
+			// engine-direct: the bits the engine itself works out and writes raw, +673F30; its SetEssential also marks the form changed for the save, which this must not, +34FEF0
+			auto& flags = a_player->GetActorRuntimeData().boolFlags;
+			put(flags, ActorFlag::kEssential, a_marks.actorEssential);
+			put(flags, ActorFlag::kProtected, a_marks.actorProtected);
+		}
+
+		void DropCured(const DownRules::Marks& a_marks)
+		{
+			if (DownRules::Cured(a_marks) && (taken.baseEssential || taken.actorEssential)) {
+				taken.baseEssential = taken.actorEssential = false;
+				logs::info("Downed: the mark that kept our player from dying was taken off meanwhile: not given back");
+			}
+		}
+
+		// Before our player's flags are read: what keeps a down from being ours, or from ever ending (DownRules::TakesMark).
+		void TakeMarks(RE::PlayerCharacter* a_player, bool a_friends)
+		{
+			const auto marks = MarksOf(a_player);
+			DropCured(marks);
+			if (DownRules::TakesMark(a_friends, marks)) {
+				const Taken now{ marks.baseEssential && !marks.baseOurs, marks.baseProtected, marks.actorEssential && !marks.actorOurs, marks.actorProtected };
+				Mark(a_player, now, false);
+				const bool first = !taken.any();
+				++marksTaken;
+				taken = Taken{ taken.baseEssential || now.baseEssential, taken.baseProtected || now.baseProtected, taken.actorEssential || now.actorEssential, taken.actorProtected || now.actorProtected };
+				if (first) {
+					logs::info("Downed: our player was unkillable by something that is neither ours nor a quest's (base essential={} protected={}, actor essential={} protected={}): ours stands in for it while a friend is here",
+						now.baseEssential, now.baseProtected, now.actorEssential, now.actorProtected);
+				}
+			}
+			if (DownRules::TakesNoRecovery(a_friends, a_player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery), noRecoveryOurs)) {
+				// engine-direct: the bit SetNoRecovery writes; the game has a setter for scripts alone, +A0D8C0
+				a_player->GetActorRuntimeData().boolFlags.reset(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
+				if (recoveriesBack++ == 0) {
+					logs::info("Downed: something had turned off our player's getting up from a down: on again");
+				}
+			}
+		}
+
+		// Another's marks as they were: for a save, before a load, and once the friends are gone.
+		void GiveMarksBack(RE::PlayerCharacter* a_player)
+		{
+			if (taken.any()) {
+				Mark(a_player, taken, true);
+				taken = {};
+			}
+		}
+
 		// Every flag of ours off the player (and its base): before a save, and before a load or a new game (the base is a
-		// form the load may not write again). Another's flags stay.
+		// form the load may not write again). Another's marks are as they were.
 		void AllOff(RE::PlayerCharacter* a_player)
 		{
+			DropCured(MarksOf(a_player));  // a console's word and its save may come in one frame
 			if (oursOn || baseOurs || actorOurs) {
 				SetOurs(a_player, false);
 			}
 			if (noRecoveryOurs) {
 				SetNoRecovery(a_player, false);
 			}
+			GiveMarksBack(a_player);
 		}
 
 		DownRules::Facts Read(RE::PlayerCharacter* a_player, std::size_t a_friends)
@@ -163,13 +264,11 @@ namespace Downed
 			facts.friends = a_friends > 0;
 			facts.downFor = HostRules::DownFor();
 			facts.duel = Duels::Fighting();
-			const auto base = a_player->GetActorBase();
-			const bool actorFlag = a_player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential);
-			facts.ours = oursOn && actorFlag;
-			// Essential or protected by anything but our flag (a quest's alias, another mod, the console): that one's down,
-			// never ours to begin or end. An essential flag we did not turn on is another's; protected is never ours.
-			const bool protectedFlag = a_player->IsProtected() || (base && base->IsProtected());
-			facts.elsewise = protectedFlag || (actorFlag && !actorOurs) || (base && base->IsEssential() && !baseOurs);
+			const auto marks = MarksOf(a_player);
+			facts.ours = oursOn && marks.actorEssential;
+			// Essential or protected by anything but our flag: that one's down, never ours to begin or end. With a friend here that
+			// is a quest's alone (TakeMarks came first).
+			facts.elsewise = DownRules::HolderOf(marks) != DownRules::Holder::kNobody;
 			const auto state = a_player->AsActorState();
 			const auto life = state ? state->GetLifeState() : RE::ACTOR_LIFE_STATE::kAlive;
 			facts.down = state && state->IsBleedingOut();
@@ -532,6 +631,7 @@ namespace Downed
 			return;  // a load or the main menu: nothing of the down changes meanwhile
 		}
 		const auto now = Clock::now();
+		TakeMarks(player, a_friends > 0);
 		const auto facts = Read(player, a_friends);
 		if (self.TakeHelpPending()) {
 			// Helped: the health to get up with, and the engine let stand our player up on its own (its get-up).
@@ -540,6 +640,9 @@ namespace Downed
 		}
 		const auto step = self.Frame(facts, now);
 		Apply(player, step, now);
+		if (a_friends == 0 && !oursOn && self.Now() == DownRules::Phase::kUp) {
+			GiveMarksBack(player);
+		}
 		if (self.Now() != DownRules::Phase::kMoving) {
 			goal.reset();
 		}
@@ -642,7 +745,7 @@ namespace Downed
 		// player is still down. The save still holds the engine's bleedout; loaded, that is a down no flag holds, and it is
 		// stood up (DownRules::Self). SKSE's kSaveGame comes before every save the game writes: ours, an autosave, the
 		// console's, another mod's.
-		if (oursOn || baseOurs || actorOurs || noRecoveryOurs) {
+		if (oursOn || baseOurs || actorOurs || noRecoveryOurs || taken.any()) {
 			if (const auto player = RE::PlayerCharacter::GetSingleton()) {
 				AllOff(player);
 				logs::info("Downed: our flags off for the save (back next frame while a friend is here; phase {})", DownRules::PhaseName(self.Now()));
@@ -654,7 +757,7 @@ namespace Downed
 	{
 		// Before a load or a new game (one after quitting to the main menu while down too): every flag of ours off the
 		// player first, its base above all (a form the load may not write again), so no world begins with them.
-		if (oursOn || baseOurs || actorOurs || noRecoveryOurs) {
+		if (oursOn || baseOurs || actorOurs || noRecoveryOurs || taken.any()) {
 			if (const auto player = RE::PlayerCharacter::GetSingleton()) {
 				AllOff(player);
 				logs::info("Downed: our flags off before the load");
@@ -673,6 +776,18 @@ namespace Downed
 		}
 	}
 
+	std::string MarkAsLeft()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !LocalPlayer::InWorld()) {
+			return "not in the world";
+		}
+		Mark(player, Taken{ .baseEssential = true, .actorEssential = true }, true);
+		// engine-direct: a test's own mark, on the bit SetNoRecovery writes; the game has a setter for scripts alone, +A0D8C0
+		player->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
+		return "marked";
+	}
+
 	std::string Describe()
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
@@ -687,6 +802,7 @@ namespace Downed
 			kneelsTurnedAway);
 		const auto camera = RE::PlayerCamera::GetSingleton();
 		const auto controls = RE::ControlMap::GetSingleton();
+		out += std::format(" marksTaken={} marksHeld={} recoveriesBack={}", marksTaken, taken.any() ? 1 : 0, recoveriesBack);
 		out += std::format(" together={} moveLost={} offersSent={} inARow={} {} view={} moves={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Describe(),
 			camera && camera->currentState ? static_cast<int>(camera->currentState->id) : -1, controls && controls->IsMovementControlsEnabled() ? 1 : 0);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).

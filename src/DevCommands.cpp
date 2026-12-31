@@ -710,8 +710,12 @@ namespace DevCommands
 		}
 
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
-		std::string DownedCommand(std::string_view)
+		// downed mark: our player marked as another co-op mod leaves them in a save (Downed::MarkAsLeft).
+		std::string DownedCommand(std::string_view a_args)
 		{
+			if (const auto words = DevLine::Words(a_args); !words.empty() && words[0] == "mark") {
+				return Downed::MarkAsLeft();
+			}
 			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | putby: " + PutBy::Describe() + " | shutin: " + ShutIn::Describe() + " | wayback: " + WayBack::Describe() + " | awaited: " + Awaited::Describe() + " | mends: " + QuestMends::Describe() + " | guild: " + GuildEnd::Describe();
 		}
 
