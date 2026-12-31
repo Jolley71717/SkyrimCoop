@@ -510,7 +510,7 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
-	const auto npcs = read("NpcSync.cpp") + read("NpcSyncCopies.cpp");
+	const auto npcs = read("NpcSync.cpp") + read("NpcSyncCopies.cpp") + read("NpcSyncOurs.cpp");
 	const auto away = Body(npcs, "void TakeAwaySpawn(");
 	// Only one the game says has ended is let go of; the id it asks after is the copy's, by the engine's own two questions.
 	CHECK(away.contains(".held=IdHeld(a_copy.actorId)})==CopyBack::Went::kEnded){"));
@@ -691,7 +691,7 @@ TEST("figure wiring: a figure still standing in the shared world is nobody there
 	const auto friends = read("RemotePlayers.cpp");
 	// The scan of the NPCs passes over whatever is ours: a figure left out of that would be said to the friends as an NPC made here.
 	CHECK(Body(friends, "bool IsOurs(").contains("||ghosts.contains(actor)"));
-	CHECK(read("NpcSync.cpp").contains("RemotePlayers::IsOurs(actor.get()) || RemotePlayers::IsPutBy(id)"));
+	CHECK(read("NpcSyncOurs.cpp").contains("RemotePlayers::IsOurs(actor.get()) || RemotePlayers::IsPutBy(id)"));
 	const auto pings = read("Pings.cpp");
 	CHECK(Body(pings, "bool ShowsNobody(").contains("RemotePlayers::IsOurs(actor)&&RemotePlayers::PlayerOf(actor)==0"));
 	CHECK(Body(pings, "ActorsNear(const RE::Actor*").contains("!ShowsNobody(a_actor.get())"));

@@ -27,7 +27,9 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 // What the files of NpcSync share among themselves, and nobody else: another module asks NpcSync.h. What only one of them
 // uses stays in that one.
@@ -513,6 +515,43 @@ namespace NpcSync
 		void        NoteCopyIds();  // under copyLock
 		std::string OursText(RE::FormID a_id);
 		void        TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here);  // Frame's
+
+		// ---- NpcSyncOurs.cpp's (main thread), and what it shares with NpcSync.cpp ----
+		struct Heard
+		{
+			RE::FormID    id = 0;
+			std::uint32_t sentMs = 0;
+			std::string   event;
+			std::optional<Protocol::Stagger> stagger;  // a stagger's size and way (Reactions::StaggerOf)
+		};
+		struct Borrowing
+		{
+			RE::ActorHandle   handle;
+			RE::FormID        id = 0;
+			RE::FormID        base = 0;
+			Clock::time_point placedAt{};
+		};
+		constexpr std::uint64_t FLIGHTS_LOGGED = 400;
+		extern std::atomic<std::uint64_t>          flightsLogged;
+		extern NpcRules::LeftBehind                leftBehind;
+		extern NpcRules::LeftSpawns<std::uint32_t> leftSpawns;
+		extern std::set<Key>                       endedSpawns, deletedSpawns;
+		extern std::optional<Borrowing>            borrowing;
+		extern std::map<RE::FormID, RE::ActorHandle> givenBack;
+		extern std::mutex                          eventLock;
+		extern std::unordered_set<RE::FormID>      runIds;
+		extern std::vector<Heard>                  heard;
+		extern std::atomic<std::size_t>            recording;
+		extern std::set<Key>                       casts;
+
+		Key  OwnKey(RE::FormID a_id);
+		bool IdHeld(RE::FormID a_id);
+		void NoteFight(RE::FormID a_id, Clock::time_point a_now);
+		void Scan(Clock::time_point a_now);
+		void NoteStory();
+		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends,
+			std::optional<Clock::duration> a_stopped);
+		void SendOurs(const SendFn& a_send, Clock::time_point a_now, const std::vector<Protocol::PlayerState>& a_friends);
 
 		// ---- NpcSyncMade.cpp's (main thread) ----
 		extern std::map<RE::FormID, OurMade> ourMade;

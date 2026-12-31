@@ -729,7 +729,7 @@ TEST("npc rules: a menu gives away no witness of our player's crime and no one i
 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSyncOurs.cpp");
 	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr)"));
 }
 
@@ -816,7 +816,7 @@ TEST("npc rules: a fight is not over because our player read their bag for a min
 	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
 	const auto goes = sync.find("FightsGoOn(now, stood);");
 	CHECK((goes != std::string::npos && goes < sync.find("ForgetOldFights(now, stopped);")));
-	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player))"));
+	CHECK(SourceTree::Read(*root / "src" / "game" / "NpcSyncOurs.cpp").contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player))"));
 }
 
 TEST("npc rules: a menu shut as an NPC is handed over, a friend who leaves with it, and both in a menu: one game runs it, never two or none for good")
@@ -945,7 +945,7 @@ TEST("npc sync: only friends count for how often a state goes, and an NPC with n
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto sync = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto sync = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp"));
 	const auto from = sync.find("void SendOurs(");
 	REQUIRE(from != std::string::npos);
 	const auto body = sync.substr(from, sync.find("\n\t\t}\n", from) - from);
@@ -2493,7 +2493,7 @@ TEST("npc rules: in the game, a missed take-off is made up, a perched runner ask
 	REQUIRE(root);
 	const auto code = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
 	CHECK(code.contains("flightMend.Next(stands, lands, fly, held, a_now)"));
-	CHECK(code.contains("graph.landing = !a_crash && state && state->GetFlyState() == RE::FLY_STATE::kLanding;"));
+	CHECK(SourceTree::Read(*root / "src" / "game" / "NpcSyncOurs.cpp").contains("graph.landing = !a_crash && state && state->GetFlyState() == RE::FLY_STATE::kLanding;"));
 	CHECK(code.contains("const bool held = ElseMoves(actor.get()) || Furniture::RunnerSits(key);"));
 	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendTakenLandings(now);"));
 	const auto reset = code.find("void ResetLetGo(bool a_ending)");

@@ -2672,7 +2672,7 @@ TEST("npc combat rules: a stage's word decides over the body seen to rise here")
 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp"));
 	CHECK(code.contains("raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts, shared);"));
 	CHECK(code.contains("raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);"));
 }
@@ -2755,7 +2755,7 @@ TEST("npc combat rules: a stage's raise ends the session's death; a friend's sta
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
 	const auto health = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
-	CHECK(code.contains("theDead.RaisedBy(key, *word, shared)"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp")).contains("theDead.RaisedBy(key, *word, shared)"));
 	CHECK(health.contains("raises.Died(death.key.id, Clock::now());"));
 	CHECK(health.contains("theDead.Rose(npc.key);"));
 	CHECK(health.contains("theDead.Said(death, a_now);"));

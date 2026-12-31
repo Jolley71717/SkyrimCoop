@@ -89,7 +89,7 @@ TEST("marks: let go of, he has what the script here set last")
 TEST("marks: said by the runner, put on the copy, and given back wherever a copy ends")
 {
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
-	CHECK(npcs.find("graph.mark = Marks::Of(a_actor);") != std::string::npos);
+	CHECK(SourceTree::Read("src/game/NpcSyncOurs.cpp").find("graph.mark = Marks::Of(a_actor);") != std::string::npos);
 	CHECK(npcs.find("Marks::Follow(actor.get(), mark);") != std::string::npos);
 	// A runner that says none any longer: the copy is not kept at the last one.
 	CHECK(npcs.find("if (there && (copy.graph.mark || Marks::Follows(copy.actorId))) {") != std::string::npos);

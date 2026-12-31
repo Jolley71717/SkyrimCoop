@@ -232,7 +232,7 @@ TEST("fights: the game's side asks these rules where it has to")
 	if (!root) {
 		return;
 	}
-	const auto npcs = Packed(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto npcs = Packed(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp"));
 	const auto healths = Packed(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
 	const auto kills = Packed(SourceTree::Read(*root / "src/game/NpcSyncKills.cpp"));
 	const auto session = Packed(SourceTree::Read(*root / "src/net/Session.cpp"));
