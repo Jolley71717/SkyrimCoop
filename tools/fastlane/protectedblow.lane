@@ -10,6 +10,7 @@ dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 dev console tgm -- set-up: our player lives through a fight
+dev console 00055FB3.enable -- set-up: his quest has not brought him yet
 dev console 00055FB3.moveto player -- set-up: an Alik'r warrior, protected on his record
 expect engine 00055FB3 3d == 1 20
 bot friend --radius 60 --seconds 25 --do '10:hit:55FB3:5000:power:killing'
