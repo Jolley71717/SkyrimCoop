@@ -7,6 +7,7 @@
 #include "game/MadeRules.h"
 #include "game/NpcRules.h"
 #include "game/PairRules.h"
+#include "game/PeaceRules.h"
 #include "game/PlaceRules.h"
 #include "game/RaisedRules.h"
 #include "game/SpellRules.h"
@@ -364,9 +365,7 @@ namespace NpcSync
 		extern std::map<Key, CopyHealth::Copy>    health;
 		extern CopyHealth::Counts                 healthCounts;
 		extern std::map<Key, Protocol::NpcDeath>& sessionDead;
-		extern std::map<Key, OurUp>               ourUps;
-		extern std::map<Key, TheirUp>             theirUps;
-		extern std::map<Key, Stood>               stood;
+		extern std::set<Key>                      hitApplied;
 		extern CopyHealth::SessionDead            theDead;
 		extern CopyHealth::DeadHere&              deadHere;
 		extern StoryLives::Left                   storyLeft;
@@ -405,6 +404,29 @@ namespace NpcSync
 		void                                 OurIdGone(RE::FormID a_id);
 		void                                 HeldDeadKey(const Key& a_key);
 		void                                 NewHolder(const Key& a_key);
+
+		std::string                          KeyText(const Key& a_key);
+		NpcRules::Commander                  CommanderOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player);
+
+		// ---- NpcSyncRaised.cpp's (main thread; stoodIds: any) ----
+		constexpr std::size_t MAX_STOOD_IDS = 512;
+
+		extern std::map<Key, OurUp>             ourUps;
+		extern std::set<Key>                    wereUp;
+		extern std::map<Key, TheirUp>           theirUps;
+		extern std::map<Key, Stood>             stood;
+		extern PeaceRules::IdSet<MAX_STOOD_IDS> stoodIds;
+
+		bool          KeptOurs(const Key& a_key, RE::Actor* a_actor, bool a_placed);
+		void          KeepBodiesUnseen();
+		void          StandUp(const Key& a_key, RE::Actor* a_actor, bool a_placed, bool a_told);
+		bool          ShowsRaised(const Key& a_key, RE::Actor* a_actor, bool a_placed, bool a_noStates, Clock::time_point a_now);
+		void          FriendsFell(const Key& a_key);
+		void          TendStood();        // Frame's
+		void          TendOurUps(const SendFn& a_send, Clock::time_point a_now);
+		void          ClearRaised();      // Clear's
+		void          RaisedWorldGone();  // ForgetWorld's
+		void          StoodGoForSave();   // BeforeSave's
 
 		// ---- NpcSyncMade.cpp's (main thread) ----
 		extern std::map<RE::FormID, OurMade> ourMade;
