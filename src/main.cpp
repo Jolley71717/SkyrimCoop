@@ -63,6 +63,7 @@
 #include "game/QuitFaces.h"
 #include "game/QuitPairs.h"
 #include "game/QuitSearches.h"
+#include "game/QuitSounds.h"
 #include "game/QuestSync.h"
 #include "game/PutBy.h"
 #include "game/RaceMenu.h"
@@ -428,6 +429,7 @@ namespace
 		}
 		QuitCrosshair::LetGo();  // while the game still has its data. SKSE tells every plugin that nobody is there
 		QuitFaces::LetGo();  // after the stand-ins and whom the crosshair held: the last to hold a face may be the game's list of them
+		QuitSounds::Stop();  // before the shutdown takes the sound outputs away
 		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 
@@ -633,6 +635,7 @@ namespace
 		const auto audio = ini ? ini->GetSetting("bEnableAudio:Audio") : nullptr;
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");
 		VirtualKeys::Install();  // developer channel only; the game has made its input devices by now
+		QuitSounds::Install();
 		GameThread::Install(OnFrame, OnQuit);
 		CheckHookRoom();
 	}
