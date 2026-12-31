@@ -38,6 +38,8 @@ namespace NpcSync
 		using Key = Protocol::NpcKey;
 
 		constexpr auto SCAN_EVERY = 250ms;   // the loaded NPCs are looked over this often
+		// Skyrim.esm's keyword for people (every race a person is of has it).
+		constexpr RE::FormID ACTOR_TYPE_NPC = 0x00013794;
 
 		// One this game has loaded and shares (loaded).
 		struct Loaded
@@ -295,6 +297,24 @@ namespace NpcSync
 						  theirsHeard = 0, noSource = 0, staleAnswers = 0;
 		};
 
+		// The effect that made a_made: a summon's (on its caster), or a raised corpse's or a command's (on itself). Read on
+		// the main thread and used at once: never kept (the engine frees an effect as it ends).
+		struct Maker
+		{
+			RE::ActiveEffect*          effect = nullptr;
+			RE::SummonCreatureEffect* summon = nullptr;  // set when it is a summon's
+		};
+
+		// An actor a stand-in or another game's NPC's copy made here, as the scan found it: ended after the scan's loop
+		// over the process lists (EndMades), never inside it.
+		struct Made
+		{
+			RE::ActorHandle    actor;
+			RE::FormID         id = 0;
+			RE::ActorHandle    commander;
+			SpellRules::MadeBy by = SpellRules::MadeBy::kNobody;
+		};
+
 		// How often the engine told of each one's death (the event behind the scripts' OnDeath: a kill's first word, that it is
 		// dying, is not counted), for `npcs deaths`.
 		class DeathSink final : public RE::BSTEventSink<RE::TESDeathEvent>
@@ -336,6 +356,7 @@ namespace NpcSync
 		extern NpcRules::Sequences          sequences;
 		extern std::mutex                   copyLock;
 		extern std::map<Key, Copy>          copies;  // under copyLock
+		extern std::unordered_map<RE::Actor*, Key> copyByActor;  // under copyLock
 		extern std::atomic<std::uint64_t>   eventsLost;
 		extern std::atomic<std::uint64_t>   heldActionsDropped;
 		extern std::uint64_t                pairActionsSent;
@@ -346,6 +367,7 @@ namespace NpcSync
 		extern std::map<Key, OurUp>               ourUps;
 		extern std::map<Key, TheirUp>             theirUps;
 		extern std::map<Key, Stood>               stood;
+		extern CopyHealth::SessionDead            theDead;
 		extern CopyHealth::DeadHere&              deadHere;
 		extern StoryLives::Left                   storyLeft;
 		extern Counts                             counts;
@@ -357,11 +379,6 @@ namespace NpcSync
 		extern std::atomic<bool>                                                                               refuseCopyMagic;
 		extern std::set<std::pair<RE::FormID, RE::FormID>>                                                     armTaught;
 
-		extern std::map<RE::FormID, OurMade> ourMade;
-		extern std::map<Key, TheirMade>      theirMade;
-		extern std::map<RE::FormID, Adoptee> adopted;
-		extern MadeCounts                    madeCounts;
-
 		extern std::set<Key> kept, standing;  // Hold, Stand
 
 		extern bool (*originalNotify)(RE::IAnimationGraphManagerHolder*, const RE::BSFixedString&);
@@ -370,7 +387,6 @@ namespace NpcSync
 		bool                       FoughtLately(RE::FormID a_id, Clock::time_point a_now, std::optional<Clock::duration> a_stopped = std::nullopt);
 		bool                       Runs(const Key& a_key);
 		bool                       Up(RE::Actor* a_actor);
-		SpellRules::MadeBy         MadeByOf(RE::Actor* a_commander);
 		float                      HealthOf(RE::Actor* a_actor);
 		std::uint16_t*             DeadCountOf(const RE::TESForm* a_base);
 
@@ -380,6 +396,32 @@ namespace NpcSync
 		std::uint32_t                        BaseOf(RE::Actor* a_actor);
 		bool                                 Reanimated(RE::Actor* a_actor);
 		RiddenBy                             RiddenByOf(RE::Actor* a_mount, RE::PlayerCharacter* a_player);
+
+		std::optional<Protocol::PlayerState> Read(RE::Actor* a_actor);
+		Copy&                                CopyOf(const Key& a_key, std::uint32_t a_runner);  // under copyLock
+		void                                 TakeAwaySpawn(const Key& a_key, Copy& a_copy, std::string_view a_why);
+		void                                 LetCopyGo(RE::Actor* a_actor);
+		void                                 ResetLetGo(bool a_ending = false);
+		void                                 OurIdGone(RE::FormID a_id);
+		void                                 HeldDeadKey(const Key& a_key);
+		void                                 NewHolder(const Key& a_key);
+
+		// ---- NpcSyncMade.cpp's (main thread) ----
+		extern std::map<RE::FormID, OurMade> ourMade;
+		extern std::map<Key, TheirMade>      theirMade;
+		extern std::map<RE::FormID, Adoptee> adopted;
+		extern MadeCounts                    madeCounts;
+
+		SpellRules::MadeBy MadeByOf(RE::Actor* a_commander);
+		Maker              FindMaker(RE::Actor* a_made, RE::Actor* a_commander);
+		void               EndMades(const std::vector<Made>& a_made, Clock::time_point a_now);
+		MadeRules::Seen    SeeMade(RE::Actor* a_actor, Clock::time_point a_now);
+		void               TendOurMade(const std::set<RE::FormID>& a_seen, Clock::time_point a_now);
+		void               SendMades(const SendFn& a_send);
+		void               ForgetEndings();     // Clear's and ForgetWorld's
+		void               ClearMades();        // Clear's
+		void               MadesWorldGone();    // ForgetWorld's
+		std::size_t        AdoptedGoForSave();  // BeforeSave's
 
 		// ---- NpcSyncPlaces.cpp's (main thread; what the co-save reads is its own) ----
 		extern std::map<Key, AwayOne>          away;
