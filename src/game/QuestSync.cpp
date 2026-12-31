@@ -2003,7 +2003,7 @@ namespace QuestSync
 				}
 				break;
 			case Entry::kObjective:
-				here.has = !QuestRules::ObjectiveToMake(a_entry, ObjectiveState(quest, a_entry.index), here.current).Any();
+				here.has = !QuestRules::ObjectiveToMake(a_entry, ObjectiveState(quest, a_entry.index), here.current, quest->IsCompleted()).Any();
 				break;
 			case Entry::kCompleted:
 				here.has = quest->IsCompleted();
@@ -2098,9 +2098,9 @@ namespace QuestSync
 			case Entry::kObjective:
 				{
 					const auto ours = ObjectiveState(quest, a_entry.index);
-					const auto make = QuestRules::ObjectiveToMake(a_entry, ours, Current(quest));
+					const auto make = QuestRules::ObjectiveToMake(a_entry, ours, Current(quest), quest->IsCompleted());
 					bool       ran = false;
-					if (make.show) {
+					if (make.show && (make.end != 2 || canFailObjective || QuestBook::End(ours) == 0)) {  // a failed one we could not fail again stays as it is
 						ran = Run(std::format("setobjectivedisplayed {} {} 1", name, a_entry.index)) || ran;
 					}
 					if (make.end == 1) {

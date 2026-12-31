@@ -1134,7 +1134,7 @@ namespace
 				}
 			} else if (a_e.kind == QuestEntry::kObjective) {
 				const auto it = objectives.find(a_e.index);
-				here.has = !QuestRules::ObjectiveToMake(a_e, it == objectives.end() ? 0 : it->second, here.current).Any();
+				here.has = !QuestRules::ObjectiveToMake(a_e, it == objectives.end() ? 0 : it->second, here.current, completed).Any();
 			} else {
 				here.has = completed;
 			}
@@ -1153,14 +1153,37 @@ namespace
 				done.insert({ a_e.questId, a_e.index });
 				at.erase(a_e.questId);
 			} else if (a_e.kind == QuestEntry::kObjective) {
-				const auto make = QuestRules::ObjectiveToMake(a_e, objectives[a_e.index], Current(a_e.questId));
-				objectives[a_e.index] = QuestBook::State(QuestBook::Shown(objectives[a_e.index]) || make.show,
-					QuestBook::End(objectives[a_e.index]) != 0 ? QuestBook::End(objectives[a_e.index]) : make.end);
+				const auto make = QuestRules::ObjectiveToMake(a_e, objectives[a_e.index], Current(a_e.questId), completed);
+				auto&      state = objectives[a_e.index];
+				if (make.show) {
+					state = QuestBook::State(true, 0);  // as the game does: an ended one is open again
+				}
+				if (make.end != 0 && QuestBook::End(state) == 0) {
+					state = QuestBook::State(QuestBook::Shown(state), make.end);
+				}
 			} else if (a_e.kind == QuestEntry::kCompleted) {
 				completed = true;
 			}
 		}
 	};
+}
+
+TEST("quest maker: an objective ended here and shown by the session's word is shown and stays ended")
+{
+	// The game opens an ended objective to show it (+361D40): its end is made again after that.
+	const auto done = QuestRules::ObjectiveToMake(Objective(0x10, 20, 3, 150), 2, 150, false);
+	CHECK(done.show);
+	CHECK(done.end == 1);
+	const auto failed = QuestRules::ObjectiveToMake(Objective(0x10, 20, 1, 150), 4, 150, false);  // said shown only
+	CHECK(failed.show);
+	CHECK(failed.end == 2);
+	CHECK(!QuestRules::ObjectiveToMake(Objective(0x10, 20, 3, 150), 3, 150, false).Any());
+	CHECK(!QuestRules::ObjectiveToMake(Objective(0x10, 20, 3, 150), 2, 150, true).Any());  // a completed quest takes no command
+
+	FakeGame game;
+	game.objectives[20] = 2;
+	game.Made(Objective(0x10, 20, 3));
+	CHECK(game.objectives[20] == 3);
 }
 
 TEST("quest maker: one stage of a quest at a time, in order, the next once the last reads done; other quests go between")
