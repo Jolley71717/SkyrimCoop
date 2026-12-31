@@ -61,6 +61,7 @@
 #include "game/QuestMends.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
+#include "game/QuitSounds.h"
 #include "game/Traps.h"
 #include "game/HeadShape.h"
 #include "game/PutBy.h"
@@ -2371,6 +2372,7 @@ namespace DevCommands
 			{ "keys", Keys },
 			{ "console", ConsoleCommand },
 			{ "cansave", CanSave },
+			{ "newsounds", QuitSounds::Command },
 			{ "mainmenu", MainMenu },
 			{ "refs", Refs },
 			{ "ref", Ref },

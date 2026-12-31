@@ -1,0 +1,35 @@
+# The game quits with sounds still being asked for (docs/DESIGN.md, "Leaving the game"; src/game/QuitSounds.cpp). The gate that is shut at
+# the quit is shut for a while as the game goes on: sounds are refused, nothing breaks, and they start again once it is open. Then the
+# game quits as every lane does, and a crash as it closes fails the lane. No friend is needed. About a minute.
+#   tools\fastlane\fastlane.ps1 quitsound
+# Stand anywhere: the lane jumps to Riverwood's inn (set-up). Do not save, load a save after it.
+title no sound starts once the game quits
+
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev newsounds say
+expect reply 'newsounds on: started=[1-9]' -- the game's sounds go through the gate
+
+step shut
+need game
+dev newsounds off
+expect reply 'newsounds off: '
+dev pad stick l 0 1 1500 -- steps, each with its sound
+wait 2
+dev pad stick l 0 -1 1500
+wait 2
+dev newsounds say
+expect reply 'newsounds off: started=\d+ refused=[1-9]' -- sounds were asked for and refused, and the game goes on
+
+step open
+need game
+dev newsounds on
+expect reply 'newsounds on: '
+dev pad stick l 0 1 1500
+wait 2
+dev newsounds say
+expect reply 'newsounds on: started=\d+ refused=[1-9]'
