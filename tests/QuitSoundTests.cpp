@@ -92,7 +92,9 @@ TEST("quit sounds: the quit stops them, and a refused start is marked as the gam
 	const auto quit = main.find("void OnQuit()");
 	REQUIRE(quit != std::string::npos);
 	const auto body = main.substr(quit, main.find("void OnFrame()", quit) - quit);
-	CHECK(body.contains("QuitSounds::Stop();"));
+	const auto stop = body.find("QuitSounds::Stop();");
+	REQUIRE(stop != std::string::npos);
+	CHECK(stop < body.find("QuitSearches::Hold();"));  // that is the last step
 	CHECK(main.contains("QuitSounds::Install();"));
 	const auto sounds = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "QuitSounds.cpp"));
 	const auto hook = sounds.find("StartHook(void* a_sound)");
@@ -100,6 +102,9 @@ TEST("quit sounds: the quit stops them, and a refused start is marked as the gam
 	const auto refused = sounds.find("if (!gate.Enter())", hook);
 	const auto marked = sounds.find("MarkFailed(a_sound);", hook);
 	const auto asked = sounds.find("originalStart(a_sound)", hook);
+	REQUIRE(refused != std::string::npos);
+	REQUIRE(marked != std::string::npos);
+	REQUIRE(asked != std::string::npos);
 	CHECK(refused < marked);
 	CHECK(marked < asked);
 }
