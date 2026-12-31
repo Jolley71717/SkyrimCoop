@@ -1,0 +1,31 @@
+# One only a player may kill (the Protected flag: the Alik'r in Whiterun, most followers) dies in our game as a friend's game says
+# they killed it. The killer here is the friend's stand-in, no player to the engine (+674030), so it went down on its knees and died
+# only by a later try. About a minute.
+#   tools\fastlane\fastlane.ps1 protected
+# Stand anywhere: the lane jumps to Riverwood's inn (set-up) and moves one of the Alik'r there. Do not save, load a save after it.
+title one only a player may kill dies at once by a friend's blow
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console tgm -- set-up: our player lives through a fight
+dev console 00055FB3.moveto player -- set-up: an Alik'r warrior, protected on his record
+expect engine 00055FB3 3d == 1 20
+bot friend --radius 60 --seconds 30 --do '7:claim:55FB3;7.5:keep:55FB3:108CF5;14:died:55FB3:2' -- his game runs him, and says that his own player killed him
+wait until bot:friend 'welcomed as player 2' 15
+wait until bot:friend 'owner 00055FB3 player 2 .ours.' 20
+dev npcs 00055FB3
+expect reply ' role=copy .*dead=0 .* essential=0 ' -- a copy here, alive
+
+step dies
+need game
+wait until game 'NPCs: copy 00055FB3 of 00055FB3 killed: its runner .player 2. said it died' 20
+wait until game 'NPCs: 00055FB3, which only a player may kill, killed as the session has it: dead=true' 2 -- by the first word of it, no later try
+expect engine 00055FB3 dead == 1 1 -- dead (engine state)
+wait 5
+expect engine 00055FB3 dead == 1 -- and stays so
+expect game none 'NPCs: 00055FB3 is dead in the session and still lives here'
+expect exit bot:friend 0
+wait until game 'Players: player 2 left' 10
