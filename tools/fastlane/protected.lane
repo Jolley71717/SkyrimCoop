@@ -26,6 +26,6 @@ wait until game 'NPCs: 00055FB3, which only a player may kill, killed as the ses
 expect engine 00055FB3 dead == 1 1 -- dead (engine state)
 wait 5
 expect engine 00055FB3 dead == 1 -- and stays so
-expect game none 'NPCs: 00055FB3 is dead in the session and still lives here'
+expect game none '.* is dead in the session and still lives here: killed again'
 expect exit bot:friend 0
 wait until game 'Players: player 2 left' 10
