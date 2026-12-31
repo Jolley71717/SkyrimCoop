@@ -1539,7 +1539,7 @@ namespace NpcSync
 			const auto spawnCopies = SpawnCopies();
 			std::set<RE::FormID> madeSeen;  // our run-time NPCs nobody commands, seen loaded (TendOurMade)
 			std::set<Key>     found;
-			std::vector<Made> made;  // ended after the loop (EndMades): nothing in it changes the lists it walks
+			std::vector<MadeOne> made;  // ended after the loop (EndMades): nothing in it changes the lists it walks
 			// One a stand-in or another game's NPC's copy commands here (its own AI's conjuring, reanimating or commanding, a
 			// cast the effect hook did not see) is ended: that game makes the real one (SpellRules::EndsMade).
 			const auto madeHere = [&](RE::Actor* a_actor) {

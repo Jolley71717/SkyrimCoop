@@ -202,9 +202,9 @@ namespace NpcSync
 		// Each actor a stand-in or another game's NPC's copy made here, a step further out (SpellRules::NextMade): its
 		// making effect dispelled; a runtime one with none, or still there after, handed to the stand-ins' way out
 		// (RemotePlayers::TakeOut: disabled, deleted only once the game has taken it out); a load-order one never deleted.
-		void EndMades(const std::vector<Made>& a_made, Clock::time_point a_now)
+		void EndMades(const std::vector<MadeOne>& a_made, Clock::time_point a_now)
 		{
-			std::erase_if(madeEnding, [&](const auto& a_entry) { return std::ranges::none_of(a_made, [&](const Made& a_m) { return a_m.id == a_entry.first; }); });
+			std::erase_if(madeEnding, [&](const auto& a_entry) { return std::ranges::none_of(a_made, [&](const MadeOne& a_m) { return a_m.id == a_entry.first; }); });
 			for (const auto& made : a_made) {
 				const auto actor = made.actor.get();
 				if (!actor || actor->GetFormID() != made.id || actor->IsDeleted() || actor->IsDisabled()) {

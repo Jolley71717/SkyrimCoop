@@ -308,7 +308,7 @@ namespace NpcSync
 
 		// An actor a stand-in or another game's NPC's copy made here, as the scan found it: ended after the scan's loop
 		// over the process lists (EndMades), never inside it.
-		struct Made
+		struct MadeOne
 		{
 			RE::ActorHandle    actor;
 			RE::FormID         id = 0;
@@ -436,7 +436,7 @@ namespace NpcSync
 
 		SpellRules::MadeBy MadeByOf(RE::Actor* a_commander);
 		Maker              FindMaker(RE::Actor* a_made, RE::Actor* a_commander);
-		void               EndMades(const std::vector<Made>& a_made, Clock::time_point a_now);
+		void               EndMades(const std::vector<MadeOne>& a_made, Clock::time_point a_now);
 		MadeRules::Seen    SeeMade(RE::Actor* a_actor, Clock::time_point a_now);
 		void               TendOurMade(const std::set<RE::FormID>& a_seen, Clock::time_point a_now);
 		void               SendMades(const SendFn& a_send);
