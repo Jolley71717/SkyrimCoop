@@ -11,6 +11,7 @@ dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 dev console tgm -- set-up: our player lives through a fight
+dev console 00055FB3.enable -- set-up: his quest has not brought him yet
 dev console 00055FB3.moveto player -- set-up: an Alik'r warrior, protected on his record
 expect engine 00055FB3 3d == 1 20
 bot friend --radius 60 --seconds 30 --do '7:claim:55FB3;7.5:keep:55FB3:108CF5;14:died:55FB3:2' -- his game runs him, and says that his own player killed him
