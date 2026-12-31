@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.8.9)
+## In the newest version (0.8.10)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -86,6 +86,8 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | The Eye of Magnus and the end of the Thieves Guild (mended in 0.8.6) | The barrier at the College comes down for everyone and the Eye answers everyone's staff. Nobody is shut in the flooded hall, everyone gets the Nightingale armor once, and the oath goes on. Tried on 1.7.104 with a bot as the friend |
 | Home from a Black Book (mended in 0.8.7) | The book takes you home after you joined a friend in there and left or saved, also when you play alone. Saves that are already stuck come right when you load them. Tried on 1.7.104 with a scripted friend |
 | Loot in chests you are not near (mended in 0.8.8) | What a friend puts in or takes out while you are somewhere else waits until you get there, also in your save. What an older version left out does not come back. Tried on 1.7.104 with a scripted friend |
+| Free from the cart (mended in 0.8.10) | A save loaded during the cart ride of a new game puts you where you saved, not back at the cart. Skyrim does that by itself, also without the mod. Tried on 1.7.104, alone |
+| Careful saving and loading (new in 0.8.10) | If one part of the mod fails, the others still do their work, and a line on the screen tells you when a save may lack something. Tried on 1.7.104 with scripted friends |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -118,7 +120,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.8.9) |
+| Version | Newest version (0.8.10) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |
