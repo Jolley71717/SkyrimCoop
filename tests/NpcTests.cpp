@@ -2496,7 +2496,7 @@ TEST("npc rules: in the game, a missed take-off is made up, a perched runner ask
 	CHECK(code.contains("graph.landing = !a_crash && state && state->GetFlyState() == RE::FLY_STATE::kLanding;"));
 	CHECK(code.contains("const bool held = ElseMoves(actor.get()) || Furniture::RunnerSits(key);"));
 	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendTakenLandings(now);"));
-	const auto reset = code.find("void ResetLetGo(bool a_ending = false)");
+	const auto reset = code.find("void ResetLetGo(bool a_ending)");
 	const auto flying = code.find("if (Flying(actor.get())) {", reset);
 	CHECK(reset != std::string::npos && flying < code.find("IdleForceDefaultState", reset));
 	// What the controller made of its last step is read before the placing sets it to none.
