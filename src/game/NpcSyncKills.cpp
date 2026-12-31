@@ -32,7 +32,7 @@ namespace NpcSync
 	inline namespace Parts
 	{
 		// This thread kills a copy on its runner's (or the session's) word: the kill hook lets it through (KillHook).
-				thread_local bool killingOnWord = false;
+		thread_local bool killingOnWord = false;
 		OnWord::OnWord() { killingOnWord = true; }
 		OnWord::~OnWord() { killingOnWord = false; }
 
