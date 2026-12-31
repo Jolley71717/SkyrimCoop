@@ -546,6 +546,7 @@ namespace NpcSync
 
 		Key  OwnKey(RE::FormID a_id);
 		bool IdHeld(RE::FormID a_id);
+		float GraphFloat(RE::Actor* a_actor, std::string_view a_name, float a_default);
 		void NoteFight(RE::FormID a_id, Clock::time_point a_now);
 		void Scan(Clock::time_point a_now);
 		void NoteStory();
