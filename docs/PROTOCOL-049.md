@@ -126,7 +126,7 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 
 | Part | Hooks | Bytes |
 | --- | --- | --- |
-| RemotePlayers | three entries: 5, 6 and 8 bytes, and 28 each | 33 + 34 + 36 = 103 |
+| RemotePlayersGraph | three entries: 5, 6 and 8 bytes, and 28 each | 33 + 34 + 36 = 103 |
 | NpcSync | one entry: 5 + 28 | 33 |
 | StandInPeace | two entries: 6 and 5 bytes, and 28 each | 34 + 33 = 67 |
 | Conversations | one entry: 6 + 28; with the developer channel two more of 6 | 34 + 34 + 34 = 102 |
