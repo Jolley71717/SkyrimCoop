@@ -4182,6 +4182,20 @@ namespace NpcSync
 			return std::ranges::any_of(held->aliases, [](const auto* a_instance) { return a_instance && a_instance->alias && a_instance->alias->IsEssential(); });
 		}
 
+		// ... and protected, by the same (+673F30 reads both in one go): one just loaded has not been read at all yet.
+		bool ProtectedNow(RE::Actor* a_actor)
+		{
+			if (const auto base = EssentialBase(a_actor); base && base->IsProtected()) {
+				return true;
+			}
+			const auto held = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>();
+			if (!held) {
+				return false;
+			}
+			RE::BSReadLockGuard l{ held->lock };
+			return std::ranges::any_of(held->aliases, [](const auto* a_instance) { return a_instance && a_instance->alias && a_instance->alias->IsProtected(); });
+		}
+
 		std::unordered_map<RE::FormID, NpcRules::Kill> lastKills;  // under heldLock: the load order's NPCs whose last kill here was a script's or our player's
 		std::atomic<std::uint64_t>  standInMoves{ 0 };  // kill moves' kills of stand-ins, never dealt
 
@@ -4610,9 +4624,7 @@ namespace NpcSync
 		// (CopyHealth::OnSaidKill). Inside OnWord.
 		void KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by)
 		{
-			const auto& flags = a_actor->GetActorRuntimeData().boolFlags;
-			const bool  essential = flags.all(RE::Actor::BOOL_FLAGS::kEssential);
-			const auto  how = CopyHealth::OnSaidKill(essential, flags.all(RE::Actor::BOOL_FLAGS::kProtected), a_by && a_by->IsPlayerRef());
+			const auto how = CopyHealth::OnSaidKill(EssentialNow(a_actor), ProtectedNow(a_actor), a_by && a_by->IsPlayerRef());
 			// The kill works the actor's own flags out anew as it starts, from the base record and the aliases (+673F30, called by
 			// +6A9E50): off on the record for this kill, and on again after it.
 			const auto base = how == CopyHealth::SaidKill::kUnprotected ? EssentialBase(a_actor) : nullptr;
