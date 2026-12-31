@@ -183,7 +183,7 @@ TEST("npc wiring: the old text of a rule is asked in a build for testing alone")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	std::istringstream text{ SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp") };
+	std::istringstream text{ SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp") + SourceTree::Read(*root / "src" / "game" / "NpcSyncCopies.cpp") };
 	bool               inside = false;
 	int                uses = 0;
 	for (std::string line; std::getline(text, line);) {
@@ -510,7 +510,7 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
-	const auto npcs = read("NpcSync.cpp");
+	const auto npcs = read("NpcSync.cpp") + read("NpcSyncCopies.cpp");
 	const auto away = Body(npcs, "void TakeAwaySpawn(");
 	// Only one the game says has ended is let go of; the id it asks after is the copy's, by the engine's own two questions.
 	CHECK(away.contains(".held=IdHeld(a_copy.actorId)})==CopyBack::Went::kEnded){"));

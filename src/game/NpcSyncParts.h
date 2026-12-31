@@ -383,6 +383,9 @@ namespace NpcSync
 		std::uint16_t*             DeadCountOf(const RE::TESForm* a_base);
 
 		std::optional<Protocol::PlayerState> Space(const RE::Actor* a_actor);
+		bool                                 SameSpace(const Protocol::PlayerState& a_a, const Protocol::PlayerState& a_b);
+		float                                Distance(const Protocol::PlayerState& a_a, const Protocol::PlayerState& a_b);
+		std::optional<float>                 FromUs(const std::optional<Protocol::PlayerState>& a_at, const std::optional<Protocol::PlayerState>& a_here);
 		bool                                 OverLoadedCell(const Protocol::PlayerState& a_state);
 		NpcRules::OursRead                   ReadOurs(RE::Actor* a_actor);
 		std::uint32_t                        BaseOf(RE::Actor* a_actor);
@@ -495,6 +498,21 @@ namespace NpcSync
 		void          ClearRaised();      // Clear's
 		void          RaisedWorldGone();  // ForgetWorld's
 		void          StoodGoForSave();   // BeforeSave's
+
+		// ---- NpcSyncCopies.cpp's (main thread) ----
+		// This thread places a copy for an NPC of the load order, or a body again: its base, and whether the scripts of that base were kept off
+		// it yet (ScriptsHook).
+		struct Placing
+		{
+			const RE::TESForm* base = nullptr;
+			bool               kept = false;
+		};
+		extern thread_local Placing placingOurs;
+		extern bool                 scriptsHooked;
+
+		void        NoteCopyIds();  // under copyLock
+		std::string OursText(RE::FormID a_id);
+		void        TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here);  // Frame's
 
 		// ---- NpcSyncMade.cpp's (main thread) ----
 		extern std::map<RE::FormID, OurMade> ourMade;

@@ -59,7 +59,7 @@ option("analyze")
 option_end()
 
 -- a build for testing alone: xmake f --compare_rules=y has the plugin ask a decision's old text beside the rule that took its
--- place, in the game, and log a difference (src/game/NpcSync.cpp, ComparePlaces). Never in a release (tools/package.ps1).
+-- place, in the game, and log a difference (src/game/NpcSyncCopies.cpp, ComparePlaces). Never in a release (tools/package.ps1).
 option("compare_rules")
     set_default(false)
     set_showmenu(true)

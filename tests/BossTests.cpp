@@ -381,6 +381,6 @@ TEST("bosses: the game's side asks only of what takes him away, before anything 
 	const auto pex = SourceTree::Read("src/game/PexRead.h");
 	CHECK(pex.find("*a_truth = truth != 0 ? 1 : 0;") != std::string::npos);
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
-	CHECK(npcs.find(".doubled = there && Bosses::IsDouble(") != std::string::npos);
+	CHECK(SourceTree::Read("src/game/NpcSyncCopies.cpp").find(".doubled = there && Bosses::IsDouble(") != std::string::npos);
 	CHECK(npcs.find("Fights::Led(actor.get()) || Bosses::Shaped(actor.get())") != std::string::npos);
 }

@@ -181,8 +181,11 @@ TEST("cells wiring: actors are placed through the check, and every way out looks
 	// No actor of ours is placed past the check.
 	const auto players = read("RemotePlayers.cpp");
 	const auto npcs = read("NpcSync.cpp");
-	for (const auto* code : { &players, &npcs }) {
+	const auto copies = read("NpcSyncCopies.cpp");
+	for (const auto* code : { &players, &copies }) {
 		CHECK(has(*code, "CellLists::PlaceActor(base)"));
+	}
+	for (const auto* code : { &players, &copies, &npcs }) {
 		CHECK(!has(*code, "PlaceObjectAtMe("));
 	}
 	// What is attached is looked at in each tick before the graveyard is, or everything would count as just attached.
