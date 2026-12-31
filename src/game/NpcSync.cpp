@@ -1552,7 +1552,6 @@ namespace NpcSync
 			return it != owners.end() && it->second == ourId;
 		}
 
-		RE::TESActorBase* EssentialBase(RE::Actor* a_actor);
 
 		// What becomes of a_actor, alive here and dead in the session, when it may be a leader of a story somebody stands apart in
 		// (StoryLives.h). Asked before every kill for the session's word: the engine's kill that ignores the essential flag
