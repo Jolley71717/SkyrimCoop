@@ -729,7 +729,7 @@ TEST("npc rules: a menu gives away no witness of our player's crime and no one i
 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSyncOurs.cpp");
 	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr)"));
 }
 
@@ -816,7 +816,7 @@ TEST("npc rules: a fight is not over because our player read their bag for a min
 	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
 	const auto goes = sync.find("FightsGoOn(now, stood);");
 	CHECK((goes != std::string::npos && goes < sync.find("ForgetOldFights(now, stopped);")));
-	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player))"));
+	CHECK(SourceTree::Read(*root / "src" / "game" / "NpcSyncOurs.cpp").contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player))"));
 }
 
 TEST("npc rules: a menu shut as an NPC is handed over, a friend who leaves with it, and both in a menu: one game runs it, never two or none for good")
@@ -945,7 +945,7 @@ TEST("npc sync: only friends count for how often a state goes, and an NPC with n
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto sync = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto sync = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp"));
 	const auto from = sync.find("void SendOurs(");
 	REQUIRE(from != std::string::npos);
 	const auto body = sync.substr(from, sync.find("\n\t\t}\n", from) - from);
@@ -2493,15 +2493,21 @@ TEST("npc rules: in the game, a missed take-off is made up, a perched runner ask
 	REQUIRE(root);
 	const auto code = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
 	CHECK(code.contains("flightMend.Next(stands, lands, fly, held, a_now)"));
-	CHECK(code.contains("graph.landing = !a_crash && state && state->GetFlyState() == RE::FLY_STATE::kLanding;"));
+	CHECK(SourceTree::Read(*root / "src" / "game" / "NpcSyncOurs.cpp").contains("graph.landing = !a_crash && state && state->GetFlyState() == RE::FLY_STATE::kLanding;"));
 	CHECK(code.contains("const bool held = ElseMoves(actor.get()) || Furniture::RunnerSits(key);"));
 	CHECK(code.contains("\t\tLandCopies(now);\n\t\tTendTakenLandings(now);"));
-	const auto reset = code.find("void ResetLetGo(bool a_ending = false)");
+	const auto reset = code.find("void ResetLetGo(bool a_ending)");
 	const auto flying = code.find("if (Flying(actor.get())) {", reset);
 	CHECK(reset != std::string::npos && flying < code.find("IdleForceDefaultState", reset));
 	// What the controller made of its last step is read before the placing sets it to none.
-	const auto after = code.find("ActorEngine::NoteAfterStep(a_actor);");
-	CHECK(after != std::string::npos && after < code.find("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x"));
+	const auto update = code.find("\tbool UpdateCopy(");
+	REQUIRE(update != std::string::npos);
+	const auto after = code.find("ActorEngine::NoteAfterStep(a_actor);", update);
+	const auto put = code.find("PutCopy(a_actor", update);
+	CHECK(after != std::string::npos && put != std::string::npos && after < put);
+	const auto places = code.find("\t\tvoid PutCopy(");
+	REQUIRE(places != std::string::npos);
+	CHECK(code.substr(places, code.find("\n\t\t}", places) - places).contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{ sample->state.x + place.off.x"));
 }
 
 TEST("npc rules: in the game, a copy's missed landing is made up, its flight ends before it is killed, and its glides are told where to")
@@ -2512,8 +2518,9 @@ TEST("npc rules: in the game, a copy's missed landing is made up, its flight end
 	CHECK(code.contains("\t\tTendTakenLandings(now);\n\t\tTendCopyHealth(a_send, now);"));
 	CHECK(code.contains("glideTo(a_actor, &at, &turn);"));
 	CHECK(code.contains("at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), \"where a copy's flight goes\");"));
-	const auto kill = code.find("case CopyHealth::Do::kKill:");
-	const auto ends = code.find("EndFlight(actor.get());", kill);
-	const auto dies = code.find("KillAsSaid(actor.get(), by);", kill);
+	const auto health = SourceTree::Read(*root / "src" / "game" / "NpcSyncHealth.cpp");
+	const auto kill = health.find("\t\tvoid KillCopy(");
+	const auto ends = health.find("EndFlight(actor.get());", kill);
+	const auto dies = health.find("KillAsSaid(actor.get(), by);", kill);
 	CHECK(kill != std::string::npos && dies != std::string::npos && ends < dies);
 }

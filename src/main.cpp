@@ -984,6 +984,9 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	if constexpr (sizeof(SKYRIMCOOP_BUILD_LABEL) > 1) {
 		logs::info("SkyrimCoop build {}", SKYRIMCOOP_BUILD_LABEL);
 	}
+#ifdef SKYRIMCOOP_COMPARE_RULES
+	logs::warn("SkyrimCoop: this build compares rules (xmake.lua, compare_rules): for testing, never for players");
+#endif
 	if (a_skse->IsEditor()) {
 		logs::info("This is the Creation Kit, not the game. Not loaded.");
 		return false;

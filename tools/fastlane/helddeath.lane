@@ -1,0 +1,42 @@
+# One only a player may kill, whose death a quest's script holds back (StartDeferredKill), lives through a friend's killing blow, as it does
+# in the game's own fights, and dies when the script lets go (docs/DESIGN.md, "NPC health and deaths"; CopyHealth::KillsPastAlias). As
+# protectedblow, with the hold put on by the developer channel, which calls what the script's two functions call. About a minute.
+#   tools\fastlane\fastlane.ps1 helddeath
+# Stand anywhere: the lane jumps to Riverwood's inn (set-up) and moves one of the Alik'r there. Do not save, load a save after it.
+title a death a script holds back is held through a friend's killing blow
+
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console tgm -- set-up: our player lives through a fight
+dev console 00055FB3.enable -- set-up: his quest has not brought him yet
+dev console 00055FB3.moveto player -- set-up: an Alik'r warrior, protected on his record
+dev console 00055FB3.tai -- set-up: his AI off, or he walks out of the inn (seen: a hold on his death ends as he unloads)
+expect engine 00055FB3 3d == 1 20
+bot friend --radius 60 --seconds 25 --do '10:hit:55FB3:5000:power:killing'
+wait until bot:friend 'welcomed as player 2' 15
+wait 4
+dev npcs 00055FB3
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive
+dev npcs holddeath 00055FB3 on -- set-up: as his quest's script would
+expect reply 'holddeath on: '
+
+step held
+need game
+wait until game 'NPCs: 00055FB3, which only a player may kill, lives on: a script holds its death back' 20
+wait until game 'NPCs: player 2.s hit 1 on 00055FB3' 2
+dev npcs holddeath 00055FB3 say
+wait 3
+dev npcs 00055FB3
+expect engine 00055FB3 dead == 0 1 -- alive (engine state)
+dev npcs holddeath 00055FB3 off -- the script lets go: the kill that waits is done
+expect reply 'holddeath off: waiting=0 .*before: waiting=[2-9]' -- a kill waited, and nothing holds it now
+dev npcs holddeath 00055FB3 say
+wait 2
+dev npcs holddeath 00055FB3 say
+expect engine 00055FB3 dead == 1 1 -- dead (engine state)
+expect exit bot:friend 0
+wait until game 'Players: player 2 left' 10

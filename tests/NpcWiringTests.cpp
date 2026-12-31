@@ -69,15 +69,16 @@ namespace
 		// Nobody's kill is noted before a placed copy's kill, which returns.
 		{ "void KillHook(", "nobodys.Add(a_this->GetFormID(),Clock::now());}}if(a_this&&placedCopyIds.Contains(a_this->GetFormID())" },
 		// What a script's kill still owes goes from one actor that shows the NPC to the next.
-		{ "void TakeAwaySpawn(", "held.Away(a_copy.actorId,{a_key.id,a_key.spawner});}CopyHealth::IdGone(a_copy.actorId," },
-		{ "void Scan(", "npc.deathOwed=deathOwed;" },
+		{ "void TakeAwaySpawn(", "HeldIdGone(a_copy.actorId,a_copy.OldBody()?nullptr:&a_key);" },
+		{ "void HeldIdGone(", "if(a_key){held.Away(a_id,{a_key->id,a_key->spawner});}CopyHealth::IdGone(a_id," },
+		{ "void NoteLoaded(", "npc.deathOwed=deathOwed;" },
 		{ "void Scan(", "leftBehind.ScanDone();" },
 		// One place for each NPC (src/game/PlaceRules.h).
-		{ "void Scan(", "if(!found.contains(it->first)){GoesAway(it->first,it->second);" },
+		{ "void ForgetUnseen(", "if(!found.contains(it->first)){GoesAway(it->first,it->second);" },
 		{ "void Frame(", "TendPlaces(now,here);Scan(now);TendAway(a_send,now,friends);" },
 		{ "void Frame(", "if(!loaded.contains(key)&&!away.contains(key)&&" },
 		{ "void States(", "if(newer&&!npc.key.IsSpawn()&&(places.size()<Protocol::MAX_NPCS||places.contains(npc.key))){places[npc.key].Said(npc.state,a_msg.runner,now,hours);}" },
-		{ "void SendClaims(", "facts.sent=sentHere.contains(key);" },
+		{ "NpcRules::Facts ClaimFacts(", "facts.sent=sentHere.contains(key);" },
 		{ "bool FreeToGo(", "!Followers::IsFollower(a_key.id)" },
 		{ "bool FreeToGo(", "!a_actor->IsDead()" },
 		{ "bool FreeToGo(", "!a_actor->IsInCombat()&&!a_actor->AsActorState()->IsBleedingOut()" },
@@ -99,14 +100,18 @@ namespace
 		{ "void TendHomes(", "facts.free=!talk&&FreeToGo(Key{id,0},own,now);" },
 		{ "void WriteCoSave(", "PlaceRules::WriteHomes(homes.homes)" },
 		{ "void TendPlaces(", "SetRest(key.id,own,word.Rests(facts.owner,!stands.on||stands.has3D||stands.attached||stands.attaching," },
-		{ "void Clear(", "WakeAll();" },
-		{ "void ForgetWorld(", "WakeAll();" },
+		{ "void WakeHomes(", "WakeAll();" },
+		{ "void Clear(", "WakeHomes();" },
+		{ "void ForgetWorld(", "WakeHomes();" },
 		{ "void WakeForSave(", "rested.insert(stops.Now().begin(),stops.Now().end());}WakeAll();std::scoped_lockl{stopsLock};restAgain=std::move(rested);" },
 		{ "void BeforeSave(", "WakeForSave();" },
-		{ "void Frame(", "again.swap(restAgain);}for(constautoid:again){SetRest(id,nullptr,true);}" },
+		{ "void Frame(", "RestAgain();" },
+		{ "void RestAgain(", "again.swap(restAgain);}for(constautoid:again){SetRest(id,nullptr,true);}" },
 		{ "void RevertCoSave(", "homes.homes.clear();" },
 		{ "void RevertCoSave(", "stops.Forget();" },
-		{ "void ForgetWorld(", "word.World(owner!=owners.end()&&owner->second!=ourId);" },
+		{ "void ForgetWorld(", "PlacesWorldGone();" },
+		{ "void Clear(", "ClearPlaces();" },
+		{ "void PlacesWorldGone(", "word.World(owner!=owners.end()&&owner->second!=ourId);" },
 		{ "void TendPlaces(", "if(!MovedAsCopy(key)&&" },
 		{ "void TendPlaces(", "else{placeOwed.insert(key);}" },
 		{ "void SendClaims(", "if(facts.owner==NpcRules::Owner::kNobody&&placeOwed.contains(key)){continue;}constautoask=" },
@@ -127,8 +132,8 @@ namespace
 		{ "void Scan(", "if(FormIds::IsRuntime(id)||ourHorse){" },
 		// Borrowing: ours isn't run here while a friend rides it, one given back is nobody's and said gone, the one lent to us is ours to say.
 		{ "void Scan(", "if(givenBack.contains(id)||Horses::IsLent(id)){continue;}" },
-		{ "void Scan(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
-		{ "void Scan(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
+		{ "bool SharesMade(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
+		{ "void ForgetUnseen(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
 		{ "void TendCopies(", "constautohorseIs=key.IsSpawn()?HorseRules::CopyWhile(Horses::LentTo(key),ourId):HorseRules::CopyIs::kShown;" },
 		{ "void PlaceOrTakeAway(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
 		{ "bool LetMadeGo(", ".known=!Horses::Friends(key)&&" },
@@ -140,7 +145,7 @@ namespace
 		{ "void OurIdGone(", "Minds::SpawnGone({a_id,ourId});" },
 		{ "void EndedSince(", "OurIdGone(a_key.id);" },
 		{ "void TendOurMade(", "if(gone){theDead.Ended(Key{it->first,ourId});OurIdGone(it->first);}" },
-		{ "void Scan(", "deletedSpawns.insert(it->first);theDead.Ended(it->first);OurIdGone(it->second.id);" },
+		{ "void ForgetUnseen(", "deletedSpawns.insert(it->first);theDead.Ended(it->first);OurIdGone(it->second.id);" },
 		{ "void Owners(", "for(constauto&key:a_msg.gone){if(key.spawner==ourId){continue;}health.erase(key);Minds::SpawnGone(key);" },
 		{ "void Mades(", "Minds::SpawnGone(made.key);LootSync::SpawnGone(made.key);" },
 		{ "bool Install()", "scriptsHooked=VtableHook::Slot<ScriptsFn>(RE::VTABLE_SkyrimVM[SCRIPTS_SINK].address(),1,&ScriptsHook," },
@@ -151,7 +156,12 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp"));
+	std::string code;  // every file of NpcSync's: which of them a function stands in is not asked
+	for (const auto& entry : std::filesystem::directory_iterator(*root / "src" / "game")) {
+		if (entry.path().extension() == ".cpp" && entry.path().stem().string().starts_with("NpcSync")) {
+			code += SourceTree::WithoutComments(SourceTree::Read(entry.path()));
+		}
+	}
 	for (const auto& call : CALLS) {
 		Test::Checked();
 		if (!Body(code, call.in).contains(call.what)) {
@@ -167,6 +177,28 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 	const auto scenes = file("Scenes.cpp");
 	CHECK(Body(scenes, "void Heard(").contains("if(active){elsewhere.Heard(a_msg.scene,a_msg.what);}"));
 	CHECK(Body(scenes, "void Clear(").contains("elsewhere.Clear();"));
+}
+
+TEST("npc wiring: the old text of a rule is asked in a build for testing alone")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::istringstream text{ SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp") + SourceTree::Read(*root / "src" / "game" / "NpcSyncCopies.cpp") };
+	bool               inside = false;
+	int                uses = 0;
+	for (std::string line; std::getline(text, line);) {
+		if (line.starts_with("#ifdef SKYRIMCOOP_COMPARE_RULES")) {
+			inside = true;
+		} else if (line.starts_with("#endif") || line.starts_with("#else")) {
+			inside = false;
+		} else if (line.contains("NpcPlaceOld") || line.contains("OldPlaces::") || line.contains("ComparePlaces(")) {
+			++uses;
+			CHECK(inside);
+		}
+	}
+	CHECK(uses == 3);
+	CHECK(SourceTree::Read(*root / "xmake.lua").contains("option(\"compare_rules\")\n    set_default(false)"));
+	CHECK(SourceTree::Read(*root / "tools" / "package.ps1").contains(" --compare_rules=n "));
 }
 
 TEST("held wiring: what a thing that holds an item does near it is no use's effect, nor its state a puzzle piece's")
@@ -208,13 +240,15 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	// The way back is one body's: the next stand-in starts without it.
 	CHECK(Body(read("RemotePlayers.cpp"), "void TakeAway(std::uint32_t").contains("a_remote.handBack={};"));
 	CHECK(Body(read("RemotePlayers.cpp"), "void ForgetStandIns(").contains("remote.handBack={};"));
-	const auto copies = Body(read("NpcSync.cpp"), "bool UpdateCopy(");
-	CHECK(copies.contains("left=copy.handBack.Took();"));
-	CHECK(copies.contains("if(left){Pairs::NoteHandBack(a_actor,*left);}"));
-	CHECK(copies.contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
-	CHECK(copies.contains("place=copy.handBack.Next("));
-	CHECK(copies.contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},a_actor->GetPosition(),"));
-	CHECK(copies.contains("a_actor->SetHeading(Numbers::Angle(heading,"));
+	const auto npcs = read("NpcSync.cpp");
+	const auto drawing = Body(npcs, "bool TakeDrawing(");
+	const auto put = Body(npcs, "void PutCopy(");
+	CHECK(drawing.contains("left=copy.handBack.Took();"));
+	CHECK(Body(npcs, "bool UpdateCopy(").contains("if(left){Pairs::NoteHandBack(a_actor,*left);}"));
+	CHECK(Body(npcs, "void DropActions(").contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
+	CHECK(drawing.contains("place=copy.handBack.Next("));
+	CHECK(put.contains("a_actor->SetPosition(Numbers::Point(RE::NiPoint3{sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},a_actor->GetPosition(),"));
+	CHECK(put.contains("a_actor->SetHeading(Numbers::Angle(heading,"));
 }
 
 TEST("house wiring: whose the houses are is said anew each time our game comes into the session's world")
@@ -476,7 +510,7 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
-	const auto npcs = read("NpcSync.cpp");
+	const auto npcs = read("NpcSync.cpp") + read("NpcSyncCopies.cpp") + read("NpcSyncOurs.cpp");
 	const auto away = Body(npcs, "void TakeAwaySpawn(");
 	// Only one the game says has ended is let go of; the id it asks after is the copy's, by the engine's own two questions.
 	CHECK(away.contains(".held=IdHeld(a_copy.actorId)})==CopyBack::Went::kEnded){"));
@@ -486,16 +520,20 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	CHECK(away.find("constboolbare=") < away.find("a_copy.asBody=false;"));
 	CHECK(away.contains("RemotePlayers::TakeOut(actor.get(),a_copy.placedAt,bare);"));
 	CHECK(npcs.contains("copy.takenUp = copy.takenUp && !mirror;"));
-	CHECK(npcs.contains("want && !actor && !comes && a_now >= copy.placeAfter"));
+	// Whether one is placed or taken away is NpcRules::WhatToPlace's (NpcPlaceTests.cpp): it is told of the wait, and of one that comes back.
+	const auto places = Body(npcs, "void PlaceOrTakeAway(");
+	for (const auto fact : { ".want=want,", ".here=actor!=nullptr,", ".mayPlace=a_now>=copy.placeAfter,", ".comesBack=comes,", ".bodyBack=copy.bodyBack,", ".takenUp=copy.takenUp,",
+			 "constautowhat=NpcRules::WhatToPlace(facts);", "switch(what){" }) {
+		CHECK(places.contains(fact));
+	}
 	CHECK(npcs.contains("RemotePlayers::TakeOut(actor, a_now, bare);"));
 	CHECK(!npcs.contains("RemotePlayers::TakeOut(actor, a_now);"));  // one just placed: it says whether with scripts
 	// A far one placed at its runner's is moved into the cell under it as soon as that may be, not asked once.
 	CHECK(npcs.contains("it->second.cellOwed = waits;"));
 	CHECK(npcs.contains("if (copy.cellOwed && a_now >= copy.nextCellCheck) {"));
 	CHECK(npcs.contains("(it->second.mirror || it->second.cellOwed)"));
-	CHECK(npcs.contains("copy.bodyBack, copy.takenUp))"));
 	CHECK(Body(npcs, "void Scan(").contains("||RemotePlayers::IsPutBy(id)){continue;"));
-	CHECK(Body(npcs, "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
+	CHECK(Body(read("NpcSyncParts.h"), "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
 	CHECK(Body(npcs, "void ForgetWorld(").contains("copy.NoBody();"));
 	CHECK(npcs.contains("copy.leftId = 0;"));
 	const auto up = Body(npcs, "bool TakeUp(");
@@ -569,7 +607,7 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	const auto players = read("RemotePlayers.cpp");
 	CHECK(Body(players, "bool LetMagic(").contains("if(harmful&&caster&&target&&Allies::IsFriends(caster->GetFormID())&&EffectHolds(*a_data.effect,target,caster)){StandInPeace::Struck(caster,target);}"));
 	CHECK(Body(players, "bool EffectHolds(").contains("holds(a_effect.baseEffect->conditions))&&holds(a_effect.conditions);"));
-	CHECK(Body(read("NpcSync.cpp"), "void Raised(").contains("Allies::LookSoon();"));
+	CHECK(Body(read("NpcSyncRaised.cpp"), "void Raised(").contains("Allies::LookSoon();"));
 	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));
 }
 
@@ -653,7 +691,7 @@ TEST("figure wiring: a figure still standing in the shared world is nobody there
 	const auto friends = read("RemotePlayers.cpp");
 	// The scan of the NPCs passes over whatever is ours: a figure left out of that would be said to the friends as an NPC made here.
 	CHECK(Body(friends, "bool IsOurs(").contains("||ghosts.contains(actor)"));
-	CHECK(read("NpcSync.cpp").contains("RemotePlayers::IsOurs(actor.get()) || RemotePlayers::IsPutBy(id)"));
+	CHECK(read("NpcSyncOurs.cpp").contains("RemotePlayers::IsOurs(actor.get()) || RemotePlayers::IsPutBy(id)"));
 	const auto pings = read("Pings.cpp");
 	CHECK(Body(pings, "bool ShowsNobody(").contains("RemotePlayers::IsOurs(actor)&&RemotePlayers::PlayerOf(actor)==0"));
 	CHECK(Body(pings, "ActorsNear(const RE::Actor*").contains("!ShowsNobody(a_actor.get())"));

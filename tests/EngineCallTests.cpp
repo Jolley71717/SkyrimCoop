@@ -18,7 +18,7 @@ namespace
 	struct Banned
 	{
 		std::string_view call;
-		std::string_view file;  // only in this file; empty: anywhere
+		std::string_view file;  // only in files whose names begin so; empty: anywhere
 		std::string_view instead;
 	};
 
@@ -30,7 +30,7 @@ namespace
 		Banned{ "GetTintList(", "", "GetPlayerRuntimeData()'s overlayTintMasks, else its tintMasks" },
 		// An actor's Disable is a task run a frame later. A load begun before that unloads the actor, and the task crashed.
 		Banned{ "->Disable()", "RemotePlayers.cpp", "DisableNow" },
-		Banned{ "->Disable()", "NpcSync.cpp", "RemotePlayers' graveyard" },
+		Banned{ "->Disable()", "NpcSync", "RemotePlayers' graveyard" },
 		// By its code, no crash of a game is known to be its: it takes a count of the body's 3D and gives it back, and would delete one on its way out a second time.
 		// The library hands the handle over by value, the game reads it as an address: it crashed a game.
 		Banned{ "SetLastRiddenMount(", "", "SetLastRidden in Horses.cpp" },
@@ -46,7 +46,7 @@ namespace
 		for (int number = 1; std::getline(lines, line); ++number) {
 			const std::string_view code = std::string_view{ line }.substr(0, line.find("//"));
 			for (const auto& banned : BANNED) {
-				if ((banned.file.empty() || banned.file == a_file) && code.contains(banned.call)) {
+				if (a_file.starts_with(banned.file) && code.contains(banned.call)) {
 					out.push_back("line " + std::to_string(number) + ": " + std::string{ banned.call } + " (use " + std::string{ banned.instead } + ")");
 				}
 			}

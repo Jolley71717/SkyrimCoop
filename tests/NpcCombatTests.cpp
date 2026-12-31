@@ -2020,6 +2020,42 @@ TEST("copy health: one only a player may kill dies by a friend's stand-in as the
 	CHECK(CopyHealth::OnSaidKill(true, false, false) == SK::kPlain);
 }
 
+TEST("copy health: a kill goes past an alias's protection, never past a hold on the death nor on a child")
+{
+	constexpr std::uint8_t engines = 0;
+	for (const bool blow : { true, false }) {
+		CHECK(CopyHealth::KillsPastAlias(false, blow, 0, engines, false));
+		CHECK(CopyHealth::KillsPastAlias(false, blow, 0, CopyHealth::SCRIPTS_HOLD, false));  // whose it was stays written, the hold is over
+		CHECK(!CopyHealth::KillsPastAlias(true, blow, 0, engines, false));                    // dead already
+		CHECK(!CopyHealth::KillsPastAlias(false, blow, 2, CopyHealth::SCRIPTS_HOLD, false));
+		CHECK(!CopyHealth::KillsPastAlias(false, blow, 0, engines, true));
+	}
+	CHECK(!CopyHealth::KillsPastAlias(false, true, 2, engines, false));  // a dragon hit in the air comes down first
+	CHECK(CopyHealth::KillsPastAlias(false, false, 2, engines, false));  // the session has it dead: now
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncKills.cpp"));
+	const auto said = code.find("void KillAsSaid(");
+	REQUIRE(said != std::string::npos);
+	const auto asked = code.find("const bool again = CopyHealth::KillsPastAlias(a_actor->IsDead(), a_blow, hold.waiting, hold.whose, a_actor->IsChild());", said);
+	const auto killed = code.find("if (again) {\n\t\t\t\t\ta_actor->KillImmediate();", said);
+	CHECK(asked != std::string::npos);
+	CHECK(killed != std::string::npos);
+	CHECK(asked < killed);
+	const auto first = code.find("KillImmediate();", said);
+	CHECK(first != std::string::npos);
+	CHECK(code.find("KillImmediate();", first + 1) == std::string::npos);
+	const auto health = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
+	const auto plays = health.find("bool MoveStillPlays(");
+	REQUIRE(plays != std::string::npos);
+	const auto move = health.find("if (!Pairs::KillForMove(actor.get(), by) && kill.by != 0 && !EssentialNow(actor.get())) {", plays);
+	const auto then = health.find("KillAsSaid(actor.get(), by);", plays);
+	CHECK(then < health.find("\n\t\t}\n", plays));  // in this function, not a later one's
+	CHECK(move != std::string::npos);
+	CHECK(then != std::string::npos);
+	CHECK(move < then);
+}
+
 TEST("copy health: only a script's run that took an NPC's protection off and then killed it is an essential one's kill")
 {
 	using CopyHealth::ScriptLifts;
@@ -2416,10 +2452,13 @@ TEST("copy health: an NPC kept from a friend leaves nothing noted of its kills u
 	// Taken out for a save: what it owes is its next copy's, and is passed on before the copy forgets the id.
 	const auto twin = between(save, "if (adopted.contains(copy.actorId)) {", "copy.actorId = 0;");
 	CHECK(twin.contains("if (!copy.OldBody()) {"));
-	CHECK(twin.contains("held.Away(copy.actorId, { key.id, key.spawner });"));
-	CHECK(between(save, "for (const auto& [id, kept] : adopted) {", "adopted.clear();").contains("OurIdGone(id);"));
+	CHECK(twin.contains("HeldAway(copy.actorId, key);"));
+	CHECK(save.contains("AdoptedGoForSave();"));
+	const auto made = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncMade.cpp"));
+	const auto goes = between(made, "std::size_t AdoptedGoForSave()", "\n\t\t}\n");
+	CHECK(between(goes, "for (const auto& [id, kept] : adopted) {", "adopted.clear();").contains("OurIdGone(id);"));
 	// Left our loaded world.
-	CHECK(between(code, "adopted.erase(adoptedIt);", "it = ourMade.erase(it);").contains("OurIdGone(it->first);"));
+	CHECK(between(made, "adopted.erase(adoptedIt);", "it = ourMade.erase(it);").contains("OurIdGone(it->first);"));
 }
 
 TEST("copy health: nothing noted of the kills of one that is gone is the next one's under its id")
@@ -2525,7 +2564,7 @@ TEST("npc combat rules: nothing is said of the health of one that lives here and
 	// So it is asked after a raise this game saw has ended the death, and before its health is said.
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
 	const auto fates = code.find("void SendFates(");
 	REQUIRE(fates != std::string::npos);
 	const auto raised = code.find("SharedRolls::Lives(key.id);", fates);
@@ -2669,7 +2708,7 @@ TEST("npc combat rules: a stage's word decides over the body seen to rise here")
 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp"));
 	CHECK(code.contains("raisedHere = CopyHealth::RaisedOnPurpose(raisedHere, counts, shared);"));
 	CHECK(code.contains("raises.Told(npc.id, actor->IsDead(), reanimated, sessionDead.contains(key), a_now);"));
 }
@@ -2751,11 +2790,12 @@ TEST("npc combat rules: a stage's raise ends the session's death; a friend's sta
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
-	CHECK(code.contains("theDead.RaisedBy(key, *word, shared)"));
-	CHECK(code.contains("raises.Died(death.key.id, Clock::now());"));
-	CHECK(code.contains("theDead.Rose(npc.key);"));
-	CHECK(code.contains("theDead.Said(death, a_now);"));
-	CHECK(code.contains("SharedRolls::SessionLife(death.key.id), Clock::now())"));
+	const auto health = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
+	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp")).contains("theDead.RaisedBy(key, *word, shared)"));
+	CHECK(health.contains("raises.Died(death.key.id, Clock::now());"));
+	CHECK(health.contains("theDead.Rose(npc.key);"));
+	CHECK(health.contains("theDead.Said(death, a_now);"));
+	CHECK(health.contains("SharedRolls::SessionLife(death.key.id), Clock::now())"));
 	CHECK(code.contains("raises.Asked(a_id, a_quest, a_friends, Clock::now(), a_heard);"));
 	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp")).contains("whose != KeepRules::Whose::kOurs, whose.heard);"));
 	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp")).contains("step->want.nearAtStep, step->want.came);"));

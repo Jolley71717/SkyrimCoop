@@ -232,18 +232,20 @@ TEST("fights: the game's side asks these rules where it has to")
 	if (!root) {
 		return;
 	}
-	const auto npcs = Packed(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto npcs = Packed(SourceTree::Read(*root / "src/game/NpcSyncOurs.cpp"));
+	const auto healths = Packed(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
+	const auto kills = Packed(SourceTree::Read(*root / "src/game/NpcSyncKills.cpp"));
 	const auto session = Packed(SourceTree::Read(*root / "src/net/Session.cpp"));
 	const auto start = Packed(SourceTree::Read(*root / "src/main.cpp"));
 	const auto has = [](const std::string& a_in, std::string_view a_what) { return a_in.find(a_what) != std::string::npos; };
 	CHECK(has(npcs, "facts.ledThere=facts.fighting&&!ledHere&&facts.owner==NpcRules::Owner::kOther&&FightRules::StaysInFight("));
 	CHECK(has(npcs, "||ledHere;"));
-	CHECK(has(npcs, "FightRules::BlowLands(NativeRefusesKill(actor.get()),script)"));
+	CHECK(has(healths, "FightRules::BlowLands(NativeRefusesKill(actor.get()),script)"));
 	// A kill by the session's word ends what holds the copy's death back first, so its killer stays named.
-	CHECK(has(npcs, "EndDeferredKill(actor.get());ActionLog::Did(\"kill\",actor);KillAsSaid(actor.get(),by);"));
+	CHECK(has(healths, "EndDeferredKill(actor.get());ActionLog::Did(\"kill\",actor);KillAsSaid(actor.get(),by);"));
 	CHECK(has(npcs, "EndDeferredKill(actor.get());if(tries%2==1){"));
-	CHECK(has(npcs, "high->unk2F8=1;"));  // no kill in our own player's name
-	CHECK(has(npcs, "end(a_actor,CopyHealth::SCRIPTS_HOLD);"));
+	CHECK(has(kills, "middleHigh->unk2F8=1;"));  // no kill in our own player's name
+	CHECK(has(kills, "end(a_actor,CopyHealth::SCRIPTS_HOLD);"));
 	CHECK(session.find("NpcSync::Frame(") < session.find("Fights::Frame()"));
 	CHECK(has(session, "Fights::Clear();"));
 	const auto fights = Packed(SourceTree::Read(*root / "src/game/Fights.cpp"));

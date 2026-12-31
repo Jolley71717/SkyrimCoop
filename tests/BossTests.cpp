@@ -147,7 +147,7 @@ TEST("bosses: the look goes on without a session, and only where our game runs h
 	const auto frame = main.find("void OnFrame()");
 	CHECK(frame != std::string::npos && main.find("Bosses::Tend();", frame) != std::string::npos);
 	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
-	CHECK(npcs.find("(actor->IsInCombat() || Bosses::AtRefuge(actor.get()))") != std::string::npos);
+	CHECK(SourceTree::Read("src/game/NpcSyncOurs.cpp").find("(actor->IsInCombat() || Bosses::AtRefuge(actor.get()))") != std::string::npos);
 	const auto runs = npcs.find("bool RunsHere(");
 	CHECK(runs != std::string::npos && npcs.substr(runs, 400).find("owner != owners.end() && owner->second == ourId") != std::string::npos);
 	const auto bosses = SourceTree::Read("src/game/Bosses.cpp");
@@ -250,7 +250,7 @@ TEST("bosses: a friend's blow is given as the player's where he is run, and to t
 	CHECK(body.find("!NpcSync::RunsHere(a_actor)") != std::string::npos);
 	CHECK(body.find("!known->calls") != std::string::npos);
 	CHECK(body.find("DispatchMethodCall2(script->GetHandle(), RE::BSFixedString{ type.c_str() }, \"OnHit\"") != std::string::npos);
-	CHECK(SourceTree::Read("src/game/NpcSync.cpp").find("if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {") != std::string::npos);
+	CHECK(SourceTree::Read("src/game/NpcSyncHealth.cpp").find("if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {") != std::string::npos);
 }
 
 TEST("bosses: a script on a quest's alias does it to whoever is in the alias")
@@ -380,7 +380,7 @@ TEST("bosses: the game's side asks only of what takes him away, before anything 
 	CHECK(bosses.find("BossRules::Aged(one.age, now - sparesSeen, ui && ui->GameIsPaused())") != std::string::npos);
 	const auto pex = SourceTree::Read("src/game/PexRead.h");
 	CHECK(pex.find("*a_truth = truth != 0 ? 1 : 0;") != std::string::npos);
-	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
-	CHECK(npcs.find(".doubled = there && Bosses::IsDouble(") != std::string::npos);
+	const auto npcs = SourceTree::Read("src/game/NpcSyncOurs.cpp");
+	CHECK(SourceTree::Read("src/game/NpcSyncCopies.cpp").find(".doubled = there && Bosses::IsDouble(") != std::string::npos);
 	CHECK(npcs.find("Fights::Led(actor.get()) || Bosses::Shaped(actor.get())") != std::string::npos);
 }

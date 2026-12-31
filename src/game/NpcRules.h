@@ -1147,6 +1147,85 @@ namespace NpcRules
 		return a_fromOurPlayer && *a_fromOurPlayer <= BODY_PLACED_WITHIN && a_overLoadedCell;
 	}
 
+	// What a copy that only we can show an NPC by needs now (NpcSync::PlaceOrTakeAway), and all that is asked for it.
+	enum class Placing
+	{
+		kNothing,
+		kPlace,       // alive, at its runner's last state
+		kPlaceBody,   // the body it left, where it lay
+		kForgetBody,  // that body never comes back: more was taken from it, or put into it, than is remembered for a new one
+		kTakeAway,
+	};
+	[[nodiscard]] constexpr std::string_view PlacingName(Placing a_what)
+	{
+		switch (a_what) {
+		case Placing::kNothing:
+			return "nothing";
+		case Placing::kPlace:
+			return "place";
+		case Placing::kPlaceBody:
+			return "place its body";
+		case Placing::kForgetBody:
+			return "forget its body";
+		case Placing::kTakeAway:
+			return "take away";
+		}
+		return "?";
+	}
+	struct PlaceFacts
+	{
+		bool want = false;       // it is to be shown alive (PlacesLiving, and not a horse that is lent)
+		bool spawn = false;      // its key names a spawner
+		bool loadOrder = false;  // OfLoadOrder
+		Mode mode = Mode::kMirror;
+		bool here = false;           // an actor shows it here
+		bool horseHeld = false;      // lent to us: the answer to our asking takes it up (HorseRules::CopyIs::kHeld)
+		bool scriptsHooked = false;  // a copy can be placed without its base's scripts (TakesScripts)
+		// To place it. The two that ask the game are asked only while no actor shows it.
+		bool        mayPlace = false;    // the wait after the last one is over
+		std::size_t placing = 0;         // how many were placed this tick already (PLACED_A_TICK)
+		bool        made = false;        // one of the load order: its base is an NPC of this game's
+		bool        overLoaded = false;  // its runner's place for it is in a cell that is loaded here
+		bool        changed = false;     // it is something else in its runner's game (WhoShows)
+		bool        oursComing = false;  // Ours::coming
+		bool        comesBack = false;   // the copy it had is made again with its cell (CopyBack::Awaited)
+		// The body it left.
+		bool                 bodyOwed = false;  // OwesBody
+		bool                 hasBase = false;
+		bool                 cutShort = false;  // LootRules::SpawnBook::Cut
+		std::optional<float> bodyFrom;          // how far from our player it lay; none: in another space
+		bool                 bodyOverLoaded = false;
+		// To take it away.
+		bool                           keepBody = false;  // KeepsSpawnBody
+		bool                           bodyLies = false;  // it is dead here, and a friend's game made it
+		std::optional<Clock::duration> sinceState;        // since its runner's last state; none: there is none
+		Clock::duration                placedFor{};
+		bool                           bodyBack = false;  // SpawnLeaves
+		bool                           takenUp = false;
+	};
+	[[nodiscard]] constexpr Placing WhatToPlace(const PlaceFacts& a_facts)
+	{
+		const auto& f = a_facts;
+		if (f.want) {
+			const bool ground = f.scriptsHooked && f.overLoaded;
+			const bool can = f.spawn ? !f.comesBack && (!f.loadOrder || ground) :
+			                           f.made && !f.changed && !f.oursComing && f.placing < PLACED_A_TICK && ground;
+			return !f.here && f.mayPlace && can ? Placing::kPlace : Placing::kNothing;
+		}
+		if (f.bodyOwed && f.spawn && f.cutShort) {
+			return Placing::kForgetBody;
+		}
+		if (!f.here) {
+			// Placed alive, with no scripts, and killed at once by its runner's word (NpcSync, TendCopyHealth's kKill).
+			const bool can = f.bodyOwed && f.hasBase && !f.changed && !f.oursComing && f.mayPlace && f.scriptsHooked && f.placing < PLACED_A_TICK;
+			return can && PlacesBody(f.bodyFrom, f.bodyOverLoaded) ? Placing::kPlaceBody : Placing::kNothing;
+		}
+		// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon would be nobody's here.
+		// A made NPC's body stays (its runner sends no states of a body).
+		const bool stays = f.keepBody || f.bodyLies || f.horseHeld || (f.sinceState && PlacedWaits(f.spawn, f.mode, *f.sinceState));
+		return !stays && SpawnLeaves(f.mode, f.placedFor, f.bodyBack, f.takenUp) ? Placing::kTakeAway : Placing::kNothing;
+	}
+
 	// Whether a copy no other game runs goes now: one run here now goes (our NPC shows it), one nobody runs goes once its
 	// last state is old (kept a short while meanwhile, its own AI showing it, until another game takes it), and a spawn
 	// its runner said gone (a_gone, above) goes at once; a body kept (KeepsSpawnBody) stays.

@@ -1,0 +1,31 @@
+# One only a player may kill (the Protected flag), which our game runs, dies of a friend's own killing blow: the friend is a player, though
+# their stand-in is none to the engine (+674030), and it only went down on its knees. Its killer stays the friend. About a minute.
+#   tools\fastlane\fastlane.ps1 protectedblow
+# Stand anywhere: the lane jumps to Riverwood's inn (set-up) and moves one of the Alik'r there. Do not save, load a save after it.
+title one only a player may kill dies of a friend's own blow
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console tgm -- set-up: our player lives through a fight
+dev console 00055FB3.enable -- set-up: his quest has not brought him yet
+dev console 00055FB3.moveto player -- set-up: an Alik'r warrior, protected on his record
+dev console 00055FB3.tai -- set-up: his AI off, or he walks out of the inn (seen: a hold on his death ends as he unloads)
+expect engine 00055FB3 3d == 1 20
+bot friend --radius 60 --seconds 25 --do '10:hit:55FB3:5000:power:killing'
+wait until bot:friend 'welcomed as player 2' 15
+wait 4
+dev npcs 00055FB3
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive
+
+step dies
+need game
+wait until game 'NPCs: 00055FB3, which only a player may kill, killed as the session has it: dead=true' 20 -- by the blow, no later try
+wait until game 'NPCs: player 2.s hit 1 on 00055FB3 applied' 2
+expect engine 00055FB3 dead == 1 1 -- dead (engine state)
+wait until game 'NPCs: 00055FB3 died here \(killer: player 2' 5 -- the friend's kill
+expect game none '00055FB3.* left it alive here: health'
+expect exit bot:friend 0
+wait until game 'Players: player 2 left' 10

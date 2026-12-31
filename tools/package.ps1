@@ -74,6 +74,7 @@ $env:SKYRIMCOOP_LABEL = "$Label $sha".Trim()
 # --vs=2022: the Visual Studio CONTRIBUTING.md names, not whichever newer one is also installed. xmake
 # doesn't refuse one that is missing (it configures with another), so it is looked for first.
 # --skyrim_vr=n --skse_patch_safety=n: the library's options this project builds without (xmake.lua).
+# --compare_rules=n: xmake keeps what this folder was last configured with, and that may have been a testing build.
 # Its output is kept for a failure; Windows PowerShell 5.1 would stop at xmake's first line on stderr.
 if (-not (Find-VisualStudio '[17.0,18.0)')) {
 	throw ("Visual Studio 2022 with its C++ tools is not installed. Install Visual Studio 2022 (or its Build Tools) " +
@@ -82,7 +83,7 @@ if (-not (Find-VisualStudio '[17.0,18.0)')) {
 $preference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
-	$configOutput = @(xmake config -P . -p windows -a x64 --vs=2022 -m $Mode --skyrim_vr=n --skse_patch_safety=n -y 2>&1 | ForEach-Object { "$_" })
+	$configOutput = @(xmake config -P . -p windows -a x64 --vs=2022 -m $Mode --skyrim_vr=n --skse_patch_safety=n --compare_rules=n -y 2>&1 | ForEach-Object { "$_" })
 	$configFailed = $LASTEXITCODE
 } finally {
 	$ErrorActionPreference = $preference
