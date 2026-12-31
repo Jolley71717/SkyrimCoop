@@ -249,7 +249,11 @@ namespace NpcSync
 			if (late == PairRules::Late::kKill) {
 				const OnWord             word;  // the friend's kill: no script's, whoever is named
 				RE::NiPointer<RE::Actor> hold;
-				const bool died = Pairs::KillForMove(actor.get(), ActorOfPlayer(kill.by, hold));
+				const auto by = ActorOfPlayer(kill.by, hold);
+				if (!Pairs::KillForMove(actor.get(), by) && kill.by != 0 && !EssentialNow(actor.get())) {
+					KillAsSaid(actor.get(), by);  // one only a player may kill: a friend is one
+				}
+				const bool died = actor->IsDead();
 				logs::info("NPCs: {:08X} outlived player {}'s kill move here: {}", key.id, kill.by, died ? "killed for it" : "its kill was refused");
 			}
 			return false;
@@ -736,7 +740,11 @@ namespace NpcSync
 				const OnWord word;  // the friend's: with no stand-in of theirs here it names no killer, and is still theirs
 				ActionLog::Did("kill", actor);
 				told = HitWord::Kills(actor.get(), by, hit.flags);
-				actor->KillImpl(theirs ? by : nullptr, damage, true, false);  // killed first, so the friend is its killer
+				if (theirs) {
+					KillAsSaid(actor.get(), by, damage);  // killed first, so the friend is its killer; their blow is a player's, for one only a player may kill
+				} else {
+					actor->KillImpl(nullptr, damage, true, false);
+				}
 			}
 			if (damage > 0.0f) {
 				const Damage::OnWord word;          // the friend's, counted in their game

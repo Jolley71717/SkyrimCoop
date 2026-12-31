@@ -464,7 +464,7 @@ namespace NpcSync
 		std::optional<bool>        OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now);
 		void                       EndDeferredKill(RE::Actor* a_actor);
 		std::string                KillEssential(RE::Actor* a_actor, RE::Actor* a_killer, float a_damage);
-		void                       KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by);
+		void                       KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by, float a_damage = 0.0f);
 		NpcRules::Kill             LastKill(RE::FormID a_id);
 		void                       HeldIdGone(RE::FormID a_id, const Key* a_key = nullptr);  // these three: under copyLock or not
 		void                       HeldAway(RE::FormID a_id, const Key& a_key);

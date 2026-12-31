@@ -503,9 +503,9 @@ namespace NpcSync
 			return {};
 		}
 
-		// Kills a_actor, dead by the session's word, by a_by (none: nobody). One only a player may kill dies too
-		// (CopyHealth::OnSaidKill). Inside OnWord.
-		void KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by)
+		// Kills a_actor, dead by the session's word or by a friend's own player's blow, by a_by (none: nobody). One only a player may
+		// kill dies too (CopyHealth::OnSaidKill). Inside OnWord.
+		void KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by, float a_damage)
 		{
 			const auto how = CopyHealth::OnSaidKill(EssentialNow(a_actor), ProtectedNow(a_actor), a_by && a_by->IsPlayerRef());
 			// The kill works the actor's own flags out anew as it starts, from the base record and the aliases (+673F30, called by
@@ -515,7 +515,7 @@ namespace NpcSync
 			if (ofBase) {
 				base->actorData.actorBaseFlags.reset(RE::ACTOR_BASE_DATA::Flag::kProtected);
 			}
-			a_actor->KillImpl(a_by, 0.0f, true, false);
+			a_actor->KillImpl(a_by, a_damage, true, false);
 			if (ofBase) {
 				base->actorData.actorBaseFlags.set(RE::ACTOR_BASE_DATA::Flag::kProtected);
 			}
