@@ -1149,6 +1149,9 @@ namespace QuestRules
 	// is made whatever stage the quest is at here (an end stays). Its shown part only while the quest here is at the
 	// stage the word was read at: a later stage's own script may have withdrawn it (SetObjectiveDisplayed(n, false)),
 	// and the game at that stage did so here too, so it is not shown again from an older word.
+	// The game shows an ended objective by opening it again (SetObjectiveDisplayed sets the state to displayed, +A5F8F0 and
+	// +361D40), so one shown after its end here has that end made again.
+	// Of a completed quest (a_over) nothing is made: the console's commands do nothing to it (+361C70, +361D40).
 	struct ObjectiveMake
 	{
 		bool         show = false;
@@ -1156,12 +1159,17 @@ namespace QuestRules
 		[[nodiscard]] bool Any() const { return show || end != 0; }
 	};
 
-	[[nodiscard]] inline ObjectiveMake ObjectiveToMake(const Entry& a_said, std::uint8_t a_ours, std::uint16_t a_current)
+	[[nodiscard]] inline ObjectiveMake ObjectiveToMake(const Entry& a_said, std::uint8_t a_ours, std::uint16_t a_current, bool a_over)
 	{
 		ObjectiveMake make;
+		if (a_over) {
+			return make;
+		}
 		make.show = QuestBook::Shown(a_said.value) && !QuestBook::Shown(a_ours) && a_said.stage == a_current;
 		if (QuestBook::End(a_ours) == 0) {
 			make.end = QuestBook::End(a_said.value);
+		} else if (make.show) {
+			make.end = QuestBook::End(a_ours);
 		}
 		return make;
 	}
