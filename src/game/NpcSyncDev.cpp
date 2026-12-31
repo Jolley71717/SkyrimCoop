@@ -242,13 +242,13 @@ namespace NpcSync
 		}
 	}
 
-	// npcs holddeath <form id> on|off: its death held back and let go of as a script's StartDeferredKill and EndDeferredKill do it
+	// npcs holddeath <form id> on|off|say: its death held back and let go of as a script's StartDeferredKill and EndDeferredKill do it
 	// (+A03B90, +A03BA0, which call these two with 1), for a lane: no console command does. Let go of with a kill waiting, it dies.
 	std::string HoldDeath(const std::vector<std::string_view>& a_words)
 	{
 		const auto id = a_words.size() == 3 ? FormId(a_words[1]) : std::nullopt;
-		if (!id || (a_words[2] != "on" && a_words[2] != "off")) {
-			return "error: usage: npcs holddeath <form id> on|off";
+		if (!id || (a_words[2] != "on" && a_words[2] != "off" && a_words[2] != "say")) {
+			return "error: usage: npcs holddeath <form id> on|off|say";
 		}
 		const auto actor = RE::TESForm::LookupByID<RE::Actor>(*id);
 		if (!actor || !actor->GetActorRuntimeData().currentProcess) {
@@ -257,8 +257,21 @@ namespace NpcSync
 		using HoldFn = void (*)(RE::Actor*, std::uint8_t);
 		static const REL::Relocation<HoldFn> hold{ REL::RelocationID(37662, 38616) };  // +6CC910; SE +628260
 		static const REL::Relocation<HoldFn> end{ REL::RelocationID(37664, 38618) };   // +6CC950; SE +6282A0
+		// The kills that wait, whose hold it is, whether a kill stands in the engine's queue (+727F20) and in whose name it will be.
+		const auto say = [&] {
+			const auto high = actor->GetActorRuntimeData().currentProcess->middleHigh;
+			const auto killer = actor->GetActorRuntimeData().myKiller.get();
+			return std::format("waiting={} whose={} queued={} killer={:08X} dead={} life={} health={:.0f}", high ? high->unk2F8 : 0,
+				high ? *reinterpret_cast<const std::uint8_t*>(&high->inDeferredKill) : 0, high && high->killQueued ? 1 : 0,
+				killer ? killer->GetFormID() : 0, actor->IsDead() ? 1 : 0, static_cast<std::uint32_t>(actor->AsActorState()->GetLifeState()),
+				actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth));
+		};
+		const auto before = say();
+		if (a_words[2] == "say") {
+			return "holddeath say: " + before;
+		}
 		(a_words[2] == "on" ? hold : end)(actor, CopyHealth::SCRIPTS_HOLD);
-		return std::format("holddeath {}: dead={}", a_words[2], actor->IsDead() ? 1 : 0);
+		return std::format("holddeath {}: {}; before: {}", a_words[2], say(), before);
 	}
 
 	std::string Describe(std::string_view a_args)

@@ -27,9 +27,14 @@ step held
 need game
 wait until game 'NPCs: 00055FB3, which only a player may kill, lives on: a script holds its death back' 20
 wait until game 'NPCs: player 2.s hit 1 on 00055FB3' 2
+dev npcs holddeath 00055FB3 say
 wait 3
 expect engine 00055FB3 dead == 0 1 -- alive (engine state)
 dev npcs holddeath 00055FB3 off -- the script lets go: the kill that waits is done
-expect engine 00055FB3 dead == 1 3 -- dead (engine state)
+expect reply 'holddeath off: waiting=0 .*before: waiting=[2-9]' -- a kill waited, and nothing holds it now
+dev npcs holddeath 00055FB3 say
+wait 2
+dev npcs holddeath 00055FB3 say
+expect engine 00055FB3 dead == 1 1 -- dead (engine state)
 expect exit bot:friend 0
 wait until game 'Players: player 2 left' 10
