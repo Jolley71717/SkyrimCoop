@@ -1,0 +1,10 @@
+0.8.10 plays together with every 0.8 version, but everybody should update, because a fix only works in the game of a player who has it. It can't play with 0.7.x or older versions.
+Fixed: tied to the cart. If you loaded a save while the cart ride of a new game was still going, you stood far from where you had saved, and even travelling brought you straight back. Now you stand where you saved. Skyrim does this by itself, also without this mod, and the mod mends it for everybody.
+Fixed: nobody could get up after a fight. If another co-op mod had left your character unkillable in the save, your friend couldn't help you up and the 45 seconds never ran out. Now both work.
+Saving and loading are more careful. If one part of the mod fails while you save, load or start a new game, the others still do their work.
+If something may be missing from a save, a line on the screen tells you once. Keep your older save then, and please send us a bug report file.
+Bend Will and spells like it no longer land on somebody in a save you loaded in the meantime.
+The part that looks after your friends' people and creatures is now split into smaller pieces. You shouldn't notice any of it.
+Not fixed yet. A player told us that Skyrim crashes when they load a save made after opening a Black Book. We haven't been able to make it happen here. If you have such a save, keep it and add your bug report file to issue 365 on our GitHub page.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.8.10 has only been tried there, in one real game, with scripted friends or alone. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
