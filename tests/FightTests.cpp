@@ -240,7 +240,7 @@ TEST("fights: the game's side asks these rules where it has to")
 	CHECK(has(npcs, "||ledHere;"));
 	CHECK(has(npcs, "FightRules::BlowLands(NativeRefusesKill(actor.get()),script)"));
 	// A kill by the session's word ends what holds the copy's death back first, so its killer stays named.
-	CHECK(has(npcs, "EndDeferredKill(actor.get());ActionLog::Did(\"kill\",actor);actor->KillImpl(by,0.0f,true,false);"));
+	CHECK(has(npcs, "EndDeferredKill(actor.get());ActionLog::Did(\"kill\",actor);KillAsSaid(actor.get(),by);"));
 	CHECK(has(npcs, "EndDeferredKill(actor.get());if(tries%2==1){"));
 	CHECK(has(npcs, "high->unk2F8=1;"));  // no kill in our own player's name
 	CHECK(has(npcs, "end(a_actor,CopyHealth::SCRIPTS_HOLD);"));
