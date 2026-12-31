@@ -1553,7 +1553,6 @@ namespace NpcSync
 		}
 
 		RE::TESActorBase* EssentialBase(RE::Actor* a_actor);
-		void              KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by);
 
 		// What becomes of a_actor, alive here and dead in the session, when it may be a leader of a story somebody stands apart in
 		// (StoryLives.h). Asked before every kill for the session's word: the engine's kill that ignores the essential flag
