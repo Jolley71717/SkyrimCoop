@@ -82,6 +82,9 @@ namespace RemotePlayers
 	// SKSE's kSaveGame, before the game writes the save: every stand-in is kept out of it, staying in the world when it
 	// can (ThroughSave.h), taken out of the world when not.
 	void BeforeSave();
+	// As the game's call that writes the world into the save returns (SaveCall): the temporary bit comes off what stayed, so no
+	// unload in the save's own frame finds it with the bit (ThroughSave.h). The next frame's look stays, for where that call is not hooked.
+	void AfterSave();
 	// The co-save's record of the stand-ins taken out for this save, and its reading at a load.
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
