@@ -51,6 +51,7 @@ namespace Downed
 		};
 		Taken                                    taken;  // another's marks, off while ours stands in for them
 		std::uint64_t                            marksTaken = 0;
+		std::uint64_t                            recoveriesBack = 0;  // the engine's recovery, turned off by somebody else, on again
 		std::unordered_map<std::uint32_t, Friend> friends;
 		std::uint64_t                            downsHeard = 0;
 		std::uint64_t                            helpsIn = 0;
@@ -201,14 +202,26 @@ namespace Downed
 			put(flags, ActorFlag::kProtected, a_marks.actorProtected);
 		}
 
+		void DropCured(const DownRules::Marks& a_marks)
+		{
+			if (DownRules::Cured(a_marks) && (taken.baseEssential || taken.actorEssential)) {
+				taken.baseEssential = taken.actorEssential = false;
+				logs::info("Downed: the mark that kept our player from dying was taken off meanwhile: not given back");
+			}
+		}
+
 		// Before our player's flags are read: what keeps a down from being ours, or from ever ending (DownRules::TakesMark).
 		void TakeMarks(RE::PlayerCharacter* a_player, bool a_friends)
 		{
-			if (const auto marks = MarksOf(a_player); DownRules::TakesMark(a_friends, marks)) {
+			const auto marks = MarksOf(a_player);
+			DropCured(marks);
+			if (DownRules::TakesMark(a_friends, marks)) {
 				const Taken now{ marks.baseEssential && !marks.baseOurs, marks.baseProtected, marks.actorEssential && !marks.actorOurs, marks.actorProtected };
 				Mark(a_player, now, false);
+				const bool first = !taken.any();
+				++marksTaken;
 				taken = Taken{ taken.baseEssential || now.baseEssential, taken.baseProtected || now.baseProtected, taken.actorEssential || now.actorEssential, taken.actorProtected || now.actorProtected };
-				if (marksTaken++ == 0) {
+				if (first) {
 					logs::info("Downed: our player was unkillable by something that is neither ours nor a quest's (base essential={} protected={}, actor essential={} protected={}): ours stands in for it while a friend is here",
 						now.baseEssential, now.baseProtected, now.actorEssential, now.actorProtected);
 				}
@@ -216,7 +229,9 @@ namespace Downed
 			if (DownRules::TakesNoRecovery(a_friends, a_player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery), noRecoveryOurs)) {
 				// engine-direct: the bit SetNoRecovery writes; the game has a setter for scripts alone, +A0D8C0
 				a_player->GetActorRuntimeData().boolFlags.reset(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
-				logs::info("Downed: something had turned off our player's getting up from a down: on again");
+				if (recoveriesBack++ == 0) {
+					logs::info("Downed: something had turned off our player's getting up from a down: on again");
+				}
 			}
 		}
 
@@ -233,6 +248,7 @@ namespace Downed
 		// form the load may not write again). Another's marks are as they were.
 		void AllOff(RE::PlayerCharacter* a_player)
 		{
+			DropCured(MarksOf(a_player));  // a console's word and its save may come in one frame
 			if (oursOn || baseOurs || actorOurs) {
 				SetOurs(a_player, false);
 			}
@@ -786,7 +802,7 @@ namespace Downed
 			kneelsTurnedAway);
 		const auto camera = RE::PlayerCamera::GetSingleton();
 		const auto controls = RE::ControlMap::GetSingleton();
-		out += std::format(" marksTaken={} marksHeld={}", marksTaken, taken.any() ? 1 : 0);
+		out += std::format(" marksTaken={} marksHeld={} recoveriesBack={}", marksTaken, taken.any() ? 1 : 0, recoveriesBack);
 		out += std::format(" together={} moveLost={} offersSent={} inARow={} {} view={} moves={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Describe(),
 			camera && camera->currentState ? static_cast<int>(camera->currentState->id) : -1, controls && controls->IsMovementControlsEnabled() ? 1 : 0);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).

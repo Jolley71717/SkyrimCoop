@@ -133,6 +133,9 @@ namespace DownRules
 	// With a friend here a stray mark is taken off, and ours put in its place: else a down under it had no message, no help and no
 	// end, and both players lay there until they loaded (a player's log). Alone, everything stays as it is.
 	[[nodiscard]] constexpr bool TakesMark(bool a_friends, const Marks& a_marks) { return a_friends && HolderOf(a_marks) == Holder::kStray; }
+	// Our flag stood on the same bit as a mark we hold, and the bit is off: somebody turned it off meanwhile (the console, that
+	// mod itself). The mark is no more, and is not given back.
+	[[nodiscard]] constexpr bool Cured(const Marks& a_marks) { return a_marks.baseOurs && !a_marks.baseEssential; }
 	// The engine's recovery turned off by somebody else: no down would ever end, a quest's neither. Off for good.
 	[[nodiscard]] constexpr bool TakesNoRecovery(bool a_friends, bool a_noRecovery, bool a_ours) { return a_friends && a_noRecovery && !a_ours; }
 

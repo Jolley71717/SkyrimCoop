@@ -577,6 +577,10 @@ TEST("downed rules: a mark that no quest answers for is taken while a friend is 
 		CHECK(!DownRules::TakesMark(true, quest));
 	}
 	CHECK(HolderOf(Marks{ .baseEssential = true, .actorEssential = true, .baseOurs = true, .actorOurs = true, .questHolds = true }) == Holder::kNobody);  // ours came first
+	// Turned off by the console while ours stood on the same bit: not given back.
+	CHECK(DownRules::Cured(Marks{ .actorEssential = true, .baseOurs = true, .actorOurs = true }));
+	CHECK(!DownRules::Cured(Marks{ .baseEssential = true, .actorEssential = true, .baseOurs = true, .actorOurs = true }));
+	CHECK(!DownRules::Cured(Marks{}));
 	// No down would end with the engine's recovery off, a quest's neither.
 	CHECK(DownRules::TakesNoRecovery(true, true, false));
 	CHECK(!DownRules::TakesNoRecovery(true, true, true));
