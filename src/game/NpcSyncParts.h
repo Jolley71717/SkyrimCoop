@@ -362,12 +362,6 @@ namespace NpcSync
 		extern std::atomic<std::uint64_t>   heldActionsDropped;
 		extern std::uint64_t                pairActionsSent;
 
-		extern std::map<Key, CopyHealth::Copy>    health;
-		extern CopyHealth::Counts                 healthCounts;
-		extern std::map<Key, Protocol::NpcDeath>& sessionDead;
-		extern std::set<Key>                      hitApplied;
-		extern CopyHealth::SessionDead            theDead;
-		extern CopyHealth::DeadHere&              deadHere;
 		extern StoryLives::Left                   storyLeft;
 		extern Counts                             counts;
 		extern DeathSink                          deathSink;
@@ -386,7 +380,6 @@ namespace NpcSync
 		bool                       FoughtLately(RE::FormID a_id, Clock::time_point a_now, std::optional<Clock::duration> a_stopped = std::nullopt);
 		bool                       Runs(const Key& a_key);
 		bool                       Up(RE::Actor* a_actor);
-		float                      HealthOf(RE::Actor* a_actor);
 		std::uint16_t*             DeadCountOf(const RE::TESForm* a_base);
 
 		std::optional<Protocol::PlayerState> Space(const RE::Actor* a_actor);
@@ -407,6 +400,81 @@ namespace NpcSync
 
 		std::string                          KeyText(const Key& a_key);
 		NpcRules::Commander                  CommanderOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player);
+
+		constexpr std::size_t                  MAX_COPY_IDS = 512;  // far above any scene's; past it, the rest are not judged (said once)
+		extern PeaceRules::IdSet<MAX_COPY_IDS> othersCopyIds;
+		extern PeaceRules::IdSet<MAX_COPY_IDS> storyCopyIds;
+		extern PeaceRules::IdSet<MAX_COPY_IDS> storyGuardedIds;
+		extern PeaceRules::IdSet<MAX_COPY_IDS> placedCopyIds;
+		extern std::mutex                      raiseLock;
+		extern CopyHealth::Raises              raises;  // under raiseLock
+
+		bool                              InKillMoveWith(RE::PlayerCharacter* a_player, RE::Actor* a_actor);
+		std::uint32_t                     DeadFor(RE::Actor* a_actor);
+		std::optional<CopyHealth::OurHit> OurHitOn(RE::FormID a_id);
+		bool                              Flying(RE::Actor* a_actor);
+		void                              EndFlight(RE::Actor* a_actor);
+		void                              BlockActivation(RE::Actor* a_actor, bool a_on = true);
+		StoryLives::Word                  StoryWord(const Key& a_key, RE::Actor* a_actor);
+
+		// The resurrects this thread asks for while one of these lives are ours, not a deliberate raise of the session's dead (ResurrectHook).
+		class OurRaise
+		{
+		public:
+			OurRaise();
+			~OurRaise();
+			OurRaise(const OurRaise&) = delete;
+			OurRaise& operator=(const OurRaise&) = delete;
+		};
+
+		// ---- NpcSyncHealth.cpp's (main thread) ----
+		extern std::map<Key, CopyHealth::Copy>    health;
+		extern CopyHealth::Counts                 healthCounts;
+		extern std::uint64_t                      healthLooks;
+		extern std::map<Key, Protocol::NpcDeath>& sessionDead;
+		extern std::set<Key>                      hitApplied;
+		extern CopyHealth::SessionDead            theDead;
+		extern CopyHealth::DeadHere&              deadHere;
+
+		float HealthOf(RE::Actor* a_actor);
+		void  SendFates(const SendFn& a_send, Clock::time_point a_now);
+		void  TendCopyHealth(const SendFn& a_send, Clock::time_point a_now);
+		void  ClearHealth();      // Clear's
+		void  HealthWorldGone();  // ForgetWorld's
+
+		// ---- NpcSyncKills.cpp's (main thread, but for its hooks) ----
+		// This thread kills a copy on its runner's (or the session's) word while one of these lives: the kill hook lets it through.
+		class OnWord
+		{
+		public:
+			OnWord();
+			~OnWord();
+			OnWord(const OnWord&) = delete;
+			OnWord& operator=(const OnWord&) = delete;
+		};
+
+		RE::TESActorBase*          EssentialBase(RE::Actor* a_actor);
+		bool                       NativeRefusesKill(RE::Actor* a_actor);
+		bool                       EssentialNow(RE::Actor* a_actor);
+		void                       NobodyKills(RE::FormID a_id, Clock::time_point a_now);
+		bool                       TakeNobodys(RE::FormID a_id, Clock::time_point a_now);
+		CopyHealth::HeldKills::Due LookHeld(RE::FormID a_id, bool a_canSend, Clock::time_point a_now);
+		bool                       TakeNpcMove(RE::FormID a_id);
+		void                       HeldDead(RE::FormID a_id);
+		std::optional<bool>        OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now);
+		void                       EndDeferredKill(RE::Actor* a_actor);
+		std::string                KillEssential(RE::Actor* a_actor, RE::Actor* a_killer, float a_damage);
+		void                       KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by);
+		NpcRules::Kill             LastKill(RE::FormID a_id);
+		void                       HeldIdGone(RE::FormID a_id, const Key* a_key = nullptr);  // these three: under copyLock or not
+		void                       HeldAway(RE::FormID a_id, const Key& a_key);
+		void                       HeldBack(RE::FormID a_id, const Key& a_key);
+		void                       HeldSent(RE::FormID a_id, std::uint32_t a_seq, bool a_essential);
+		void                       TakeAnswer(CopyHealth::Copy* a_copy, const Protocol::NpcHitAnswer& a_answer, bool a_runs);
+		void                       ForgetOldKills(Clock::time_point a_now);  // TendCopyHealth's
+		void                       ClearKills();                             // Clear's
+		void                       KillsWorldGone();                         // ForgetWorld's
+		void                       InstallKills();                           // Install's
 
 		// ---- NpcSyncRaised.cpp's (main thread; stoodIds: any) ----
 		constexpr std::size_t MAX_STOOD_IDS = 512;

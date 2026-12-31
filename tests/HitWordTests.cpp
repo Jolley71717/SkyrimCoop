@@ -114,7 +114,7 @@ TEST("hit words: the blow that kills is told before it does, magic too, and no k
 	CHECK(!ToldAsItKills(Protocol::kHitKilling | Protocol::kHitScript, false));
 	CHECK(!ToldAsItKills(Protocol::kHitKilling | Protocol::kHitKillMove, false));
 	CHECK(!ToldAsItKills(Protocol::kHitKilling, true));
-	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
+	const auto npcs = SourceTree::Read("src/game/NpcSyncHealth.cpp");
 	const auto hits = npcs.find("void Hits(const Protocol::NpcHits& a_msg)");
 	const auto told = npcs.find("HitWord::Kills(actor.get(), by, hit.flags);", hits);
 	const auto kill = npcs.find("actor->KillImpl(theirs ? by : nullptr, damage, true, false);", hits);
@@ -129,7 +129,7 @@ TEST("hit words: the blow that kills is told before it does, magic too, and no k
 
 TEST("hit words: the game's side notes a friend's blow where it took effect, and tells the script machine alone")
 {
-	const auto npcs = SourceTree::Read("src/game/NpcSync.cpp");
+	const auto npcs = SourceTree::Read("src/game/NpcSyncHealth.cpp");
 	const auto word = SourceTree::Read("src/game/HitWord.cpp");
 	const auto hits = npcs.find("void Hits(const Protocol::NpcHits& a_msg)");
 	const auto taken = npcs.find("DamageHealth(actor.get(), damage);", hits);

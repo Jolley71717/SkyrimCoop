@@ -2416,7 +2416,7 @@ TEST("copy health: an NPC kept from a friend leaves nothing noted of its kills u
 	// Taken out for a save: what it owes is its next copy's, and is passed on before the copy forgets the id.
 	const auto twin = between(save, "if (adopted.contains(copy.actorId)) {", "copy.actorId = 0;");
 	CHECK(twin.contains("if (!copy.OldBody()) {"));
-	CHECK(twin.contains("held.Away(copy.actorId, { key.id, key.spawner });"));
+	CHECK(twin.contains("HeldAway(copy.actorId, key);"));
 	CHECK(save.contains("AdoptedGoForSave();"));
 	const auto made = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncMade.cpp"));
 	const auto goes = between(made, "std::size_t AdoptedGoForSave()", "\n\t\t}\n");
@@ -2528,7 +2528,7 @@ TEST("npc combat rules: nothing is said of the health of one that lives here and
 	// So it is asked after a raise this game saw has ended the death, and before its health is said.
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
 	const auto fates = code.find("void SendFates(");
 	REQUIRE(fates != std::string::npos);
 	const auto raised = code.find("SharedRolls::Lives(key.id);", fates);
@@ -2754,11 +2754,12 @@ TEST("npc combat rules: a stage's raise ends the session's death; a friend's sta
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto health = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
 	CHECK(code.contains("theDead.RaisedBy(key, *word, shared)"));
-	CHECK(code.contains("raises.Died(death.key.id, Clock::now());"));
-	CHECK(code.contains("theDead.Rose(npc.key);"));
-	CHECK(code.contains("theDead.Said(death, a_now);"));
-	CHECK(code.contains("SharedRolls::SessionLife(death.key.id), Clock::now())"));
+	CHECK(health.contains("raises.Died(death.key.id, Clock::now());"));
+	CHECK(health.contains("theDead.Rose(npc.key);"));
+	CHECK(health.contains("theDead.Said(death, a_now);"));
+	CHECK(health.contains("SharedRolls::SessionLife(death.key.id), Clock::now())"));
 	CHECK(code.contains("raises.Asked(a_id, a_quest, a_friends, Clock::now(), a_heard);"));
 	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp")).contains("whose != KeepRules::Whose::kOurs, whose.heard);"));
 	CHECK(SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp")).contains("step->want.nearAtStep, step->want.came);"));

@@ -250,7 +250,7 @@ TEST("bosses: a friend's blow is given as the player's where he is run, and to t
 	CHECK(body.find("!NpcSync::RunsHere(a_actor)") != std::string::npos);
 	CHECK(body.find("!known->calls") != std::string::npos);
 	CHECK(body.find("DispatchMethodCall2(script->GetHandle(), RE::BSFixedString{ type.c_str() }, \"OnHit\"") != std::string::npos);
-	CHECK(SourceTree::Read("src/game/NpcSync.cpp").find("if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {") != std::string::npos);
+	CHECK(SourceTree::Read("src/game/NpcSyncHealth.cpp").find("if (HitWordRules::IsStrike(hit.flags, actor->IsGhost()) && !actor->IsDead()) {") != std::string::npos);
 }
 
 TEST("bosses: a script on a quest's alias does it to whoever is in the alias")

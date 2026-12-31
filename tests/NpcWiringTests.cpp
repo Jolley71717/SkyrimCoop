@@ -69,7 +69,8 @@ namespace
 		// Nobody's kill is noted before a placed copy's kill, which returns.
 		{ "void KillHook(", "nobodys.Add(a_this->GetFormID(),Clock::now());}}if(a_this&&placedCopyIds.Contains(a_this->GetFormID())" },
 		// What a script's kill still owes goes from one actor that shows the NPC to the next.
-		{ "void TakeAwaySpawn(", "held.Away(a_copy.actorId,{a_key.id,a_key.spawner});}CopyHealth::IdGone(a_copy.actorId," },
+		{ "void TakeAwaySpawn(", "HeldIdGone(a_copy.actorId,a_copy.OldBody()?nullptr:&a_key);" },
+		{ "void HeldIdGone(", "if(a_key){held.Away(a_id,{a_key->id,a_key->spawner});}CopyHealth::IdGone(a_id," },
 		{ "void NoteLoaded(", "npc.deathOwed=deathOwed;" },
 		{ "void Scan(", "leftBehind.ScanDone();" },
 		// One place for each NPC (src/game/PlaceRules.h).
