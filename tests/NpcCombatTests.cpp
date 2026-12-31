@@ -2020,6 +2020,33 @@ TEST("copy health: one only a player may kill dies by a friend's stand-in as the
 	CHECK(CopyHealth::OnSaidKill(true, false, false) == SK::kPlain);
 }
 
+TEST("copy health: a kill goes past an alias's protection, never past a script's hold on the death nor on a child")
+{
+	CHECK(CopyHealth::KillsPastAlias(false, false, false));
+	CHECK(!CopyHealth::KillsPastAlias(true, false, false));  // dead already
+	CHECK(!CopyHealth::KillsPastAlias(false, true, false));
+	CHECK(!CopyHealth::KillsPastAlias(false, false, true));
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncKills.cpp"));
+	const auto said = code.find("void KillAsSaid(");
+	REQUIRE(said != std::string::npos);
+	const auto asked = code.find("const bool again = CopyHealth::KillsPastAlias(a_actor->IsDead(), ScriptsHoldOn(a_actor) != nullptr, a_actor->IsChild());", said);
+	const auto killed = code.find("KillImmediate();", said);
+	CHECK(asked != std::string::npos);
+	CHECK(killed != std::string::npos);
+	CHECK(asked < killed);
+	CHECK(code.find("KillImmediate();", killed + 1) == std::string::npos);
+	const auto health = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSyncHealth.cpp"));
+	const auto plays = health.find("bool MoveStillPlays(");
+	REQUIRE(plays != std::string::npos);
+	const auto move = health.find("if (!Pairs::KillForMove(actor.get(), by) && kill.by != 0 && !EssentialNow(actor.get())) {", plays);
+	const auto then = health.find("KillAsSaid(actor.get(), by);", plays);
+	CHECK(move != std::string::npos);
+	CHECK(then != std::string::npos);
+	CHECK(move < then);
+}
+
 TEST("copy health: only a script's run that took an NPC's protection off and then killed it is an essential one's kill")
 {
 	using CopyHealth::ScriptLifts;

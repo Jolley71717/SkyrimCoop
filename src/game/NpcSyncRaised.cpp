@@ -42,7 +42,7 @@ namespace NpcSync
 			return state ? std::to_underlying(state->GetLifeState()) : RaisedRules::LIFE_DEAD;
 		}
 
-		// The engine's setter of the life state (hooked below, which lets these two pass): SE 1.7.104 +693200; 1.5.97 +5EDEF0.
+		// The engine's setter of the life state (hooked in NpcSync.cpp, whose hook lets these two pass): SE 1.7.104 +693200; 1.5.97 +5EDEF0.
 		void SetLife(RE::Actor* a_actor, std::uint32_t a_life)
 		{
 			using SetFn = void(RE::Actor*, std::uint32_t);

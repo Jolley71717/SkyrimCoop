@@ -509,8 +509,8 @@ namespace NpcSync
 			const RE::TESForm* base = nullptr;
 			bool               kept = false;
 		};
-		extern thread_local Placing placingOurs;
-		extern bool                 scriptsHooked;
+		extern thread_local Placing placingOurs;    // NpcSync.cpp's, for ScriptsHook
+		extern bool                 scriptsHooked;  // NpcSync.cpp's
 
 		void        NoteCopyIds();  // under copyLock
 		std::string OursText(RE::FormID a_id);
@@ -539,8 +539,8 @@ namespace NpcSync
 		extern std::optional<Borrowing>            borrowing;
 		extern std::map<RE::FormID, RE::ActorHandle> givenBack;
 		extern std::mutex                          eventLock;
-		extern std::unordered_set<RE::FormID>      runIds;
-		extern std::vector<Heard>                  heard;
+		extern std::unordered_set<RE::FormID>      runIds;  // under eventLock
+		extern std::vector<Heard>                  heard;   // under eventLock
 		extern std::atomic<std::size_t>            recording;
 		extern std::set<Key>                       casts;
 

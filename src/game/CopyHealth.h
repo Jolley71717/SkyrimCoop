@@ -153,6 +153,7 @@ namespace CopyHealth
 	// only by this game's own player (+674030: the killer has to be the player itself): in the friend's game their own blow
 	// killed it, but here the killer is their stand-in, and it went down on its knees until a later try. So the protection is
 	// off for that one kill. An essential one is not this: its flag wins over the protection, and the tries of old go on.
+	// One that lives on after that because a script holds its death back (HeldByScript), or as a child, is meant to: see KillsPastAlias.
 	enum class SaidKill
 	{
 		kPlain,
@@ -905,6 +906,11 @@ namespace CopyHealth
 	// only the same word ends it (+6CC950, ID 38618; +728620). Whether it is a script's, which the word of an NPC's death ends.
 	inline constexpr std::uint8_t SCRIPTS_HOLD = 1;
 	[[nodiscard]] constexpr bool HeldByScript(std::uint32_t a_waiting, std::uint8_t a_whose) { return a_waiting != 0 && a_whose == SCRIPTS_HOLD; }
+
+	// One only a player may kill lived through its said kill with the flag off its record (OnSaidKill). By an alias's protection: the
+	// kill that asks nobody follows. The engine's kill refuses two others itself (+6A9E50), a death a script holds back and a child:
+	// these live on. One the session has dead has its script's hold ended before its kill, so only a friend's fresh blow meets one.
+	[[nodiscard]] constexpr bool KillsPastAlias(bool a_dead, bool a_heldByScript, bool a_child) { return !a_dead && !a_heldByScript && !a_child; }
 
 	enum class DeadDo : std::uint8_t
 	{

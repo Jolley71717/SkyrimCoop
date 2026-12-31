@@ -430,10 +430,13 @@ namespace NpcSync
 			return owed;
 		}
 
-		// Kills an NPC essential here as the game's own KillEssential does, whose script takes the flag off a unique NPC's base
-		// record and calls the ordinary kill (CopyHealth::OnLiftedKill). Empty: it took; else why not, and its flag
-		// and health are as they were (one only our player may kill the engine itself has put down). The flag is written as it is because the engine's setter (+1DD2C0) records the change for the save at once, and
-		// this one is recorded only once the kill took.
+		RE::MiddleHighProcessData* ScriptsHoldOn(RE::Actor* a_actor)  // null: no script holds its death back
+		{
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			const auto high = process ? process->middleHigh : nullptr;
+			return high && CopyHealth::HeldByScript(high->unk2F8, *reinterpret_cast<const std::uint8_t*>(&high->inDeferredKill)) ? high : nullptr;
+		}
+
 		// A quest's script may hold an actor's death back (its StartDeferredKill) until it says so, a boss's in every game as his hall
 		// loads: the engine's kill only counts then and leaves it alive (+6A9E50, ID 37896; SE +603B30, ID 36872). For one that died
 		// in its runner's game the script here never says so: ended by the engine's own function, as the script's end is, before
@@ -442,15 +445,17 @@ namespace NpcSync
 		{
 			using EndFn = void (*)(RE::Actor*, std::uint8_t);
 			static REL::Relocation<EndFn> end{ REL::RelocationID(37664, 38618) };  // +6CC950; SE +6282A0
-			const auto process = a_actor->GetActorRuntimeData().currentProcess;
-			const auto high = process ? process->middleHigh : nullptr;
-			if (high && CopyHealth::HeldByScript(high->unk2F8, *reinterpret_cast<const std::uint8_t*>(&high->inDeferredKill))) {
+			if (const auto high = ScriptsHoldOn(a_actor)) {
 				logs::info("NPCs: {:08X}'s death was held back by a script here: it dies as its runner says", a_actor->GetFormID());
 				high->unk2F8 = 1;  // engine-direct: the hold alone. With a kill waiting its end kills at once, in our own player's name (+728620); the kill after this names who did it
 				end(a_actor, CopyHealth::SCRIPTS_HOLD);
 			}
 		}
 
+		// Kills an NPC essential here as the game's own KillEssential does, whose script takes the flag off a unique NPC's base
+		// record and calls the ordinary kill (CopyHealth::OnLiftedKill). Empty: it took; else why not, and its flag
+		// and health are as they were (one only our player may kill the engine itself has put down). The flag is written as it is because the engine's setter (+1DD2C0) records the change for the save at once, and
+		// this one is recorded only once the kill took.
 		std::string KillEssential(RE::Actor* a_actor, RE::Actor* a_killer, float a_damage)
 		{
 			if (NativeRefusesKill(a_actor)) {
@@ -521,9 +526,13 @@ namespace NpcSync
 			}
 			if (how == CopyHealth::SaidKill::kUnprotected) {
 				// Protected by a quest's alias as well: the kill that asks nobody, now and not at the next try.
-				const bool again = !a_actor->IsDead();
+				const bool again = CopyHealth::KillsPastAlias(a_actor->IsDead(), ScriptsHoldOn(a_actor) != nullptr, a_actor->IsChild());
 				if (again) {
 					a_actor->KillImmediate();
+				}
+				if (!a_actor->IsDead()) {
+					logs::info("NPCs: {:08X}, which only a player may kill, lives on: a script holds its death back, or it is a child", a_actor->GetFormID());
+					return;
 				}
 				logs::info("NPCs: {:08X}, which only a player may kill, killed as the session has it{}: dead={}", a_actor->GetFormID(), again ? " (an alias protects it)" : "", a_actor->IsDead());
 			}

@@ -6,6 +6,7 @@
 #include "game/Retire.h"
 
 #include <array>
+#include <filesystem>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -180,14 +181,21 @@ TEST("cells wiring: actors are placed through the check, and every way out looks
 	const auto after = [](const std::string& a_code, std::size_t a_from, std::string_view a_then) { return a_code.find(a_then, a_from) != std::string::npos; };
 	// No actor of ours is placed past the check.
 	const auto players = read("RemotePlayers.cpp");
-	const auto npcs = read("NpcSync.cpp");
 	const auto copies = read("NpcSyncCopies.cpp");
+	std::string npcs;  // all of NpcSync's files
+	int         files = 0;
+	for (const auto& entry : std::filesystem::directory_iterator(*root / "src" / "game")) {
+		if (entry.path().extension() == ".cpp" && entry.path().stem().string().starts_with("NpcSync")) {
+			npcs += SourceTree::WithoutComments(SourceTree::Read(entry.path()));
+			++files;
+		}
+	}
+	CHECK(files >= 9);
 	for (const auto* code : { &players, &copies }) {
 		CHECK(has(*code, "CellLists::PlaceActor(base)"));
 	}
-	for (const auto* code : { &players, &copies, &npcs }) {
-		CHECK(!has(*code, "PlaceObjectAtMe("));
-	}
+	CHECK(!has(players, "PlaceObjectAtMe("));
+	CHECK(!has(npcs, "PlaceObjectAtMe("));
 	// What is attached is looked at in each tick before the graveyard is, or everything would count as just attached.
 	const auto tend = players.find("void TendGraveyard()");
 	REQUIRE(tend != std::string::npos);
