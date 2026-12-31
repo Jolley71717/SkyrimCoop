@@ -149,6 +149,21 @@ namespace CopyHealth
 		                                          LiftedKill::kKill;
 	}
 
+	// The session has an NPC dead, and it is killed here by whom its runner's game named. The engine lets a protected one die
+	// only by this game's own player (+674030: the killer has to be the player itself): in the friend's game their own blow
+	// killed it, but here the killer is their stand-in, and it went down on its knees until a later try. So the protection is
+	// off for that one kill. An essential one is not this: its flag wins over the protection, and the tries of old go on.
+	enum class SaidKill
+	{
+		kPlain,
+		kUnprotected,
+	};
+
+	[[nodiscard]] constexpr SaidKill OnSaidKill(bool a_essential, bool a_protected, bool a_byOurPlayer)
+	{
+		return a_protected && !a_essential && !a_byOurPlayer ? SaidKill::kUnprotected : SaidKill::kPlain;
+	}
+
 	// The scripts' kills that end an essential NPC's protection, known for certain. The game's KillEssential is a script: it
 	// takes the essential flag off the NPC's base record (a unique one's) and calls the ordinary Kill; quests do the same by
 	// hand, or clear the alias that protects it. All of it is one run of a script, one stack of the virtual machine, whose

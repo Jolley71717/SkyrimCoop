@@ -2606,6 +2606,7 @@ namespace NpcSync
 		void NobodyKills(RE::FormID a_id, Clock::time_point a_now);
 		bool EssentialNow(RE::Actor* a_actor);
 		RE::TESActorBase* EssentialBase(RE::Actor* a_actor);
+		void              KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by);
 
 		// What becomes of a_actor, alive here and dead in the session, when it may be a leader of a story somebody stands apart in
 		// (StoryLives.h). Asked before every kill for the session's word: the engine's kill that ignores the essential flag
@@ -2817,7 +2818,7 @@ namespace NpcSync
 								EndDeferredKill(actor.get());
 								if (tries % 2 == 1) {
 									ActionLog::Did("kill", actor);
-									actor->KillImpl(by.get(), 0.0f, true, false);
+									KillAsSaid(actor.get(), by.get());
 								} else {
 									ActionLog::Did("kill", actor);
 									actor->KillImmediate();
@@ -4181,6 +4182,20 @@ namespace NpcSync
 			return std::ranges::any_of(held->aliases, [](const auto* a_instance) { return a_instance && a_instance->alias && a_instance->alias->IsEssential(); });
 		}
 
+		// ... and protected, by the same (+673F30 reads both in one go): one just loaded has not been read at all yet.
+		bool ProtectedNow(RE::Actor* a_actor)
+		{
+			if (const auto base = EssentialBase(a_actor); base && base->IsProtected()) {
+				return true;
+			}
+			const auto held = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>();
+			if (!held) {
+				return false;
+			}
+			RE::BSReadLockGuard l{ held->lock };
+			return std::ranges::any_of(held->aliases, [](const auto* a_instance) { return a_instance && a_instance->alias && a_instance->alias->IsProtected(); });
+		}
+
 		std::unordered_map<RE::FormID, NpcRules::Kill> lastKills;  // under heldLock: the load order's NPCs whose last kill here was a script's or our player's
 		std::atomic<std::uint64_t>  standInMoves{ 0 };  // kill moves' kills of stand-ins, never dealt
 
@@ -4603,6 +4618,32 @@ namespace NpcSync
 			}
 			logs::info("NPCs: {:08X}, essential here, killed as a friend's quest's script did it", a_actor->GetFormID());
 			return {};
+		}
+
+		// Kills a_actor, dead by the session's word, by a_by (none: nobody). One only a player may kill dies too
+		// (CopyHealth::OnSaidKill). Inside OnWord.
+		void KillAsSaid(RE::Actor* a_actor, RE::Actor* a_by)
+		{
+			const auto how = CopyHealth::OnSaidKill(EssentialNow(a_actor), ProtectedNow(a_actor), a_by && a_by->IsPlayerRef());
+			// The kill works the actor's own flags out anew as it starts, from the base record and the aliases (+673F30, called by
+			// +6A9E50): off on the record for this kill, and on again after it.
+			const auto base = how == CopyHealth::SaidKill::kUnprotected ? EssentialBase(a_actor) : nullptr;
+			const bool ofBase = base && base->IsProtected();
+			if (ofBase) {
+				base->actorData.actorBaseFlags.reset(RE::ACTOR_BASE_DATA::Flag::kProtected);
+			}
+			a_actor->KillImpl(a_by, 0.0f, true, false);
+			if (ofBase) {
+				base->actorData.actorBaseFlags.set(RE::ACTOR_BASE_DATA::Flag::kProtected);
+			}
+			if (how == CopyHealth::SaidKill::kUnprotected) {
+				// Protected by a quest's alias as well: the kill that asks nobody, now and not at the next try.
+				const bool again = !a_actor->IsDead();
+				if (again) {
+					a_actor->KillImmediate();
+				}
+				logs::info("NPCs: {:08X}, which only a player may kill, killed as the session has it{}: dead={}", a_actor->GetFormID(), again ? " (an alias protects it)" : "", a_actor->IsDead());
+			}
 		}
 
 		// Whom the engine has as a_actor's killer, living or dead (none: nobody). The field itself: the library's GetKiller answers
@@ -5090,7 +5131,7 @@ namespace NpcSync
 						OnWord word;
 						EndDeferredKill(actor.get());
 						ActionLog::Did("kill", actor);
-						actor->KillImpl(by, 0.0f, true, false);
+						KillAsSaid(actor.get(), by);
 					}
 					break;
 				case CopyHealth::Do::kRevive:
