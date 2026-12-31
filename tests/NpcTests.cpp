@@ -2518,7 +2518,7 @@ TEST("npc rules: in the game, a copy's missed landing is made up, its flight end
 	CHECK(code.contains("\t\tTendTakenLandings(now);\n\t\tTendCopyHealth(a_send, now);"));
 	CHECK(code.contains("glideTo(a_actor, &at, &turn);"));
 	CHECK(code.contains("at = Numbers::Point(RE::NiPoint3{ sample->state.x, sample->state.y, sample->state.z }, a_actor->GetPosition(), \"where a copy's flight goes\");"));
-	const auto kill = code.find("case CopyHealth::Do::kKill:");
+	const auto kill = code.find("\t\tvoid KillCopy(");
 	const auto ends = code.find("EndFlight(actor.get());", kill);
 	const auto dies = code.find("KillAsSaid(actor.get(), by);", kill);
 	CHECK(kill != std::string::npos && dies != std::string::npos && ends < dies);
