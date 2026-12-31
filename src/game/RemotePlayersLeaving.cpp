@@ -238,6 +238,7 @@ namespace RemotePlayers
 			return placedThisRun || coSaveRecord || !players.empty();
 		}
 
+		// The stand-ins given their preset back as their base on the way out (so no save ever holds one standing on a copy).
 		std::uint64_t                    presetsPutBack = 0;
 		std::uint64_t                    presetsNamed = 0;   // stand-ins on a copy sent out, their preset named for the co-save
 		std::uint64_t                    putBackLoading = 0;  // ... given their preset back before a save while their 3D was still loading

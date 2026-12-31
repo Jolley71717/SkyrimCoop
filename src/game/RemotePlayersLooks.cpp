@@ -57,8 +57,7 @@ namespace RemotePlayers
 			return EquipLoad{ data->unk1F8, data->unk1FA, data->unk304, data->unk306 };
 		}
 
-		// Faces (Face.h): stand-ins whose friend's face was given up for no head or for ours gone, the stand-ins given
-		// their preset back as their base on the way out (so no save ever holds one standing on a copy), and our own
+		// Faces (Face.h): stand-ins whose friend's face was given up for no head or for ours gone, and our own
 		// head asked back once, a while after a stand-in seemed to take it.
 		std::uint64_t                    facesGivenUp = 0;
 		std::uint64_t                    oursGivenUp = 0;

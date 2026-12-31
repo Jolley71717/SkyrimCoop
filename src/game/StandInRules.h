@@ -26,7 +26,7 @@
 // stand-in is dressed in and given, how its weapon is drawn and put away (the game's own way), how it aims, and
 // which of its spells' effects take hold here. A stand-in shows what its friend does; it never deals anything: its
 // friend's own game deals every blow, shot and spell (a hit on a copy of an NPC goes to the NPC's runner, NpcSync), so
-// one dealt here too would land twice. The game's side is src/game/RemotePlayers.cpp and src/game/PlayerActions.cpp. No
+// one dealt here too would land twice. The game's side is src/game/RemotePlayersMagic.cpp and src/game/PlayerActions.cpp. No
 // game here: tests/StandInTests.cpp.
 namespace StandInRules
 {
@@ -343,7 +343,7 @@ namespace StandInRules
 		float         magicka = 0.0f;
 	};
 
-	// The attack states, as the game numbers them (RemotePlayers.cpp checks them against the game's at compile time).
+	// The attack states, as the game numbers them (PlayerActions.cpp checks them against the game's at compile time).
 	inline constexpr std::uint32_t kAttackNone = 0;
 	inline constexpr std::uint32_t kAttackDraw = 1;
 	inline constexpr std::uint32_t kAttackFollowThrough = 5;

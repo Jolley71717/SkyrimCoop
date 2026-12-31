@@ -211,7 +211,7 @@ stand-in is mounted (or mounting), the host quicksaves. The host's log should sh
 still in a ride and left as it is for this save. Load that save in the host (rig step about saving): look for the actor's
 missing-base warning in the log and the stand-in or a faceless actor in the world. Restore the saves byte for byte.
 
-Fix (SavePath_FixRide passes; `RemotePlayers.cpp` Tend): in `Tend(true)`, the actor is flagged (`KeepOutOfSave`, its preset
+Fix (SavePath_FixRide passes; `RemotePlayersLeaving.cpp` Tend): in `Tend(true)`, the actor is flagged (`KeepOutOfSave`, its preset
 too, or its preset given back) before the ride check returns; counted as `keptInRide`.
 
 Rig check: `ride` step 5 (keptInRide= rises across the host's save while the stand-in rides).
@@ -227,7 +227,7 @@ Rig recipe: joiner stands still in a house interior; the host walks out of the c
 until it unloads (walk on into another exterior). Back up saves, host saves, then loads that save and walks back. Watch for
 the stand-in or a faceless actor in the house, and the log. Restore saves.
 
-Fix (SavePath_FixUnload passes; `RemotePlayers.cpp` KeepDetachedOut, `ThroughSave::KeptOutWhileDetached`): each frame,
+Fix (SavePath_FixUnload passes; `RemotePlayersLeaving.cpp` KeepDetachedOut, `ThroughSave::KeptOutWhileDetached`): each frame,
 after TakeFlagsOff, every stand-in and grave whose cell is not attached has its change record removed (RemoveChanges
 +617030); the unload (+2DC620, +2E4AC0) then frees it and +64DAB0 puts nothing by. Each actor is reached through its
 handle; the frame keeps only ids (`ThroughSave::DetachedWatch`) for its counts, and a load lets go of them

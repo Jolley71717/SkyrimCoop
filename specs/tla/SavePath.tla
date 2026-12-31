@@ -7,7 +7,7 @@
 (* "Nothing of the session in a save"). So before each save               *)
 (* (RemotePlayers::BeforeSave, at SKSE's kSaveGame) a stand-in that stays  *)
 (* in the world is given the engine's temporary flag (bit 14, 0x4000) and  *)
-(* its change record removed (ThroughSave.h, RemotePlayers.cpp             *)
+(* its change record removed (ThroughSave.h, RemotePlayersLeaving.cpp      *)
 (* KeepOutOfSave: the engine's AddChange +616CE0 (ID 35576) adds no record *)
 (* for a form with that bit; RemoveChanges +617030, ID 35584); the flag    *)
 (* comes off at the next frame (TakeFlagsOff). One that can't stay (riding,*)
@@ -81,7 +81,7 @@ TypeOK ==
     /\ haveSave \in BOOLEAN
     /\ saves \in 0..MaxSaves /\ loads \in 0..MaxLoads /\ unloads \in 0..MaxUnloads
 
-(* SendOut (RemotePlayers.cpp): into the graveyard. Its first Riding::Release step: free at once when in no
+(* SendOut (RemotePlayersLeaving.cpp): into the graveyard. Its first Riding::Release step: free at once when in no
    ride (RideRules Leave::Step kGo), else the dismount is asked (kQuick) and it is not free yet. *)
 Out(r) == [r EXCEPT !.grave = TRUE, !.rideFree = ~r.ride, !.dis = FALSE, !.del = FALSE]
 
@@ -123,7 +123,7 @@ Place(p, i) ==
     /\ lost' = lost \ {i}   \* Lost::Judge: an id now held by a current stand-in is not ours to send out
     /\ UNCHANGED <<book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
-(* TakeAway (RemotePlayers.cpp): the friend left, travelled, or the session ended. The same actor still there
+(* TakeAway (RemotePlayersLeaving.cpp): the friend left, travelled, or the session ended. The same actor still there
    goes to the graveyard; one no longer there is remembered as lost. *)
 TakeAwayObj(p) ==
     LET i == standIn[p] IN
