@@ -619,7 +619,10 @@ namespace
 				LeaveWorld();
 			}
 		});  // a load the game refuses undoes nothing of ours (says why if not)
-		SaveCall::Install(DropSync::AfterSave);  // our items lying in a session are in our saves (says why if not)
+		SaveCall::Install([] {
+			GameThread::Part("RemotePlayers::AfterSave", [] { RemotePlayers::AfterSave(); });  // what stayed through the save, before anything can unload it
+			DropSync::AfterSave();
+		});  // our items lying in a session are in our saves (says why if not)
 		NpcSync::LetRest(SaveCall::InstallOther(NpcSync::WakeForSave));  // no save may hold an NPC whose day we stopped (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
