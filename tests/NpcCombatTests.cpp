@@ -2010,6 +2010,16 @@ TEST("copy health: a kill no blow explains on an essential NPC: owed nothing her
 	CHECK(CopyHealth::OnLiftedKill(true, false, true) == LK::kQuestHolds);
 }
 
+TEST("copy health: one only a player may kill dies by a friend's stand-in as the session has it; an essential one's tries stay as they were")
+{
+	using SK = CopyHealth::SaidKill;
+	CHECK(CopyHealth::OnSaidKill(false, true, false) == SK::kUnprotected);  // by a stand-in, an NPC or nobody
+	CHECK(CopyHealth::OnSaidKill(false, true, true) == SK::kPlain);         // our own player: the engine lets it
+	CHECK(CopyHealth::OnSaidKill(false, false, false) == SK::kPlain);
+	CHECK(CopyHealth::OnSaidKill(true, true, false) == SK::kPlain);
+	CHECK(CopyHealth::OnSaidKill(true, false, false) == SK::kPlain);
+}
+
 TEST("copy health: only a script's run that took an NPC's protection off and then killed it is an essential one's kill")
 {
 	using CopyHealth::ScriptLifts;

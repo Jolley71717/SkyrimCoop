@@ -49,6 +49,7 @@
 #include "game/MapShare.h"
 #include "game/MemoryGuard.h"
 #include "game/Bring.h"
+#include "game/CartTie.h"
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
@@ -276,6 +277,7 @@ namespace
 		GameThread::Part("LootSync::BeforeLoad", [&] { LootSync::BeforeLoad(load.Name()); });  // which of our moves were on their way as it was made is known by its name
 		GameThread::Part("QuestSync::BeforeLoad", [&] { QuestSync::BeforeLoad(); });  // no quest alias record is left rewritten for a run into the load
 		GameThread::Part("Conversations::BeforeLoad", [&] { Conversations::BeforeLoad(); });  // friends' lines' sounds and subtitles go with the world
+		GameThread::Part("CartTie::BeforeLoad", [&] { CartTie::BeforeLoad(); });  // our player off the cart that goes, in a session or not
 	}
 
 	// Our player is in the save's world. a_worked false: the load failed with the old world given up (no such load is known), or
@@ -617,7 +619,10 @@ namespace
 				LeaveWorld();
 			}
 		});  // a load the game refuses undoes nothing of ours (says why if not)
-		SaveCall::Install(DropSync::AfterSave);  // our items lying in a session are in our saves (says why if not)
+		SaveCall::Install([] {
+			GameThread::Part("RemotePlayers::AfterSave", [] { RemotePlayers::AfterSave(); });  // what stayed through the save, before anything can unload it
+			DropSync::AfterSave();
+		});  // our items lying in a session are in our saves (says why if not)
 		NpcSync::LetRest(SaveCall::InstallOther(NpcSync::WakeForSave));  // no save may hold an NPC whose day we stopped (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();

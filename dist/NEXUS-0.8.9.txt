@@ -1,0 +1,6 @@
+0.8.9 plays together with every 0.8 version, but everybody should update. The fix in 0.8.9 works once the host has it. Fixes from earlier versions only work in the game of a player who has them. It can't play with 0.7.x or older versions.
+This is mostly work under the hood, and nothing should play differently. The part of the mod that runs a session was one very large piece. Now it is many small ones, so faults are easier to find and new features are safer to add.
+Fixed, and rare: when everybody is down and the group starts again, a failure in sending that to one player no longer leaves the others lying there.
+Not fixed yet. A player told us that Skyrim crashes when they load a save made after opening a Black Book. We haven't been able to make it happen here. If you have such a save, keep it and add your bug report file to issue 365 on our GitHub page.
+Made and tested on Skyrim Special Edition 1.7.104. 0.8.9 has only been tried there, in one real game with scripted friends. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

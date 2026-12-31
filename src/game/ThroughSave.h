@@ -26,10 +26,12 @@
 //  - Only the bit is set, never TESForm::SetTemporary, which would also take the form out of the forms' map (no id or
 //    handle would find it).
 // SKSE's kSaveGame comes on the main thread in the save's own call, before the write; no game frame runs before the
-// write is done. The bit comes off at the next frame (RemotePlayers::TendGraveyard), before the next save's work and
-// before a load (RemotePlayers::ForgetStandIns): never later than the next frame. A stand-in the engine deletes in that
-// window (a cell unloaded in the same frame as the save, after its write) stays in the forms' map under its id, freed
-// (see KeptOutWhileDetached): the Book finds a reference again only through its handle, never by that id.
+// write is done. The bit comes off as the game's call that writes the world returns (RemotePlayers::AfterSave, SaveCall.h),
+// when all it saves is in memory. Where that call could not be hooked it comes off at the next frame
+// (RemotePlayers::TendGraveyard), before the next save's work and before a load (RemotePlayers::ForgetStandIns): never later
+// than the next frame. A stand-in the engine deletes in that window (a cell unloaded in the same frame as the save, after its
+// write) stays in the forms' map under its id, freed (see KeptOutWhileDetached): the Book finds a reference again only through its handle,
+// never by that id.
 namespace ThroughSave
 {
 	// TESForm::formFlags bit 14 (see above).

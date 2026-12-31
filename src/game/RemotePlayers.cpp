@@ -3960,6 +3960,11 @@ namespace RemotePlayers
 		CountWatched();
 	}
 
+	void AfterSave()
+	{
+		TakeFlagsOff();
+	}
+
 	void BeforeSave()
 	{
 		takenForSave.clear();

@@ -236,7 +236,7 @@ TEST("tick: every module's turn at a load, a new game, a save, the game's reset 
 		const auto from = main.find(a_case);
 		return from == std::string::npos ? std::string{} : main.substr(from, main.find("\n\t\t\tbreak;", from) - from);
 	};
-	look(Body(main, "void LeaveWorld()"), "a load, the world left", 51);
+	look(Body(main, "void LeaveWorld()"), "a load, the world left", 52);
 	look(Body(main, "void LoadedWorld("), "a load, over", 21);
 	look(Body(main, "void NewWorld("), "a new game", 60);
 	look(said("case SKSE::MessagingInterface::kNewGame:"), "a new game, said by SKSE", 1);
