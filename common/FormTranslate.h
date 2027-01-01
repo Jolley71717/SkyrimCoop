@@ -713,6 +713,7 @@ namespace FormTranslate
 					// No plain one in its place: refused as a move of no item, and answered by its tag.
 					entry.itemId = 0;
 					entry.marks = {};
+					entry.back = false;
 					a_ctx.changed = true;
 				}
 				a_ctx.Detail(entry.stolenFrom);
