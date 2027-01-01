@@ -191,7 +191,38 @@ TEST("server loot: what a player put into a container before it was claimed goes
 		REQUIRE(heard && heard->entries.size() == 1);
 		CHECK(heard->entries[0].count == 2u);  // no more than they had put there
 		CHECK(Closed(say(4, LootEntry::kTake, 2, true)));
+		// The later save again: what the older one took out goes back into every copy, once.
+		const auto again = say(5, LootEntry::kPut, 5, true);
+		REQUIRE(f.To(again) == (Peers{ 1, 2, 3 }));
+		const auto putBack = Protocol::DecodeLootBatch(again[0].packet);
+		REQUIRE(putBack && putBack->entries.size() == 1);
+		CHECK(putBack->entries[0].kind == LootEntry::kPut);
+		CHECK(putBack->entries[0].count == 2u);
+		CHECK(Closed(say(6, LootEntry::kPut, 2, true)));
+		REQUIRE(f.To(say(7, LootEntry::kTake, 2, true)) == (Peers{ 1, 2, 3 }));  // and the older one once more
 	}
+}
+
+TEST("server loot: what a player took before a claim goes back as a load undoes it, and out again on the later save, once each")
+{
+	WorldFixture f;
+	Say(f, 1);
+	Say(f, 2);
+	Say(f, 3);
+	const auto say = [&](std::uint32_t a_tag, std::uint8_t a_kind, std::uint32_t a_count, bool a_undo) {
+		const LootEntry move{ .tag = a_tag, .holderId = BARREL, .itemId = 0xF, .count = a_count, .undo = a_undo, .kind = a_kind };
+		return f.Hear(3, &World::onLoot, Protocol::Encode(Protocol::LootBatch{ .entries = { move } }));
+	};
+	REQUIRE(f.To(say(1, LootEntry::kTake, 2, false)) == (Peers{ 1, 2, 3 }));
+	Say(f, 2, Claim(HouseRule::kOwner, true));
+	f.passed += 1h;
+	REQUIRE(f.To(say(2, LootEntry::kPut, 2, true)) == (Peers{ 1, 2, 3 }));
+	const auto later = say(3, LootEntry::kTake, 5, true);
+	REQUIRE(f.To(later) == (Peers{ 1, 2, 3 }));
+	const auto heard = Protocol::DecodeLootBatch(later[0].packet);
+	REQUIRE(heard && heard->entries.size() == 1);
+	CHECK(heard->entries[0].count == 2u);
+	CHECK(Closed(say(4, LootEntry::kTake, 2, true)));
 }
 
 TEST("server loot: a claim that comes second is refused with the other's name, once, and taken when theirs is given up")
