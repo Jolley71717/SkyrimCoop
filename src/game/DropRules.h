@@ -70,7 +70,7 @@ namespace DropRules
 		bool          ownerUntold = false;         // ... whom the others can't be told: a run-time form, or no NPC or faction
 		bool          poisoned = false;            // a poison is on it
 		bool          quest = false;               // a quest alias holds it (a plugin's own reference: any alias of a running quest)
-		bool          switches = false;            // a plugin's own reference that others are switched on and off with
+		bool          switches = false;            // a plugin's own reference that others are switched on and off with, or that is with another
 		bool          scripted = false;            // no drop menu was open and the dev channel did not drop it: a script's
 		                                           // DropObject (a weapon rack, a mannequin, a mod placing our gear)
 	};
@@ -81,8 +81,9 @@ namespace DropRules
 		kNoReference,  // the engine's event named no reference: nothing to take out of our world for the copy
 		kScripted,     // a script dropped it (DropObject with no drop menu open): the script keeps the reference (a rack
 		               // holds it, a mod placed it) and would be left holding a deleted one; it stays an ordinary item
-		kPlaced,       // a plugin's own reference that other references are switched on and off with (their enable parent):
-		               // put away for the session's copy, it would take them with it
+		kPlaced,       // a plugin's own reference in a tie of enable parent and child. One that others follow would take them with it,
+		               // put away for the session's copy; and one that follows another is switched as that one is at every
+		               // load (+2E1020), so it would be back beside the friend's
 		kNotItem,      // not an item a player carries (or a kind this class doesn't know)
 		kOwn,          // keys and books: each player's own, as in containers (LootRules::ItemScope)
 		kQuest,        // a quest's item
@@ -159,11 +160,13 @@ namespace DropRules
 	}
 
 	// The line on the screen (its key in the texts) for an item our player dropped that no friend gets: every one dropped by hand in a
-	// session, but not a key or a book, which everybody reads and uses for themself. Empty: nothing is said. a_byHand: from a drop
-	// menu, not by a script.
+	// session, but not a key or a book, which everybody reads and uses for themself, nor what named no reference: a potion drunk in the
+	// open inventory, food, a tome read or an item a quest takes sends the same event (+6D5890, +2310F0), and nothing was dropped.
+	// Empty: nothing is said. a_byHand: from a drop menu, not by a script.
 	[[nodiscard]] constexpr std::string_view StaysLine(Givable a_why, bool a_byHand, bool a_inSession)
 	{
-		if (!a_byHand || !a_inSession || a_why == Givable::kYes || a_why == Givable::kScripted || a_why == Givable::kOwn) {
+		if (!a_byHand || !a_inSession || a_why == Givable::kYes || a_why == Givable::kNoReference || a_why == Givable::kScripted ||
+			a_why == Givable::kOwn) {
 			return {};
 		}
 		return a_why == Givable::kTooMuch ? "drops.toomuch" : "drops.own";
@@ -190,6 +193,7 @@ namespace DropRules
 			float         x = 0.0f;
 			float         y = 0.0f;
 			float         z = 0.0f;
+			bool          byUs = false;  // it was on until we put it away
 		};
 
 		// Put away for the drop a_nonce. One reference is one item: it stands for its last drop alone.
@@ -218,6 +222,10 @@ namespace DropRules
 			const float z = a_z - a_what.z;
 			return x * x + y * y + z * z <= NEAR_ENOUGH * NEAR_ENOUGH;
 		}
+
+		// Whether it is switched on again though it is not the item that comes back, being elsewhere: a second item, seldom, but no quest
+		// whose object we left switched off for ever. Never one that somebody else had switched off.
+		[[nodiscard]] static constexpr bool LetsGo(const Original& a_what, bool a_disabled, bool a_still) { return a_what.byUs && a_disabled && !a_still; }
 
 		[[nodiscard]] std::size_t Size() const { return held.size(); }
 		// Another world: a load puts each reference where that save has it.

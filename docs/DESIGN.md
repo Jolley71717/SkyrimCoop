@@ -1051,14 +1051,14 @@ Since protocol 11. Not tested in a game yet; the rig step `drops` is ready for i
 - keys and books, as in containers;
 - quest items (a quest alias holds the reference);
 - an item whose base was made at run time by something other than the game's alchemy, or a weapon with a brewed poison on it: no other game has that form. A potion or poison a player brewed, and an enchantment a player made, are given by what they do (below), but for one with an effect nothing of the loaded plugins has, or one past the limits;
-- an item a plugin placed in the world that other references are switched on and off with (their enable parent).
+- an item a plugin placed in the world that other references are switched on and off with (their enable parent), or that is with another: the game switches that one as its parent is at every load (+2E1020), and ours would be back beside the friend's.
 - an item a script drops from our player (`DropObject` with no drop menu open: a weapon rack or a mannequin in a player home, a mod placing the player's gear): the script keeps that reference, and taking it out of the world for a copy would leave the script holding a deleted one. Only a drop made from a drop menu (the inventory, or the console's `player.drop`) or by the developer channel is given.
 
-An item dropped by hand in a session that stays its player's own is said so on the screen, with its name (`drops.own`, `drops.toomuch`); a key, a book and a script's drop are not.
+An item dropped by hand in a session that stays its player's own is said so on the screen, with its name (`drops.own`, `drops.toomuch`); a key, a book and a script's drop are not, nor is a potion drunk in the open inventory (the game sends the same event for it, and names no reference).
 
 **What a plugin placed, found and dropped again.** Mostly the game makes a new reference for the drop. A persistent one it keeps with the item (+2E7B60, +161750) through a workbench's improvement too (+23EE00 changes the stack's own list), and the drop puts that very reference back (+22DA70). It is given like any other, but never deleted: scripts, aliases and mods may point to it.
 - *Given:* it is disabled where it came to rest, with all it carries, and the session's copy stands for it (`DropRules::Originals`, by the drop's nonce).
-- *We leave, or the link is lost:* it is enabled again there, and the copy goes. One that a script or its cell's reset moved meanwhile is left alone, and the item comes back as a new reference.
+- *We leave, or the link is lost:* it is enabled again there, and the copy goes. One that a script or its cell's reset moved meanwhile is not the item that lay there: that comes back as a new reference, and the moved one, if we had disabled it, is enabled where it is, so no quest is left with its object switched off. That is a second item, seldom; so is one that a script enables where it lies, beside the session's copy.
 - *A save:* it is in it enabled, by its flag alone for the time of the write, and named with our other items. Loaded outside the session it is ours again; loaded in the same session it is put away again. A load of a save from before the drop has it wherever that save has it.
 - *We take it back:* the reference itself is picked up, not the copy, so the bag's item keeps it.
 - *A friend takes it:* it stays disabled for good once their save holds the item; until then it comes back as above.

@@ -453,7 +453,8 @@ namespace DropSync
 		}
 
 		// What is asked of a plugin's own reference alone: whether a quest that runs has it in an alias, marked as a quest's object or
-		// not (that quest waits for this very reference), and whether others are switched on and off with it.
+		// not (that quest waits for this very reference), and whether it is switched on and off with others, or they with it. A pick-up
+		// and a drop leave that tie on the reference: what they take off or move is other extras (+2F38A0, +15A2F0, +16E960).
 		void JudgeOriginal(RE::TESObjectREFR& a_ref, DropRules::ItemFacts& a_facts)
 		{
 			if (DropRules::MayDelete(a_ref.GetFormID())) {
@@ -465,7 +466,7 @@ namespace DropSync
 					a_facts.quest = a_facts.quest || (one && one->quest && QuestFlags::Runs(*one->quest));
 				}
 			}
-			a_facts.switches = a_ref.extraList.HasType<RE::ExtraEnableStateChildren>();
+			a_facts.switches = a_ref.extraList.HasType<RE::ExtraEnableStateChildren>() || a_ref.extraList.HasType<RE::ExtraEnableStateParent>();
 		}
 
 		DroppedItem Describe(RE::TESObjectREFR* a_ref, DropRules::ItemFacts& a_facts)
@@ -566,7 +567,7 @@ namespace DropSync
 		void HoldOriginal(std::uint64_t a_nonce, const RE::TESObjectREFR& a_ref, RE::FormID a_base)
 		{
 			const auto at = a_ref.GetPosition();
-			originals.Hold(a_nonce, { .ref = a_ref.GetFormID(), .base = a_base, .x = at.x, .y = at.y, .z = at.z });
+			originals.Hold(a_nonce, { .ref = a_ref.GetFormID(), .base = a_base, .x = at.x, .y = at.y, .z = at.z, .byUs = !a_ref.IsDisabled() });
 		}
 
 		// The plugin's own reference a drop of ours was, where it lay; null: it was none, or that one is gone or elsewhere by now.
@@ -579,6 +580,21 @@ namespace DropSync
 			}
 			const auto at = ref->GetPosition();
 			return DropRules::Originals::Still(*known, at.x, at.y, at.z) ? ref : nullptr;
+		}
+
+		// The item of that drop is back with our player: its original stands for nothing any more.
+		void LetGoOfOriginal(std::uint64_t a_nonce)
+		{
+			const auto known = originals.Find(a_nonce);
+			const auto ref = known ? Ref(known->ref, known->base) : nullptr;
+			const auto at = ref ? ref->GetPosition() : RE::NiPoint3{};
+			if (ref && DropRules::Originals::LetsGo(*known, ref->IsDisabled(), DropRules::Originals::Still(*known, at.x, at.y, at.z))) {
+				NoteThread("a plugin's own reference, moved meanwhile, switched on again");
+				logs::info("Drops: the plugin's own {:08X}, put away for the session, was moved meanwhile: switched on where it is", ref->GetFormID());
+				ActionLog::Did("enable", ref);
+				ref->Enable(false);
+			}
+			originals.Forget(a_nonce);
 		}
 
 		void Bury(RE::FormID a_id, RE::FormID a_base)
@@ -1071,6 +1087,7 @@ namespace DropSync
 						} else if (const auto nonce = back.item.nonce; back.item.base != 0) {
 							if (KeepWhole(back.item) == Keep::kKept) {
 								record.Unmade(back.session, nonce);  // our saves have it: a rejoin must not lay it down too
+								LetGoOfOriginal(nonce);
 							} else {
 								returns.push_back(std::move(back));
 							}
@@ -1084,7 +1101,7 @@ namespace DropSync
 					// Back in our world: the session it left our world in no longer has it out (a rejoin, or a save made now
 					// and loaded later in that session, sends this entry). One that could not be given back stays out.
 					record.Unmade(back.session, back.item.nonce);
-					originals.Forget(back.item.nonce);
+					LetGoOfOriginal(back.item.nonce);
 					++counts.returned;
 					if (back.bare) {
 						const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(back.item.base);
@@ -1097,6 +1114,7 @@ namespace DropSync
 					const auto kept = isBack || back.tries < 2 ? Keep::kFailed : KeepWhole(back.item);
 					if (isBack || kept == Keep::kKept) {
 						record.Unmade(back.session, nonce);
+						Quietly([&] { LetGoOfOriginal(nonce); });
 					} else if (kept == Keep::kFailed) {
 						back.copy = 0;
 						++back.tries;
@@ -1154,6 +1172,7 @@ namespace DropSync
 						}
 						continue;
 					}
+					LetGoOfOriginal(item.nonce);  // one moved meanwhile: the save must not hold it switched off for ever
 					try {
 						if (const auto ref = PlaceItem(item, [&](RE::TESObjectREFR* a_ref) {
 								made(a_ref);
@@ -1528,7 +1547,7 @@ namespace DropSync
 					[[fallthrough]];
 				case DropRules::TakeState::kDone:
 					record.Took(dropId);
-					originals.Forget(grant.item.nonce);
+					LetGoOfOriginal(grant.item.nonce);
 					++counts.took;
 					SayGift(grant.item, a_now);
 					copies.erase(dropId);
@@ -1559,7 +1578,7 @@ namespace DropSync
 				const bool inWorld = copy && InWorld(copy);
 				if (DropRules::JudgeTakeAtSave({ .copyInWorld = inWorld }) == DropRules::SaveTake::kTook) {
 					record.Took(dropId);
-					originals.Forget(grant.item.nonce);
+					LetGoOfOriginal(grant.item.nonce);
 					++counts.took;
 					logs::info("Drops: drop {} is picked up as {}; recorded taken", dropId, a_when);
 				} else {

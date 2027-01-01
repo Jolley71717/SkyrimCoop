@@ -1,7 +1,7 @@
 # What a player found in the world and drops again, seen by a friend: an ordinary placed dagger (the engine makes a new
 # reference for the drop) and a persistent placed battleaxe (it puts the plugin's own reference back, +22DA70), improved
 # before the drop. The axe's own reference comes back to us by a take, by a save and a load, and as we leave; a friend takes
-# it last. About four minutes.
+# it last. What stays our player's own says so, and a potion drunk in the open inventory does not. About six minutes.
 #   tools\fastlane\fastlane.ps1 founddrop
 # Stand anywhere, the game in English. Our player's bag is emptied. It writes and loads a save of its own (SkyrimCoopLaneFound), and no other.
 # Load a save after it.
@@ -122,6 +122,70 @@ dev hudtext -- an answer is the read before's: it asks for the next
 wait 1
 dev hudtext
 expect reply 'stays yours alone: friends can.t see it' -- check: our player reads that it stays their own
+
+step tied
+need game
+dev console coc WhiterunBreezehome -- set-up: two swords hang here that are switched on and off with the house's furnishing
+wait 6
+expect engine 14 3d == 1 60
+dev console 00102A38.enable -- set-up: one of them is there, whatever our player has bought
+wait 2
+dev drops ref 00102A38
+expect reply 'inworld=1' -- scene: it is there
+dev use 00102A38
+wait 3
+dev drops count 1359D
+expect reply 'count=1$' -- scene: it is in the bag
+wait 10 -- the line of the step before is gone
+set TIED 'drops drop 1359D 1' 'ref=(00102A38)' -- happened: the engine puts the plugin's own reference back
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'stays yours alone: friends can.t see it' -- check: our player reads that it stays their own
+wait 7
+dev drops
+expect reply ' judged=[^ ]*placed:1' -- check: for that reason
+dev drops ref $TIED
+expect reply 'inworld=1 disabled=0' -- check: and it lies in our world still
+
+step drunk
+need game
+dev console player.removeallitems -- set-up
+wait 1
+dev console player.additem 3EADD 2 -- set-up: two healing potions, all our player has
+wait 1
+dev console player.removeitem 3EADD 1 -- set-up: one goes, which names no reference either, so that the count is there to read
+wait 2
+set BEFORE 'drops' ' judged=[^ ]*noref:([0-9]+)'
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev drops menu open -- the inventory menu, where a drop by hand comes from
+wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 3EADD
+expect reply 'inventory=1 selected=0003EADD' -- scene: the selection is on the potion
+dev pad button a -- drunk
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply '^(?=.*n=[0-9])(?!.*stays yours)' -- check: no line while the menu is open (the two steps before read it the same way)
+dev pad button b
+wait 1
+dev hudtext
+wait 1
+dev hudtext
+expect reply '^(?=.*n=[0-9])(?!.*stays yours)' -- check: nor once it is shut
+dev drops count 3EADD
+expect reply 'count=0$' -- happened: it was drunk
+dev drops
+expect reply ' judged=[^ ]*noref:(?!$BEFORE[, ])[0-9]+' -- happened: and the mod heard of it as of a drop by hand
 
 step cleanup
 need game

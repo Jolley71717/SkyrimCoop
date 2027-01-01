@@ -726,12 +726,12 @@ TEST("drop judge: a dropped item made at run time is given; no reference, one th
 	}
 }
 
-TEST("drop line: every drop by hand that stays our player's own says so, but for keys, books, a script's drop, and out of a session")
+TEST("drop line: every drop by hand that stays our player's own says so, but for keys, books, a script's drop, and out of a session; a potion drunk says nothing")
 {
 	using DropRules::StaysLine;
 	for (std::size_t i = 0; i < GIVABLE_COUNT; ++i) {
 		const auto why = static_cast<Givable>(i);
-		const bool quiet = why == Givable::kYes || why == Givable::kScripted || why == Givable::kOwn;
+		const bool quiet = why == Givable::kYes || why == Givable::kNoReference || why == Givable::kScripted || why == Givable::kOwn;
 		CHECK(StaysLine(why, true, true) == (quiet ? "" : why == Givable::kTooMuch ? "drops.toomuch" : "drops.own"));
 		CHECK(StaysLine(why, false, true).empty());
 		CHECK(StaysLine(why, true, false).empty());
@@ -762,6 +762,13 @@ TEST("drop originals: what a plugin placed is never deleted, stands for its last
 	CHECK(!Originals::Still(axe, -10, 20, 30));
 	held.Forget(101);
 	CHECK(held.Find(101) == nullptr);
+	// Moved meanwhile, it is not the item that comes back, but it is not left switched off either: only by us, and only then.
+	auto ours = axe;
+	ours.byUs = true;
+	CHECK(Originals::LetsGo(ours, true, false));
+	CHECK(!Originals::LetsGo(axe, true, false));   // somebody else had switched it off
+	CHECK(!Originals::LetsGo(ours, false, false));  // on already
+	CHECK(!Originals::LetsGo(ours, true, true));    // where it lay: it is the item, or stands for one that went another way
 	held.Hold(102, axe);
 	held.Clear();
 	CHECK(held.Size() == 0);
@@ -819,6 +826,17 @@ TEST("drop originals, the game side: put away and never given to the graveyard, 
 	CHECK(load.contains("own && i < firstOurs"));  // never one of the copies to remove
 	CHECK(body("	void ReadCoSave(").contains("ResolveFormID(id, now)"));  // another load order since
 	CHECK(before(body("		DroppedItem Describe("), "DescribeStack(", "JudgeOriginal("));  // a quest's alias is looked at, each time
+	const auto judge = body("		void JudgeOriginal(");
+	CHECK(judge.contains("HasType<RE::ExtraEnableStateChildren>()"));
+	CHECK(judge.contains("HasType<RE::ExtraEnableStateParent>()"));  // else each load switches it on again beside the friend's
+	// Each way an item comes back lets go of its original, and nothing else forgets one.
+	CHECK(body("		void HoldOriginal(").contains(".byUs = !a_ref.IsDisabled()"));
+	CHECK(body("		void LetGoOfOriginal(").contains("Enable(false)"));
+	CHECK(body("		void TendReturns()").contains("LetGoOfOriginal(back.item.nonce)"));
+	CHECK(body("		void PlaceForSave()").contains("LetGoOfOriginal(item.nonce)"));
+	CHECK(body("		void TendGrants(").contains("LetGoOfOriginal(grant.item.nonce)"));
+	CHECK(body("		void FinishGrants(").contains("LetGoOfOriginal(grant.item.nonce)"));
+	CHECK(code.find("originals.Forget(") == code.rfind("originals.Forget("));
 	const auto tend = body("		void TendPending(");
 	CHECK(before(tend, "if (facts.quest)", "reported.Sent("));
 }
