@@ -416,7 +416,7 @@ namespace BotScript
 		std::vector<std::uint32_t> ids;  // house: the houses, containers or players (event what, index the rule, ref the house of chests and at)
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::vector<Protocol::MadePart> made;  // drop: an enchantment of its dropper's own
-		Protocol::ItemMarks             marks;  // take, put: what makes the item that one
+		Protocol::ItemMarks             itemMarks;  // take, put: what makes the item that one
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
@@ -487,7 +487,7 @@ namespace BotScript
 		}
 
 		// The words after "as" of a take or put: a brew's effects, or a smithed, enchanted, named (and poisoned) thing. ENCH 0: none.
-		inline bool Marks(const Words& a_words, Protocol::ItemMarks& a_out)
+		inline bool ItemMarksOf(const Words& a_words, Protocol::ItemMarks& a_out)
 		{
 			const auto first = MadeWords::Read(a_words[5]);
 			if (a_words.size() == 6) {
@@ -986,7 +986,7 @@ namespace BotScript
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
 			const bool of = n == 5 && a_words[4] == "of";
 			const bool as = n >= 5 && a_words[4] == "as";
-			if (as && !Marks(a_words, a.marks)) {
+			if (as && !ItemMarksOf(a_words, a.itemMarks)) {
 				return bad(std::format("{} HEX ITEM COUNT as EFFECT/SIZE/AREA/SECONDS[+...] | as HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME [POISON'S EFFECT/SIZE/AREA/SECONDS[+...]]", verb));
 			}
 			if ((n != 3 && n != 4 && !of && !as) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||

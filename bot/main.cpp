@@ -1111,7 +1111,7 @@ int main(int argc, char* argv[])
 				move.count = a_action.count;
 				move.stolenFrom = a_action.ammo;
 				move.house = houseAt;
-				move.marks = a_action.marks;
+				move.marks = a_action.itemMarks;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}

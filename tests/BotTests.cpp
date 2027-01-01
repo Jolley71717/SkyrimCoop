@@ -716,11 +716,11 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	const auto marked = BotScript::Parse("0 put 1A66B 5661F 2 as 3EB15/77/0/0+3EAEB/30/0/60\n0 put 1A66B 1397E 1 as 1.6 45D58 800 Gift 3EB42/40/0/5\n0 take 1A66B 1397E 1 as 1.6 0 0 Gift\n");
 	CHECK(marked.error.empty());
 	REQUIRE(marked.actions.size() == 3u);
-	CHECK(marked.actions[0].marks.made.size() == 2u);
-	CHECK(marked.actions[1].marks.enchantment == 0x45D58u);
-	CHECK(marked.actions[1].marks.poisonMade.size() == 1u);
-	CHECK(marked.actions[2].marks.charge == -1.0f);
-	CHECK(marked.actions[2].marks.name == "Gift");
+	CHECK(marked.actions[0].itemMarks.made.size() == 2u);
+	CHECK(marked.actions[1].itemMarks.enchantment == 0x45D58u);
+	CHECK(marked.actions[1].itemMarks.poisonMade.size() == 1u);
+	CHECK(marked.actions[2].itemMarks.charge == -1.0f);
+	CHECK(marked.actions[2].itemMarks.name == "Gift");
 	CHECK(!BotScript::Parse("0 put 1A66B 1397E 1 as 1.6 45D58 800\n").error.empty());
 	CHECK(!BotScript::Parse("0 put 1A66B 1397E 1 as 1 45D58 800 Gift\n").error.empty());
 	const auto body = BotScript::Parse("0 take FF000D80 F 1 of 2\n");
