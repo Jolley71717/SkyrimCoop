@@ -6,6 +6,7 @@
 #include <iterator>
 #include <functional>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -317,7 +318,9 @@ namespace Protocol
 	//    their place as often as in the shared world, to those in the same part of the opening. A place more: outside again.
 	//    And an NPC's state says the value a script of its runner's game hides them by (NpcGraph::mark; docs/DESIGN.md "Unseen by a
 	//    value a script sets").
-	inline constexpr std::uint16_t VERSION = 53;
+	// 54: a shared chest holds what a player smithed, enchanted, poisoned, filled, named or brewed too (docs/DESIGN.md "Containers and
+	//    loot"): a move says what makes the item that one (LootEntry::marks).
+	inline constexpr std::uint16_t VERSION = 54;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1920,6 +1923,106 @@ namespace Protocol
 	inline constexpr std::size_t MAX_QUESTS = 4096;
 	inline constexpr std::size_t MAX_QUEST_ENTRIES = 512;
 
+	// A name the player gave the item (a renamed sword), in bytes of UTF-8.
+	inline constexpr std::size_t MAX_ITEM_NAME_LENGTH = 128;
+	// The highest soul a soul gem holds (Skyrim's SOUL_LEVEL: none, petty, lesser, common, greater, grand).
+	inline constexpr std::uint8_t MAX_SOUL = 5;
+
+	// One effect of an enchantment a player made at a table: the magic effect's form, how strong, how wide (feet), how long
+	// (seconds), exactly and in the order they stand in: so the game itself tells whether two are one. The limits are far past what a player reaches by the game's own means; an item past them stays its owner's.
+	struct MadePart
+	{
+		std::uint32_t effect = 0;
+		float         magnitude = 0;
+		std::uint32_t area = 0;
+		std::uint32_t duration = 0;
+
+		bool operator==(const MadePart&) const = default;
+	};
+	inline constexpr std::size_t   MAX_MADE_PARTS = 8;
+	inline constexpr float         MAX_MADE_MAGNITUDE = 10000.0f;
+	inline constexpr std::uint32_t MAX_MADE_AREA = 1000;
+	inline constexpr std::uint32_t MAX_MADE_DURATION = 10000;
+	inline constexpr float         MAX_MADE_CHARGE = 65535.0f;  // as much as an item's most (DroppedItem::enchantmentMax)
+
+	[[nodiscard]] inline bool MadePartHolds(const MadePart& a_part)
+	{
+		return a_part.effect != 0 && std::isfinite(a_part.magnitude) && a_part.magnitude >= 0.0f && a_part.magnitude <= MAX_MADE_MAGNITUDE && a_part.area <= MAX_MADE_AREA &&
+		       a_part.duration <= MAX_MADE_DURATION;
+	}
+	// Whether a made enchantment is one that may be given: none, or up to MAX_MADE_PARTS effects within the limits.
+	[[nodiscard]] inline bool MadeHolds(std::span<const MadePart> a_made)
+	{
+		return a_made.size() <= MAX_MADE_PARTS && std::ranges::all_of(a_made, MadePartHolds);
+	}
+	// What makes an item of a chest another one than a fresh one of its base (protocol 54; docs/DESIGN.md, "Containers and loot"):
+	// what a player smithed, enchanted, poisoned, filled, named or brewed. None of it: a plain one.
+	struct ItemMarks
+	{
+		float                 health = -1.0f;      // tempered (above 1); -1: not
+		std::uint32_t         enchantment = 0;     // of a plugin's, on the item itself (not its base's); 0: none
+		std::uint16_t         enchantmentMax = 0;  // ... and the charge it holds at most
+		float                 charge = -1.0f;      // a weapon's charge left; -1: full, or no enchantment
+		std::uint32_t         poison = 0;          // a plugin's poison on a weapon; 0: none
+		std::uint32_t         poisonCount = 0;     // ... or of a brewed one: the hits it has left (at most 65535)
+		std::uint8_t          soul = 0;            // a soul gem's, 0 (none) .. MAX_SOUL
+		std::string           name;                // one the player gave it
+		std::vector<MadePart> made;                // an enchantment its player made, or what a brew does (its base is the plugin's brew form)
+		std::vector<MadePart> poisonMade;          // a brewed poison on it, by what it does; poison is 0 then
+
+		bool operator==(const ItemMarks&) const = default;
+		[[nodiscard]] bool Plain() const { return *this == ItemMarks{}; }
+	};
+
+	// Whether marks are some a game could have: every number within the limits, one enchantment and one poison at most.
+	[[nodiscard]] inline bool MarksHold(const ItemMarks& a_marks)
+	{
+		const auto amount = [](float a_v) { return a_v == -1.0f || (std::isfinite(a_v) && a_v >= 0.0f && a_v < 1.0e6f); };
+		const bool poisoned = a_marks.poison != 0 || !a_marks.poisonMade.empty();
+		return amount(a_marks.health) && amount(a_marks.charge) && a_marks.soul <= MAX_SOUL && a_marks.name.size() <= MAX_ITEM_NAME_LENGTH && MadeHolds(a_marks.made) &&
+		       MadeHolds(a_marks.poisonMade) && (a_marks.made.empty() || (a_marks.enchantment == 0 && a_marks.charge <= MAX_MADE_CHARGE)) &&
+		       (a_marks.poison == 0 || a_marks.poisonMade.empty()) && poisoned == (a_marks.poisonCount != 0) && a_marks.poisonCount <= 0xFFFF;
+	}
+
+	// The marks as a number, 0 for a plain item: two stacks of a base with the same number are the same thing to a chest. Left out
+	// is what use changes, a charge and a poison's hits (as HouseRules::Mark). By this game's numbering of the forms: never sent.
+	[[nodiscard]] inline std::uint64_t MarkKey(const ItemMarks& a_marks)
+	{
+		auto same = a_marks;
+		same.charge = -1.0f;
+		same.enchantmentMax = 0;
+		same.poisonCount = 0;
+		if (same.Plain()) {
+			return 0;
+		}
+		std::uint64_t hash = 0xCBF29CE484222325ull;  // FNV-1a
+		const auto    number = [&](std::uint32_t a_value) {
+			for (int i = 0; i < 4; ++i) {
+				hash = (hash ^ static_cast<std::uint8_t>(a_value >> (8 * i))) * 0x100000001B3ull;
+			}
+		};
+		const auto list = [&](const std::vector<MadePart>& a_list) {
+			number(static_cast<std::uint32_t>(a_list.size()));
+			for (const auto& part : a_list) {
+				number(part.effect);
+				number(std::bit_cast<std::uint32_t>(part.magnitude));
+				number(part.area);
+				number(part.duration);
+			}
+		};
+		number(same.health > 1.0f ? static_cast<std::uint32_t>(same.health * 100.0f + 0.5f) : 0);
+		number(same.enchantment);
+		number(same.poison);
+		number(same.soul);
+		number(static_cast<std::uint32_t>(same.name.size()));
+		for (const char c : same.name) {
+			number(static_cast<std::uint8_t>(c));
+		}
+		list(same.made);
+		list(same.poisonMade);
+		return hash != 0 ? hash : 1;
+	}
+
 	// One move of loot (docs/DESIGN.md, "Containers and loot"): a player took `count` of the item `itemId` from the
 	// container or body `holderId`, or put them into it; or the holder was emptied. Forms in the session's numbering; an
 	// entry whose holder or item the reading game lacks is left out of its batch (FormTranslate.h).
@@ -1973,6 +2076,9 @@ namespace Protocol
 		// protocol 50): what was taken from its body is not taken from the next one's. ANY_LIFE: not known (read from a save).
 		std::uint32_t life = 0;
 		static constexpr std::uint32_t ANY_LIFE = 0xFFFFFFFF;
+		// What makes the item that one and not a plain one of itemId (protocol 54): a take's is of such a stack alone, never of a
+		// plain one in its place. None in pockets, on a spawn's body or in an emptied marker.
+		ItemMarks marks;
 
 		bool operator==(const LootEntry&) const = default;
 	};
@@ -2011,6 +2117,8 @@ namespace Protocol
 
 	// The most moves in one batch (a container's Take All is a few dozen: one or two batches).
 	inline constexpr std::size_t MAX_LOOT_BATCH = 64;
+	// ... of them with marks (up to a few hundred bytes each).
+	inline constexpr std::size_t MAX_MARKED_BATCH = 8;
 	// The most of one item one move carries (a heap of gold is a few thousand; mods sell in the hundreds of thousands).
 	inline constexpr std::uint32_t MAX_LOOT_COUNT = 1000000;
 	// The most moves the server keeps for a session (an evening loots a few thousand); past it a new move is refused
@@ -2023,42 +2131,11 @@ namespace Protocol
 	// one player takes it, and the server grants each item to one taker (common/DropStore.h): it moves once, never into two
 	// inventories and never into none. A dropped stack is one reference, its count the engine's 16-bit one.
 	inline constexpr std::uint32_t MAX_DROP_COUNT = 32767;
-	// A name the player gave the item (a renamed sword), in bytes of UTF-8.
-	inline constexpr std::size_t MAX_ITEM_NAME_LENGTH = 128;
 	// What a kDropRecord lists at most of each kind (the oldest forgotten past it).
 	inline constexpr std::size_t MAX_DROP_RECORD = 4096;
 	// Drops in one kDropList packet.
 	inline constexpr std::size_t MAX_DROPS_PER_PACKET = 64;
-	// The highest soul a soul gem holds (Skyrim's SOUL_LEVEL: none, petty, lesser, common, greater, grand).
-	inline constexpr std::uint8_t MAX_SOUL = 5;
 
-	// One effect of an enchantment a player made at a table: the magic effect's form, how strong, how wide (feet), how long
-	// (seconds), exactly and in the order they stand in: so the game itself tells whether two are one. The limits are far past what a player reaches by the game's own means; an item past them stays its owner's.
-	struct MadePart
-	{
-		std::uint32_t effect = 0;
-		float         magnitude = 0;
-		std::uint32_t area = 0;
-		std::uint32_t duration = 0;
-
-		bool operator==(const MadePart&) const = default;
-	};
-	inline constexpr std::size_t   MAX_MADE_PARTS = 8;
-	inline constexpr float         MAX_MADE_MAGNITUDE = 10000.0f;
-	inline constexpr std::uint32_t MAX_MADE_AREA = 1000;
-	inline constexpr std::uint32_t MAX_MADE_DURATION = 10000;
-	inline constexpr float         MAX_MADE_CHARGE = 65535.0f;  // as much as an item's most (DroppedItem::enchantmentMax)
-
-	[[nodiscard]] inline bool MadePartHolds(const MadePart& a_part)
-	{
-		return a_part.effect != 0 && std::isfinite(a_part.magnitude) && a_part.magnitude >= 0.0f && a_part.magnitude <= MAX_MADE_MAGNITUDE && a_part.area <= MAX_MADE_AREA &&
-		       a_part.duration <= MAX_MADE_DURATION;
-	}
-	// Whether a made enchantment is one that may be given: none, or up to MAX_MADE_PARTS effects within the limits.
-	[[nodiscard]] inline bool MadeHolds(std::span<const MadePart> a_made)
-	{
-		return a_made.size() <= MAX_MADE_PARTS && std::ranges::all_of(a_made, MadePartHolds);
-	}
 	// One dropped item, as its dropper's game had it: its base form and count, and what makes it that item and not a
 	// fresh one of its base (tempering, an enchantment and its charge, a poison, a soul, a name the player gave it), and
 	// where it came to rest. In a report (kReportDrop) dropId and ownerId are 0; the server sets them. A kDropPlaced with
@@ -5932,9 +6009,78 @@ namespace Protocol
 		return msg;
 	}
 
-	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, life, house, undo, kind. kRemoteLoot: the ask it
+	// A list of made parts: a count (0 to MAX_MADE_PARTS) and each effect.
+	inline void WriteMade(Writer& a_w, std::span<const MadePart> a_made)
+	{
+		const auto count = (std::min)(a_made.size(), MAX_MADE_PARTS);
+		a_w.U8(static_cast<std::uint8_t>(count));
+		for (const auto& part : a_made.first(count)) {
+			a_w.U32(part.effect);
+			a_w.F32(part.magnitude);
+			a_w.U32(part.area);
+			a_w.U32(part.duration);
+		}
+	}
+	// False: more than MAX_MADE_PARTS, or cut short.
+	[[nodiscard]] inline bool ReadMade(Reader& a_r, std::vector<MadePart>& a_out)
+	{
+		const auto count = a_r.U8();
+		if (!a_r.Ok() || count > MAX_MADE_PARTS) {
+			return false;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			MadePart part;
+			part.effect = a_r.U32();
+			part.magnitude = a_r.F32();
+			part.area = a_r.U32();
+			part.duration = a_r.U32();
+			a_out.push_back(part);
+		}
+		return a_r.Ok();
+	}
+
+	// An item's marks: 0 for a plain one, else 1 and all of them.
+	inline void WriteMarks(Writer& a_w, const ItemMarks& a_marks)
+	{
+		a_w.U8(a_marks.Plain() ? 0 : 1);
+		if (a_marks.Plain()) {
+			return;
+		}
+		a_w.F32(a_marks.health);
+		a_w.U32(a_marks.enchantment);
+		a_w.U16(a_marks.enchantmentMax);
+		a_w.F32(a_marks.charge);
+		a_w.U32(a_marks.poison);
+		a_w.U16(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_marks.poisonCount, 0xFFFF)));
+		a_w.U8(a_marks.soul);
+		a_w.Str(a_marks.name, MAX_ITEM_NAME_LENGTH);
+		WriteMade(a_w, a_marks.made);
+		WriteMade(a_w, a_marks.poisonMade);
+	}
+	// False: cut short, or no marks a game could have (MarksHold; said to be there, they are not plain).
+	[[nodiscard]] inline bool ReadMarks(Reader& a_r, ItemMarks& a_out)
+	{
+		const auto has = a_r.U8();
+		if (!a_r.Ok() || has > 1) {
+			return false;
+		}
+		if (has == 0) {
+			return true;
+		}
+		a_out.health = a_r.F32();
+		a_out.enchantment = a_r.U32();
+		a_out.enchantmentMax = a_r.U16();
+		a_out.charge = a_r.F32();
+		a_out.poison = a_r.U32();
+		a_out.poisonCount = a_r.U16();
+		a_out.soul = a_r.U8();
+		a_out.name = a_r.Str(MAX_ITEM_NAME_LENGTH);
+		return ReadMade(a_r, a_out.made) && ReadMade(a_r, a_out.poisonMade) && !a_out.Plain() && MarksHold(a_out);
+	}
+
+	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, life, house, undo, kind, marks. kRemoteLoot: the ask it
 	// answers (0: none, moves passed on as they came), the count, then each: number, playerId, tag, holderId, itemId,
-	// count, spawner, stolenFrom, life, house, undo, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
+	// count, spawner, stolenFrom, life, house, undo, kind, marks. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
 	// put of a count out of 1 to MAX_LOOT_COUNT (or of no item, in kRemoteLoot), an emptied marker that names an item,
 	// or a kRemoteLoot move with no number. Encode writes at most MAX_LOOT_BATCH moves (LootBatches splits).
 	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg, MessageType a_type)
@@ -5961,6 +6107,7 @@ namespace Protocol
 			w.U32(e.house);
 			w.U8(e.undo ? 1 : 0);
 			w.U8(e.kind);
+			WriteMarks(w, e.marks);
 			if (a_type == MessageType::kLootAnswer) {
 				w.U8(e.answer);
 			}
@@ -5974,10 +6121,14 @@ namespace Protocol
 	inline std::vector<std::vector<std::uint8_t>> LootBatches(const std::vector<LootEntry>& a_entries, MessageType a_type, std::uint32_t a_ask = 0)
 	{
 		std::vector<std::vector<std::uint8_t>> out;
-		for (std::size_t at = 0; at < a_entries.size(); at += MAX_LOOT_BATCH) {
-			LootBatch  batch{ a_ask, {} };
-			const auto end = (std::min)(a_entries.size(), at + MAX_LOOT_BATCH);
-			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+		for (std::size_t at = 0; at < a_entries.size();) {
+			LootBatch batch{ a_ask, {} };
+			for (std::size_t marked = 0; at < a_entries.size() && batch.entries.size() < MAX_LOOT_BATCH; ++at) {
+				if (!a_entries[at].marks.Plain() && ++marked > MAX_MARKED_BATCH) {
+					break;
+				}
+				batch.entries.push_back(a_entries[at]);
+			}
 			out.push_back(Encode(batch, a_type));
 		}
 		return out;
@@ -5991,7 +6142,10 @@ namespace Protocol
 			return false;
 		}
 		if (a_e.kind == LootEntry::kEmptied) {
-			return a_e.itemId == 0;
+			return a_e.itemId == 0 && a_e.marks.Plain();
+		}
+		if (!a_e.marks.Plain() && (a_e.Pocket() || a_e.spawner != 0 || !MarksHold(a_e.marks))) {
+			return false;
 		}
 		return a_e.itemId != 0 && a_e.count != 0 && a_e.count <= MAX_LOOT_COUNT;
 	}
@@ -6029,6 +6183,9 @@ namespace Protocol
 			e.house = r.U32();
 			e.undo = r.U8() != 0;
 			e.kind = r.U8();
+			if (!ReadMarks(r, e.marks)) {
+				return std::nullopt;
+			}
 			if (type == MessageType::kLootAnswer) {
 				e.answer = r.U8();
 				if (e.answer > LootEntry::ANSWER_MAX) {
@@ -6180,14 +6337,7 @@ namespace Protocol
 		inline void WriteDrop(Writer& a_w, const DroppedItem& a_d)
 		{
 			WritePlainDrop(a_w, a_d);
-			const auto count = (std::min)(a_d.made.size(), MAX_MADE_PARTS);
-			a_w.U8(static_cast<std::uint8_t>(count));
-			for (std::size_t i = 0; i < count; ++i) {
-				a_w.U32(a_d.made[i].effect);
-				a_w.F32(a_d.made[i].magnitude);
-				a_w.U32(a_d.made[i].area);
-				a_w.U32(a_d.made[i].duration);
-			}
+			WriteMade(a_w, a_d.made);
 		}
 
 		// None too for a made enchantment past the limits, or on an item that has another.
@@ -6197,19 +6347,7 @@ namespace Protocol
 			if (!drop) {
 				return std::nullopt;
 			}
-			const auto count = a_r.U8();
-			if (!a_r.Ok() || count > MAX_MADE_PARTS) {
-				return std::nullopt;
-			}
-			for (std::uint8_t i = 0; i < count; ++i) {
-				MadePart part;
-				part.effect = a_r.U32();
-				part.magnitude = a_r.F32();
-				part.area = a_r.U32();
-				part.duration = a_r.U32();
-				drop->made.push_back(part);
-			}
-			if (!a_r.Ok() || !MadeHolds(drop->made) || (count != 0 && (drop->enchantment != 0 || drop->charge > MAX_MADE_CHARGE))) {
+			if (!ReadMade(a_r, drop->made) || !MadeHolds(drop->made) || (!drop->made.empty() && (drop->enchantment != 0 || drop->charge > MAX_MADE_CHARGE))) {
 				return std::nullopt;
 			}
 			return drop;

@@ -3,6 +3,7 @@
 #include "FormTranslate.h"
 #include "LootLog.h"
 #include "LootSaveRecord.h"
+#include "LootMarksRecord.h"
 #include "LootWaitRecord.h"
 #include "ServerFixture.h"
 #include "SourceTree.h"
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <map>
 #include <set>
 #include <span>
@@ -3371,4 +3373,236 @@ TEST("loot save: a waiting move keeps the life of the body it is of, so it is no
 	waiting.Add(old, T0);
 	waiting.ForgetLives();
 	waiting.ForEach([](const LootEntry& a_move) { CHECK(a_move.life == LootEntry::ANY_LIFE); });
+}
+
+// ---- what a player made, in a shared chest (protocol 54) ------------------------------------------------------------
+
+namespace
+{
+	// A dagger tempered, with an enchantment and a brewed poison of its player's making, and a name.
+	Protocol::ItemMarks Smithed()
+	{
+		Protocol::ItemMarks marks;
+		marks.health = 1.6f;
+		marks.made = { { .effect = 0x0004605A, .magnitude = 12.5f, .area = 0, .duration = 1 } };
+		marks.enchantmentMax = 900;
+		marks.charge = 450.0f;
+		marks.name = "Frostbite";
+		marks.poisonMade = { { .effect = 0x0003EB42, .magnitude = 40.0f, .area = 0, .duration = 5 } };
+		marks.poisonCount = 2;
+		return marks;
+	}
+
+	LootEntry Marked(LootEntry a_move, Protocol::ItemMarks a_marks = Smithed())
+	{
+		a_move.marks = std::move(a_marks);
+		return a_move;
+	}
+}
+
+TEST("loot marks: a move says what makes its item that one, there and back; one no game could make is no move")
+{
+	const auto sword = Marked(Put(0x1A332, 0x12EB7, 1));
+	auto       back = Protocol::DecodeLootBatch(Report({ sword, Take(0x1A332, 0xF, 5) }));
+	REQUIRE(back);
+	REQUIRE(back->entries.size() == 2);
+	CHECK(back->entries[0] == sword);
+	CHECK(back->entries[1].marks.Plain());
+
+	const auto none = [](const LootEntry& a_move) { return !Protocol::DecodeLootBatch(Report({ a_move })); };
+	auto       marks = Smithed();
+	marks.enchantment = 0x0010FB96;  // two enchantments
+	CHECK(none(Marked(sword, marks)));
+	marks = Smithed();
+	marks.poison = 0x00065A64;  // two poisons
+	CHECK(none(Marked(sword, marks)));
+	marks = Smithed();
+	marks.poisonCount = 0;  // a poison with no hits
+	CHECK(none(Marked(sword, marks)));
+	marks = Smithed();
+	marks.health = std::numeric_limits<float>::quiet_NaN();
+	CHECK(none(Marked(sword, marks)));
+	marks = Smithed();
+	marks.soul = Protocol::MAX_SOUL + 1;
+	CHECK(none(Marked(sword, marks)));
+	marks = Smithed();
+	marks.made[0].magnitude = Protocol::MAX_MADE_MAGNITUDE * 2;
+	CHECK(none(Marked(sword, marks)));
+	// Not in pockets, not on a spawn's body, not in an emptied marker.
+	auto move = sword;
+	move.kind = LootEntry::kPlant;
+	CHECK(none(move));
+	move = sword;
+	move.spawner = 2;
+	CHECK(none(move));
+	CHECK(none(Marked(Emptied(0x1A332, 3))));
+}
+
+TEST("loot marks: batches stay small, a few marked moves in each, in order")
+{
+	std::vector<LootEntry> moves;
+	for (std::uint32_t i = 0; i < 20; ++i) {
+		moves.push_back(Numbered(i % 2 == 0 ? Marked(Put(0x1A332, 0x100 + i, 1)) : Put(0x1A332, 0x100 + i, 1), i + 1, 2));
+	}
+	const auto packets = Protocol::LootBatches(moves, MT::kRemoteLoot, 5);
+	CHECK(packets.size() == 2);
+	CHECK(MovesIn(packets) == moves);
+}
+
+TEST("loot marks: the same thing has the same key, whatever its charge and its poison's hits; anything else another")
+{
+	const auto key = Protocol::MarkKey(Smithed());
+	CHECK(key != 0);
+	CHECK(Protocol::MarkKey({}) == 0);
+	auto used = Smithed();
+	used.charge = 3.0f;
+	used.poisonCount = 1;
+	CHECK(Protocol::MarkKey(used) == key);
+	auto other = Smithed();
+	other.health = 1.7f;
+	CHECK(Protocol::MarkKey(other) != key);
+	other = Smithed();
+	other.name = "Frostbitten";
+	CHECK(Protocol::MarkKey(other) != key);
+	other = Smithed();
+	other.made[0].magnitude = 13.0f;
+	CHECK(Protocol::MarkKey(other) != key);
+	other = Smithed();
+	std::swap(other.made, other.poisonMade);
+	CHECK(Protocol::MarkKey(other) != key);
+}
+
+TEST("loot marks: their forms are named by plugin; where a game lacks one the move is left out, never made of a plain thing")
+{
+	using FormTranslate::Result;
+	using FormTranslate::Way;
+	using Names = std::vector<std::string>;
+	const Names host = Protocol::ComparedLoadOrder({ "Skyrim.esm", "A.esp" }, {});
+	const Names guest = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Extra.esp", "A.esp" }, {});
+	Names       session;
+	FormIds::Extend(session, host);
+	FormIds::Extend(session, guest);
+	const FormIds::Mapper hostEdge(host, session);
+	const FormIds::Mapper guestEdge(guest, session);
+
+	auto ofA = Smithed();
+	ofA.made[0].effect = 0x02000800;  // A.esp, the guest's 02, the host's and the session's 01
+	auto ofExtra = Smithed();
+	ofExtra.poisonMade[0].effect = 0x01000800;  // Extra.esp, which the host lacks
+	const auto out = FormTranslate::Translate(guestEdge, Way::kToSession, Report({ Marked(Put(0x1A332, 0x12EB7, 1), ofA), Marked(Put(0x1A332, 0x12EB7, 1), ofExtra) }));
+	REQUIRE(out.kind == Result::Kind::kChanged);
+	auto batch = Protocol::DecodeLootBatch(out.packet);
+	REQUIRE(batch);
+	REQUIRE(batch->entries.size() == 2);
+	CHECK(batch->entries[0].marks.made[0].effect == 0x01000800u);
+	CHECK(batch->entries[1].itemId == 0x12EB7u);
+
+	batch->entries[0] = Numbered(batch->entries[0], 1, 2);
+	batch->entries[1] = Numbered(batch->entries[1], 2, 2);
+	const auto in = FormTranslate::Translate(hostEdge, Way::kToLocal, Protocol::Encode(*batch, MT::kRemoteLoot));
+	CHECK(in.entries == 1);
+	const auto heard = in.kind == Result::Kind::kChanged ? Protocol::DecodeLootBatch(in.packet) : std::nullopt;
+	REQUIRE(heard);
+	REQUIRE(heard->entries.size() == 1);
+	CHECK(heard->entries[0].number == 1u);
+	CHECK(!heard->entries[0].marks.Plain());
+
+	// An effect made as the game ran has no name: the server hears of no item, and answers it.
+	auto made = Smithed();
+	made.made[0].effect = 0xFF000900;
+	const auto runtime = FormTranslate::Translate(guestEdge, Way::kToSession, Report({ Marked(Put(0x1A332, 0x12EB7, 1), made) }));
+	const auto refused = Protocol::DecodeLootBatch(runtime.packet);
+	REQUIRE(refused);
+	CHECK(refused->entries[0].itemId == 0u);
+	CHECK(refused->entries[0].marks.Plain());
+}
+
+TEST("loot marks: the session's log takes them, never by a runtime form, and undoes each thing by itself")
+{
+	LootLog log;
+	log.Restart(9);
+	LootEntry out;
+	CHECK(log.Report(Marked(Take(0x1A332, 0x12EB7, 1)), 1, out) == LootLog::Take::kNews);
+	CHECK(out.marks == Smithed());
+	CHECK(log.Report(Take(0x1A332, 0x12EB7, 3), 1, out) == LootLog::Take::kNews);
+	auto runtime = Smithed();
+	runtime.made[0].effect = 0xFF000900;
+	CHECK(log.Report(Marked(Take(0x1A332, 0x12EB7, 1), runtime), 1, out) == LootLog::Take::kRefused);
+
+	auto undo = Put(0x1A332, 0x12EB7, 1);
+	undo.undo = true;
+	CHECK(log.UndoneBy(1, undo).all == 3);          // the plain ones
+	CHECK(log.UndoneBy(1, Marked(undo)).all == 1);  // the dagger
+}
+
+TEST("loot marks: after a load, a put undone is told back as the very thing, and plain ones of its base by themselves")
+{
+	Ledger ledger;
+	ledger.Loaded({ .logId = 5, .next = 1 });
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	const std::vector<LootEntry> log{ Numbered(Marked(Put(0x1A332, 0x12EB7, 1)), 1, 1), Numbered(Put(0x1A332, 0x12EB7, 2), 2, 1) };
+	REQUIRE(ledger.CatchUp(log, LootCaughtUp{ .ask = ask->ask, .logId = 5, .from = 1, .next = 3 }, 1, [](const LootEntry&) { return std::optional<std::int64_t>{ 0 }; }));
+	const auto back = ledger.TakeBack();
+	REQUIRE(back.size() == 2);
+	for (const auto& move : back) {
+		CHECK(move.kind == LootEntry::kTake);
+		CHECK(move.undo);
+		CHECK(move.count == (move.marks.Plain() ? 2u : 1u));
+		CHECK((move.marks.Plain() || move.marks == Smithed()));
+	}
+	CHECK(back[0].marks != back[1].marks);
+}
+
+TEST("loot marks: an emptied marker, which is of plain things, is not kept from them by a marked one on its way")
+{
+	Ledger ledger;
+	ledger.Loaded({ .logId = 5, .next = 1 });
+	(void)ledger.Sent(Marked(Put(0x1A332, 0x12EB7, 1)), T0);
+	CHECK(ledger.PutsOut(0x1A332, 0x12EB7) == 0);
+	(void)ledger.Sent(Put(0x1A332, 0x12EB7, 2), T0);
+	CHECK(ledger.PutsOut(0x1A332, 0x12EB7) == 2);
+}
+
+TEST("loot marks: what can be said is the session's in a chest and on a body, but not in pockets or on a spawn's body, nor a key or a quest's")
+{
+	const Item own{ .kind = ItemKind::kWeapon, .instance = true, .told = true };
+	const Item brew{ .kind = ItemKind::kPotion, .runtime = true, .told = true };
+	CHECK(Of(CHEST, own, false) == Scope::kShared);
+	CHECK(Of(BODY, own, false) == Scope::kShared);
+	CHECK(Of(CHEST, brew, false) == Scope::kShared);
+	CHECK(Of(LIVING, own, false, true) == Scope::kInstance);
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .dead = true, .runtime = true, .spawn = true }, own, false) == Scope::kInstance);
+	CHECK(Of(CHEST, Item{ .kind = ItemKind::kKey, .instance = true, .told = true }, false) == Scope::kKey);
+	CHECK(Of(CHEST, Item{ .kind = ItemKind::kWeapon, .quest = true, .instance = true, .told = true }, false) == Scope::kQuest);
+	CHECK(Of(CHEST, Item{ .kind = ItemKind::kWeapon, .instance = true }, false) == Scope::kInstance);  // one that can't be said stays its player's
+}
+
+TEST("loot marks: a save keeps them in a record of their own, so an older build never makes plain things of them")
+{
+	const auto                   plain = Numbered(Put(0xA, 0xF, 1), 1, 2);
+	const auto                   plainToo = Numbered(Put(0xB, 0xF, 1), 3, 2);
+	auto                         sword = Numbered(Marked(Put(0xA, 0x12EB7, 1)), 2, 2);
+	sword.house = 0x77;
+	sword.life = LootEntry::ANY_LIFE;
+	const std::vector<LootEntry> moves{ plain, sword, plainToo };
+	const auto                   lists = LootMarksRecord::Split(moves);
+	CHECK((lists.plain == std::vector<LootEntry>{ plain, plainToo }));
+	const auto bytes = LootMarksRecord::Write(lists.marked);
+	const auto read = LootMarksRecord::Read(LootMarksRecord::VERSION, bytes);
+	REQUIRE(read);
+	CHECK(*read == lists.marked);
+	CHECK(LootMarksRecord::Join(lists.plain, { 0, 1 }, *read) == moves);
+	// The first plain one's plugin is gone: the order of the rest stands.
+	CHECK((LootMarksRecord::Join({ plainToo }, { 1 }, *read) == std::vector<LootEntry>{ sword, plainToo }));
+
+	CHECK(!LootMarksRecord::Read(LootMarksRecord::VERSION + 1, bytes));
+	CHECK(!LootMarksRecord::Read(LootMarksRecord::VERSION, std::span{ bytes }.first(bytes.size() - 1)));
+	auto longer = bytes;
+	longer.push_back(0);
+	CHECK(!LootMarksRecord::Read(LootMarksRecord::VERSION, longer));
+	const auto none = LootMarksRecord::Read(LootMarksRecord::VERSION, LootMarksRecord::Write({}));
+	REQUIRE(none);
+	CHECK(none->empty());
 }
