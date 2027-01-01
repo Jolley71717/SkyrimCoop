@@ -201,6 +201,7 @@ set.chest = Who can use {item}
 set.chest.what = The container you opened last. You choose friends in the menu, under Players. Your choice is kept in your save. When you shut friends out, what they made and put in goes back to them. The rest stays.
 set.chest.refills.what = The game empties and refills this container now and then. What you leave in it is lost then, whoever may use it.
 set.chest.quest.what = A quest needs this container, so it stays open to everyone.
+set.chest.both.what = {name} also decides about this container. If you gave it up, it could be closed to you.
 set.chest.theirs.what = {name} decides who can use this container.
 set.chest.full.what = You have chosen for 128 containers, the most there can be. Open one to everyone again first.
 set.background = Keep running in the background

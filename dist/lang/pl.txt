@@ -201,6 +201,7 @@ set.chest = Kto może używać {item}
 set.chest.what = Ostatni pojemnik, który został przez ciebie otwarty. Znajomych wybierasz w menu, w sekcji Gracze. Twój wybór zostaje w twoim zapisie gry. Gdy zamkniesz go przed znajomymi, wróci do nich to, co sami wykonali i włożyli. Reszta zostaje.
 set.chest.refills.what = Gra co jakiś czas opróżnia i napełnia ten pojemnik na nowo. To, co w nim zostawisz, wtedy przepada, bez względu na to, kto może go używać.
 set.chest.quest.what = Zadanie wymaga tego pojemnika, więc pozostaje otwarty dla wszystkich.
+set.chest.both.what = O tym pojemniku decyduje też {name}. Jeśli z niego zrezygnujesz, może być dla ciebie zamknięty.
 set.chest.theirs.what = O tym, kto może używać tego pojemnika, decyduje {name}.
 set.chest.full.what = Masz już własne ustawienia dla 128 pojemników, więcej się nie da. Najpierw otwórz któryś z powrotem dla wszystkich.
 set.background = Działaj w tle

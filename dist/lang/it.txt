@@ -201,6 +201,7 @@ set.chest = Chi può usare {item}
 set.chest.what = L'ultimo contenitore che hai aperto. Gli amici si scelgono nel menu, in Giocatori. La tua scelta resta nel tuo salvataggio. Se escludi degli amici, riavranno ciò che hanno creato e messo dentro. Il resto rimane.
 set.chest.refills.what = Il gioco svuota e riempie di nuovo questo contenitore di tanto in tanto. Ciò che ci lasci allora va perso, chiunque possa usarlo.
 set.chest.quest.what = Una missione ha bisogno di questo contenitore, quindi resta aperto a tutti.
+set.chest.both.what = Anche {name} decide su questo contenitore. Se ci rinunciassi, potrebbe esserti chiuso.
 set.chest.theirs.what = {name} decide chi può usare questo contenitore.
 set.chest.full.what = Hai scelto per 128 contenitori, il massimo possibile. Prima riaprine uno a tutti.
 set.background = Continua in background

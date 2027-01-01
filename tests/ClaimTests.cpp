@@ -69,7 +69,8 @@ TEST("claims: a container is claimed by whoever may use it, not another's, a que
 	CHECK(MayClaim({ .there = true, .shared = true, .others = true }) == Can::kTheirs);
 	CHECK(MayClaim({ .there = true, .shared = true, .held = true }) == Can::kQuest);
 	CHECK(MayClaim({ .there = true, .shared = true, .full = true }) == Can::kFull);
-	CHECK(MayClaim({ .there = true, .shared = true, .ours = true, .held = true, .others = true, .full = true }) == Can::kYes);  // to give it up
+	CHECK(MayClaim({ .there = true, .shared = true, .ours = true, .held = true, .full = true }) == Can::kYes);    // to give it up
+	CHECK(MayClaim({ .there = true, .shared = true, .ours = true, .others = true }) == Can::kBoth);  // given up, it would be the other's alone
 }
 
 TEST("claims: everyone is no claim outside our player's house, and a rule of its own inside it")
@@ -176,20 +177,61 @@ TEST("claims: the menu goes round the rules both ways, with the house's own only
 	CHECK(Next(Rule::kOwner, true, false) == Rule::kSession);
 	CHECK(Next(Rule::kSession, true, true) == Rule::kOwner);
 	CHECK(Next(Rule::kSession, true, false) == Rule::kEveryone);
+	for (const bool back : { false, true }) {  // another decides there too: never "everyone", which gives it up
+		CHECK(Next(Rule::kOwner, false, back, true) == Rule::kChosen);
+		CHECK(Next(Rule::kChosen, false, back, true) == Rule::kOwner);
+	}
 }
 
 TEST("claims: what our player puts into a container somebody may claim is remembered, while there is room for the houses'")
 {
 	using HouseRules::Placed;
-	using HouseRules::Room;
 	CHECK(Placed({ .container = true }));
 	CHECK(!Placed({}));
 	CHECK(!Placed({ .container = true, .runtime = true }));
 	CHECK(!Placed({ .container = true, .keepsOwn = true }));
 	CHECK(Placed({ .container = true, .house = true, .keepsOwn = true }));
-	CHECK(Room(false, HouseRules::MAX_PUTS_OUTSIDE - 1));
-	CHECK(!Room(false, HouseRules::MAX_PUTS_OUTSIDE));
-	CHECK(Room(true, HouseRules::MAX_PUTS));  // the book itself says when that is full
+	constexpr HouseRules::Kind IRON{ 0x1397E, 0 };
+	HouseRules::PutBook        book;
+	for (std::uint32_t chest = 1; chest < HouseRules::MAX_PUTS_OUTSIDE; ++chest) {
+		REQUIRE(book.Put(chest, { IRON, 1 }));
+	}
+	constexpr auto LAST = static_cast<std::uint32_t>(HouseRules::MAX_PUTS_OUTSIDE);
+	CHECK(book.Fits(LAST, IRON, false));
+	REQUIRE(book.Put(LAST, { IRON, 1 }));
+	CHECK(!book.Fits(LAST + 1, IRON, false));
+	CHECK(book.Fits(LAST + 1, IRON, true));
+	CHECK(book.Fits(LAST, IRON, false));  // one more of a kind it has there
+	CHECK(!book.Fits(LAST, { 0xF, 0 }, false));
+}
+
+TEST("claims: an unanswered put there was no room for is not in doubt, so its answer takes nothing of another off the book")
+{
+	const HouseRules::Stack iron{ { 0x1397E, 0 }, 1 };
+	HouseRules::PutBook     book;
+	HouseRules::Doubts      doubts;
+	REQUIRE(book.Put(1, iron));
+	CHECK(!doubts.Add(7, 1, iron, [] { return false; }));
+	CHECK(!doubts.Answered(7, true, book));
+	CHECK(book.Count(1, iron.kind) == 1);
+	CHECK(doubts.Add(8, 1, iron, [&] { return book.Put(1, iron); }));
+	CHECK(!doubts.Add(8, 1, iron, [&] { return book.Put(1, iron); }));  // known: not remembered twice
+	CHECK(book.Count(1, iron.kind) == 2);
+}
+
+TEST("claims: a friend's emptied marker leaves what only our player has there, plain or stolen, and takes the rest")
+{
+	using HouseRules::ByOwner;
+	using HouseRules::ForEmptied;
+	constexpr std::uint32_t INNKEEPER = 0x13BA0;
+	const ByOwner           there{ { 0, 5 }, { INNKEEPER, 3 } };
+	CHECK(ForEmptied(there, {}, {}, 0) == 8);
+	const ByOwner own{ { 0, 2 }, { INNKEEPER, 1 } };
+	CHECK(ForEmptied(there, own, own, 0) == 5);
+	CHECK(ForEmptied(there, {}, own, 0) == 5);  // in doubt: ours until the session's word comes
+	CHECK(ForEmptied(there, {}, own, 3) == 5);  // the same three, as the ledger has them out
+	CHECK(ForEmptied(there, own, own, 2) == 3);
+	CHECK(ForEmptied(there, { { 0, 9 } }, { { 0, 9 } }, 0) == 3);  // more in the book than lies there: none of the other kind
 }
 
 TEST("claims: our game knows a claimed container for closed, and has told the server of ours only once it said the same")

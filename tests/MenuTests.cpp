@@ -708,12 +708,24 @@ TEST("menu: who can use the container opened last is chosen under the houses' ru
 		CHECK(!RowOf(model.Show(world), "chest")->enabled);
 		CHECK(what().contains("Ada") == (can == Can::kTheirs));
 	}
+	// Claimed by another too (of another session): ours to change, and not to give up, and the page says why.
+	world.chest.can = Can::kBoth;
+	world.chest.rule = Rule::kOwner;
+	CHECK(RowOf(model.Show(world), "chest")->enabled);
+	CHECK(what().contains("Ada"));
+	const auto both = Select(model, world, "chest");
+	REQUIRE(both);
+	CHECK(both->value == "chosen");
 	// A claim for the friends chosen brings their choice to their page, whatever the houses' rule is.
-	world.chosenChests = true;
+	world.role = Role::kFriend;  // in a session: the players' page is there only then
+	world.welcomed = true;
 	Model friends;
 	friends.Open();
 	CHECK(!Select(friends, world, "players"));
 	CHECK(!Select(friends, world, "player:3"));
+	REQUIRE(RowOf(friends.Show(world), "mute") != nullptr);  // on their page
+	CHECK(RowOf(friends.Show(world), "housefriend") == nullptr);
+	world.chosenChests = true;
 	CHECK(RowOf(friends.Show(world), "housefriend") != nullptr);
 }
 

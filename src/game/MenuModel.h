@@ -117,7 +117,7 @@ namespace MenuModel
 		ClaimRules::Rule rule = ClaimRules::Rule::kEveryone;  // kSession: as the chests of our player's houses
 		bool             ourHouse = false;
 		bool             refills = false;
-		std::string      owner;  // kTheirs: whose
+		std::string      owner;  // kTheirs: whose; kBoth: who else decides
 	};
 
 	struct World
@@ -935,7 +935,7 @@ namespace MenuModel
 				return ChooseSetting(*MenuRows::Find(a_id.substr(4)), a_key, a_world);
 			}
 			if (a_id == "chest") {
-				const auto next = ClaimRules::Next(a_world.chest.rule, a_world.chest.ourHouse, a_key == Key::kLeft);
+				const auto next = ClaimRules::Next(a_world.chest.rule, a_world.chest.ourHouse, a_key == Key::kLeft, a_world.chest.can == ClaimRules::Can::kBoth);
 				return Command{ .kind = Command::Kind::kChestRule, .value = std::string{ Settings::HOUSE_RULES[static_cast<std::size_t>(next)] }, .id = a_world.chest.id };
 			}
 			if (!select) {
@@ -1165,15 +1165,17 @@ namespace MenuModel
 			using ClaimRules::Can;
 			constexpr std::array<std::string_view, Protocol::HOUSE_RULES> VALUES{ "value.as_my_houses", "value.everyone", "value.friends_chosen", "value.only_me" };
 			const bool theirs = a_chest.can == Can::kTheirs;
+			const bool both = a_chest.can == Can::kBoth;
 			const auto what = theirs                            ? "set.chest.theirs.what" :
+			                  both                              ? "set.chest.both.what" :
 			                  a_chest.can == Can::kQuest        ? "set.chest.quest.what" :
 			                  a_chest.can == Can::kFull         ? "set.chest.full.what" :
 			                  a_chest.refills                   ? "set.chest.refills.what" :
 			                                                      "set.chest.what";
 			a_row.label = Text::Format("set.chest", { { "item", a_chest.name } });
 			a_row.value = theirs ? a_chest.owner : Text::Get(VALUES[static_cast<std::size_t>(a_chest.rule)]);
-			a_row.what = theirs ? Text::Format(what, { { "name", a_chest.owner } }) : Text::Get(what);
-			a_row.enabled = a_chest.can == Can::kYes;
+			a_row.what = theirs || both ? Text::Format(what, { { "name", a_chest.owner } }) : Text::Get(what);
+			a_row.enabled = a_chest.can == Can::kYes || both;
 			a_row.personal = theirs;
 			a_row.which = a_chest.id;
 		}

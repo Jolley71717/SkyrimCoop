@@ -167,6 +167,33 @@ TEST("server loot: a container a player claims is closed to the others, whatever
 	CHECK(Closed(f.Hear(1, &World::onLoot, AtBarrel(5))));
 }
 
+TEST("server loot: what a player put into a container before it was claimed goes out of every copy as a load undoes it, once, made by them or not")
+{
+	for (const bool made : { false, true }) {
+		WorldFixture f;
+		Say(f, 1);
+		Say(f, 2);
+		Say(f, 3);
+		const auto say = [&](std::uint32_t a_tag, std::uint8_t a_kind, std::uint32_t a_count, bool a_undo) {
+			LootEntry move{ .tag = a_tag, .holderId = BARREL, .itemId = 0xF, .count = a_count, .undo = a_undo, .kind = a_kind };
+			if (made) {
+				move.marks = { .health = 1.5f, .name = "Gift" };
+			}
+			return f.Hear(3, &World::onLoot, Protocol::Encode(Protocol::LootBatch{ .entries = { move } }));
+		};
+		REQUIRE(f.To(say(1, LootEntry::kPut, 2, false)) == (Peers{ 1, 2, 3 }));
+		Say(f, 2, Claim(HouseRule::kOwner, true));
+		f.passed += 1h;
+		CHECK(Closed(say(2, LootEntry::kTake, 2, false)));  // a take like any other
+		const auto told = say(3, LootEntry::kTake, 5, true);
+		REQUIRE(f.To(told) == (Peers{ 1, 2, 3 }));  // the owner's copy too
+		const auto heard = Protocol::DecodeLootBatch(told[0].packet);
+		REQUIRE(heard && heard->entries.size() == 1);
+		CHECK(heard->entries[0].count == 2u);  // no more than they had put there
+		CHECK(Closed(say(4, LootEntry::kTake, 2, true)));
+	}
+}
+
 TEST("server loot: a claim that comes second is refused with the other's name, once, and taken when theirs is given up")
 {
 	WorldFixture f;

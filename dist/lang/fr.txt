@@ -201,6 +201,7 @@ set.chest = Qui peut utiliser {item}
 set.chest.what = Le dernier conteneur que vous avez ouvert. Vous choisissez les amis dans le menu, sous Joueurs. Votre choix est gardé dans votre sauvegarde. Si vous en fermez l'accès à des amis, ce qu'ils ont fabriqué et déposé leur revient. Le reste y demeure.
 set.chest.refills.what = Le jeu vide et remplit ce conteneur de temps en temps. Ce que vous y laissez est alors perdu, peu importe qui peut l'utiliser.
 set.chest.quest.what = Une quête a besoin de ce conteneur, il reste donc ouvert à tous.
+set.chest.both.what = {name} décide aussi pour ce conteneur. Si vous y renonciez, il pourrait vous être fermé.
 set.chest.theirs.what = {name} décide qui peut utiliser ce conteneur.
 set.chest.full.what = Vous avez choisi pour 128 conteneurs, le maximum possible. Rouvrez-en d'abord un à tous.
 set.background = Continuer en arrière-plan

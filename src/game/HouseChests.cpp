@@ -280,19 +280,24 @@ namespace HouseChests
 			return Kind{ stacks.front().item->GetFormID(), stacks.front().list ? MarkOf(stacks.front().list) : 0 };
 		}
 
-		void Remember(RE::FormID a_chest, const Stack& a_stack)
+		// Whether it is in the book now.
+		bool Remember(RE::FormID a_chest, const Stack& a_stack)
 		{
-			if (!HouseRules::Room(SpaceOf(a_chest) != 0, book.Size())) {
+			if (!book.Fits(a_chest, a_stack.kind, SpaceOf(a_chest) != 0)) {
 				if (!std::exchange(fullSaid, true)) {
 					logs::warn("Houses: {} kinds of our player's things are remembered: what they put into containers outside houses is not, from now", book.Size());
 				}
-				return;
+				return false;
 			}
 			++counts.remembered;
-			if (!book.Put(a_chest, a_stack) && toPlayer.size() < MAX_OWED) {
+			remembers = true;
+			if (book.Put(a_chest, a_stack)) {
+				return true;
+			}
+			if (toPlayer.size() < MAX_OWED) {
 				toPlayer.push_back({ a_chest, a_stack });
 			}
-			remembers = true;
+			return false;
 		}
 
 		// What went from chest to chest since the last look, by scripts.
@@ -493,8 +498,8 @@ namespace HouseChests
 				if (a_target && a_activator && a_activator->GetFormID() == PLAYER_REF) {
 					if (const auto owner = Closed(a_target->GetFormID()); owner && Pressed(a_target)) {
 						++refusedPresses;
-						const bool claimed = SpaceOf(a_target->GetFormID()) == a_target->GetFormID();
-						RE::SendHUDMessage::ShowHUDMessage(Text::Format(claimed ? "notice.chest_closed" : "notice.house_closed", { { "name", *owner } }).c_str());
+						const auto key = SpaceOf(a_target->GetFormID()) == a_target->GetFormID() ? "notice.chest_closed" : "notice.house_closed";
+						RE::SendHUDMessage::ShowHUDMessage(Text::Format(key, { { "name", *owner } }).c_str());
 						return false;
 					}
 					if (Houses::ClosedBy(SpaceOf(a_target->GetFormID()))) {
@@ -735,12 +740,11 @@ namespace HouseChests
 				continue;
 			}
 			const Stack stack{ *kind, move.count };
-			if (doubts.Add(move.tag, move.holderId, stack)) {
+			if (doubts.Add(move.tag, move.holderId, stack, [&] { return Remember(move.holderId, stack); })) {
 				if (!move.marks.Plain()) {
 					lent.Took(move.holderId, stack);
 					lentTags.insert(move.tag);
 				}
-				Remember(move.holderId, stack);
 				++count;
 			}
 		}
@@ -854,11 +858,12 @@ namespace HouseChests
 		}
 		const auto  house = HouseOf(lastOpened);
 		const auto  claim = Houses::ClaimOf(lastOpened, house);
-		const auto  closed = Houses::ClosedBy(SpaceOf(lastOpened));
+		// Ours: asked of the house, whose owner decides again once our player gives the claim up.
+		const auto  closed = Houses::ClosedBy(claim.rule && !claim.ourHouse ? house : SpaceOf(lastOpened));
 		const char* name = chest->GetDisplayFullName();
 		ForMenu     out{ .name = name ? name : "", .ourHouse = claim.ourHouse };
 		out.can = ClaimRules::MayClaim({ .there = !out.name.empty(), .shared = !LootSync::KeepsOwnThings(lastOpened), .ours = claim.rule.has_value(), .held = claim.held, .closed = closed.has_value(),
-			.others = claim.others && !claim.ourHouse, .full = claim.full });
+			.others = !claim.ourHouse && (claim.others || (claim.rule && closed)), .full = claim.full });
 		out.chest = out.can != ClaimRules::Can::kNone ? lastOpened : 0;
 		out.rule = claim.rule.value_or(claim.ourHouse ? ClaimRules::Rule::kSession : ClaimRules::Rule::kEveryone);
 		out.owner = claim.others ? *claim.others : closed.value_or("");
@@ -872,7 +877,7 @@ namespace HouseChests
 	std::optional<Text::Note> Claim(RE::FormID a_chest, ClaimRules::Rule a_rule)
 	{
 		const auto last = Last();  // judged anew: the menu's page may be a moment old
-		if (last.chest == 0 || last.chest != a_chest || last.can != ClaimRules::Can::kYes) {
+		if (last.chest == 0 || last.chest != a_chest || (last.can != ClaimRules::Can::kYes && !(last.can == ClaimRules::Can::kBoth && a_rule != ClaimRules::Rule::kEveryone))) {
 			return std::nullopt;
 		}
 		const bool first = last.rule == ClaimRules::Rule::kEveryone || last.rule == ClaimRules::Rule::kSession;

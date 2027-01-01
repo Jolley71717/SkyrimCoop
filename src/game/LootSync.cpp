@@ -784,12 +784,18 @@ namespace LootSync
 				{
 					const auto holder = a_move.holderId;
 					const auto spawner = FormIds::IsRuntime(holder) || Horses::Named(holder) ? ourId : 0;  // our own spawn's body; a friend's comes to no marker while undone (Do)
-					const auto keeps = [&](std::uint32_t a_item) { return ledger.PutsOut(holder, a_item) + ledger.TakesUndone(holder, spawner, a_item, a_move.life); };
+					const auto keeps = [&](std::uint32_t a_item) { return ledger.TakesUndone(holder, spawner, a_item, a_move.life); };
 					for (const auto& [itemId, keep] : taken.Emptied(holder, a_move.count, keeps)) {
 						const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(itemId);
-						const auto n = object ? LootRules::EmptyHere(PlainCount(ref, object), keep) : 0;
+						if (!object) {
+							continue;
+						}
+						// What only our player has there stays: whoever emptied it never saw it.
+						const auto there = PlainBy(ref, object);
+						const auto own = HouseChests::Kept(ref, itemId, there);
+						const auto n = LootRules::EmptyHere(HouseRules::ForEmptied(there, HouseChests::Kept(ref, itemId, there, false), own, ledger.PutsOut(holder, itemId)), keep);
 						if (n > 0) {
-							counts.removed += TakeOut(ref, object, n, 0);
+							counts.removed += TakeOut(ref, object, n, 0, own);
 						}
 					}
 					++counts.emptied;

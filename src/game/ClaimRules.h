@@ -222,13 +222,14 @@ namespace ClaimRules
 		bool ours = false;     // claimed already, by us
 		bool held = false;     // a quest needs it
 		bool closed = false;   // to our player
-		bool others = false;   // another player claims it
+		bool others = false;   // another player claims it, or, with ours, could shut our player out by their house
 		bool full = false;     // no room for one more
 	};
 	enum class Can : std::uint8_t
 	{
 		kNone,  // nothing to show
 		kYes,
+		kBoth,  // to change it, but not to give it up: another decides there as well, and could shut our player out
 		kQuest,
 		kTheirs,  // another's, by a claim or by their house
 		kFull,
@@ -239,7 +240,7 @@ namespace ClaimRules
 			return Can::kNone;
 		}
 		if (a_facts.ours) {
-			return Can::kYes;  // to change it, or to give it up
+			return a_facts.others ? Can::kBoth : Can::kYes;  // to change it, or to give it up
 		}
 		if (a_facts.closed || a_facts.others) {
 			return Can::kTheirs;
@@ -251,9 +252,10 @@ namespace ClaimRules
 	}
 
 	// The next rule the menu offers. In our player's own house "as the house" (kSession) is one of them, or there were no way back to it.
-	[[nodiscard]] constexpr Rule Next(Rule a_now, bool a_ourHouse, bool a_back)
+	// a_stays: it is not to be given up (Can::kBoth), which "everyone" would be.
+	[[nodiscard]] constexpr Rule Next(Rule a_now, bool a_ourHouse, bool a_back, bool a_stays = false)
 	{
-		const int first = a_ourHouse ? 0 : 1;
+		const int first = a_ourHouse ? 0 : a_stays ? 2 : 1;
 		const int count = Protocol::HOUSE_RULES - first;
 		const int now = (std::max)(static_cast<int>(a_now) - first, 0);
 		return static_cast<Rule>((now + (a_back ? count - 1 : 1)) % count + first);

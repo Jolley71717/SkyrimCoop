@@ -40,15 +40,15 @@ namespace SessionServer
 					if (e.spawner == 0 && houses.Owns(a_peer.playerId, e.house)) {
 						chests.Say(a_peer.playerId, e.holderId, e.house);
 					}
-					// At a chest of a house whose owner doesn't let them in: not taken, but for the undoing of a take, which only
-					// brings back what they took there. (Their game closes the chest; this is a move of just then, or a game that doesn't.)
+					// At a chest of a house whose owner doesn't let them in: not taken, but for the undoing of what they did there
+					// themselves, which brings back what they took and takes out again what they put in, and has their own copy right. (Their game closes the chest; this is a move of just then, or a game that doesn't.)
 					const auto now = timeNow();
 					const bool undoes = e.undo && e.spawner == 0 && (e.kind == E::kPut || e.kind == E::kTake);
 					const auto undone = undoes ? loot.UndoneBy(a_peer.playerId, e) : LootLog::Undoes{};
 					// A container somebody claims goes by that claim, whatever house its maker's game names: they may not have heard of it yet.
 					const Houses::Place place{ e.house, e.spawner == 0 ? e.holderId : 0 };
 					const bool closed = !houses.Takes(a_peer.playerId, place, now);
-					const bool returns = undoes && e.kind == E::kPut && undone.all > 0;
+					const bool returns = undoes && undone.all > 0;
 					// What a player made and had put there goes back to them as the chest closes (LootEntry::back), out of every copy.
 					// Their game's word is taken for it: the put may be another session's, which this log doesn't have.
 					const bool back = e.back && e.kind == E::kTake && !e.marks.Plain() && e.spawner == 0;

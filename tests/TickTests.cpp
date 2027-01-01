@@ -241,9 +241,9 @@ TEST("tick: every module's turn at a load, a new game, a save, the game's reset 
 	look(Body(main, "void NewWorld("), "a new game", 61);
 	look(said("case SKSE::MessagingInterface::kNewGame:"), "a new game, said by SKSE", 1);
 	look(Body(main, "void WatchNewWorld()"), "the main menu after a world", 4);
-	look(Body(main, "void OnRevert("), "the game reset", 51);
+	look(Body(main, "void OnRevert("), "the game reset", 52);
 	look(said("case SKSE::MessagingInterface::kSaveGame:"), "a save", 20);
-	look(Body(main, "void OnSave("), "the co-save, written", 18);
+	look(Body(main, "void OnSave("), "the co-save, written", 19);
 	look(Body(session, "void OtherGone("), "another player gone", 16);
 	// Seen when it is missing, when one guard holds another call too, another's alone, the same one twice, and none.
 	std::size_t guarded = 0;

@@ -201,6 +201,7 @@ set.chest = 谁可以使用{item}
 set.chest.what = 你最后打开的容器。在菜单的“玩家”中选择好友。你的选择会保存在你的存档里。不再让好友使用时，他们自己制作并放入的物品会还给他们，其余的留在里面。
 set.chest.refills.what = 游戏会不时清空并重新填充这个容器。无论谁可以使用，你留在里面的物品到时都会丢失。
 set.chest.quest.what = 有任务需要这个容器，所以它对所有人开放。
+set.chest.both.what = {name} 也能决定谁可以使用这个容器。如果你放弃它，它可能会对你关闭。
 set.chest.theirs.what = 谁可以使用这个容器由 {name} 决定。
 set.chest.full.what = 你已经为 128 个容器做了选择，达到了上限。请先让其中一个重新对所有人开放。
 set.background = 在后台继续运行

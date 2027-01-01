@@ -201,6 +201,7 @@ set.chest = Quem pode usar {item}
 set.chest.what = O último recipiente que você abriu. Você escolhe os amigos no menu, em Jogadores. Sua escolha fica no seu jogo salvo. Se você impedir o acesso dos amigos, o que eles fizeram e guardaram volta para eles. O resto fica.
 set.chest.refills.what = O jogo esvazia e enche este recipiente de tempos em tempos. O que você deixar nele se perde então, não importa quem possa usá-lo.
 set.chest.quest.what = Uma missão precisa deste recipiente, por isso ele fica aberto a todos.
+set.chest.both.what = {name} também decide sobre este recipiente. Se você abrir mão dele, ele pode ficar fechado para você.
 set.chest.theirs.what = {name} decide quem pode usar este recipiente.
 set.chest.full.what = Você já escolheu para 128 recipientes, o máximo possível. Abra um deles a todos de novo primeiro.
 set.background = Continuar em segundo plano

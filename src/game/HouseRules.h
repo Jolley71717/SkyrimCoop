@@ -116,6 +116,10 @@ namespace HouseRules
 			return true;
 		}
 
+		// Whether one more put there is remembered: of a kind the book has there always, else while there is room for what is outside
+		// houses (Put says when the book itself is full).
+		[[nodiscard]] bool Fits(std::uint32_t a_chest, const Kind& a_kind, bool a_house) const { return a_house || puts.size() < MAX_PUTS_OUTSIDE || puts.contains(Key{ a_chest, a_kind }); }
+
 		// a_stack left a_chest by our player's own hand, or was handed back: no longer there to hand back. Not for a take of plain
 		// ones the session shares: whether it was ours that went only the chest can say (TookOwn).
 		void Took(std::uint32_t a_chest, const Stack& a_stack)
@@ -422,6 +426,15 @@ namespace HouseRules
 		return n;
 	}
 
+	// Of a_there, the plain ones of an item in a chest that another player says they emptied, how many may go. a_sure: our player's own
+	// by the book without those in doubt; a_own: with them. a_putsOut: our puts the session has not numbered yet, of which those in
+	// doubt are some, so the larger of the two stays and not both.
+	[[nodiscard]] inline std::int64_t ForEmptied(const ByOwner& a_there, const ByOwner& a_sure, const ByOwner& a_own, std::uint32_t a_putsOut)
+	{
+		const auto others = ForOthers(a_there, a_sure);
+		return others - (std::max)(std::int64_t{ a_putsOut }, others - ForOthers(a_there, a_own));
+	}
+
 	// Whether another player's take is made at a chest of our own game. a_ours: the house it is in is our player's. a_named: the
 	// house the take names. One that names it the server has judged, by our rule as it was then; any other only our game can.
 	[[nodiscard]] constexpr bool MayBeMade(std::uint32_t a_house, bool a_ours, std::uint32_t a_named, bool a_letsIn)
@@ -437,6 +450,14 @@ namespace HouseRules
 	public:
 		// False: known already.
 		bool Add(std::uint32_t a_tag, std::uint32_t a_chest, const Stack& a_stack) { return a_tag != 0 && puts.emplace(a_tag, std::pair{ a_chest, a_stack }).second; }
+
+		// The same for one a_remember() has to put into the book first: what isn't in the book is not in doubt, or its answer would take
+		// another of its kind off.
+		template <class Remember>
+		bool Add(std::uint32_t a_tag, std::uint32_t a_chest, const Stack& a_stack, Remember a_remember)
+		{
+			return a_tag != 0 && !puts.contains(a_tag) && a_remember() && Add(a_tag, a_chest, a_stack);
+		}
 
 		[[nodiscard]] std::optional<std::pair<std::uint32_t, Stack>> Find(std::uint32_t a_tag) const
 		{
@@ -591,9 +612,6 @@ namespace HouseRules
 		bool keepsOwn = false;
 	};
 	[[nodiscard]] constexpr bool Placed(const PlacedFacts& a_facts) { return a_facts.container && !a_facts.runtime && (a_facts.house || !a_facts.keepsOwn); }
-
-	// Whether there is room to remember one more kind there. a_size: kinds remembered.
-	[[nodiscard]] constexpr bool Room(bool a_house, std::size_t a_size) { return a_house || a_size < MAX_PUTS_OUTSIDE; }
 
 	// What becomes now of a thing a chest and our player owe each other.
 	enum class Owing : std::uint8_t
