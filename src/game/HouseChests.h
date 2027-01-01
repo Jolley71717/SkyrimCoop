@@ -49,8 +49,7 @@ namespace HouseChests
 	// The session's move of what a player made was made at a_ref. a_ours: it is our player's own, which our world lacked.
 	void MarkedMade(RE::TESObjectREFR* a_ref, const Protocol::LootEntry& a_move, bool a_ours);
 	// What tells a stack from a plain one of its item (HouseRules::Mark). Any thread, on a list nothing else changes meanwhile.
-	// a_stolen false: leaving out whom it is stolen from.
-	[[nodiscard]] std::uint64_t MarkOf(RE::ExtraDataList* a_list, bool a_stolen = true);
+	[[nodiscard]] std::uint64_t MarkOf(RE::ExtraDataList* a_list);
 	// a_count of a kind went from our player into a_ref unseen by the menu (HouseRules::Unwatched): remembered, in a house not theirs.
 	void PutUnwatched(RE::TESObjectREFR* a_ref, const HouseRules::Stack& a_stack);
 	// Of a_there, the plain ones of an item in a_ref, how many of each kind are our player's own, and in no other game.
@@ -58,7 +57,7 @@ namespace HouseChests
 	[[nodiscard]] HouseRules::ByOwner Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, const HouseRules::ByOwner& a_there, bool a_doubts = true);
 	// Moves of ours the session has not answered, as it ends or a save made then is loaded; and one of them it has after all.
 	void Unanswered(const std::vector<Protocol::LootEntry>& a_moves);
-	void Arrived(std::uint32_t a_tag);
+	void Arrived(std::uint32_t a_tag, const Protocol::LootEntry& a_move);
 	// All of ours the session may still have or take, at a catch-up's end and at a save: no other is in doubt any more.
 	void Settled(const std::vector<Protocol::LootEntry>& a_out);
 	// The session did not take a move of ours made in this world (LootEntry::answer).

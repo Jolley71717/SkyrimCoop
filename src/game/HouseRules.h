@@ -30,7 +30,7 @@ namespace HouseRules
 		std::vector<std::uint32_t> enchantment;
 		std::vector<std::uint32_t> poison;
 		std::uint8_t               soul = 0;        // what a gem was filled with
-		std::uint32_t              stolenFrom = 0;
+		std::uint32_t              stolenFrom = 0;  // of a stack with nothing else to it
 		bool                       quest = false;  // a quest holds it
 	};
 
@@ -38,7 +38,8 @@ namespace HouseRules
 	[[nodiscard]] inline std::uint64_t Mark(const Traits& a_traits)
 	{
 		const auto temper = static_cast<std::uint32_t>(a_traits.health * 100.0f + 0.5f);
-		if (a_traits.name.empty() && temper == 100 && a_traits.enchantment.empty() && a_traits.poison.empty() && a_traits.soul == 0 && a_traits.stolenFrom == 0 && !a_traits.quest) {
+		const bool bare = a_traits.name.empty() && temper == 100 && a_traits.enchantment.empty() && a_traits.poison.empty() && a_traits.soul == 0 && !a_traits.quest;
+		if (bare && a_traits.stolenFrom == 0) {
 			return 0;
 		}
 		std::uint64_t hash = 0xCBF29CE484222325ull;  // FNV-1a
@@ -60,7 +61,7 @@ namespace HouseRules
 		list(a_traits.enchantment);
 		list(a_traits.poison);
 		byte(a_traits.soul);
-		number(a_traits.stolenFrom);
+		number(bare ? a_traits.stolenFrom : 0);  // a take out of its owner's chest marks a made thing stolen only on its way: it is the same one
 		byte(a_traits.quest ? 1 : 0);
 		return hash != 0 ? hash : 1;
 	}

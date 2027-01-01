@@ -274,6 +274,9 @@ TEST("house: a stack's mark is 0 for a plain one alone, and tells apart all that
 	}
 	CHECK(marks.size() == all.size());
 	CHECK(Mark({ .name = "a", .soul = 2 }) == Mark({ .name = "a", .soul = 2 }));
+	// Our own sword out of a friend's chest comes out marked as stolen from them: the same sword, however often it goes in and out.
+	CHECK(Mark({ .health = 1.2f, .stolenFrom = 0x13479 }) == Mark({ .health = 1.2f }));
+	CHECK(Mark({ .stolenFrom = 0x13479 }) != Mark({ .stolenFrom = 0x1347A }));
 }
 
 TEST("house: a full book says so, and takes more of what it holds")

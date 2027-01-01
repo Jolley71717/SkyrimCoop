@@ -39,7 +39,22 @@ namespace HouseChests
 
 		HouseRules::PutBook   book;
 		HouseRules::PutBook   lent;  // what our player made and put in others' houses, and the session was told of: in every game
-		std::map<std::pair<RE::FormID, std::uint64_t>, std::uint32_t> lentTaken;  // by chest and Protocol::MarkKey: what our player took out of `lent`, for a take refused
+		std::map<std::pair<RE::FormID, std::uint64_t>, std::uint32_t> lentTaken;  // by chest and Protocol::MarkKey: what our player took out of `lent`, till the session answers
+
+		// A take of ours is answered: how many of it were out of `lent`, which are no longer looked for.
+		std::uint32_t TakeAnswered(const LootEntry& a_move)
+		{
+			const auto it = a_move.kind == LootEntry::kTake && !a_move.marks.Plain() ? lentTaken.find({ a_move.holderId, Protocol::MarkKey(a_move.marks) }) : lentTaken.end();
+			if (it == lentTaken.end()) {
+				return 0;
+			}
+			const auto ours = (std::min)(it->second, a_move.count);
+			if ((it->second -= ours) == 0) {
+				lentTaken.erase(it);
+			}
+			return ours;
+		}
+
 		std::set<std::uint32_t> lentTags;  // the tags in `doubts` that are of such things
 		HouseRules::HandWatch watch;
 		bool                  touched = false;       // a move at the chest watched is not settled yet
@@ -446,7 +461,7 @@ namespace HouseChests
 		};
 	}
 
-	std::uint64_t MarkOf(RE::ExtraDataList* a_list, bool a_stolen)
+	std::uint64_t MarkOf(RE::ExtraDataList* a_list)
 	{
 		HouseRules::Traits traits;
 		if (const auto text = a_list->GetExtraTextDisplayData(); text && text->IsPlayerSet() && !text->displayName.empty()) {
@@ -467,7 +482,7 @@ namespace HouseChests
 		if (const auto soul = a_list->GetByType<RE::ExtraSoul>()) {
 			traits.soul = static_cast<std::uint8_t>(soul->soul.underlying());
 		}
-		traits.stolenFrom = a_stolen ? LootSync::StolenFrom(a_list) : 0;
+		traits.stolenFrom = LootSync::StolenFrom(a_list);
 		traits.quest = a_list->HasQuestObjectAlias();
 		return HouseRules::Mark(traits);
 	}
@@ -682,8 +697,9 @@ namespace HouseChests
 		}
 	}
 
-	void Arrived(std::uint32_t a_tag)
+	void Arrived(std::uint32_t a_tag, const LootEntry& a_move)
 	{
+		(void)TakeAnswered(a_move);
 		const auto put = lentTags.erase(a_tag) != 0 ? doubts.Find(a_tag) : std::nullopt;
 		(void)doubts.Answered(a_tag, true, book);
 		if (put) {
@@ -747,6 +763,7 @@ namespace HouseChests
 		if (a_move.house == 0 || a_move.undo || (a_move.kind != LootEntry::kPut && a_move.kind != LootEntry::kTake)) {
 			return;
 		}
+		const auto ours = TakeAnswered(a_move);
 		if (doubts.Answered(a_move.tag, false, book)) {
 			return;  // remembered already
 		}
@@ -764,9 +781,8 @@ namespace HouseChests
 			}
 		} else if (a_answer == LootEntry::kClosed && toChest.size() < MAX_OWED) {
 			toChest.push_back({ a_move.holderId, stack });
-			if (const auto it = lentTaken.find({ a_move.holderId, Protocol::MarkKey(a_move.marks) }); !a_move.marks.Plain() && it != lentTaken.end()) {
-				(void)lent.Put(a_move.holderId, { stack.kind, (std::min)(it->second, stack.count) });  // theirs still, once it is back there
-				lentTaken.erase(it);
+			if (ours != 0) {
+				(void)lent.Put(a_move.holderId, { stack.kind, ours });  // theirs still, once it is back there
 			}
 		}
 	}

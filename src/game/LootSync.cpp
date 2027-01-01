@@ -51,7 +51,6 @@ namespace LootSync
 			bool              read = false;
 			bool              instance = false;
 			std::uint64_t     mark = 0;  // HouseChests::MarkOf
-			std::uint64_t     cleanMark = 0;  // ... but for whom it is stolen from
 			BodyThings::Stack stack;
 			RE::FormID        stolenFrom = 0;
 			std::optional<MarkedThings::Told> told;  // what makes it that one, as the session is told it; nothing: plain, or can't be said
@@ -1378,9 +1377,7 @@ namespace LootSync
 				const auto shares = itemFacts.instance ? std::vector<LootRules::Share>{ { OwnerSaid(a_event, ref), count } } :
 				                                         stolenBook.Moved(a_event.holder, a_event.item, StolenAt(ref, item), count, a_event.take, a_event.shown);
 				for (const auto& share : shares) {
-					// As it was in the holder: a take out of its owner's own marks it stolen only on its way (OwnerSaid).
-					const auto             mark = share.stolenFrom == a_event.moving.stolenFrom ? a_event.moving.mark : a_event.moving.cleanMark;
-					const HouseRules::Kind real{ a_event.item, itemFacts.instance ? mark : HouseRules::Mark({ .stolenFrom = share.stolenFrom }) };
+					const HouseRules::Kind real{ a_event.item, itemFacts.instance ? a_event.moving.mark : HouseRules::Mark({ .stolenFrom = share.stolenFrom }) };
 					LootEntry move{ .holderId = a_event.holder, .itemId = a_event.item, .count = share.count, .stolenFrom = share.stolenFrom, .house = at.house, .kind = kind, .life = LifeOf(ref) };
 					if (told) {
 						move.itemId = told->item;
@@ -1509,7 +1506,7 @@ namespace LootSync
 				moving = outer;
 				return;
 			}
-			const Moving now{ .item = a_item->GetFormID(), .read = true, .instance = IsInstance(a_list), .mark = HouseChests::MarkOf(a_list), .cleanMark = HouseChests::MarkOf(a_list, false), .stack = StackOf(a_item, a_list, 1),
+			const Moving now{ .item = a_item->GetFormID(), .read = true, .instance = IsInstance(a_list), .mark = HouseChests::MarkOf(a_list), .stack = StackOf(a_item, a_list, 1),
 				.stolenFrom = StolenFrom(a_list), .told = MarkedThings::Read(a_item, a_list) };
 			const auto   before = std::exchange(moving, &now);
 			give[N](a_to, a_item, a_list, a_count, a_from);
@@ -1911,7 +1908,7 @@ namespace LootSync
 			case LootRules::Ledger::Heard::kOwn:
 				++counts.own;
 				ledger.Reached(a_heard);
-				HouseChests::Arrived(a_heard.tag);
+				HouseChests::Arrived(a_heard.tag, move);
 				// Our put, numbered: a friend's emptied marker as of before it keeps it.
 				if (move.Puts() && move.holderId != 0 && move.marks.Plain()) {
 					taken.Put(move.holderId, move.itemId, move.count, move.number);
