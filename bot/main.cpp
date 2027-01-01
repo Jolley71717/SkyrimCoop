@@ -1211,10 +1211,10 @@ int main(int argc, char* argv[])
 				drop.nonce = nextNonce++;
 				drop.base = a_action.ref;
 				drop.count = a_action.count;
+				drop.made = a_action.made;
 				if (!a_action.said.empty()) {
 					drop.health = a_action.value;
 					drop.enchantment = a_action.item;
-					drop.made = a_action.made;
 					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
 					drop.charge = static_cast<float>(a_action.ammo) * 0.75f;  // part of it used, so a full one is told from it
 					drop.name = a_action.said;

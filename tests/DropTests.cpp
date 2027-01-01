@@ -1930,6 +1930,58 @@ TEST("drop made: given when every effect is one the plugins put on that kind of 
 	CHECK(Judge(sword) == Givable::kQuest);
 }
 
+TEST("drop brewed: a potion or poison its player brewed is given by what it does, any other form made in the game is not")
+{
+	using DropRules::Judge, DropRules::Givable;
+	DropRules::ItemFacts potion{ .kind = DropRules::ItemKind::kPotion, .count = 3, .named = true, .created = true, .runtimeBase = true };
+	CHECK(Judge(potion) == Givable::kRuntime);
+	potion.brew = DropRules::Made::kTold;
+	CHECK(Judge(potion) == Givable::kYes);
+	potion.brew = DropRules::Made::kTooMuch;
+	CHECK(Judge(potion) == Givable::kTooMuch);
+	potion.brew = DropRules::Made::kTold;
+	potion.quest = true;
+	CHECK(Judge(potion) == Givable::kQuest);
+
+	// Two brews are told of by the one base form: what they do is what tells them apart, in the session and in a save.
+	DroppedItem brew;
+	brew.base = 0x10EA9;
+	brew.count = 3;
+	brew.made = { { 0x3EB15, 50.0f, 0, 0 } };
+	auto weaker = brew;
+	weaker.made[0].magnitude = 25.0f;
+	CHECK(DropRules::SameItem(brew, brew));
+	CHECK(!DropRules::SameItem(brew, weaker));
+}
+
+TEST("drop brewed: every place that looks for the placed thing looks for the brew's own form, and each one placed is counted")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) {
+		std::ifstream     file{ *root / a_file, std::ios::binary };
+		std::stringstream text;
+		text << file.rdbuf();
+		auto out = text.str();
+		std::erase(out, '\r');
+		return out;
+	};
+	const auto drops = read("src/game/DropSync.cpp");
+	REQUIRE(!drops.empty());
+	// Ref by the base it is told of finds no brew.
+	for (const auto bad : { "Ref(it->second, drop->base)", "Ref(it->second, drop.base)", "Ref(back.copy, back.item.base)", "Ref(report.ref, report.item.base)", "BuryNow(ref, a_item.base",
+			 "giving = a_item.base", ".base = drop->base, .count", "emplace_back(back.copy, back.item.base)" }) {
+		CHECK(!drops.contains(bad));
+	}
+	const auto lost = drops.find("const bool bare = DropRules::LostMade(a_kept);");  // one that no longer says what it did is no empty potion
+	REQUIRE(lost != std::string::npos);
+	CHECK(drops.find("FormType::AlchemyItem", lost) < drops.find("returns.push_back(", lost));
+	const auto things = read("src/game/MadeThings.cpp");
+	const auto brew = things.substr((std::min)(things.find("AlchemyItem* Brew("), things.size()));
+	CHECK(brew.find("i < (std::max)(a_count, 1u)") < brew.find("IncrementRef("));
+	CHECK(!things.contains("DecrementRef("));  // a count too high keeps a form; one too low takes it from under somebody's potion
+}
+
 TEST("drop made: as words for the developer channel and the bot, and back")
 {
 	CHECK(MadeWords::Text(FROST) == "0003EAEB/20/0/3+0003EAEA/15.5/5/1");

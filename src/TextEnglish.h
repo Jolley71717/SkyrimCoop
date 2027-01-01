@@ -512,7 +512,7 @@ namespace Text
 		{ "horse.taken", "Somebody is riding {player}'s horse already." },
 		{ "horse.ended", "You can't ride {player}'s horse any longer." },
 		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name), and before it one our player dropped that friends can't have ---
-		{ "drops.toomuch", "{item} stays yours alone: its enchantment is stronger than friends can be given." },
+		{ "drops.toomuch", "{item} stays yours alone: it is stronger than friends can be given." },
 		{ "drops.bare", "{item} is yours again, but this save no longer has its enchantment." },
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---
