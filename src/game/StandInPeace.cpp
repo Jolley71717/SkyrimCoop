@@ -11,6 +11,7 @@
 #include "game/OutOfSight.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
+#include "game/Trade.h"
 #include "game/Shots.h"
 #include "game/VtableHook.h"
 #include "net/FormsCommand.h"
@@ -201,6 +202,12 @@ namespace StandInPeace
 		bool ActivateText(RE::TESNPC* a_base, RE::TESObjectREFR* a_ref, RE::BSString& a_text)
 		{
 			promptsAsked.fetch_add(1, std::memory_order_relaxed);
+			if (IsStandIn(a_ref)) {
+				if (const auto give = Trade::Prompt(a_ref); !give.empty()) {
+					a_text = give.c_str();
+					return true;
+				}
+			}
 			if (!PeaceRules::ShowsPrompt(IsStandIn(a_ref), true)) {
 				if (promptsHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
 					logs::info("Peace: no prompt shown over stand-in {:08X}, the first", a_ref->GetFormID());

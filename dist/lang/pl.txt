@@ -468,6 +468,10 @@ horse.ended = Nie możesz już jeździć na koniu gracza {player}.
 drops.toomuch = {item} zostaje tylko u ciebie: działanie jest silniejsze, niż mogą otrzymać znajomi.
 drops.bare = {item} znów należy do ciebie, ale w tym zapisie nie ma już zaklęcia.
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.
+trade.prompt = Daj
+trade.from = Dostajesz coś od gracza {name}.
+trade.kept = To, czego nie można dać, wróciło do twojego plecaka.
+trade.gone = {name} nie może teraz niczego przyjąć. Twoje rzeczy wróciły do plecaka.
 
 loot.own_back = Twoje własne rzeczy wracają do twojego ekwipunku. To ciało nie przetrwa.
 putby.chest = To, co dałeś Malbornowi, jest w skrzyni w kuchni ambasady.

@@ -51,6 +51,7 @@
 #include "game/Bring.h"
 #include "game/CartTie.h"
 #include "game/TextureRelease.h"
+#include "game/Trade.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/OpeningGhosts.h"
@@ -301,6 +302,7 @@ namespace
 		GameThread::Part("Rest::AfterLoad", [&] { Rest::AfterLoad(); });
 		GameThread::Part("Conversations::AfterLoad", [&] { Conversations::AfterLoad(); });  // ... and our conversation, read afresh
 		GameThread::Part("LootSync::AfterLoad", [&] { LootSync::AfterLoad(a_worked); });  // ... and its loot: the save's ledger, the session's moves it lacks asked for
+		GameThread::Part("Trade::AfterLoad", [&] { Trade::AfterLoad(a_worked); });
 		GameThread::Part("DropSync::AfterLoad", [&] { DropSync::AfterLoad(a_worked); });  // ... and its dropped items: the save's record, told to the session
 		GameThread::Part("MapShare::AfterLoad", [&] { MapShare::AfterLoad(); });  // what the session found goes on the loaded save's map
 		GameThread::Part("Pickups::AfterLoad", [&] { Pickups::AfterLoad(); });  // ... and what players took from the world: the session's asked for again
@@ -370,6 +372,7 @@ namespace
 		GameThread::Part("Rest::AfterLoad", [&] { Rest::AfterLoad(); });
 		GameThread::Part("Conversations::AfterLoad", [&] { Conversations::AfterLoad(); });
 		GameThread::Part("LootSync::AfterLoad", [&] { LootSync::AfterLoad(true); });
+		GameThread::Part("Trade::AfterLoad", [&] { Trade::AfterLoad(true); });
 		GameThread::Part("DropSync::NewGame", [&] { DropSync::NewGame(); });
 		GameThread::Part("MapShare::AfterLoad", [&] { MapShare::AfterLoad(); });
 		GameThread::Part("Pickups::NewGame", [&] { Pickups::NewGame(); });
@@ -562,6 +565,9 @@ namespace
 		if (!DropSync::Install()) {
 			logs::warn("Drops: dropped items are not given in this game; a session still runs");
 		}
+		if (!Trade::Install()) {
+			logs::warn("Trade: nothing can be given to a friend by hand in this game; a session still runs");
+		}
 		if (!WorldClock::Install()) {
 			logs::warn("Clock: a friend's weather magic stays in their own game; a session still runs");
 		}
@@ -720,6 +726,7 @@ namespace
 			GameThread::Part("Changes::BeforeSave", [&] { Changes::BeforeSave(); });  // nothing of ours on NPCs kept unseen for a friend's game
 			GameThread::Part("Bosses::BeforeSave", [&] { Bosses::BeforeSave(); });  // nor what a script of a boss waited for here
 			GameThread::Part("OutOfSight::BeforeSave", [&] { OutOfSight::BeforeSave(); });  // nor on our own followers kept out of sight
+			GameThread::Part("Trade::BeforeSave", [&] { Trade::BeforeSave(); });  // what our player was about to give is in their pack again
 			GameThread::Part("LootSync::BeforeSave", [&] { LootSync::BeforeSave(MessageText(a_msg)); });  // our takes since the frame read while the spawns' bodies they came from are here
 			GameThread::Part("Horses::BeforeSave", [&] { Horses::BeforeSave(); });  // the last ridden horse in it is our player's own, not a friend's they borrowed
 			GameThread::Part("Followers::BeforeSave", [&] { Followers::BeforeSave(); });  // none told to wait or counted as hired for a friend is saved so

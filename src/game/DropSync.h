@@ -69,6 +69,12 @@ namespace DropSync
 	// The marks of an item (its temper, enchantment, poison, soul, name) put on a stack's list, as on a copy placed of a drop.
 	void DressStack(RE::ExtraDataList& a_list, const Protocol::DroppedItem& a_item);
 
+	// What our player gives a friend by hand (Trade.h): up to a_most stacks out of a_box, each dropped at a_at with a_receiver's name
+	// on it. What can't be given stays in the box. How many stacks went.
+	std::uint32_t Hand(RE::TESObjectREFR& a_box, std::uint32_t a_receiver, const RE::NiPoint3& a_at, std::size_t a_most);
+	// A reference of ours out of the world now, deleted later, and out of every save meanwhile.
+	void TakeOut(RE::TESObjectREFR& a_ref);
+
 	// kSaveGame: the copies are taken out of the world (named in the co-save), placed again after; and our own items lying in
 	// the session are put into it, for the game's call that writes the save alone.
 	void BeforeSave(std::string_view a_name);  // the save's, as kSaveGame has it

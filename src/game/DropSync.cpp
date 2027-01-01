@@ -10,10 +10,12 @@
 #include "game/DropRules.h"
 #include "game/SaveWatch.h"
 #include "game/CellLists.h"
+#include "game/Downed.h"
 #include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/MadeThings.h"
+#include "game/RemotePlayers.h"
 #include "game/Retire.h"
 #include "game/SaveCall.h"
 #include "game/WorldObjects.h"
@@ -95,6 +97,7 @@ namespace DropSync
 			Clock::time_point moved{};
 			RE::NiPoint3      last{};
 			bool              linkLost = false;  // of a lost connection (DropRules::JudgeRest)
+			std::uint32_t     receiver = 0;      // given by hand to that friend (Hand)
 		};
 		constexpr std::size_t MAX_PENDING = 256;  // as many as one player may have lying
 
@@ -154,6 +157,7 @@ namespace DropSync
 		DropRules::Lying                       lying;
 		DropRules::Pledges                     lent;  // ours that friends took and no save of theirs holds
 		DropRules::Claims                      claims;
+		DropRules::Gifts                       gifts;  // those given to our player by hand
 		DropRules::Record                      record;
 		SaveWatch<DropRules::Record::Takes>    saves;  // written, and not seen on the disk yet: the takes each holds
 		Clock::time_point                      nextSaves{};
@@ -368,14 +372,11 @@ namespace DropSync
 
 		// The item a dropped reference is, as the wire carries it (our own IDs; FormTranslate maps them), and the facts it
 		// is judged by.
-		DroppedItem Describe(RE::TESObjectREFR* a_ref, DropRules::ItemFacts& a_facts)
+		DroppedItem DescribeStack(RE::TESBoundObject* base, std::uint32_t a_count, RE::ExtraDataList& extra, DropRules::ItemFacts& a_facts)
 		{
 			DroppedItem item;
-			const auto  base = a_ref->GetBaseObject();
 			item.base = base ? base->GetFormID() : 0;
-			auto& extra = a_ref->extraList;
-			const auto count = extra.GetCount();
-			item.count = count > 0 ? static_cast<std::uint32_t>(count) : 1;
+			item.count = a_count;
 			if (const auto health = extra.GetByType<RE::ExtraHealth>(); health && health->health > 1.0f) {
 				item.health = health->health;
 			}
@@ -411,13 +412,6 @@ namespace DropSync
 				}
 				item.name = std::string{ name.substr(0, Protocol::MAX_ITEM_NAME_LENGTH) };
 			}
-			PlaceOf(a_ref, item.cell, item.worldspace);
-			const auto at = a_ref->GetPosition();
-			item.x = at.x;
-			item.y = at.y;
-			item.z = at.z;
-			item.angle = a_ref->GetAngleZ();
-
 			a_facts.kind = KindOf(base);
 			a_facts.count = item.count;
 			a_facts.runtimeBase = FormIds::IsRuntime(item.base);
@@ -444,6 +438,19 @@ namespace DropSync
 					item.made = std::move(parts);
 				}
 			}
+			return item;
+		}
+
+		DroppedItem Describe(RE::TESObjectREFR* a_ref, DropRules::ItemFacts& a_facts)
+		{
+			const auto count = a_ref->extraList.GetCount();
+			auto       item = DescribeStack(a_ref->GetBaseObject(), count > 0 ? static_cast<std::uint32_t>(count) : 1, a_ref->extraList, a_facts);
+			PlaceOf(a_ref, item.cell, item.worldspace);
+			const auto at = a_ref->GetPosition();
+			item.x = at.x;
+			item.y = at.y;
+			item.z = at.z;
+			item.angle = a_ref->GetAngleZ();
 			return item;
 		}
 
@@ -1242,6 +1249,7 @@ namespace DropSync
 					nonce = nonces();
 				}
 				item.nonce = nonce;
+				item.receiverId = it->receiver;
 				if (reported.Sent(it->ref, item, a_now)) {
 					Send(Protocol::Encode(item, Protocol::MessageType::kReportDrop));
 					++counts.reports;
@@ -1269,6 +1277,77 @@ namespace DropSync
 					++counts.claimsSent;
 				}
 			}
+		}
+
+		// What friends gave our player by hand: claimed as if our player had pressed Take, once our copy of it lies here.
+		void TendGifts(Clock::time_point a_now)
+		{
+			if (!gifts.Any() || Downed::OursIsDown()) {
+				return;
+			}
+			for (const auto id : gifts.Waiting()) {
+				if (copies.contains(id) && !grants.contains(id) && claims.Start(id, a_now)) {
+					gifts.Asked(id);
+					Claim(id, Protocol::DropClaim::kTake);
+					++counts.claimsSent;
+				}
+			}
+		}
+
+		// Said once for what one friend gives at once.
+		void SayGift(const DroppedItem& a_item, Clock::time_point a_now)
+		{
+			if (a_item.receiverId == ourId && a_item.ownerId != ourId && gifts.Says(a_item.ownerId, a_now)) {
+				RE::SendHUDMessage::ShowHUDMessage(Text::Format("trade.from", { { "name", RemotePlayers::NameOf(a_item.ownerId) } }).c_str());
+			}
+		}
+
+		// One stack in a_box that may be given.
+		struct Givable
+		{
+			RE::TESBoundObject* item = nullptr;
+			RE::ExtraDataList*  list = nullptr;  // none: plain ones
+			std::uint32_t       count = 0;
+		};
+		std::optional<Givable> NextToGive(RE::TESObjectREFR& a_box)
+		{
+			const auto may = [](RE::TESBoundObject* a_item, std::uint32_t a_count, RE::ExtraDataList& a_list) {
+				DropRules::ItemFacts facts;
+				facts.named = true;
+				facts.created = true;
+				(void)DescribeStack(a_item, a_count, a_list, facts);
+				return DropRules::Judge(facts) == DropRules::Givable::kYes;
+			};
+			for (const auto& [object, held] : a_box.GetInventory()) {
+				if (!object || held.first <= 0) {
+					continue;
+				}
+				std::int32_t plain = held.first;
+				if (const auto lists = held.second ? held.second->extraLists : nullptr) {
+					for (const auto list : *lists) {
+						if (!list) {
+							continue;
+						}
+						const auto n = (std::max)(1, static_cast<std::int32_t>(list->GetCount()));
+						plain -= n;
+						if (may(object, static_cast<std::uint32_t>(n), *list)) {
+							return Givable{ object, list, static_cast<std::uint32_t>(n) };
+						}
+					}
+				}
+				if (plain > 0) {
+					const auto        n = (std::min)(static_cast<std::uint32_t>(plain), Protocol::MAX_DROP_COUNT);
+					DropRules::ItemFacts facts{ .kind = KindOf(object), .count = n, .named = true, .created = true, .runtimeBase = FormIds::IsRuntime(object->GetFormID()) };
+					if (facts.runtimeBase && MadeThings::IsBrew(object)) {
+						const auto brew = object->As<RE::AlchemyItem>();
+						facts.brew = DropRules::JudgeMade(MadeThings::PartsOf(brew), MadeThings::BrewBase(brew->IsPoison()) != nullptr, -1.0f, MadeThings::KnownInBrews);
+					}
+					if (DropRules::Judge(facts) == DropRules::Givable::kYes) {
+						return Givable{ object, nullptr, n };
+					}
+				}
+			}
+			return std::nullopt;
 		}
 
 		void Pick(RE::TESObjectREFR* a_copy, std::uint32_t a_count)
@@ -1332,6 +1411,7 @@ namespace DropSync
 				case DropRules::TakeState::kDone:
 					record.Took(dropId);
 					++counts.took;
+					SayGift(grant.item, a_now);
 					copies.erase(dropId);
 					break;
 				case DropRules::TakeState::kGiveBack:
@@ -1575,6 +1655,7 @@ namespace DropSync
 			lying.Clear();
 			lent.Clear();
 			claims.Clear();
+			gifts.Clear();
 			grants.clear();
 		}
 
@@ -1671,6 +1752,7 @@ namespace DropSync
 			const auto now = Clock::now();
 			for (auto& drop : pending) {
 				drop.linkLost = true;
+				drop.receiver = 0;  // whoever it was for may have another number once we are back
 			}
 			for (const auto& report : reported.Lost()) {
 				const auto ref = Ref(report.ref, report.item);
@@ -1788,6 +1870,7 @@ namespace DropSync
 				TendPending(now);
 				if (!recordDue) {
 					TendClaims(now);  // after the record: the server knows what this world holds before a claim
+					TendGifts(now);
 				}
 				TendGrants(now);
 				TendCopies(now);
@@ -1858,7 +1941,7 @@ namespace DropSync
 			record.Made(a_drop.nonce);
 			Claim(a_drop.dropId, Protocol::DropClaim::kPlaced);
 			++counts.swapped;
-			lying.Placed(a_drop);  // our copy of it, in its place, from the next look
+			lying.Placed(a_drop);  // our copy of it, in its place, from the next look (never a gift to us: it is ours)
 			nextCopies = {};
 			return;
 		case DropRules::Offer::kLies:
@@ -1866,6 +1949,7 @@ namespace DropSync
 			unconfirmed.Heard(a_drop.dropId);
 			lent.Settled(a_drop.dropId);  // it lies there again
 			lying.Placed(a_drop);
+			gifts.Lies(a_drop, ourId);
 			return;
 		}
 	}
@@ -1881,6 +1965,7 @@ namespace DropSync
 			claims.Answered(a_gone.dropId);
 		}
 		unconfirmed.Heard(a_gone.dropId);
+		gifts.Gone(a_gone.dropId);
 		const auto drop = lying.Find(a_gone.dropId);
 		if (drop && drop->ownerId == ourId && a_gone.takerId != 0 && !heard.toUs) {
 			lent.Lent(*drop);  // a friend has it, but no save of theirs yet: ours keep it, and we take it back if we leave first
@@ -1924,6 +2009,7 @@ namespace DropSync
 		for (const auto& drop : a_list.drops) {
 			unconfirmed.Heard(drop.dropId);
 			lying.Listed(drop);
+			gifts.Lies(drop, ourId);
 		}
 		if (a_list.last) {
 			for (const auto id : lying.EndList()) {
@@ -1972,6 +2058,54 @@ namespace DropSync
 		record.Took(a_drop.dropId);
 		returns.push_back({ a_drop, 0, 0 });  // where it lay, else our pack (TendReturns)
 		logs::info("Drops: drop {} ({:08X} x {}), which we took and this world lacks, comes into it: whose it was has left", a_drop.dropId, a_drop.base, a_drop.count);
+	}
+
+	std::uint32_t Hand(RE::TESObjectREFR& a_box, std::uint32_t a_receiver, const RE::NiPoint3& a_at, std::size_t a_most)
+	{
+		std::lock_guard guard{ stateLock };
+		const auto      player = Player();
+		const auto      us = player ? player->GetActorBase() : nullptr;
+		const auto      now = Clock::now();
+		std::uint32_t   went = 0;
+		if (!us || a_receiver == 0 || ourId == 0 || book == 0 || recordDue || !Numbers::Good("a gift's place", a_at.x, a_at.y, a_at.z, 0.0f)) {
+			return 0;
+		}
+		NoteThread("gifts dropped for a friend");
+		while (went < a_most && pending.size() < MAX_PENDING) {
+			const auto stack = NextToGive(a_box);  // read anew for each: a stack moved whole frees its list here
+			if (!stack) {
+				break;
+			}
+			const auto base = stack->item->GetFormID();
+			RE::TESForm* const from = stack->list ? stack->list->GetOwner() : nullptr;  // whom it was stolen from; read now, its list may go with the move
+			ActionLog::Did("drop from", &a_box);
+			// The engine's own drop, as a script's DropObject from a container is (TESObjectREFR's RemoveItem, +2E7CC0, to +22DA70 and
+			// +230E10): with a place given it asks nothing of where the box stands but its cell.
+			const auto handle = a_box.RemoveItem(stack->item, static_cast<std::int32_t>(stack->count), RE::ITEM_REMOVE_REASON::kDropping, stack->list, nullptr, &a_at, nullptr);
+			const auto ref = handle.get();
+			if (!ref) {
+				logs::error("Drops: {:08X} x {} for player {} did not come into the world; the rest stays our player's", base, stack->count, a_receiver);
+				break;
+			}
+			const auto id = ref->GetFormID();
+			// Always said anew: in a cell that has an owner the engine gives what has none to whoever drops it (+22DA70, +300740), and
+			// here that is the container's base, which no game can take for an owner.
+			Own(ref.get(), from ? from : us);
+			reported.Named(id);  // the ID is this one's now, whatever had it before
+			away.Forget(id);
+			std::erase_if(pending, [&](const Pending& a_drop) { return a_drop.ref == id; });
+			pending.push_back({ .ref = id, .base = base, .dropped = now, .moved = now, .last = ref->GetPosition(), .receiver = a_receiver });
+			++went;
+		}
+		return went;
+	}
+
+	void TakeOut(RE::TESObjectREFR& a_ref)
+	{
+		std::lock_guard guard{ stateLock };
+		if (const auto base = a_ref.GetBaseObject()) {
+			BuryNow(&a_ref, base->GetFormID(), Clock::now());
+		}
 	}
 
 	void BeforeSave(std::string_view a_name)
@@ -2103,6 +2237,7 @@ namespace DropSync
 		saves.Clear();   // their takes are of that world
 		grants.clear();  // the record decides: a take the save lacks lies there again
 		claims.Clear();
+		gifts.Clear();  // the list that answers this world's record names them again
 		++worldNonce;  // a world of its own: a grant of a claim made before it is not ours
 		if (worldNonce == 0) {
 			worldNonce = 1;
