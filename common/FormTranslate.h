@@ -1684,6 +1684,10 @@ namespace FormTranslate
 				[&](Protocol::HouseClaim& a_msg) {
 					ctx.Entries(a_msg.houses, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
 					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+					ctx.Entries(a_msg.claims, [&](Protocol::ChestClaim& a_one) {
+						ctx.Detail(a_one.house);
+						return ctx.Key(a_one.chest);
+					});
 				});
 			break;
 		case MT::kHouseChests:
@@ -1699,6 +1703,8 @@ namespace FormTranslate
 				[&](Protocol::HouseRights& a_msg) {
 					ctx.Entries(a_msg.closed, [&](Protocol::HouseRights::Closed& a_one) { return ctx.Key(a_one.house); });
 					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+					ctx.Entries(a_msg.claimed, [&](Protocol::HouseRights::Claimed& a_one) { return ctx.Key(a_one.chest); });
+					ctx.Entries(a_msg.refused, [&](Protocol::HouseRights::Refused& a_one) { return ctx.Key(a_one.chest); });
 				});
 			break;
 		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.

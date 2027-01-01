@@ -303,6 +303,7 @@ namespace SessionServer
 		std::optional<Protocol::HouseClaim> housesOwed;  // its newest word on its houses, past that budget
 		bool                                housesHeard = false;  // it has said its player's houses since it came
 		std::vector<std::uint8_t>           housesSaid;  // the rights last told to it (kHouseRights)
+		Houses::Book::Refusals              claimsRefused;  // of its last word, what was not taken
 		bool                                toldClosed = false;
 		std::optional<Protocol::LootAsk>    lootAskOwed;
 		std::uint64_t                       lootDropped = 0;
@@ -608,6 +609,7 @@ namespace SessionServer
 		void owedLoot(const PeerKey& key, Peer& peer, Clock::time_point now);
 		void onHouses(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 		void sayHouses(Peer& a_peer, const Protocol::HouseClaim& a_claim);
+		void leaves(std::uint32_t a_player, std::uint32_t a_what);  // a house, or a container they claimed
 		void owedHouses(const PeerKey& key, Peer& peer, Clock::time_point now);
 		void onHouseChests(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
 		void onHouseDefault(const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data);
@@ -919,7 +921,9 @@ namespace SessionServer
 		Houses::Chests chests;  // which house each chest moved at is in
 		Houses::Held houseHeld;  // which of them a quest needs
 		bool houseHeldLeft = false;  // one who said some has left: the others are told from the loop
-		// From which move of the log on a player who owned a house does so no more (their save of before they bought it).
+		// From which move of the log on a player who owned a house, or claimed a container, does so no more (their save of before). Past
+		// the most kept one counts from the first move: their copy then keeps more, never less.
+		static constexpr std::size_t MAX_HOUSES_LEFT = 8192;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> housesLeft;
 		bool    lootFullSaid = false;
 		// The items dropped for the others to take (common/DropStore.h): the server grants each one to a single taker.

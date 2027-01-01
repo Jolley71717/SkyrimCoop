@@ -116,6 +116,10 @@ expect reply '^count=1 marked=0$' -- the friend has it
 # In a friend's house: our dagger is there for both until they close the chest. Then it comes back to us, and goes from theirs.
 step house
 need game
+dev console $CHEST.removeitem $BREW 1 -- set-up: what is left of our brew in the wardrobe, which is remembered as lent too
+wait 8 -- a container's things are read every five seconds
+dev house
+need reply ' lent=0$'
 dev console coc WhiterunBreezehome -- set-up
 wait 5
 expect engine 14 3d == 1 60

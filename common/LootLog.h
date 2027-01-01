@@ -141,7 +141,8 @@ public:
 	}
 
 	// What a_undo, a move of a_maker's that undoes earlier ones (LootEntry::undo), can still undo: how many of that item they
-	// took out of that holder (for an undoing take: put into it) less what was undone since. In all, and, for each player whose
+	// took out of that holder (for an undoing take: put into it), undoing or not, less what was undone since: a player who loads an
+	// older save and then the later one again undoes their own undoing. In all, and, for each player whose
 	// game did not hear of all of it, in their copy.
 	struct Undoes
 	{
@@ -157,7 +158,7 @@ public:
 		const auto                                          mark = Protocol::MarkKey(a_undo.marks);
 		for (const auto& move : moves) {
 			const bool back = move.undo && move.kind == a_undo.kind;
-			if (move.playerId != a_maker || move.holderId != a_undo.holderId || move.spawner != a_undo.spawner || move.itemId != a_undo.itemId || Protocol::MarkKey(move.marks) != mark || !(back || (!move.undo && move.kind == made))) {
+			if (move.playerId != a_maker || move.holderId != a_undo.holderId || move.spawner != a_undo.spawner || move.itemId != a_undo.itemId || Protocol::MarkKey(move.marks) != mark || !(back || move.kind == made)) {
 				continue;
 			}
 			theirs.emplace_back(move.number, back ? -std::int64_t{ move.count } : std::int64_t{ move.count });

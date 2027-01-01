@@ -1,13 +1,16 @@
 #pragma once
 
 #include "Protocol.h"
+#include "Text.h"
+#include "game/ClaimRules.h"
 #include "game/HouseRules.h"
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
-// A house's chests in our own game (docs/DESIGN.md "A house's chests"): one closed to our player doesn't open for them, and
+// A house's chests in our own game (docs/DESIGN.md "A house's chests"), and any container a player claims ("A chest of one's own"): one closed to our player doesn't open for them, and
 // what only this game has in it of theirs comes back to them. The rules: src/game/HouseRules.h. Main thread, but where said.
 namespace HouseChests
 {
@@ -23,7 +26,7 @@ namespace HouseChests
 	void Opened(RE::FormID a_chest);
 	// Our player's hand moved something at the chest shown.
 	void Touched(RE::FormID a_chest);
-	// The house to name with a move at a_ref (0: in none), and whether the session is told of the move: not when the chest's house is
+	// The house to name with a move at a_ref (0: in none), and whether the session is told of the move: not when the chest is
 	// closed to our player and a quest has it open all the same (HouseRules::HoldsOpen), or a script made it or opened the menu it was made in. That stays this game's own.
 	struct Where
 	{
@@ -76,6 +79,24 @@ namespace HouseChests
 	[[nodiscard]] std::optional<Protocol::HouseChestList> News();
 	// A new connection: the server hears it all again.
 	void Joined();
+
+	// ---- for the menu: who can use the container our player opened last (ClaimRules)
+
+	struct ForMenu
+	{
+		RE::FormID      chest = 0;  // 0: none to show
+		std::string     name;
+		ClaimRules::Can can = ClaimRules::Can::kNone;
+		ClaimRules::Rule rule = ClaimRules::Rule::kEveryone;  // kSession: as the house
+		bool            ourHouse = false;
+		bool            refills = false;  // the game empties and fills it again now and then
+		std::string     owner;            // whose it is, when it is another's
+	};
+	[[nodiscard]] ForMenu Last();
+	// Our player says who can use a_chest: what to tell them, if anything.
+	[[nodiscard]] std::optional<Text::Note> Claim(RE::FormID a_chest, ClaimRules::Rule a_rule);
+	// A claim of our player's the server did not take, in words.
+	[[nodiscard]] Text::Note NotClaimed(const Protocol::HouseRights::Refused& a_refused);
 
 	// The co-save: what our player put in chests of houses not theirs that no other game has.
 	inline constexpr std::uint32_t COSAVE_CHESTS = 0x43484B53;  // "SKHC"

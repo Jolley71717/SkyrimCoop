@@ -100,6 +100,9 @@ namespace LootSync
 	// mechanism's script put there, which the user's game reports as its own put (src/game/UseRules.h, LentWent).
 	[[nodiscard]] bool SharesPut(std::uint32_t a_holder, std::uint32_t a_item);
 
+	// A merchant's chest, a jail's: a holder whose things are never shared, wherever it is, known by its id alone. Any thread.
+	[[nodiscard]] bool KeepsOwnThings(RE::FormID a_id);
+
 	// The holder our player's container menu shows (0: none). Any thread but for the UI asked.
 	[[nodiscard]] RE::FormID MenuHolder();
 	// Whether moves of our player's wait to be read.

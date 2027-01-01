@@ -913,7 +913,9 @@ namespace Session
 				break;
 			case Protocol::MessageType::kHouseRights:
 				if (const auto msg = Protocol::DecodeHouseRights(a_data)) {
-					Houses::Heard(*msg);
+					for (const auto& one : Houses::Heard(*msg)) {
+						Tell(HouseChests::NotClaimed(one));
+					}
 				}
 				break;
 			case Protocol::MessageType::kDuelNews:

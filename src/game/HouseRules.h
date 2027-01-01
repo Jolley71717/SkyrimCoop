@@ -84,6 +84,9 @@ namespace HouseRules
 	// The most of one stack remembered (a heap of gold), and the most kinds in all chests together.
 	inline constexpr std::uint32_t MAX_COUNT = 0x7FFFFFFF;
 	inline constexpr std::size_t   MAX_PUTS = 8192;
+	// Of those, the most before what is put outside houses is left out: a house may shut our player out at any time, and another
+	// container only once somebody claims it.
+	inline constexpr std::size_t   MAX_PUTS_OUTSIDE = MAX_PUTS / 2;
 
 	// What our player put into houses' chests that is in no other game, kept in the co-save beside the chests themselves: a
 	// save loaded brings back both as they were, so the book is always that world's.
@@ -112,6 +115,10 @@ namespace HouseRules
 			it->second = a_stack.count > MAX_COUNT - it->second ? MAX_COUNT : it->second + a_stack.count;
 			return true;
 		}
+
+		// Whether one more put there is remembered: of a kind the book has there always, else while there is room for what is outside
+		// houses (Put says when the book itself is full).
+		[[nodiscard]] bool Fits(std::uint32_t a_chest, const Kind& a_kind, bool a_house) const { return a_house || puts.size() < MAX_PUTS_OUTSIDE || puts.contains(Key{ a_chest, a_kind }); }
 
 		// a_stack left a_chest by our player's own hand, or was handed back: no longer there to hand back. Not for a take of plain
 		// ones the session shares: whether it was ours that went only the chest can say (TookOwn).
@@ -419,6 +426,15 @@ namespace HouseRules
 		return n;
 	}
 
+	// Of a_there, the plain ones of an item in a chest that another player says they emptied, how many may go. a_sure: our player's own
+	// by the book without those in doubt; a_own: with them. a_putsOut: our puts the session has not numbered yet, of which those in
+	// doubt are some, so the larger of the two stays and not both.
+	[[nodiscard]] inline std::int64_t ForEmptied(const ByOwner& a_there, const ByOwner& a_sure, const ByOwner& a_own, std::uint32_t a_putsOut)
+	{
+		const auto others = ForOthers(a_there, a_sure);
+		return others - (std::max)(std::int64_t{ a_putsOut }, others - ForOthers(a_there, a_own));
+	}
+
 	// Whether another player's take is made at a chest of our own game. a_ours: the house it is in is our player's. a_named: the
 	// house the take names. One that names it the server has judged, by our rule as it was then; any other only our game can.
 	[[nodiscard]] constexpr bool MayBeMade(std::uint32_t a_house, bool a_ours, std::uint32_t a_named, bool a_letsIn)
@@ -434,6 +450,14 @@ namespace HouseRules
 	public:
 		// False: known already.
 		bool Add(std::uint32_t a_tag, std::uint32_t a_chest, const Stack& a_stack) { return a_tag != 0 && puts.emplace(a_tag, std::pair{ a_chest, a_stack }).second; }
+
+		// The same for one a_remember() has to put into the book first: what isn't in the book is not in doubt, or its answer would take
+		// another of its kind off.
+		template <class Remember>
+		bool Add(std::uint32_t a_tag, std::uint32_t a_chest, const Stack& a_stack, Remember a_remember)
+		{
+			return a_tag != 0 && !puts.contains(a_tag) && a_remember() && Add(a_tag, a_chest, a_stack);
+		}
 
 		[[nodiscard]] std::optional<std::pair<std::uint32_t, Stack>> Find(std::uint32_t a_tag) const
 		{
@@ -573,10 +597,21 @@ namespace HouseRules
 		Clock::time_point at{};
 	};
 
-	// Whether a put of our player's is remembered: at a chest of a house that isn't theirs in their own save, when no other game
-	// has it there (with no session, none has).
+	// Whether a put of our player's is remembered: at a container that could be closed to them one day (Placed), in no house of
+	// theirs in their own save, when no other game has it there (with no session, none has).
 	// a_reported: it went to the session as a move (one the session refuses after all is remembered then).
-	[[nodiscard]] constexpr bool Remembers(bool a_house, bool a_ours, bool a_reported) { return a_house && !a_ours && !a_reported; }
+	[[nodiscard]] constexpr bool Remembers(bool a_placed, bool a_ours, bool a_reported) { return a_placed && !a_ours && !a_reported; }
+
+	// A container that may be closed to our player: one in a house, and any other that somebody may claim. No merchant's and no
+	// jail's (a_keepsOwn), whose things are never shared, and none made as a game ran, which no other has.
+	struct PlacedFacts
+	{
+		bool container = false;
+		bool runtime = false;
+		bool house = false;
+		bool keepsOwn = false;
+	};
+	[[nodiscard]] constexpr bool Placed(const PlacedFacts& a_facts) { return a_facts.container && !a_facts.runtime && (a_facts.house || !a_facts.keepsOwn); }
 
 	// What becomes now of a thing a chest and our player owe each other.
 	enum class Owing : std::uint8_t

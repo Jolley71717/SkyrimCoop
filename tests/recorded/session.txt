@@ -1,8 +1,8 @@
-1 1 joins: 10 87cdc39f
+1 1 joins: 10 5390e061
 2 1's house: 1 3d1a5f76
-3 2 joins: 12 13a1cc0e
+3 2 joins: 12 98fbf494
 4 2's house: 1 a6746f67
-5 3 joins: 20 1edc752d
+5 3 joins: 20 60fb92cf
 6 3's house: 1 4c0827ac
 7 1 once challenge: 1 16f5a0da
 8 back: 1 8d7b34c2
@@ -33,11 +33,11 @@
 43 1 once duel: 2 fd477e31
 44 back: 1 56ce33c9
 46 back: 1 2c371551
-47 1 once houses: 4 a0169e5f
+47 1 once houses: 5 a9a37207
 48 back: 1 7fb1f24c
 50 back: 1 881a3fbd
 52 back: 1 cf3d56f7
-53 1 once house default: 4 950ca8d7
+53 1 once house default: 4 281f6571
 54 back: 1 86a8215d
 55 1 once host command: 1 d20d592c
 56 back: 1 86fb9579
@@ -303,8 +303,8 @@
 392 back: 1 71878ec1
 394 back: 1 a42369bc
 396 back: 1 6ca24406
-397 1 once apart: 17 8a83a532
-398 back: 24 226d6678
+397 1 once apart: 17 70077ff8
+398 back: 24 bdaa90d2
 400 back: 1 86778fc4
 401 1 once rest ask: 3 7796fdcf
 402 back: 1 1b80dc5b
@@ -342,7 +342,7 @@
 447 2 once duel: 2 280f5088
 448 back: 1 04a27794
 450 back: 1 c467eef3
-451 2 once houses: 4 6fb3f5ae
+451 2 once houses: 5 1d915c48
 452 back: 1 911eeec1
 454 back: 1 41364538
 456 back: 1 46ee5401
@@ -603,8 +603,8 @@
 796 back: 1 b515c6bb
 798 back: 1 a2caa7b0
 800 back: 1 b8ac85ee
-801 2 once apart: 22 e01ec43d
-802 back: 27 08cfd435
+801 2 once apart: 22 69ab5bc9
+802 back: 27 85b5e9bb
 804 back: 1 fabaf3dd
 805 2 once rest ask: 3 0b50587d
 806 back: 1 23e68423
@@ -642,7 +642,7 @@
 851 3 once duel: 1 99afaae3
 852 back: 1 87301772
 854 back: 1 0ca50e5d
-855 3 once houses: 4 6b74856d
+855 3 once houses: 5 ba3ce7f7
 856 back: 1 72842778
 858 back: 1 1b3b4a2c
 860 back: 1 ef01b9a7
@@ -900,8 +900,8 @@
 1200 back: 1 705c62e5
 1202 back: 1 daf516fc
 1204 back: 1 0c005cea
-1205 3 once apart: 17 884d1031
-1206 back: 27 a46bf942
+1205 3 once apart: 17 27b15cec
+1206 back: 27 0477f3ed
 1208 back: 1 392fb668
 1209 3 once rest ask: 3 18832f3b
 1210 back: 1 70fdd9ad
@@ -968,11 +968,11 @@
 1304 duel: over: 3 13f59752
 1308 room: 10 0c69745f
 1309 room: 4 8d36a7fa
-1311 room: 9 1bbb805f
+1311 room: 9 d500579e
 1312 room: over: 4 59412946
 1314 door keeper: 1 2a9948ab
 1315 door keeper: 3 ba150cfa
-1317 door keeper: 28 1067d86b
+1317 door keeper: 28 4c8cab30
 1318 door keeper: 4 3afad48d
 1319 door keeper: 11 9ed8758f
 1321 door keeper: 1 ecc5b9ac
@@ -1018,7 +1018,7 @@
 1425 2 often duel: 2 280f5088
 1429 back: 1 dcc815ab
 1434 back: 4 d4a06793
-1435 2 often houses: 4 9908ddb2
+1435 2 often houses: 5 5a0c14ac
 1439 back: 1 f6de42d8
 1444 back: 2 52023160
 1449 back: 1 6c9f1a3a
@@ -1383,11 +1383,11 @@
 2302 a little later: 2 e5ea0ea1
 2303 a little later: 2 e5ea0ea1
 2304 back: 4 3ff6bd86
-2305 2 often apart: 715 6e9e9127
+2305 2 often apart: 715 b786c0b9
 2306 a little later: 1 fb504952
 2307 a little later: 1 fb504952
 2308 a little later: 1 fb504952
-2309 back: 21 b5672c9e
+2309 back: 21 3b171c38
 2314 back: 2 263fa987
 2315 2 often rest ask: 4 d2cf7acd
 2319 back: 1 0758cf1b
@@ -1428,8 +1428,9 @@
 2430 1 often duel: 2 fd477e31
 2434 back: 2 38a877b6
 2439 back: 3 53938abd
-2440 1 often houses: 4 ee370ada
-2444 back: 2 8726a1e3
+2440 1 often houses: 12 d0082ca8
+2442 a little later: 1 e7b0dd35
+2444 back: 3 ae22fb33
 2449 back: 1 5d4d535d
 2454 back: 2 650f6c4f
 2459 back: 1 4d1edc5b
@@ -1827,11 +1828,11 @@
 3307 a little later: 6 03db5aa9
 3308 a little later: 6 ae3c82d5
 3309 back: 7 38ed4238
-3310 1 often apart: 716 d0d57cdd
+3310 1 often apart: 716 7042938b
 3311 a little later: 1 87aee964
 3312 a little later: 1 87aee964
 3313 a little later: 1 87aee964
-3314 back: 27 a40a5d61
+3314 back: 27 1c07b536
 3319 back: 1 5da6e5eb
 3320 1 often rest ask: 4 3e7fc3d0
 3324 back: 2 e080464c
@@ -1866,8 +1867,8 @@
 3381 2 often duel, changed: 8 d54e19fd
 3382 back: 1 e5849672
 3384 back: 2 a0b1cf37
-3385 2 often houses, changed: 19 8317394a
-3386 back: 5 d7fdc096
+3385 2 often houses, changed: 19 b838c441
+3386 back: 4 8ede0882
 3388 back: 2 b58b4677
 3390 back: 1 7d17e264
 3392 back: 2 8e2292fd
@@ -2125,8 +2126,8 @@
 3730 back: 5 8c3ee86b
 3731 2 often room start, changed: 2 e5fecc41
 3732 back: 6 d24f87d6
-3733 2 often apart, changed: 849 ca46185c
-3734 back: 43 52365cdd
+3733 2 often apart, changed: 849 05fa01b6
+3734 back: 43 9985b8af
 3736 back: 2 880fa396
 3737 2 often rest ask, changed: 3 9b71b48d
 3738 back: 1 684f91b4
@@ -2162,11 +2163,11 @@
 3783 1 often duel, changed: 8 5c6b8243
 3784 back: 2 c3470e61
 3786 back: 1 30371cf2
-3787 1 often houses, changed: 13 642905b0
-3788 back: 6 fdc78f11
+3787 1 often houses, changed: 21 192d182a
+3788 back: 5 31bde724
 3790 back: 1 dfe725d9
 3792 back: 2 5ddfd788
-3793 1 often house default, changed: 20 af75106d
+3793 1 often house default, changed: 20 ae9d1b4d
 3794 back: 1 d7389399
 3796 back: 2 519ca972
 3798 back: 1 0d0c79d4
@@ -2434,8 +2435,8 @@
 4132 back: 8 ec60b2e2
 4133 1 often room start, changed: 2 612ba4ff
 4134 back: 7 438a79ab
-4135 1 often apart, changed: 968 c0ab931d
-4136 back: 161 b2ea0b39
+4135 1 often apart, changed: 968 a5b37beb
+4136 back: 161 d33cc002
 4138 back: 1 1c1ae5d9
 4139 1 often rest ask, changed: 3 c3fbb089
 4140 back: 2 6deb322e
@@ -2445,17 +2446,17 @@
 4146 back: 4 fce5a825
 4148 back: 2 1412ef1d
 4149 3 says goodbye: 3 8bc5e938
-4155 13 joins: 169 4e2835fe
+4155 13 joins: 169 05d1440d
 4156 13's house: 1 4c0827ac
 4157 2 is lost: 3 5dd3916a
-4163 12 joins: 168 98776049
-4164 12's house: 2 6ecfb31a
+4163 12 joins: 168 cb3c4df5
+4164 12's house: 5 3e2fdbfc
 4165 3 is sent away: 6 d4a8d8fb
 4168 23 joins: 3 05f247f8
 4170 the host is lost: 2 f589471d
 4174 time: 1 38a00516
-4176 11 joins: 164 a7da17d2
-4177 11's house: 2 3584345d
+4176 11 joins: 164 4bcb9aad
+4177 11's house: 4 faa86206
 4183 time: 1 d981f554
 4189 time: 1 d981f554
 4195 time: 1 d981f554
@@ -2482,11 +2483,11 @@
 4301 time: 1 5d7b6e09
 4302 time: 1 5d7b6e09
 4303 time: 1 5d7b6e09
-4304 1 joins: 9 064c91fe
+4304 1 joins: 9 cf9151ac
 4305 1's house: 1 3d1a5f76
-4306 2 joins: 12 5ec94da2
+4306 2 joins: 12 11471f08
 4307 2's house: 1 a6746f67
-4308 3 joins: 16 6cf7432e
+4308 3 joins: 16 7a51fba8
 4309 3's house: 1 4c0827ac
 4310 dedicated: 1 7825336d
 4311 dedicated: 1 f8fcda6a
@@ -2522,7 +2523,7 @@
 4354 1 with no host duel: 1 6efb513a
 4355 back: 1 56ce33c9
 4357 back: 1 2c371551
-4358 1 with no host houses: 4 a0169e5f
+4358 1 with no host houses: 5 a9a37207
 4359 back: 1 7fb1f24c
 4361 back: 1 881a3fbd
 4363 back: 1 cf3d56f7
@@ -2785,8 +2786,8 @@
 4703 back: 1 71878ec1
 4705 back: 1 a42369bc
 4707 back: 1 6ca24406
-4708 1 with no host apart: 17 4e5430e1
-4709 back: 23 77a7681b
+4708 1 with no host apart: 17 cd3ad885
+4709 back: 23 00096d13
 4711 back: 1 86778fc4
 4712 1 with no host rest ask: 3 7796fdcf
 4713 back: 1 1b80dc5b
@@ -2799,11 +2800,11 @@
 4726 time: 1 70b77028
 4732 time: 1 70b77028
 4738 time: 1 70b77028
-4743 1 joins: 10 f7067c14
+4743 1 joins: 10 5dee83ce
 4744 1's house: 1 3d1a5f76
-4745 2 joins: 12 12e7fe4d
+4745 2 joins: 12 b91dd7c3
 4746 2's house: 1 a6746f67
-4747 3 joins: 16 be6515d6
+4747 3 joins: 16 33563070
 4748 3's house: 1 4c0827ac
 4749 4 has the host's identity: 3 3c603e7f
 4750 1 opens the room: 3 f12c3f37
@@ -2817,8 +2818,8 @@
 4758 3 goes apart: 4 57429db3
 4759 3 is in the keep: 1 0c69ec1f
 4760 2 often a place in its opening: 2 7c3e8529
-4761 back: 8 f7a60768
-4762 back: 9 215dcb05
+4761 back: 8 696d90ea
+4762 back: 9 7a15a023
 4763 1 runs some: 3 a7d02d81
 4764 2 changes them: 4 c37c88aa
 4765 2 runs one: 3 ac03b434
@@ -2841,9 +2842,9 @@
 4782 1 often its world's quests: 1103 b59a1c7f
 4783 2 asks for a rest: 3 7ce22a3a
 4799 2 asks for a rest: 1 a7f1c8bf
-4808 1 comes, the host: 10 87cdc39f
+4808 1 comes, the host: 10 5390e061
 4809 2 knocks: 1 e46ed2dc
-4810 2 answers: 12 13a1cc0e
+4810 2 answers: 12 98fbf494
 4811 3 says a hello nobody can read: 3 452322d0
 4812 4 is of another mod: 3 6428d356
 4813 5 has the host's identity: 3 4a5eff55
@@ -2856,15 +2857,15 @@
 4820 7 answers: 3 7fd9111b
 4822 time: 2 3f1ec083
 4823 30 knocks: 1 f9dbc8c4
-4824 30 answers: 16 fb4a4c32
+4824 30 answers: 16 bb5fd6a0
 4825 1 bans the third: 7 e43c24b3
 4827 30 is back: 3 903cc012
 4828 8 knocks: 1 4acccf2d
-4829 8 answers: 16 2f1fa9ad
+4829 8 answers: 16 6be48e3f
 4830 9 knocks: 1 a443c5fe
 4831 9 answers: 3 0425d7ba
 4832 12 knocks: 1 bfc216b0
-4833 12 answers: 21 5b456dce
+4833 12 answers: 21 9b018d7c
 4834 time: 3 b48efb65
 4835 1 wants to be asked: 1 2a9948ab
 4836 33 knocks: 1 53dc72a3
@@ -2880,7 +2881,7 @@
 4849 16 knocks: 1 170dbe5d
 4850 16 answers: 2 bff99a19
 4851 time: 1 766db3b2
-4852 1 lets the third in: 17 fea63554
+4852 1 lets the third in: 17 f73cf506
 4853 1 wants to be asked no more: 1 ecc5b9ac
 4854 time: 3 00ddf2ba
 4855 42 knocks: 1 01129687
@@ -2898,5 +2899,5 @@
 4869 49 knocks: 1 916d8194
 4871 42 knocks: 1 bc5bdfea
 4872 42 answers: 3 e3ba5952
-4873 time: 20 d1d6e5b8
+4873 time: 20 d4b4ca8a
 4875 time: 3 13c10333

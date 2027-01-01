@@ -322,7 +322,10 @@ namespace Protocol
 	//    loot"): a move says what makes the item that one (LootEntry::marks).
 	// 55: something given to one friend by hand (docs/DESIGN.md "Giving a friend something"): a drop may say whom it is for
 	//    (DroppedItem::receiverId, at the end of each drop).
-	inline constexpr std::uint16_t VERSION = 55;
+	// 56: who may use any shared container (docs/DESIGN.md "A chest of one's own"): a game says which containers its player claims, each
+	//    with its own rule (HouseClaim::claims), and the server tells every game which are claimed, whether they are closed to its
+	//    player, and which of its player's own claims it did not take (HouseRights::claimed, refused).
+	inline constexpr std::uint16_t VERSION = 56;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -943,6 +946,19 @@ namespace Protocol
 	inline constexpr std::size_t  MAX_HOUSES_CLOSED = 256;  // said to one player
 	inline constexpr std::size_t  MAX_HOUSE_HELD = 64;      // one game's
 	inline constexpr std::size_t  MAX_HOUSES_HELD = 256;    // all games', said to one player
+	inline constexpr std::size_t  MAX_CLAIMS = 128;         // containers one player claims
+	inline constexpr std::size_t  MAX_CLAIMED = 1024;       // all players' together
+
+	// A container a player claims: theirs as a house is, with a rule of its own (never kSession).
+	struct ChestClaim
+	{
+		std::uint32_t chest = 0;
+		std::uint32_t house = 0;  // the house it is in, 0: in none
+		HouseRule     rule = HouseRule::kOwner;
+		bool          fresh = false;  // made in this session, and the server has not taken it yet: it may refuse
+
+		bool operator==(const ChestClaim&) const = default;
+	};
 
 	// kHouses: all of it each time. The chosen are player IDs of the session, one who left too.
 	struct HouseClaim
@@ -950,7 +966,8 @@ namespace Protocol
 		std::vector<std::uint32_t> houses;
 		HouseRule                  rule = HouseRule::kSession;
 		std::vector<std::uint32_t> chosen;
-		std::vector<std::uint32_t> held;  // the containers in anybody's houses that a quest of this game needs (HouseRules::HoldsOpen)
+		std::vector<std::uint32_t> held;  // the containers in anybody's houses, or claimed, that a quest of this game needs (HouseRules::HoldsOpen)
+		std::vector<ChestClaim>    claims;
 
 		bool operator==(const HouseClaim&) const = default;
 	};
@@ -975,11 +992,39 @@ namespace Protocol
 
 			bool operator==(const Closed&) const = default;
 		};
+		// A container somebody in the session claims.
+		struct Claimed
+		{
+			std::uint32_t chest = 0;
+			bool          closed = false;  // to the reader
+			bool          ours = false;    // the reader claims it too, and the server knows
+			std::string   owner;           // another who claims it; "": nobody else does
+
+			bool operator==(const Claimed&) const = default;
+		};
+		enum class Why : std::uint8_t
+		{
+			kTaken = 0,  // another player claims it
+			kHouse = 1,  // it is in another player's house
+			kFull = 2,   // the session holds MAX_CLAIMED, or no more owners
+		};
+		static constexpr std::uint8_t WHY_COUNT = 3;
+		// A claim of the reader's last word that was not taken.
+		struct Refused
+		{
+			std::uint32_t chest = 0;
+			Why           why = Why::kTaken;
+			std::string   owner;  // whose it is
+
+			bool operator==(const Refused&) const = default;
+		};
 		HouseRule                  session = HouseRule::kEveryone;  // the host's default: everyone or the owner alone
 		HouseRule                  rule = HouseRule::kSession;      // the reader's own
 		std::vector<std::uint32_t> chosen;
 		std::vector<Closed>        closed;
 		std::vector<std::uint32_t> held;  // the containers there that a quest of any game needs: open to everybody (HouseClaim::held)
+		std::vector<Claimed>       claimed;
+		std::vector<Refused>       refused;
 
 		bool operator==(const HouseRights&) const = default;
 	};
@@ -4414,7 +4459,8 @@ namespace Protocol
 		}
 	}
 
-	// kHouses: the rule, the houses, the chosen (each a count and the IDs).
+	// kHouses: the rule, the houses, the chosen, the held (each a count and the IDs), then a count and each claim: the container, its house,
+	// the rule and whether it is fresh.
 	inline std::vector<std::uint8_t> Encode(const HouseClaim& a_msg)
 	{
 		Writer w{ MessageType::kHouses };
@@ -4422,6 +4468,14 @@ namespace Protocol
 		detail::WriteIds(w, a_msg.houses, MAX_HOUSES);
 		detail::WriteIds(w, a_msg.chosen, MAX_HOUSE_CHOSEN);
 		detail::WriteIds(w, a_msg.held, MAX_HOUSE_HELD);
+		const auto count = (std::min)(a_msg.claims.size(), MAX_CLAIMS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.claims[i].chest);
+			w.U32(a_msg.claims[i].house);
+			w.U8(static_cast<std::uint8_t>(a_msg.claims[i].rule));
+			w.U8(a_msg.claims[i].fresh ? 1 : 0);
+		}
 		return w.Data();
 	}
 
@@ -4432,7 +4486,25 @@ namespace Protocol
 		const auto rule = r.U8();
 		HouseClaim msg;
 		if (rule >= HOUSE_RULES || !detail::ReadIds(r, msg.houses, MAX_HOUSES) || !detail::ReadIds(r, msg.chosen, MAX_HOUSE_CHOSEN) ||
-			!detail::ReadIds(r, msg.held, MAX_HOUSE_HELD) || !r.AtEnd()) {
+			!detail::ReadIds(r, msg.held, MAX_HOUSE_HELD)) {
+			return std::nullopt;
+		}
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_CLAIMS) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			ChestClaim claim{ .chest = r.U32(), .house = r.U32() };
+			const auto its = r.U8();
+			const auto fresh = r.U8();
+			if (its == 0 || its >= HOUSE_RULES || fresh > 1) {
+				return std::nullopt;
+			}
+			claim.rule = static_cast<HouseRule>(its);
+			claim.fresh = fresh == 1;
+			msg.claims.push_back(claim);
+		}
+		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
 		msg.rule = static_cast<HouseRule>(rule);
@@ -4459,7 +4531,8 @@ namespace Protocol
 		return msg;
 	}
 
-	// kHouseRights: the session's rule, the reader's, their chosen, then a count and each closed house with its owner's name, and the containers held.
+	// kHouseRights: the session's rule, the reader's, their chosen, then a count and each closed house with its owner's name, the containers held,
+	// a count and each container claimed (bit 0: closed to the reader, bit 1: the reader's too) with another owner's name, and a count and each claim refused.
 	inline std::vector<std::uint8_t> Encode(const HouseRights& a_msg)
 	{
 		Writer w{ MessageType::kHouseRights };
@@ -4473,6 +4546,20 @@ namespace Protocol
 			w.Str(a_msg.closed[i].owner, MAX_NAME_LENGTH);
 		}
 		detail::WriteIds(w, a_msg.held, MAX_HOUSES_HELD);
+		const auto claimed = (std::min)(a_msg.claimed.size(), MAX_CLAIMED);
+		w.U16(static_cast<std::uint16_t>(claimed));
+		for (std::size_t i = 0; i < claimed; ++i) {
+			w.U32(a_msg.claimed[i].chest);
+			w.U8(static_cast<std::uint8_t>((a_msg.claimed[i].closed ? 1 : 0) | (a_msg.claimed[i].ours ? 2 : 0)));
+			w.Str(a_msg.claimed[i].owner, MAX_NAME_LENGTH);
+		}
+		const auto refused = (std::min)(a_msg.refused.size(), MAX_CLAIMS);
+		w.U16(static_cast<std::uint16_t>(refused));
+		for (std::size_t i = 0; i < refused; ++i) {
+			w.U32(a_msg.refused[i].chest);
+			w.U8(static_cast<std::uint8_t>(a_msg.refused[i].why));
+			w.Str(a_msg.refused[i].owner, MAX_NAME_LENGTH);
+		}
 		return w.Data();
 	}
 
@@ -4498,7 +4585,39 @@ namespace Protocol
 			closed.owner = r.Str(MAX_NAME_LENGTH);
 			msg.closed.push_back(std::move(closed));
 		}
-		if (!r.Ok() || !detail::ReadIds(r, msg.held, MAX_HOUSES_HELD) || !r.AtEnd()) {
+		if (!r.Ok() || !detail::ReadIds(r, msg.held, MAX_HOUSES_HELD)) {
+			return std::nullopt;
+		}
+		const auto claimed = r.U16();
+		if (!r.Ok() || claimed > MAX_CLAIMED) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < claimed && r.Ok(); ++i) {
+			HouseRights::Claimed one{ .chest = r.U32() };
+			const auto           flags = r.U8();
+			if (flags > 3) {
+				return std::nullopt;
+			}
+			one.closed = (flags & 1) != 0;
+			one.ours = (flags & 2) != 0;
+			one.owner = r.Str(MAX_NAME_LENGTH);
+			msg.claimed.push_back(std::move(one));
+		}
+		const auto refused = r.U16();
+		if (!r.Ok() || refused > MAX_CLAIMS) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < refused && r.Ok(); ++i) {
+			HouseRights::Refused one{ .chest = r.U32() };
+			const auto           why = r.U8();
+			if (why >= HouseRights::WHY_COUNT) {
+				return std::nullopt;
+			}
+			one.why = static_cast<HouseRights::Why>(why);
+			one.owner = r.Str(MAX_NAME_LENGTH);
+			msg.refused.push_back(std::move(one));
+		}
+		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;

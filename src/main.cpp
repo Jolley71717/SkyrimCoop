@@ -753,8 +753,8 @@ namespace
 	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
-	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
-	// take armor or weapons, and whose it is (Altars), and in what holds an item (Held); where our own NPCs stood that a session
+	// player has in the chests of others' houses that no other game has there (HouseChests), and the containers they claim
+	// (Houses); and what lies on the altars that take armor or weapons, and whose it is (Altars), and in what holds an item (Held); where our own NPCs stood that a session
 	// moved (NpcSync); which quest holds our player's controls (ControlsBack); which boss is still to be told of his fight
 	// (Fights); and that the chest at Delphine's is our player's own again (PutBy). Nothing else of a
 	// session is kept.
@@ -769,6 +769,7 @@ namespace
 		GameThread::Part("Keeps::WriteCoSave", [&] { Keeps::WriteCoSave(a_intf); });
 		GameThread::Part("LootSync::WriteKept", [&] { LootSync::WriteKept(a_intf); });
 		GameThread::Part("HouseChests::WriteCoSave", [&] { HouseChests::WriteCoSave(a_intf); });
+		GameThread::Part("Houses::WriteCoSave", [&] { Houses::WriteCoSave(a_intf); });
 		GameThread::Part("Altars::WriteCoSave", [&] { Altars::WriteCoSave(a_intf); });
 		GameThread::Part("Crossings::WriteCoSave", [&] { Crossings::WriteCoSave(a_intf); });
 		GameThread::Part("Held::WriteCoSave", [&] { Held::WriteCoSave(a_intf); });
@@ -842,6 +843,8 @@ namespace
 					HouseChests::ReadLent(a_intf, version, length);
 				} else if (type == HouseChests::COSAVE_OWED) {
 					HouseChests::ReadOwed(a_intf, version, length);
+				} else if (type == Houses::COSAVE_CLAIMS) {
+					Houses::ReadCoSave(a_intf, version, length);
 				} else if (type == Altars::COSAVE_ALTARS) {
 					Altars::ReadCoSave(a_intf, version, length);
 				} else if (type == Crossings::COSAVE_CROSSINGS) {
@@ -912,6 +915,7 @@ namespace
 		GameThread::Part("RemotePlayers::ForgetStandIns", [&] { RemotePlayers::ForgetStandIns(); });
 		GameThread::Part("LootSync::RevertCoSave", [&] { LootSync::RevertCoSave(); });
 		GameThread::Part("HouseChests::RevertCoSave", [&] { HouseChests::RevertCoSave(); });
+		GameThread::Part("Houses::RevertCoSave", [&] { Houses::RevertCoSave(); });
 		GameThread::Part("Crossings::RevertCoSave", [&] { Crossings::RevertCoSave(); });
 		GameThread::Part("Altars::RevertCoSave", [&] { Altars::RevertCoSave(); });
 		GameThread::Part("Held::RevertCoSave", [&] { Held::RevertCoSave(); });

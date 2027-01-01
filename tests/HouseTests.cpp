@@ -915,6 +915,7 @@ TEST("house session: a move at a closed chest goes back to its maker alone, and 
 	undo.undo = true;
 	auto undoPut = Elsewhere(Move(E::kTake, 5, 5, HJERIM));
 	undoPut.undo = true;
+	++undoPut.itemId;  // a thing he never moved there: there is nothing of his to undo
 	s.Report(2, { Elsewhere(Move(E::kTake, 5, 2, HJERIM)), Elsewhere(Move(E::kPut, 1, 3, HJERIM)), undo, undoPut });
 	const auto bens = s.Got(2);
 	const auto back = Session::Moves(bens, MT::kLootAnswer);

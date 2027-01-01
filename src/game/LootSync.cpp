@@ -507,9 +507,9 @@ namespace LootSync
 				holder.stash = LootRules::IsStash(a_ref->GetFormID(), jailChests, kept);
 			}
 			const auto cell = a_ref->GetParentCell();
-			const auto house = holder.kind == LootRules::HolderKind::kContainer ? Houses::Of(a_ref) : 0;
-			holder.house = house != 0;
-			holder.storage = OwnedByPlayer(a_ref->GetOwner()) || (cell && OwnedByPlayer(cell->GetOwner())) || Houses::Ours(house);  // a homestead's cells have no owner
+			const auto space = holder.kind != LootRules::HolderKind::kContainer ? 0 : holder.runtime ? Houses::Of(a_ref) : Houses::Space(a_ref->GetFormID(), a_ref);
+			holder.house = space != 0;
+			holder.storage = OwnedByPlayer(a_ref->GetOwner()) || (cell && OwnedByPlayer(cell->GetOwner())) || Houses::Ours(space);  // a homestead's cells have no owner
 			return holder;
 		}
 
@@ -643,13 +643,6 @@ namespace LootSync
 			const auto place = FormIds::PlaceOf(a_id);
 			const auto data = RE::TESDataHandler::GetSingleton();
 			return place && data && (place->light ? data->LookupLoadedLightModByIndex(place->index) : data->LookupLoadedModByIndex(static_cast<std::uint8_t>(place->index)));
-		}
-
-		// Known by its id alone: a holder whose things are never shared, wherever it is.
-		bool KeepsOwnThings(RE::FormID a_id)
-		{
-			std::lock_guard guard{ keptLock };
-			return vendorChests.contains(a_id) || LootRules::IsStash(a_id, jailChests, kept);
 		}
 
 		// One move that failed: said, and the next is made (EachRules).
@@ -791,12 +784,18 @@ namespace LootSync
 				{
 					const auto holder = a_move.holderId;
 					const auto spawner = FormIds::IsRuntime(holder) || Horses::Named(holder) ? ourId : 0;  // our own spawn's body; a friend's comes to no marker while undone (Do)
-					const auto keeps = [&](std::uint32_t a_item) { return ledger.PutsOut(holder, a_item) + ledger.TakesUndone(holder, spawner, a_item, a_move.life); };
+					const auto keeps = [&](std::uint32_t a_item) { return ledger.TakesUndone(holder, spawner, a_item, a_move.life); };
 					for (const auto& [itemId, keep] : taken.Emptied(holder, a_move.count, keeps)) {
 						const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(itemId);
-						const auto n = object ? LootRules::EmptyHere(PlainCount(ref, object), keep) : 0;
+						if (!object) {
+							continue;
+						}
+						// What only our player has there stays: whoever emptied it never saw it.
+						const auto there = PlainBy(ref, object);
+						const auto own = HouseChests::Kept(ref, itemId, there);
+						const auto n = LootRules::EmptyHere(HouseRules::ForEmptied(there, HouseChests::Kept(ref, itemId, there, false), own, ledger.PutsOut(holder, itemId)), keep);
 						if (n > 0) {
-							counts.removed += TakeOut(ref, object, n, 0);
+							counts.removed += TakeOut(ref, object, n, 0, own);
 						}
 					}
 					++counts.emptied;
@@ -1325,10 +1324,10 @@ namespace LootSync
 			}
 		}
 
-		// A put of our player's, a_reported of it told to the session, at a house's chest whose menu didn't show it.
+		// A put of our player's, a_reported of it told to the session, at a container whose menu didn't show it.
 		void NotePut(const Event& a_event, RE::TESObjectREFR* a_ref, const LootRules::Holder& a_holder, std::uint32_t a_reported)
 		{
-			if (a_event.take || !a_holder.house) {
+			if (a_event.take || a_holder.kind != LootRules::HolderKind::kContainer) {
 				return;
 			}
 			const auto n = HouseRules::Unwatched({ .count = a_event.count, .reported = a_reported, .watched = a_event.shown && HouseChests::Watching(a_event.holder),
@@ -1388,7 +1387,7 @@ namespace LootSync
 					}
 					HouseChests::Reported(move, real);
 					reported += share.count;
-					if (a_event.take && at.house != 0) {
+					if (a_event.take) {
 						move.count -= HouseChests::TookOwn(ref, real, share.count);
 						if (move.count == 0) {
 							continue;
@@ -2298,6 +2297,12 @@ namespace LootSync
 				(void)kept.Took(now, true, false);
 			}
 		}
+	}
+
+	bool KeepsOwnThings(RE::FormID a_id)
+	{
+		std::lock_guard guard{ keptLock };
+		return vendorChests.contains(a_id) || LootRules::IsStash(a_id, jailChests, kept);
 	}
 
 	bool SharesPut(std::uint32_t a_holder, std::uint32_t a_item)
