@@ -225,6 +225,26 @@ TEST("server loot: what a player took before a claim goes back as a load undoes 
 	CHECK(Closed(say(4, LootEntry::kTake, 2, true)));
 }
 
+TEST("server loot: who heard only some of what a player put there is not told to take all of it out")
+{
+	WorldFixture f;
+	Say(f, 1);
+	Say(f, 2);
+	Say(f, 3);
+	const auto say = [&](std::uint32_t a_tag, std::uint8_t a_kind, std::uint32_t a_count, bool a_undo) {
+		const LootEntry move{ .tag = a_tag, .holderId = BARREL, .itemId = 0xF, .count = a_count, .undo = a_undo, .kind = a_kind };
+		return f.Hear(3, &World::onLoot, Protocol::Encode(Protocol::LootBatch{ .entries = { move } }));
+	};
+	REQUIRE(f.To(say(1, LootEntry::kPut, 2, false)) == (Peers{ 1, 2, 3 }));
+	Say(f, 3, Claim(HouseRule::kOwner, true));
+	Say(f, 2, Claim(HouseRule::kOwner, false));  // of their save: both own it now, each their own copy
+	f.passed += 1h;
+	REQUIRE(f.To(say(2, LootEntry::kPut, 5, false)) == (Peers{ 1, 3 }));
+	Say(f, 3);  // the save of before both puts
+	CHECK(f.To(say(3, LootEntry::kTake, 7, true)) == (Peers{ 1, 3 }));
+	CHECK(f.To(say(4, LootEntry::kPut, 7, true)) == (Peers{ 1, 3 }));  // the later one: nothing of it was undone there
+}
+
 TEST("server loot: a claim that comes second is refused with the other's name, once, and taken when theirs is given up")
 {
 	WorldFixture f;

@@ -72,8 +72,9 @@ namespace SessionServer
 						}
 					}
 					for (const auto& [player, heard] : undone.heard) {
-						// Their copy never saw what this undoes.
-						if (heard <= 0 && std::ranges::find(notFor, player) == notFor.end()) {
+						// Their copy never saw what this undoes. Or only some of it: a take of the whole would cost them things of
+						// their own there, so they keep that bit, there twice rather than lost.
+						if ((heard <= 0 || (e.kind == E::kTake && heard < std::int64_t{ e.count })) && std::ranges::find(notFor, player) == notFor.end()) {
 							notFor.push_back(player);
 						}
 					}
