@@ -314,7 +314,9 @@ namespace Trade
 	{
 		if (const auto ref = Box()) {
 			Shut(ref);
-			keptBack += Back(*ref);
+			const auto back = Back(*ref);
+			keptBack += back;
+			logs::info("Trade: {} stack(s) back in our player's pack before a save", back);
 			End(ref);
 		}
 	}
@@ -351,12 +353,20 @@ namespace Trade
 			}
 			return Open(static_cast<std::uint32_t>(*id));
 		}
+		if (words.size() == 2 && words[0] == "hold" && window.Out()) {
+			const auto seconds = DevLine::Number(words[1]);
+			if (!seconds || *seconds > 60) {
+				return "error: usage: trade hold <seconds, 60 at most>";
+			}
+			window.Hold(std::chrono::seconds(*seconds));
+			return "held";
+		}
 		if (words.size() == 1 && words[0] == "close") {
 			Shut(Box());
 			return "closing";
 		}
 		if (!words.empty()) {
-			return "error: usage: trade [open <player id> | close]";
+			return "error: usage: trade [open <player id> | hold <seconds> | close], hold with a window up";
 		}
 		const auto ref = Box();
 		std::size_t offers = 0;

@@ -74,6 +74,11 @@ dev loot put $BOX $BOOK 1
 need reply '^put 1$'
 wait 1
 dev pad button b -- shuts the window
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 0.5
+dev hudtext
+expect reply 'can.t be given is back in your pack' -- a line says that not all of it went
 wait until bot:friend 'player $ME gives us drop [0-9]+: (1 x 0001397E health=1[.]60|2 x 0005ACE4)$' 15 -- the friend's game hears of each, in either order, with their name on it, and stolen from nobody (" from" says whom)
 wait until bot:friend 'player $ME gives us drop [0-9]+: (1 x 0001397E health=1[.]60|2 x 0005ACE4)$' 15
 log SWORD bot:friend 'gives us drop ([0-9]+): 1 x 0001397E health=1[.]60$'
@@ -87,16 +92,13 @@ dev drops count 5ACE4
 expect reply 'count=1$'
 dev drops count $BOOK
 expect reply 'count=1$' -- the book is back in it
-dev hudtext
-wait 1
-dev hudtext
-expect reply 'can.t be given is back in your pack' -- and a line says so
 dev trade
 expect reply '^box=0{8} shown=0 friend=0 .* given=2 back=1$' -- the window's container is gone
 dev drops list
-expect reply 'lying=0 ' -- nothing was left on the floor
+expect reply 'lying=0( |$)' -- nothing was left on the floor
 
-# The window is up as the game saves: what is in it must be in the save as our player's own.
+# A save between the window's end and its things moving: what was in it must be in the save as our player's own. The game refuses every save
+# while the window is up, and that moment is a quarter of a second, so the lane has it last longer.
 step saved
 need game
 dev trade open $FRIEND
@@ -105,15 +107,19 @@ wait 3
 set BOX 'trade' '^box=([0-9A-F]{8}) shown=1 '
 dev loot put $BOX 5ACE4 1
 need reply '^put 1$'
-dev savenow menu -- as the pause menu's New Save: the console's own waits for the window to shut
+dev trade hold 15
+need reply '^held$'
+dev pad button b -- shuts the window
+wait 2
+dev trade
+need reply '^box=$BOX shown=0 ' -- shut, and the ingot still in it
+dev savenow menu -- as the pause menu's New Save
 wait until game 'Save: saving "Save[0-9]' 10
 wait 2
 dev drops count 5ACE4
 expect reply 'count=1$' -- back in the bag before the game wrote a word
 dev trade
 expect reply '^box=0{8} shown=0 '
-dev where
-expect reply 'menus=(?![^ ]*ContainerMenu)' -- and the window is shut
 dev console save SkyrimCoopLaneTrade
 wait until game 'Save: saving .SkyrimCoopLaneTrade' 10
 wait 4

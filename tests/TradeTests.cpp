@@ -64,6 +64,16 @@ TEST("trade: the window is over a moment after it shut, once, and one the game n
 	window.Asked(t);
 	CHECK(window.Look(false, t + TradeRules::OPENS_WITHIN - 1ms) == Step::kWait);
 	CHECK(window.Look(false, t + TradeRules::OPENS_WITHIN) == Step::kSettle);
+	window.Over();
+	window.Asked(t);
+	window.Hold(10s);  // a test's: for this window alone
+	CHECK(window.Look(true, t + 1s) == Step::kWait);
+	CHECK(window.Look(false, t + 10s) == Step::kWait);
+	CHECK(window.Look(false, t + 11s) == Step::kSettle);
+	window.Over();
+	window.Asked(t);
+	CHECK(window.Look(true, t + 1s) == Step::kWait);
+	CHECK(window.Look(false, t + 1s + TradeRules::SETTLE) == Step::kSettle);
 }
 
 TEST("trade: a gift is asked for once in a world, by the one it is for")

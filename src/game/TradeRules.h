@@ -71,10 +71,17 @@ namespace TradeRules
 				since = a_now;
 				return Step::kWait;
 			}
-			return a_now - since >= (seen ? Clock::duration{ SETTLE } : Clock::duration{ OPENS_WITHIN }) ? Step::kSettle : Step::kWait;
+			return a_now - since >= (seen ? settle : Clock::duration{ OPENS_WITHIN }) ? Step::kSettle : Step::kWait;
 		}
 
-		void Over() { out = false; }
+		void Over()
+		{
+			out = false;
+			settle = SETTLE;
+		}
+
+		// For a test: this window's things move only so long after it shut, so that something can happen before they do.
+		void Hold(Clock::duration a_for) { settle = a_for; }
 
 		[[nodiscard]] bool Out() const { return out; }
 
@@ -82,6 +89,7 @@ namespace TradeRules
 		bool              out = false;
 		bool              seen = false;  // it was open
 		Clock::time_point since{};       // asked for, or last seen open
+		Clock::duration   settle = SETTLE;
 	};
 
 	// How many stacks may go now. The server takes 32 drops at once and 4 a second after that (common/server/Drops.cpp); one it refused

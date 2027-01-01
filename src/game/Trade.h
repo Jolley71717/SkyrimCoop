@@ -35,6 +35,7 @@ namespace Trade
 	// The crosshair's words over that stand-in, as the game's own are made ("%s\n%s"); none if nothing is offered. Any thread.
 	[[nodiscard]] std::string Prompt(RE::TESObjectREFR* a_ref);
 
-	// Developer channel `trade [open <player id> | close]`: the window and what it gave so far.
+	// Developer channel `trade [open <player id> | hold <seconds> | close]`: the window and what it gave so far. hold: its things
+	// wait so long once it has shut, for a test of what may happen in between.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }
