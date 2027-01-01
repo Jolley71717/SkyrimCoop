@@ -2341,7 +2341,7 @@ namespace DropSync
 			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
 		}
 		if (bytes.empty() || bytes.size() != a_length) {
-			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't all be read (version {}, {} of {} bytes): items without them come back so", a_version, bytes.size(), a_length);
+			logs::warn("Co-save: our player's own enchantments on what is kept for our pack can't all be read (version {}, {} of {} bytes): items without them come back so, a brew stays kept", a_version, bytes.size(), a_length);
 		}
 		DropRules::MadeFromBytes(bytes, loadedNames);  // that record stands before this one; of a short one, those before the cut
 	}
