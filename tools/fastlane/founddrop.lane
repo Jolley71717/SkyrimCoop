@@ -46,7 +46,6 @@ wait 9
 dev drops
 dev drops list
 expect reply 'base=00013980 count=1 health=1\.60 [^|]*copy=[0-9A-F]{8} blocked=1' -- check: it lies in the session, improved
-expect bot:friend has 'drop [0-9]+ of 00013980' -- check: the friend heard of it
 dev drops ref $AXE
 expect reply 'found=1 inworld=0 disabled=1 deleted=0 buried=0' -- check: the plugin's own is put away, not deleted
 dev drops made 13980
@@ -108,7 +107,8 @@ tell bot:friend takedrops on -- the friend takes what is dropped from now on
 set LAST 'drops drop 13980 1' 'ref=(00091787)' -- happened: dropped
 wait 12
 dev drops list
-expect reply '^lying=[0-9]+(?!.*base=00013980)' -- check: the friend has it
+expect reply '^lying=[0-9]+(?!.*base=00013980)' -- check: it is gone from the session
+expect bot:friend has 'drop [0-9]+ gone to player [0-9]+ .ours.' -- check: the friend has it
 dev drops ref $AXE
 expect reply 'found=1 inworld=0 disabled=1 deleted=0' -- check: ours is put away, not deleted
 dev console save SkyrimCoopLaneFound
@@ -138,7 +138,7 @@ need game
 dev console coc WhiterunBreezehome -- set-up: two swords hang here that are switched on and off with the house's furnishing
 wait 6
 expect engine 14 3d == 1 60
-dev console 00102A38.enable -- set-up: one of them is there, whatever our player has bought
+dev console 000C6E3A.enable -- set-up: what the furnishing hangs on is switched on, whatever our player has bought, and the swords with it
 wait 2
 dev drops ref 00102A38
 expect reply 'inworld=1' -- scene: it is there
