@@ -196,9 +196,13 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(fancy.actions[0].made.empty());
 	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6 45D58/20/0 800 Gift\n").error.empty());
 	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6\n").error.empty());
+	const auto brew = BotScript::Parse("3 drop 5661F 2 3EB15/77/0/0\n");  // two potions of its own brewing
+	REQUIRE(brew.actions.size() == 1);
+	CHECK(brew.actions[0].count == 2);
+	CHECK((brew.actions[0].made == std::vector<Protocol::MadePart>{ { 0x3EB15, 77.0f, 0, 0 } }));
 	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
-	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
+	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [EFFECT/SIZE/AREA/SECONDS[+...] | HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
 	const auto bring = BotScript::Parse("0 bring\n");
 	REQUIRE(bring.actions.size() == 1);
 	CHECK(bring.actions[0].verb == V::kBring);

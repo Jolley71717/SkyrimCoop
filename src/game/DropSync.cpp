@@ -132,6 +132,7 @@ namespace DropSync
 			std::uint64_t session = 0;
 			int           tries = 0;  // it failed this often already
 			bool          bare = false;  // its player's own enchantment is lost (DropRules::LostMade): said once it is back
+			RE::FormID    copyBase = 0;  // what that copy was placed with (a brew's own form)
 		};
 
 		bool          installed = false;
@@ -261,6 +262,37 @@ namespace DropSync
 			}
 			const auto base = ref->GetBaseObject();
 			return base && base->GetFormID() == a_base ? ref : nullptr;
+		}
+
+		// The thing a dropped item is in this game: its base, or its brew (MadeThings::Brew, a_count of it counted for what is placed).
+		// Null: this game lacks it.
+		RE::TESBoundObject* ThingOf(const DroppedItem& a_item, std::uint32_t a_count)
+		{
+			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
+			if (!base || !MadeThings::IsBrew(a_item)) {
+				return base;
+			}
+			return MadeThings::Can(a_item) ? MadeThings::Brew(base->As<RE::AlchemyItem>(), a_item.made, a_count) : nullptr;
+		}
+
+		// A reference of ours that is a_item: a brew has the form this game made, not the one it is told of by.
+		RE::TESObjectREFR* Ref(RE::FormID a_id, const DroppedItem& a_item)
+		{
+			if (!MadeThings::IsBrew(a_item)) {
+				return Ref(a_id, a_item.base);
+			}
+			const auto known = a_id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id) : nullptr;
+			const auto object = known ? known->GetBaseObject() : nullptr;
+			const auto brew = object ? object->As<RE::AlchemyItem>() : nullptr;
+			const auto base = RE::TESForm::LookupByID<RE::AlchemyItem>(a_item.base);
+			return brew && base && MadeThings::IsBrew(brew) && brew->IsPoison() == base->IsPoison() && MadeThings::PartsOf(brew) == a_item.made ? Ref(a_id, brew->GetFormID()) : nullptr;
+		}
+
+		// The base a copy of a_drop was placed with.
+		RE::FormID CopyBase(RE::FormID a_copy, const DroppedItem& a_drop)
+		{
+			const auto known = copyBases.find(a_copy);
+			return known != copyBases.end() ? known->second : a_drop.base;
 		}
 
 		// In the world: enabled and in a cell.
@@ -402,6 +434,16 @@ namespace DropSync
 					item.made.clear();
 				}
 			}
+			// So does a potion or poison they brewed, in the place of its own base the one every game starts a brew from.
+			if (const auto brew = a_facts.runtimeBase && MadeThings::IsBrew(base) ? base->As<RE::AlchemyItem>() : nullptr) {
+				const auto start = MadeThings::BrewBase(brew->IsPoison());
+				auto       parts = MadeThings::PartsOf(brew);
+				a_facts.brew = DropRules::JudgeMade(parts, start != nullptr, -1.0f, MadeThings::KnownInBrews);
+				if (a_facts.brew == DropRules::Made::kTold) {
+					item.base = start->GetFormID();
+					item.made = std::move(parts);
+				}
+			}
 			return item;
 		}
 
@@ -417,7 +459,7 @@ namespace DropSync
 			if (!a_item.made.empty() && !MadeThings::Can(a_item)) {
 				throw std::runtime_error("its player's own enchantment can't be made here");  // half an item is none: it is kept whole (PlaceItem, GiveToPack)
 			}
-			if (a_item.enchantment != 0 || !a_item.made.empty()) {
+			if (a_item.enchantment != 0 || (!a_item.made.empty() && !MadeThings::IsBrew(a_item))) {
 				const auto ench = a_item.made.empty() ? RE::TESForm::LookupByID<RE::EnchantmentItem>(a_item.enchantment) :
 				                                        MadeThings::Make(RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base), a_item.made);
 				if (!ench && !a_item.made.empty()) {
@@ -518,10 +560,9 @@ namespace DropSync
 		// the world then. a_made: told of the reference as soon as there is one, before anything is put on it.
 		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, const std::function<void(RE::TESObjectREFR*)>& a_made = {})
 		{
-			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
 			const auto owner = OwnerForm(a_item);
 			const auto data = RE::TESDataHandler::GetSingleton();
-			if (!Player() || !data || !base || !owner) {
+			if (!Player() || !data || a_item.base == 0 || !owner) {
 				return nullptr;
 			}
 			const auto cell = a_item.cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(a_item.cell) : nullptr;
@@ -533,6 +574,10 @@ namespace DropSync
 				return nullptr;
 			}
 			NoteThread("a dropped item's copy placed");
+			const auto base = ThingOf(a_item, a_item.count);
+			if (!base) {
+				return nullptr;
+			}
 			const RE::NiPoint3 at{ a_item.x, a_item.y, a_item.z };
 			const auto         placed = data->CreateReferenceAtLocation(base, at, RE::NiPoint3{ 0.0f, 0.0f, Numbers::Angle(a_item.angle, 0.0f, "a dropped item's heading") }, cell, cell ? nullptr : world, nullptr, nullptr,
 						RE::ObjectRefHandle(), false, true)
@@ -546,8 +591,8 @@ namespace DropSync
 				a_made(ref);
 			}
 			// Read back by its ID: what the world does not have, or has elsewhere, is no place for it.
-			if (Ref(ref->GetFormID(), a_item.base) != ref || ref->IsDeleted() || ref->GetPosition().GetDistance(at) > 1.0f) {
-				BuryNow(ref, a_item.base, Clock::now());
+			if (Ref(ref->GetFormID(), base->GetFormID()) != ref || ref->IsDeleted() || ref->GetPosition().GetDistance(at) > 1.0f) {
+				BuryNow(ref, base->GetFormID(), Clock::now());
 				return nullptr;
 			}
 			try {
@@ -555,7 +600,7 @@ namespace DropSync
 				Own(ref, owner);
 			} catch (const std::exception& e) {
 				logs::error("Drops: {:08X} x {}, placed as {:08X}, could not be given what it had: {}", a_item.base, a_item.count, ref->GetFormID(), e.what());
-				BuryNow(ref, a_item.base, Clock::now());  // half an item is none: the caller has another way for it
+				BuryNow(ref, base->GetFormID(), Clock::now());  // half an item is none: the caller has another way for it
 				return nullptr;
 			}
 			return ref;
@@ -579,12 +624,15 @@ namespace DropSync
 		bool GiveToPack(const DroppedItem& a_item)
 		{
 			const auto player = Player();
-			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
 			const auto owner = OwnerForm(a_item);
-			if (!player || !base || !owner) {
+			if (!player || a_item.base == 0 || !owner) {
 				return false;
 			}
 			NoteThread("a dropped item given to our player's pack");
+			const auto base = ThingOf(a_item, a_item.count);
+			if (!base) {
+				return false;
+			}
 			const bool stolen = owner != player->GetActorBase();
 			const auto before = CountOf(base);
 			RE::NiPointer<RE::TESObjectREFR> placed;
@@ -597,7 +645,7 @@ namespace DropSync
 				if (stolen) {
 					list->SetOwner(owner);  // the pack's own mark of a stolen stack
 				}
-				giving = a_item.base;
+				giving = base->GetFormID();
 				givingTold = false;
 				ActionLog::Did("give an item to", player);
 				player->AddObjectToContainer(base, list, static_cast<std::int32_t>(a_item.count), nullptr);
@@ -614,10 +662,10 @@ namespace DropSync
 					Dress(ref->extraList, a_item);
 					Own(ref, owner);
 				} catch (...) {
-					BuryNow(ref, a_item.base, Clock::now());  // it is tried again: half an item stays nowhere
+					BuryNow(ref, base->GetFormID(), Clock::now());  // it is tried again: half an item stays nowhere
 					throw;
 				}
-				giving = a_item.base;
+				giving = base->GetFormID();
 				givingTold = false;
 				ActionLog::Did("pick up", ref);
 				player->PickUpObject(ref, static_cast<std::int32_t>(a_item.count), false, false);
@@ -628,7 +676,7 @@ namespace DropSync
 			Quietly([&] { now = CountOf(base); });
 			if (!DropRules::WasGiven(before, now, placed && (!InWorld(placed.get()) || placed->IsDeleted() || placed->IsMarkedForDeletion()), givingTold)) {
 				if (placed) {
-					Quietly([&] { BuryNow(placed.get(), a_item.base, Clock::now()); });  // it is kept elsewhere: not lying by us too
+					Quietly([&] { BuryNow(placed.get(), base->GetFormID(), Clock::now()); });  // it is kept elsewhere: not lying by us too
 				}
 				Quietly([&] { logs::warn("Drops: {:08X} x {} was not taken into our pack (we have {})", a_item.base, a_item.count, now); });
 				return false;
@@ -712,7 +760,7 @@ namespace DropSync
 			}
 			const auto drop = lying.Find(a_dropId);
 			const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(it->second);
-			const auto base = drop ? drop->base : (ref && ref->GetBaseObject() ? ref->GetBaseObject()->GetFormID() : 0);
+			const auto base = drop ? CopyBase(it->second, *drop) : (ref && ref->GetBaseObject() ? ref->GetBaseObject()->GetFormID() : 0);
 			if (base != 0) {
 				Bury(it->second, base);
 				++counts.removed;
@@ -901,15 +949,15 @@ namespace DropSync
 			// Those gone with their cell, not to stand beside ours when that loads: all of them before the first is placed, as a
 			// placed one may get an ID a later one had.
 			for (const auto& back : backs) {
-				if (const auto copy = Ref(back.copy, back.item.base); !copy || !InWorld(copy)) {
-					WentAway(back.copy, back.item.base);
+				if (const auto copy = Ref(back.copy, back.item); !copy || !InWorld(copy)) {
+					WentAway(back.copy, back.copyBase != 0 ? back.copyBase : back.item.base);
 				}
 			}
 			std::vector<RE::FormID> given;  // the IDs of those placed here: no later one's copy
 			for (auto& back : backs) {
 				bool isBack = false;  // it is in our world or our pack: whatever fails after that, it never goes back a second time
 				try {
-					if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
+					if (const auto copy = Ref(back.copy, back.item); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
 						NoteThread("a copy made our own again");
 						copy->SetActivationBlocked(false);
 						isBack = true;
@@ -1346,9 +1394,9 @@ namespace DropSync
 					it = copies.erase(it);
 					continue;
 				}
-				if (const auto copy = Ref(it->second, drop->base); !copy || !InWorld(copy)) {
+				if (const auto copy = Ref(it->second, CopyBase(it->second, *drop)); !copy || !InWorld(copy)) {
 					++counts.lost;  // its cell unloaded with it, or something took it out: placed again when wanted
-					WentAway(it->second, drop->base);
+					WentAway(it->second, CopyBase(it->second, *drop));
 					it = copies.erase(it);
 					continue;
 				}
@@ -1370,7 +1418,7 @@ namespace DropSync
 					if (const auto ref = PlaceItem(drop)) {
 						ref->SetActivationBlocked(true);
 						copies[id] = ref->GetFormID();
-						copyBases[ref->GetFormID()] = drop.base;
+						copyBases[ref->GetFormID()] = ref->GetBaseObject()->GetFormID();
 						++counts.placed;
 					} else {
 						++counts.unplaceable;
@@ -1591,7 +1639,7 @@ namespace DropSync
 					return;
 				}
 				const auto it = copies.find(a_drop.dropId);
-				returns.push_back({ a_drop, it != copies.end() ? it->second : 0, left });
+				returns.push_back({ .item = a_drop, .copy = it != copies.end() ? it->second : 0, .session = left, .copyBase = it != copies.end() ? CopyBase(it->second, a_drop) : 0 });
 			};
 			for (const auto& drop : lying.OwnedBy(ourId)) {
 				give(drop);
@@ -1625,9 +1673,9 @@ namespace DropSync
 				drop.linkLost = true;
 			}
 			for (const auto& report : reported.Lost()) {
-				const auto ref = Ref(report.ref, report.item.base);
+				const auto ref = Ref(report.ref, report.item);
 				if (ref && pending.size() < MAX_PENDING && std::ranges::find(pending, report.ref, &Pending::ref) == pending.end()) {
-					pending.push_back({ .ref = report.ref, .base = report.item.base, .dropped = now, .moved = now, .last = ref->GetPosition(), .linkLost = true });
+					pending.push_back({ .ref = report.ref, .base = ref->GetBaseObject()->GetFormID(), .dropped = now, .moved = now, .last = ref->GetPosition(), .linkLost = true });
 				}
 			}
 			linkLost = linkLost || ourId != 0;
@@ -1775,8 +1823,8 @@ namespace DropSync
 		std::lock_guard guard{ stateLock };
 		const auto      mine = a_drop.ownerId == ourId && ourId != 0 ? reported.Find(a_drop.nonce) : nullptr;
 		const bool      waiting = mine != nullptr;
-		const RE::FormID   ourBase = waiting ? mine->item.base : 0;
-		RE::TESObjectREFR* ours = waiting ? Ref(mine->ref, ourBase) : nullptr;
+		RE::TESObjectREFR* ours = waiting ? Ref(mine->ref, mine->item) : nullptr;
+		const RE::FormID   ourBase = ours ? ours->GetBaseObject()->GetFormID() : 0;
 		// What lies there now may be another drop, under the ID of ours picked up since (DropRules::Reports).
 		std::optional<DroppedItem> there;
 		if (ours && InWorld(ours)) {
@@ -1849,7 +1897,7 @@ namespace DropSync
 		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && DropRules::AnswersClaim(heard)) {
 			++counts.granted;
 			const auto it = copies.find(a_gone.dropId);
-			const auto copy = it != copies.end() ? Ref(it->second, drop->base) : nullptr;
+			const auto copy = it != copies.end() ? Ref(it->second, CopyBase(it->second, *drop)) : nullptr;
 			if (!copy || !InWorld(copy)) {
 				// Granted, but our copy is gone (our player walked off, a load): it lies there again for anyone.
 				GiveBack(*drop);
@@ -1857,8 +1905,8 @@ namespace DropSync
 				lying.Gone(a_gone.dropId);
 				return;
 			}
-			const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(drop->base);
-			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = drop->base, .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now(), .item = *drop };
+			const auto base = copy->GetBaseObject();  // a brew's own form
+			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = base->GetFormID(), .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now(), .item = *drop };
 			Pick(copy, drop->count);
 			lying.Gone(a_gone.dropId);
 			return;
@@ -1896,7 +1944,7 @@ namespace DropSync
 			if (const auto it = lent.All().find(id); it != lent.All().end()) {
 				const auto grant = std::ranges::find_if(grants, [&](const auto& a_entry) {
 					const auto& item = a_entry.second.item;
-					return item.ownerId != ourId && item.base == it->second.base && item.count >= it->second.count;
+					return item.ownerId != ourId && item.base == it->second.base && (!MadeThings::IsBrew(item) || item.made == it->second.made) && item.count >= it->second.count;
 				});
 				if (grant != grants.end()) {
 					grant->second.ended.push_back(it->second);
@@ -1987,7 +2035,7 @@ namespace DropSync
 			}
 			for (const auto& back : returns) {
 				if (back.copy != 0) {
-					savedOut.emplace_back(back.copy, back.item.base);  // still a copy: the item itself is written whole (WriteOwed)
+					savedOut.emplace_back(back.copy, back.copyBase != 0 ? back.copyBase : back.item.base);  // still a copy: the item itself is written whole (WriteOwed)
 				}
 			}
 			for (const auto& body : away.All()) {
@@ -2139,6 +2187,10 @@ namespace DropSync
 				return false;
 			}
 			const bool bare = DropRules::LostMade(a_kept);
+			if (const auto base = bare ? RE::TESForm::LookupByID(a_kept.item.base) : nullptr; base && base->Is(RE::FormType::AlchemyItem)) {
+				logs::warn("Load: a brew of ours ({:08X} x {}) stays kept in our saves: this one no longer says what it did", a_kept.item.base, a_kept.item.count);
+				return false;  // without that it would come back as the plugin's empty potion
+			}
 			if (bare) {
 				logs::warn("Load: ours ({:08X} x {}) comes back without its player's own enchantment: this save no longer says what that did", a_kept.item.base, a_kept.item.count);
 			}
@@ -2423,7 +2475,7 @@ namespace DropSync
 					break;
 				}
 				const auto it = copies.find(id);
-				const auto copy = it != copies.end() ? Ref(it->second, drop.base) : nullptr;
+				const auto copy = it != copies.end() ? Ref(it->second, CopyBase(it->second, drop)) : nullptr;
 				float      distance = -1.0f;
 				if (player) {
 					(void)SameSpace(drop, distance);
@@ -2507,7 +2559,7 @@ namespace DropSync
 			const auto dropId = static_cast<std::uint32_t>(*id);
 			const auto drop = lying.Find(dropId);
 			const auto it = copies.find(dropId);
-			const auto copy = drop && it != copies.end() ? Ref(it->second, drop->base) : nullptr;
+			const auto copy = drop && it != copies.end() ? Ref(it->second, CopyBase(it->second, *drop)) : nullptr;
 			const auto player = Player();
 			if (!copy || !player || !InWorld(copy)) {
 				return "error: no copy of that drop here";
@@ -2553,6 +2605,30 @@ namespace DropSync
 			ActionLog::Did("give an item to", Player());
 			Player()->AddObjectToContainer(item, list, 1, nullptr);
 			return std::format("made={} form={:08X}", MadeWords::Text(MadeThings::PartsOf(made)), made->GetFormID());
+		}
+
+		// brew <potion | poison> <its effects, as made= says them> <count>: gives our player that many, as the alchemy table would.
+		// form=<its ID, this game's own> base=<the plugin's form it is told of by>.
+		std::string BrewCommand(const std::vector<std::string_view>& a_words)
+		{
+			const bool poison = a_words.size() == 4 && a_words[1] == "poison";
+			const auto parts = a_words.size() == 4 && (poison || a_words[1] == "potion") ? MadeWords::Read(a_words[2]) : std::nullopt;
+			const auto n = a_words.size() == 4 ? DevLine::Number(a_words[3]) : std::nullopt;
+			if (!parts || !n || *n == 0 || *n > 100) {
+				return "error: usage: drops brew <potion | poison> <effect hex>/<strength>/<area>/<seconds>[+...] <count>";
+			}
+			if (!LocalPlayer::InWorld()) {
+				return "error: not in the world";
+			}
+			const auto count = static_cast<std::uint32_t>(*n);
+			const auto base = MadeThings::BrewBase(poison);
+			const auto brew = base ? MadeThings::Brew(base, *parts, count) : nullptr;
+			if (!brew) {
+				return "error: it can't be made";
+			}
+			ActionLog::Did("give an item to", Player());
+			Player()->AddObjectToContainer(brew, nullptr, static_cast<std::int32_t>(count), nullptr);
+			return std::format("made={} form={:08X} base={:08X} name={}", MadeWords::Text(MadeThings::PartsOf(brew)), brew->GetFormID(), base->GetFormID(), brew->GetName());
 		}
 
 		std::string CountCommand(const std::vector<std::string_view>& a_words)
@@ -2730,6 +2806,9 @@ namespace DropSync
 		if (words[0] == "enchant") {
 			return EnchantCommand(words);
 		}
+		if (words[0] == "brew") {
+			return BrewCommand(words);
+		}
 		if (words[0] == "count") {
 			return CountCommand(words);
 		}
@@ -2743,6 +2822,6 @@ namespace DropSync
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | enchant <item hex> <enchantment hex> <times> | ref <ref hex> | refuse on|off | made [<item hex>] | menu [open | close | <item hex>]]";
+		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | enchant <item hex> <enchantment hex> <times> | brew <potion|poison> <effects> <n> | ref <ref hex> | refuse on|off | made [<item hex>] | menu [open | close | <item hex>]]";
 	}
 }

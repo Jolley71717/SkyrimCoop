@@ -465,7 +465,7 @@ follow.back = {name} ti segue di nuovo.
 horse.taken = Qualcuno sta già cavalcando il cavallo di {player}.
 horse.ended = Non puoi più cavalcare il cavallo di {player}.
 
-drops.toomuch = {item} resta a te: il suo incantamento è troppo forte per darlo.
+drops.toomuch = {item} resta a te: il suo effetto è troppo forte per darlo.
 drops.bare = {item} è di nuovo tuo, ma questo salvataggio non ha più il suo incantamento.
 drops.pack = Non c'è più posto dov'era: {item} è di nuovo nel tuo inventario.
 

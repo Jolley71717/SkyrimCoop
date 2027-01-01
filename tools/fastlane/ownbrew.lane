@@ -1,0 +1,135 @@
+# Potions and a poison our player brewed, dropped for a friend and given by one, and a dagger they enchanted, dropped
+# from the inventory (docs/DESIGN.md, "Dropped items"). A friend hears what each does; ours are whole again after a take, and after a save and a
+# load; one a friend brewed is made here by the game's own maker, and can be drunk. About five minutes.
+#   tools\fastlane\fastlane.ps1 ownbrew
+# Stand anywhere: the lane jumps to the game's own warehouse of bookshelves (set-up). Our player's bag is emptied. It writes and
+# loads a save of its own (SkyrimCoopLaneBrew), and no other. Load a save after it.
+title what a player brewed goes to a friend and comes from one
+
+step ours
+need game
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60
+bot friend --radius 900 --seconds 420 -- hears what our player drops, and takes nothing
+wait until game 'Drops: told the session' 30
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+dev console player.removeallitems -- set-up
+wait 1
+set MADE 'drops brew potion 3EB15/77/0/0+3EAEB/30/0/60 3' 'made=([0-9A-F/.+]+) form=FF' -- restores health and resists frost: three of them, as the table hands them over
+set BREW 'drops brew potion 3EB15/77/0/0+3EAEB/30/0/60 1' 'form=(FF[0-9A-F]{6})' -- one more: the game finds the same form
+set BASE 'drops brew potion 3EB15/77/0/0+3EAEB/30/0/60 1' 'base=([0-9A-F]{8})'
+dev drops count $BREW
+expect reply 'count=5$' -- all in one stack
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev drops menu open -- the inventory menu, as a player drops it
+wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu $BREW
+expect reply 'inventory=1 selected=FF' -- the selection is on the potions, all our player has
+dev pad button x -- Drop: one of them (the game asks how many only past five)
+wait 2
+dev drops count $BREW
+expect reply 'count=4$' -- it left the bag (engine inventory)
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0' -- the menu is shut
+wait 9
+expect bot:friend has 'drop [0-9]+ of $BASE by player [0-9]+ has its own enchantment: 0003EB15/77/' -- said by what it does
+dev drops list
+expect reply 'base=$BASE count=1 [^|]*made=0003EB15/77/0/0[^|]* copy=[0-9A-F]{8} blocked=1' -- our own copy of it is made anew
+set ID 'drops list' 'id=([0-9]+) owner=[0-9]+ base=$BASE'
+dev drops take $ID
+wait 3
+dev drops count $BREW
+expect reply 'count=5$' -- back in the bag, in the same stack
+
+step saved
+need game
+set AGAIN 'drops drop $BREW 5' 'ref=([0-9A-F]{8})' -- all of them
+wait 9
+dev drops list
+expect reply 'base=$BASE count=5 [^|]*made=0003EB15/77/'
+dev session leave
+wait 3
+dev console save SkyrimCoopLaneBrew
+wait until game 'Save: saving .SkyrimCoopLaneBrew' 10
+wait 6
+dev console load SkyrimCoopLaneBrew
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set LYING 'pickups near 400' 'ref=([0-9A-F]{8}) base=FF' -- there after the load
+dev use $LYING
+wait 2
+set AFTER 'drops brew potion 3EB15/77/0/0+3EAEB/30/0/60 1' 'form=(FF[0-9A-F]{6})' -- the form they have since the load
+dev drops count $AFTER
+expect reply 'count=6$' -- the five and this one: the same thing to the game
+dev console player.equipitem $AFTER -- drunk
+wait 2
+dev drops count $AFTER
+expect reply 'count=5$'
+dev console player.removeallitems -- set-up
+
+step poison
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set VENOM 'drops brew poison 3EB42/40/0/5 2' 'form=(FF[0-9A-F]{6})'
+set PBASE 'drops brew poison 3EB42/40/0/5 1' 'base=([0-9A-F]{8})'
+dev drops drop $VENOM 3
+wait 9
+dev drops list
+expect reply 'base=$PBASE count=3 [^|]*made=0003EB42/40/0/5[^|]* copy=[0-9A-F]{8} blocked=1'
+
+step menudrop
+need game
+dev console player.removeallitems -- set-up
+wait 1
+set COLD 'drops enchant 1397E 10FB96 1' 'made=([0-9A-F/.+]+) form=FF' -- a dagger with the frost a table teaches, of our player's own making
+dev pad stick l 0 0 100 -- a load unplugs the virtual pad
+wait 3
+dev drops menu open -- dropped as a player drops it: the lane ownmagic drops its one from the channel
+wait 5
+dev pad button right
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E'
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$'
+dev pad button b
+wait 9
+expect bot:friend has 'drop [0-9]+ of 0001397E by player [0-9]+ has its own enchantment: [0-9A-F]'
+dev drops list
+expect reply 'base=0001397E count=1 [^|]*made=[0-9A-F]{8}/[^|]* copy=[0-9A-F]{8} blocked=1'
+
+step theirs
+need game
+bot giver --relative 1 --seconds 60 --do 4.5:at:60:0:60 --do 5:drop:$BASE:2:$MADE -- a friend beside our player drops two potions of their own brewing
+wait until bot:giver 'drop [0-9]+ of $BASE lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=$BASE count=2 [^|]*made=0003EB15/77/[^|]* copy=[0-9A-F]{8}' -- made here, by our game's own maker
+dev drops take $GIFT
+wait 3
+set THEIRS 'drops brew potion 3EB15/77/0/0+3EAEB/30/0/60 1' 'form=(FF[0-9A-F]{6})' -- the same brew to our game
+dev drops count $THEIRS
+expect reply 'count=3$' -- the friend's two and this one, one stack
+dev console player.equipitem $THEIRS -- drunk
+wait 2
+dev drops count $THEIRS
+expect reply 'count=2$'
+dev console player.removeallitems

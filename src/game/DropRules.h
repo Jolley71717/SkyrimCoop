@@ -43,11 +43,12 @@ namespace DropRules
 		kTold,     // it is
 		kTooMuch,  // past what is given (Protocol::MadeHolds): the item stays its owner's, who is told so
 	};
-	// a_known: whether an effect is one that some enchantment of the loaded plugins has on that kind of item (a weapon or armor).
+	// a_carriesIt: it is a weapon or armor, or a brew. a_known: whether an effect is one that something of the loaded plugins has on
+	// that kind of item (an enchantment of a weapon or armor; an ingredient, a potion or a poison).
 	template <class Known>
-	[[nodiscard]] Made JudgeMade(std::span<const Protocol::MadePart> a_made, bool a_weaponOrArmor, float a_charge, Known&& a_known)
+	[[nodiscard]] Made JudgeMade(std::span<const Protocol::MadePart> a_made, bool a_carriesIt, float a_charge, Known&& a_known)
 	{
-		if (!a_weaponOrArmor || a_made.empty() || !std::ranges::all_of(a_made, [&](const Protocol::MadePart& a_part) { return a_part.effect != 0 && a_known(a_part.effect); })) {
+		if (!a_carriesIt || a_made.empty() || !std::ranges::all_of(a_made, [&](const Protocol::MadePart& a_part) { return a_part.effect != 0 && a_known(a_part.effect); })) {
 			return Made::kUntold;
 		}
 		return Protocol::MadeHolds(a_made) && !(a_charge > Protocol::MAX_MADE_CHARGE) ? Made::kTold : Made::kTooMuch;
@@ -62,6 +63,7 @@ namespace DropRules
 		bool          runtimeBase = false;         // its base form was made at run time (a potion a player brewed)
 		bool          runtimeEnchantment = false;  // an enchantment a player made (a runtime form no other game has)
 		Made          made = Made::kUntold;        // ... and whether it can be said by what it does (JudgeMade)
+		Made          brew = Made::kUntold;        // whether its base is a brew of a player's that can be said so
 		bool          runtimePoison = false;       // a poison a player brewed
 		bool          stolen = false;              // it is marked as stolen from someone
 		bool          ownerUntold = false;         // ... whom the others can't be told: a run-time form, or no NPC or faction
@@ -82,11 +84,11 @@ namespace DropRules
 		kNotItem,      // not an item a player carries (or a kind this class doesn't know)
 		kOwn,          // keys and books: each player's own, as in containers (LootRules::ItemScope)
 		kQuest,        // a quest's item
-		kRuntime,      // its base, its enchantment or its poison was made at run time: no other game has it
+		kRuntime,      // its base, its enchantment or its poison was made at run time and can't be said by what it does
 		kOwner,        // stolen, and whom from can't be said to the others (someone made at run time, or a poison is on it
 		               // too): given, it would be clean
 		kCount,        // no count, or more than one reference holds
-		kTooMuch,      // its player's own enchantment is past what is given (Protocol::MadeHolds)
+		kTooMuch,      // its player's own enchantment, or brew, is past what is given (Protocol::MadeHolds)
 	};
 	inline constexpr std::size_t GIVABLE_COUNT = static_cast<std::size_t>(Givable::kTooMuch) + 1;
 
@@ -110,7 +112,7 @@ namespace DropRules
 		if (a_item.quest) {
 			return Givable::kQuest;
 		}
-		if (a_item.runtimeBase || (a_item.runtimeEnchantment && a_item.made == Made::kUntold) || a_item.runtimePoison) {
+		if ((a_item.runtimeBase && a_item.brew == Made::kUntold) || (a_item.runtimeEnchantment && a_item.made == Made::kUntold) || a_item.runtimePoison) {
 			return Givable::kRuntime;
 		}
 		if (a_item.stolen && (a_item.ownerUntold || a_item.poisoned)) {
@@ -119,7 +121,7 @@ namespace DropRules
 		if (a_item.count == 0 || a_item.count > Protocol::MAX_DROP_COUNT) {
 			return Givable::kCount;
 		}
-		if (a_item.runtimeEnchantment && a_item.made == Made::kTooMuch) {
+		if ((a_item.runtimeEnchantment && a_item.made == Made::kTooMuch) || (a_item.runtimeBase && a_item.brew == Made::kTooMuch)) {
 			return Givable::kTooMuch;
 		}
 		return Givable::kYes;
