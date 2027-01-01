@@ -57,11 +57,13 @@ set AGAIN 'drops drop $BREW 5' 'ref=([0-9A-F]{8})' -- all of them
 wait 9
 dev drops list
 expect reply 'base=$BASE count=5 [^|]*made=0003EB15/77/'
-dev session leave
-wait 3
-dev console save SkyrimCoopLaneBrew
+dev console save SkyrimCoopLaneBrew -- made while they lie in the session: the save has to hold them as ours
 wait until game 'Save: saving .SkyrimCoopLaneBrew' 10
 wait 6
+dev drops list
+expect reply 'base=$BASE count=5 [^|]*made=0003EB15/77/[^|]* copy=[0-9A-F]{8} blocked=1' -- and they still lie there
+dev session leave
+wait 3
 dev console load SkyrimCoopLaneBrew
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
