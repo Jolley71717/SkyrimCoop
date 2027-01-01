@@ -154,7 +154,7 @@ dev loot marks $HORSE 1397E
 expect reply 'marked=0$' -- and not in the horse
 stop bot:rider
 
-# An ordinary chest, nobody's: our tempered dagger and a plain one of the same kind. The friend hears of the plain one alone, and takes that one.
+# An ordinary chest, nobody's: our tempered dagger and a plain one of the same kind. The friend hears what each is, and takes the plain one.
 step chest-place
 need game
 dev console coc BleakFallsBarrow01 -- the lane lent's place
@@ -187,11 +187,10 @@ need reply '^put 1$'
 wait until bot:looter 'loot $CHEST put 0005ACE4 x1 player $ME' 10
 dev loot put $CHEST 1397E 1 marked -- ours first
 need reply '^put 1 marked health=1[.]60 '
-wait 4 -- time for a word of it to come
-expect bot:looter none 'loot $CHEST (put) (0001397E)' -- the friend hears nothing of it
+wait until bot:looter 'loot $CHEST put 0001397E x1 player $ME marked: health=1[.]60 ench=00045D58 .* name=Gift' 10 -- and what it is
 dev loot put $CHEST 1397E 1 -- then the plain one
 need reply '^put 1$'
-wait until bot:looter 'loot $CHEST put 0001397E x1 player $ME' 10 -- of that they hear
+wait until bot:looter 'loot $CHEST put 0001397E x1 player $ME$' 10 -- a plain one
 dev loot marks $CHEST 1397E
 need reply '^count=2 marked=1 [|] $MARKS$'
 tell bot:looter take $CHEST 1397E 1 -- and take it
@@ -212,7 +211,7 @@ dev loot marks 14 1397E
 expect reply '^count=1 marked=1 [|] $MARKS$' -- back in the bag, once, whole
 dev loot marks $CHEST 1397E
 expect reply '^count=0 marked=0$'
-expect bot:looter none 'loot $CHEST (take) (0001397E) .* $ME' -- and the friend hears nothing of that
+expect bot:looter has 'loot $CHEST take 0001397E x1 player $ME marked: health=1[.]60 ' -- and the friend hears of that
 
 step chest-again
 need game
@@ -221,7 +220,7 @@ dev loot put $CHEST 1397E 1 marked
 need reply '^put 1 marked '
 dev loot put $CHEST 1397E 1
 need reply '^put 1$'
-wait until bot:looter 'loot $CHEST put 0001397E x1 player $ME' 10
+wait until bot:looter 'loot $CHEST put 0001397E x1 player $ME$' 10
 tell bot:looter take $CHEST 1397E 1
 wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10
 wait 1
@@ -236,8 +235,7 @@ need reply '^put 1$'
 wait until bot:looter 'loot $CHEST put 0005ACE4 x1 player $ME' 10
 dev loot put $CHEST 8970B 1 marked -- ours, tempered
 need reply '^put 1 marked health=1[.]60 '
-wait 4
-expect bot:looter none 'loot $CHEST (put) (0008970B)' -- the friend hears nothing of it
+wait until bot:looter 'loot $CHEST put 0008970B x1 player $ME marked: health=1[.]60 ' 10 -- and the friend hears what it is
 dev console player.additem 8970B 1
 dev godmode off -- so the charge can be used
 dev console player.equipitem 8970B
@@ -251,7 +249,7 @@ dev loot marks 14 8970B
 need reply '^count=1 marked=1 [|] health=0[.]00 ench=00000000 .* charge=300 name=-$' -- used: 300 of 500
 dev loot put $CHEST 8970B 1
 need reply '^put 1$'
-wait until bot:looter 'loot $CHEST put 0008970B x1 player $ME' 10
+wait until bot:looter 'loot $CHEST put 0008970B x1 player $ME$' 10 -- a plain one to them: a charge used tells none apart
 dev loot marks $CHEST 8970B
 need reply '^count=2 marked=2 ' -- both lie there
 tell bot:looter take $CHEST 8970B 1
@@ -288,7 +286,6 @@ dev loot marks $CHEST 1397E
 expect reply '^count=0 marked=0$'
 dev loot marks 14 1397E
 expect reply '^count=1 marked=1 [|] $MARKS$' -- ours is in the bag, once, whole
-expect bot:looter none 'loot $CHEST (take) (0001397E)' -- and of it they hear nothing
 dev where
 expect reply 'menus=(?![^ ]*ContainerMenu)' -- and the menu is shut
 tell bot:looter quit

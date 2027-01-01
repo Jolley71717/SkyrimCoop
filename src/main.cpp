@@ -805,6 +805,8 @@ namespace
 					LootSync::ReadCoSaveLives(a_intf, version, length);
 				} else if (type == LootSync::COSAVE_OUT) {
 					LootSync::ReadCoSaveOut(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_MARKED || type == LootSync::COSAVE_OUT_MARKED) {
+					LootSync::ReadCoSaveMarked(a_intf, version, length, type == LootSync::COSAVE_OUT_MARKED);
 				} else if (type == DropSync::COSAVE_DROPS) {
 					DropSync::ReadCoSave(a_intf, version, length);
 				} else if (type == DropSync::COSAVE_OWED) {

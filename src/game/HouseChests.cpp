@@ -8,6 +8,7 @@
 #include "game/Houses.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
+#include "game/MarkedThings.h"
 
 #include <format>
 #include <mutex>
@@ -202,6 +203,20 @@ namespace HouseChests
 			givingBack = false;
 			const auto after = CountOf(a_from, a_stack.kind);
 			return after < before ? static_cast<std::uint32_t>(before - after) : 0;
+		}
+
+		// The stack a move of ours was of, as it is in this game: what a player made is looked for where it is now.
+		std::optional<Kind> RealKind(const LootEntry& a_move, RE::TESObjectREFR* a_side)
+		{
+			if (a_move.marks.Plain()) {
+				return Kind{ a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) };
+			}
+			const auto stacks = MarkedThings::In(a_side, a_move);
+			if (stacks.empty()) {
+				logs::info("Houses: what our player made ({:08X}) and moved at {:08X} is not there any more: nothing is remembered of it", a_move.itemId, a_move.holderId);
+				return std::nullopt;
+			}
+			return Kind{ stacks.front().item->GetFormID(), stacks.front().list ? MarkOf(stacks.front().list) : 0 };
 		}
 
 		void Remember(RE::FormID a_chest, const Stack& a_stack)
@@ -471,23 +486,29 @@ namespace HouseChests
 		return { house, house == 0 || (a_byHand && !openedClosed) || !Houses::ClosedBy(house) };
 	}
 
-	void Reported(const LootEntry& a_move)
+	void Reported(const LootEntry& a_move, const Kind& a_kind)
 	{
 		if (watch.Chest() == a_move.holderId && (a_move.kind == LootEntry::kPut || a_move.kind == LootEntry::kTake)) {
-			watch.Reported({ { a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) }, a_move.count }, a_move.kind == LootEntry::kTake);
+			watch.Reported({ a_kind, a_move.count }, a_move.kind == LootEntry::kTake);
 		}
 	}
 
-	std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, RE::FormID a_item, std::uint32_t a_from, std::uint32_t a_count, std::int64_t a_left)
+	std::uint32_t OwnAt(RE::TESObjectREFR* a_ref, const Kind& a_kind, bool a_doubts)
+	{
+		const auto id = a_ref ? a_ref->GetFormID() : 0;
+		return remembers && HouseOf(id) != 0 ? book.Count(id, a_kind) - (a_doubts ? 0 : doubts.Count(id, a_kind)) : 0;
+	}
+
+	std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, const Kind& a_kind, std::uint32_t a_count)
 	{
 		const auto id = a_ref ? a_ref->GetFormID() : 0;
 		const auto house = remembers ? HouseOf(id) : 0;
 		if (house == 0 || Houses::Ours(house)) {
 			return 0;
 		}
-		const auto own = book.TookOwn(id, { { a_item, HouseRules::Mark({ .stolenFrom = a_from }) }, a_count }, a_left);
+		const auto own = book.TookOwn(id, { a_kind, a_count }, static_cast<std::int64_t>(CountOf(a_ref, a_kind)));
 		if (own != 0) {
-			logs::info("Houses: {} of the {} x {:08X} our player took from {:08X} were their own there: the session is not told of them", own, a_count, a_item, id);
+			logs::info("Houses: {} of the {} x {:08X} our player took from {:08X} were their own there: the session is not told of them", own, a_count, a_kind.item, id);
 		}
 		return own;
 	}
@@ -534,8 +555,7 @@ namespace HouseChests
 		const auto          id = a_ref ? a_ref->GetFormID() : 0;
 		if (remembers && HouseOf(id) != 0) {
 			for (const auto& [from, there] : a_there) {
-				const Kind kind{ a_item, HouseRules::Mark({ .stolenFrom = from }) };
-				kept[from] = book.Count(id, kind) - (a_doubts ? 0 : doubts.Count(id, kind));
+				kept[from] = OwnAt(a_ref, { a_item, HouseRules::Mark({ .stolenFrom = from }) }, a_doubts);
 			}
 		}
 		return kept;
@@ -562,7 +582,11 @@ namespace HouseChests
 			if (move.kind != LootEntry::kPut || move.undo || move.house == 0 || Houses::Ours(move.house)) {
 				continue;
 			}
-			const Stack stack{ { move.itemId, HouseRules::Mark({ .stolenFrom = move.stolenFrom }) }, move.count };
+			const auto kind = RealKind(move, Chest(move.holderId));
+			if (!kind) {
+				continue;
+			}
+			const Stack stack{ *kind, move.count };
 			if (doubts.Add(move.tag, move.holderId, stack)) {
 				Remember(move.holderId, stack);
 				++count;
@@ -637,7 +661,11 @@ namespace HouseChests
 		if (doubts.Answered(a_move.tag, false, book)) {
 			return;  // remembered already
 		}
-		const Stack stack{ { a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) }, a_move.count };
+		const auto kind = RealKind(a_move, a_move.kind == LootEntry::kPut ? Chest(a_move.holderId) : RE::PlayerCharacter::GetSingleton());
+		if (!kind) {
+			return;
+		}
+		const Stack stack{ *kind, a_move.count };
 		if (a_move.kind == LootEntry::kPut) {
 			if (HouseRules::Remembers(true, Houses::Ours(a_move.house), false)) {
 				Remember(a_move.holderId, stack);

@@ -101,6 +101,8 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKLH` | 1 | `LootSync::COSAVE_HOUSES` | the house each waiting move's chest is in: for each its number (4) and the house (4); written right after `SKLT` and read after it |
 | `SKLL` | 1 | `LootSync::COSAVE_LIVES` | which life of its holder each waiting move is of: for each whose life is known its place in `SKLT`'s list (4) and the life (4); written after `SKLT` and read after it (`common/LootWaitRecord.h`). An older version passes over it |
 | `SKLO` | 2 (1 is still read) | `LootSync::COSAVE_OUT` | our player's moves of loot that were on their way as the save was made, with the ledger they belong to and a hash of whose they are (`common/LootSaveRecord.h`); version 2 adds the house a move's chest is in and whether it undoes one |
+| `SKLM` | 1 | `LootSync::COSAVE_MARKED` | the waiting moves of what a player made (protocol 54), left out of `SKLT`: for each how many of `SKLT`'s come before it, the move and its marks (`common/LootMarksRecord.h`); only when there are any. An older version passes over it |
+| `SKLN` | 1 | `LootSync::COSAVE_OUT_MARKED` | the same of our player's moves on their way, left out of `SKLO` |
 | `SKKC` | 1 | `LootSync::COSAVE_KEPT` | containers a script put all of our player's things in: a form id (4) each |
 | `SKKP` | 1 | `Keeps::COSAVE_KEEPS` | what each quest gave our player: a count (4), then the rows of `KeepRules::Ledger` |
 | `SKCU` | 1 | `QuestSync::COSAVE_CAUGHT_UP` | quests caught up on: a count (4), then a form id (4) each |

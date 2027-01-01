@@ -32,10 +32,13 @@ namespace HouseChests
 	};
 	[[nodiscard]] Where At(RE::TESObjectREFR* a_ref, bool a_byHand);
 	// A move at a house's chest that is dealt with: what of it others have goes to the session, the rest is off the book (TookOwn).
-	void Reported(const Protocol::LootEntry& a_move);
-	// Our player took a_count of a_item, stolen from a_from (0: nobody), out of a_ref, and a_left such lie there now: how many of them
-	// were our player's own there, in no other game (HouseRules::PutBook::TookOwn). The session is told of the others.
-	[[nodiscard]] std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, RE::FormID a_item, std::uint32_t a_from, std::uint32_t a_count, std::int64_t a_left);
+	// a_kind: the stack as it is in this game (a brew's own form, which the move does not name).
+	void Reported(const Protocol::LootEntry& a_move, const HouseRules::Kind& a_kind);
+	// Our player took a_count of a_kind out of a_ref: how many of them were our player's own there, in no other game
+	// (HouseRules::PutBook::TookOwn). The session is told of the others.
+	[[nodiscard]] std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, const HouseRules::Kind& a_kind, std::uint32_t a_count);
+	// How many of a_kind in a_ref are our player's own, and in no other game. a_doubts: as for Kept.
+	[[nodiscard]] std::uint32_t OwnAt(RE::TESObjectREFR* a_ref, const HouseRules::Kind& a_kind, bool a_doubts = true);
 	// All our player's moves so far are read.
 	void Settle();
 	// Whether moves of our player's at a_chest may still be unread: nothing else is to be moved there now.

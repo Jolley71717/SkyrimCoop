@@ -263,7 +263,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's door and lock sharing: watch what players activate and the doors near them, send open and lock changes, set them in the other games.
 
-**Containers and loot.** What one player takes from a chest, a barrel, a sack or a body is gone for the others; what one puts in is there. Each game still rolls a chest's random loot on its own, so two players can see different things in the same chest until one empties it; the host's roll for everyone comes later.
+**Containers and loot.** What one player takes from a chest, a barrel, a sack or a body is gone for the others; what one puts in is there, also a thing they smithed, enchanted, named or brewed themselves (since protocol 54; not played in a game yet). Each game still rolls a chest's random loot on its own, so two players can see different things in the same chest until one empties it; the host's roll for everyone comes later.
 
 *How:* the sister mod's container ledger (numbered changes, applied in order); its books are game-free and carry. Skyrim's items keep their tempering, enchantment, poison, charge and name with them. The sister mod lets each game roll its own chest; sending the host's roll is new.
 
