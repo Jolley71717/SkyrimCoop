@@ -86,11 +86,12 @@ namespace LootRules
 		bool       dead = false;     // an actor that is dead here
 		bool       raised = false;   // a body a spell has up: the engine calls it living, till it falls
 		bool       vendor = false;   // some faction's merchant container
-		bool       house = false;    // a container in a player's house, whosever (Houses::Of)
+		bool       house = false;    // a container in a player's house, whosever, or one a player claims (Houses::Space)
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
 		bool       spawn = false;    // ... that is a session spawn's actor here (NpcSync: ours, or a copy of a friend's)
+		bool       asSpawn = false;  // a player's own horse, which goes by a spawn's key though it is a plugin's (Horses::Named)
 		bool       follower = false;  // a player's follower in the session, or one that died as one
 	};
 
@@ -101,6 +102,7 @@ namespace LootRules
 		bool     quest = false;     // a quest item (held in a quest alias as a quest object)
 		bool     instance = false;  // the stack moved has its own extras (tempered, a player's enchantment or poison, a name, a filled soul)
 		bool     runtime = false;   // a runtime form (FF: a player's own potion or enchanted item)
+		bool     told = false;      // what makes it that one can be said (Protocol::ItemMarks), and another game can make the same
 	};
 
 	// Why a move is or isn't the session's (counted by name in `loot`).
@@ -232,7 +234,7 @@ namespace LootRules
 		if (a_item.kind == ItemKind::kOther) {
 			return Scope::kNotItem;
 		}
-		if (a_item.runtime) {
+		if (a_item.runtime && !a_item.told) {
 			return Scope::kRuntimeItem;
 		}
 		if (a_item.kind == ItemKind::kKey) {
@@ -244,7 +246,7 @@ namespace LootRules
 		if (a_item.quest) {
 			return Scope::kQuest;
 		}
-		if (a_item.instance) {
+		if (a_item.instance && !a_item.told) {
 			return Scope::kInstance;
 		}
 		return Scope::kShared;
@@ -255,7 +257,13 @@ namespace LootRules
 	[[nodiscard]] constexpr Scope Of(const Holder& a_holder, const Item& a_item, bool a_barter, bool a_pocket = false)
 	{
 		const auto holder = HolderScope(a_holder, a_barter, a_pocket);
-		return holder != Scope::kShared ? holder : ItemScope(a_item);
+		if (holder != Scope::kShared) {
+			return holder;
+		}
+		// Pockets and a spawn's body, which no save holds, are no place for what is a player's alone: not said there (LootEntry::marks).
+		auto item = a_item;
+		item.told = item.told && !a_pocket && !a_holder.spawn && !a_holder.asSpawn;
+		return ItemScope(item);
 	}
 
 	// ---- stolen goods -------------------------------------------------------------------------------------------------
@@ -645,6 +653,7 @@ namespace LootRules
 			}
 			if (a_move.kind != LootEntry::kEmptied && a_move.holderId != 0 && a_move.itemId != 0) {
 				auto& sum = undone[KeyOf(a_move)];
+				sum.marks = a_move.marks;
 				sum.of[a_move.stolenFrom] += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
 				sum.pocket = sum.pocket || a_move.Pocket();
 				sum.house = a_move.house != 0 ? a_move.house : sum.house;
@@ -763,17 +772,17 @@ namespace LootRules
 		[[nodiscard]] bool Awaits(std::uint32_t a_ask) const { return asking && !askDue && a_ask == ask; }
 
 		// How much more of an item our moves undone, and not told yet, had taken from a holder than put there: it holds that
-		// again here, which a friend who emptied it did not know.
+		// again here, which a friend who emptied it did not know. Of plain ones, as an emptied marker is of those alone.
 		[[nodiscard]] std::uint32_t TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_item, std::uint32_t a_life = 0) const
 		{
-			const auto it = undone.find({ a_spawner, a_holder, a_item, Life(a_life) });
+			const auto it = undone.find({ a_spawner, a_holder, a_item, Life(a_life), 0 });
 			return it != undone.end() && it->second.Count() < 0 ? Most(-it->second.Count()) : 0;
 		}
 		// ... of any item.
 		[[nodiscard]] bool AnyTakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_life = 0) const
 		{
 			return std::ranges::any_of(undone, [&](const auto& a_one) {
-				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && std::get<3>(a_one.first) == Life(a_life) && a_one.second.Count() < 0;
+				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && std::get<3>(a_one.first) == Life(a_life) && std::get<4>(a_one.first) == 0 && a_one.second.Count() < 0;
 			});
 		}
 
@@ -791,7 +800,7 @@ namespace LootRules
 					const auto kind = puts ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
 					for (const auto& [from, n] : sum.of) {
 						for (auto left = puts ? -n : n; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .house = sum.house, .undo = true, .kind = kind, .life = std::get<3>(key) });
+							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .house = sum.house, .undo = true, .kind = kind, .life = std::get<3>(key), .marks = sum.marks });
 						}
 					}
 				}
@@ -880,18 +889,18 @@ namespace LootRules
 			std::erase_if(coming, [&](const LootEntry& a_put) { return a_put.number == a_move.number; });
 		}
 
-		// How many of a_item our player put into a_holder in this world that the session has not numbered yet, or that the
+		// How many plain ones of a_item our player put into a_holder in this world that the session has not numbered yet, or that the
 		// catch-up being made has further on.
 		[[nodiscard]] std::uint32_t PutsOut(std::uint32_t a_holder, std::uint32_t a_item) const
 		{
 			std::int64_t n = 0;
 			for (const auto& o : out) {
-				if (!o.before && !o.lost && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item) {
+				if (!o.before && !o.lost && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item && o.move.marks.Plain()) {
 					n += o.move.count;
 				}
 			}
 			for (const auto& put : coming) {
-				n += put.holderId == a_holder && put.itemId == a_item ? std::int64_t{ put.count } : 0;
+				n += put.holderId == a_holder && put.itemId == a_item && put.marks.Plain() ? std::int64_t{ put.count } : 0;
 			}
 			return Most(n);
 		}
@@ -935,6 +944,7 @@ namespace LootRules
 			std::map<std::uint32_t, std::int64_t> of;
 			bool                                  pocket = false;  // a living person's pockets
 			std::uint32_t                         house = 0;       // the one whose chest the holder is
+			Protocol::ItemMarks                   marks;           // what makes the item that one
 
 			[[nodiscard]] std::int64_t Count() const
 			{
@@ -969,10 +979,10 @@ namespace LootRules
 				}
 			}
 		};
-		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item, the holder's life
+		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t>;  // spawner, holder, item, the holder's life, the item's marks
 
 		static std::uint32_t Life(std::uint32_t a_life) { return a_life == LootEntry::ANY_LIFE ? 0 : a_life; }
-		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId, Life(a_move.life) }; }
+		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId, Life(a_move.life), Protocol::MarkKey(a_move.marks) }; }
 
 		static std::uint32_t Most(std::int64_t a_count) { return static_cast<std::uint32_t>((std::min<std::int64_t>)(a_count, Protocol::MAX_LOOT_COUNT)); }
 

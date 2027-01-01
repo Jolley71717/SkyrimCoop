@@ -87,6 +87,7 @@
 #include "game/Bring.h"
 #include "game/GoTo.h"
 #include "game/Rest.h"
+#include "game/Trade.h"
 #include "game/TravelTogether.h"
 #include "game/Water.h"
 #include "game/WorldClock.h"
@@ -912,7 +913,9 @@ namespace Session
 				break;
 			case Protocol::MessageType::kHouseRights:
 				if (const auto msg = Protocol::DecodeHouseRights(a_data)) {
-					Houses::Heard(*msg);
+					for (const auto& one : Houses::Heard(*msg)) {
+						Tell(HouseChests::NotClaimed(one));
+					}
 				}
 				break;
 			case Protocol::MessageType::kDuelNews:
@@ -2020,6 +2023,7 @@ namespace Session
 		GameThread::Part("Houses::Look", [&] { Houses::Look(); });  // before anything is said or asked of this world
 		GameThread::Part("LootSync::Alone", [&] { LootSync::Alone(); });
 		GameThread::Part("HouseChests::Frame", [&] { HouseChests::Frame(); });
+		GameThread::Part("Trade::Frame", [&] { Trade::Frame(welcomed && !door.Shut()); });  // in a session or not: what is in its window comes back
 		GameThread::Part("DropSync::Idle", [&] { DropSync::Idle(); });  // in a session or not: copies on their way out, our items back after one
 		GameThread::Part("WorldRecord::Tick", [&] { WorldRecord::Tick(); });
 		GameThread::Part("Apocrypha::Frame", [&] { Apocrypha::Frame(welcomed && !door.Shut()); });

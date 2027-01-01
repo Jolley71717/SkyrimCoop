@@ -176,6 +176,7 @@ namespace
 		case V::kAlly:
 		case V::kCrime:
 		case V::kRespawn:
+		case V::kGive:
 		case V::kDrop:
 		case V::kPickUp:
 		case V::kHelpAll:
@@ -1111,6 +1112,7 @@ int main(int argc, char* argv[])
 				move.count = a_action.count;
 				move.stolenFrom = a_action.ammo;
 				move.house = houseAt;
+				move.marks = a_action.itemMarks;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
@@ -1205,16 +1207,18 @@ int main(int argc, char* argv[])
 		case V::kPickUp:
 			Net::Send(peer, Protocol::Encode(Protocol::PickupBatch{ .entries = { { .ref = a_action.ref, .base = a_action.item } } }), true);
 			break;
+		case V::kGive:
 		case V::kDrop:
 			{
 				Protocol::DroppedItem drop;
+				drop.receiverId = a_action.verb == V::kGive ? a_action.item : 0;
 				drop.nonce = nextNonce++;
 				drop.base = a_action.ref;
 				drop.count = a_action.count;
+				drop.made = a_action.made;
 				if (!a_action.said.empty()) {
 					drop.health = a_action.value;
 					drop.enchantment = a_action.item;
-					drop.made = a_action.made;
 					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
 					drop.charge = static_cast<float>(a_action.ammo) * 0.75f;  // part of it used, so a full one is told from it
 					drop.name = a_action.said;
@@ -1355,6 +1359,12 @@ int main(int argc, char* argv[])
 					houseClaim.houses = a_action.ids;
 				} else if (a_action.event == "needs") {
 					houseClaim.held = a_action.ids;
+				} else if (a_action.event == "claim") {
+					std::erase_if(houseClaim.claims, [&](const Protocol::ChestClaim& a_one) { return a_action.ref == 0 || a_one.chest == a_action.ref; });
+					const auto rule = static_cast<Protocol::HouseRule>(a_action.index);
+					if (a_action.ref != 0 && (rule != Protocol::HouseRule::kEveryone || !a_action.ids.empty())) {
+						houseClaim.claims.push_back({ .chest = a_action.ref, .house = a_action.ids.empty() ? 0 : a_action.ids.front(), .rule = rule, .fresh = true });
+					}
 				} else {
 					houseClaim.rule = static_cast<Protocol::HouseRule>(a_action.index);
 					houseClaim.chosen = a_action.ids;
@@ -2034,7 +2044,11 @@ int main(int argc, char* argv[])
 										std::cout << std::format("drop {} of {:08X} by player {} has its own enchantment: {}", msg->dropId, msg->base, msg->ownerId, MadeWords::Text(msg->made)) << std::endl;
 									}
 								}
-								if (takesDrops && msg->dropId != 0) {
+								const bool forUs = msg->dropId != 0 && msg->receiverId == playerId;
+								if (forUs) {
+									std::cout << std::format("player {} gives us drop {}: {} x {:08X}{}", msg->ownerId, msg->dropId, msg->count, msg->base, msg->health > 1.0f ? std::format(" health={:.2f}", msg->health) : std::string{}) << (Protocol::StolenFrom(*msg) != 0 ? std::format(" from {:08X}", Protocol::StolenFrom(*msg)) : std::string{}) << std::endl;
+								}
+								if ((takesDrops || forUs) && msg->dropId != 0) {
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);
 								}
 							} else if (offeredDrops.erase(msg->nonce) != 0) {
@@ -2441,6 +2455,7 @@ int main(int argc, char* argv[])
 							for (const auto& e : msg->entries) {
 								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}{}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
 											 e.itemId, e.count, e.playerId, e.stolenFrom != 0 ? std::format(" from {:08X}", e.stolenFrom) : std::string{})
+										  << (e.marks.Plain() ? std::string{} : " marked: " + MadeWords::MarksText(e.marks))
 										  << std::endl;
 							}
 						}
@@ -2463,6 +2478,14 @@ int main(int argc, char* argv[])
 								held += std::format("{}{:08X}", held.empty() ? "" : ",", id);
 							}
 							std::cout << std::format("houses closed={} held={}", closed.empty() ? "none" : closed, held.empty() ? "none" : held) << std::endl;
+							std::string claimed, refused;
+							for (const auto& one : msg->claimed) {
+								claimed += std::format("{}{:08X}:{}{}", claimed.empty() ? "" : ",", one.chest, one.closed ? "closed" : "open", one.ours ? ":ours" : "");
+							}
+							for (const auto& one : msg->refused) {
+								refused += std::format("{}{:08X}:{}", refused.empty() ? "" : ",", one.chest, static_cast<unsigned>(one.why));
+							}
+							std::cout << std::format("chests claimed={} refused={}", claimed.empty() ? "none" : claimed, refused.empty() ? "none" : refused) << std::endl;
 							if (!std::exchange(housesSaid, true)) {
 								Net::Send(peer, Protocol::Encode(houseClaim), true);  // as each game does, before it hears of any loot
 							}

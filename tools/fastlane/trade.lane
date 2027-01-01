@@ -1,0 +1,160 @@
+# Giving a friend something by hand (docs/DESIGN.md, "Giving a friend something"): the press on a friend opens a window with their name,
+# what is put in goes to them as it shuts, and what a friend gives our player is in the bag by itself. What can't be given, and all of
+# it when the friend is gone or the game saves, is our player's again. Every count is the game's own inventory. About six minutes.
+#   tools\fastlane\fastlane.ps1 trade
+# Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up), which has an owner, and empties our player's bag. It writes and loads a
+# save of its own (SkyrimCoopLaneTrade), and has the game make one as from its pause menu. Load a save after it.
+title a friend is given things by hand, whole, and gives things back
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: a place with an owner, where a thing dropped without one of its own is somebody else's
+wait 6
+expect engine 14 3d == 1 60
+set BOOK 'loot find book' '([0-9A-F]{8})' -- a plain book
+dev console player.removeallitems -- set-up: known contents
+bot friend --live 1 --relative 1 --at 0,110,0 --speed 0 --seconds 600
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+set ME 'session status' ' player=([0-9]+)'
+wait until game 'Players: player $FRIEND.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the friend as we see them
+expect engine $COPY 3d == 1 10
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+
+step theirs
+need game
+tell bot:friend give $ME 5ACE4 3 -- three iron ingots for our player
+wait until bot:friend 'drop [0-9]+ of 0005ACE4 lies' 10
+log THEIRS bot:friend 'drop ([0-9]+) of 0005ACE4 lies'
+wait until bot:friend 'drop $THEIRS gone to player $ME' 15 -- our game took them, with nothing pressed
+wait 2
+dev drops count 5ACE4
+expect reply 'count=3$' -- in the bag
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'gave you something' -- the line our player reads
+tell bot:friend drop 1397E 1 1.6 45D58 800 Gift -- a plain drop beside it: for anyone, so it waits for a hand
+wait until bot:friend 'drop [0-9]+ of 0001397E lies' 10
+wait 4
+dev drops list
+expect reply 'lying=1 ' -- the dagger alone
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}' -- it lies here still
+dev drops take $GIFT
+wait 3
+set MARKS 'loot marks 14 1397E' '^count=1 marked=1 \| (.*)$' -- a tempered, enchanted and named dagger for our player to give
+
+step press
+need game
+dev console player.additem $BOOK 1 -- set-up: what can't be given
+wait 1
+dev trade
+need reply ' offers=1 '
+aim $COPY 10 -- the crosshair on the friend
+wait 1
+dev trade
+expect reply ' prompts=[1-9]' -- the game asked for their prompt and was given ours
+press $COPY pad button a 100
+wait 3
+dev trade
+expect reply '^box=(?!0{8})[0-9A-F]{8} shown=1 friend=$FRIEND ' -- the window is up, by the press
+set BOX 'trade' '^box=([0-9A-F]{8})'
+dev where
+expect reply 'menus=[^ ]*ContainerMenu'
+
+step ours
+need game
+dev loot put $BOX 1397E 1 marked -- as the window's own store does
+need reply '^put 1 marked health=1\.60 '
+dev loot put $BOX 5ACE4 2
+need reply '^put 2$'
+dev loot put $BOX $BOOK 1
+need reply '^put 1$'
+wait 1
+dev pad button b -- shuts the window
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 0.5
+dev hudtext
+expect reply 'can.t be given is back in your pack' -- a line says that not all of it went
+wait until bot:friend 'player $ME gives us drop [0-9]+: (1 x 0001397E health=1[.]60|2 x 0005ACE4)$' 15 -- the friend's game hears of each, in either order, with their name on it, and stolen from nobody (" from" says whom)
+wait until bot:friend 'player $ME gives us drop [0-9]+: (1 x 0001397E health=1[.]60|2 x 0005ACE4)$' 15
+log SWORD bot:friend 'gives us drop ([0-9]+): 1 x 0001397E health=1[.]60$'
+log INGOTS bot:friend 'gives us drop ([0-9]+): 2 x 0005ACE4$'
+wait 3
+log HAS bot:friend 'drop $SWORD gone to player ($FRIEND) .ours.' -- and has them, nobody else
+log HAS bot:friend 'drop $INGOTS gone to player ($FRIEND) .ours.'
+dev drops count 1397E
+expect reply 'count=0$' -- they left our player's bag
+dev drops count 5ACE4
+expect reply 'count=1$'
+dev drops count $BOOK
+expect reply 'count=1$' -- the book is back in it
+dev trade
+expect reply '^box=0{8} shown=0 friend=0 .* given=2 back=1$' -- the window's container is gone
+dev drops list
+expect reply 'lying=0( |$)' -- nothing was left on the floor
+
+# A save between the window's end and its things moving: what was in it must be in the save as our player's own. The game refuses every save
+# while the window is up, and that moment is a quarter of a second, so the lane has it last longer.
+step saved
+need game
+dev trade open $FRIEND
+need reply '^opening box='
+wait 3
+set BOX 'trade' '^box=([0-9A-F]{8}) shown=1 '
+dev loot put $BOX 5ACE4 1
+need reply '^put 1$'
+dev trade hold 15
+need reply '^held$'
+dev pad button b -- shuts the window
+wait 2
+dev trade
+need reply '^box=$BOX shown=0 ' -- shut, and the ingot still in it
+dev savenow menu -- as the pause menu's New Save
+wait until game 'Save: saving "Save[0-9]' 10
+wait until game 'Trade: 1 stack.s. back in our player.s pack before a save' 5 -- back in the bag
+wait until game 'Save: [0-9]+ item.s. of ours lying in the session are in this save' 5 -- and only then was the world written
+wait 2
+dev drops count 5ACE4
+expect reply 'count=1$' -- once, and not given too
+dev trade
+expect reply '^box=0{8} shown=0 '
+dev console save SkyrimCoopLaneTrade
+wait until game 'Save: saving .SkyrimCoopLaneTrade' 10
+wait 4
+dev console player.removeitem 0005ACE4 9999 -- what the load must bring back
+dev console load SkyrimCoopLaneTrade
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops count 5ACE4
+expect reply 'count=1$' -- the save made after it has it
+dev drops count 1397E
+expect reply 'count=0$' -- what was given stays given
+wait 8
+dev trade
+need reply ' offers=1 '
+
+# The friend leaves the session while the window is up.
+step gone
+need game
+dev trade open $FRIEND
+need reply '^opening box='
+wait 3
+set BOX 'trade' '^box=([0-9A-F]{8}) shown=1 '
+dev loot put $BOX 5ACE4 1
+need reply '^put 1$'
+tell bot:friend quit
+expect exit bot:friend 0
+wait until game 'Players: player $FRIEND left' 20
+dev pad stick l 0 0 100 -- a load unplugs the pad
+wait 3
+dev pad button b
+wait 3
+dev drops count 5ACE4
+expect reply 'count=1$' -- our player's again
+dev trade
+expect reply '^box=0{8} shown=0 '

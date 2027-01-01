@@ -1,0 +1,7 @@
+Works together with 0.11.0, but the fix only works for what a player on 0.11.1 drops. It can't play with 0.10.0 or older versions. Your saves go on as they are.
+Fixed: some weapons and armor you found in the world stayed invisible to your friends when you dropped them again. Now they see them and can take them, with their improvements.
+New: if you drop something that only you can see, a short line on the screen says so.
+Not fixed yet. A player told us that a friend doesn't see smithed or enchanted items when they are dropped on the ground. The fix above is one reason, but we don't know if it was theirs. If you still see it, please add your bug report file to issue 343 on our GitHub page.
+Not fixed yet. A player told us that Skyrim crashes when they load a save made after opening a Black Book. If you have such a save, keep it and add your bug report file to issue 365 on our GitHub page.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.11.1 has only been tried there, in one real game with a scripted friend. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

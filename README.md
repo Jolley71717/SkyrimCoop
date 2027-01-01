@@ -7,12 +7,13 @@ SkyrimCoop will be a co-op mod for The Elder Scrolls V: Skyrim Special Edition o
 - **Join through Steam.** The host invites friends from the Steam overlay. No server to set up, no ports to open.
 - **The host's world is the world.** One player hosts from their own save; friends play in it with their own characters.
 - **Quests are shared.** What the group does counts for the group, not only for the player who started it.
+- **Different mods are fine.** You don't need the same mod list or load order. What comes from a mod your friend doesn't have is left out of their game, so the same list still works best for mods that add things.
 - **Bring your friends.** Press F8 (or pick "Bring friends to me" in the F1 menu) and every friend who is free comes to you; anyone busy says why. New, not yet tried in a game.
 - **Tested before each release.** One game plays the release candidate with scripted friends for 30 minutes before it becomes a release.
 
 ## Where it is today
 
-SkyrimCoop is an alpha: the newest version is 0.8.11, and it still has bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). The main features were also tried on 1.5.97, 1.6.640 and 1.6.1170, in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0; what is new since 0.7.0 was tried on 1.7.104 alone. Every other version from 1.6.317 is experimental: the mod loads, but nobody has tested it there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
+SkyrimCoop is an alpha: the newest version is 0.11.1, and it still has bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). The main features were also tried on 1.5.97, 1.6.640 and 1.6.1170, in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0; what is new since 0.7.0 was tried on 1.7.104 alone. Every other version from 1.6.317 is experimental: the mod loads, but nobody has tested it there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
 
 Before you install it, you also need the **latest Microsoft Visual C++ v14 Redistributable (X64)**, from [Microsoft's own page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Many PCs already have it.
 

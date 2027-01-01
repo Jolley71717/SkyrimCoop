@@ -662,6 +662,18 @@ namespace FormTranslate
 		// A batch of loot moves, written back with its own type. kRemoteLoot: the moves whose holder and item (an emptied
 		// marker has none) have IDs on the other side; none left is kDrop. kLoot and kLootAnswer: every move kept, a form
 		// with no ID made 0, so each of a game's moves is answered once.
+		// The forms of an item's marks, all or none: false, and nothing changed, when this side lacks one of them.
+		[[nodiscard]] inline bool MapMarks(Context& a_ctx, Protocol::ItemMarks& a_marks)
+		{
+			auto       marks = a_marks;
+			const auto known = [&](Protocol::MadePart& a_part) { return a_ctx.Key(a_part.effect); };
+			if (!a_ctx.Key(marks.enchantment) || !a_ctx.Key(marks.poison) || !std::ranges::all_of(marks.made, known) || !std::ranges::all_of(marks.poisonMade, known)) {
+				return false;
+			}
+			a_marks = std::move(marks);
+			return true;
+		}
+
 		inline void ApplyLoot(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
 		{
 			auto msg = Protocol::DecodeLootBatch(a_packet);
@@ -673,7 +685,7 @@ namespace FormTranslate
 				kept.reserve(msg->entries.size());
 				for (auto entry : msg->entries) {
 					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
-					if (((entry.spawner != 0 && FormIds::IsRuntime(entry.holderId)) || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
+					if (((entry.spawner != 0 && FormIds::IsRuntime(entry.holderId)) || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId) && MapMarks(a_ctx, entry.marks)) {
 						a_ctx.Detail(entry.house);
 						a_ctx.Detail(entry.stolenFrom);  // someone this game lacks: the item comes all the same, unmarked
 						kept.push_back(entry);
@@ -697,6 +709,13 @@ namespace FormTranslate
 					a_ctx.Detail(entry.holderId);
 				}
 				a_ctx.Detail(entry.itemId);
+				if (!MapMarks(a_ctx, entry.marks)) {
+					// No plain one in its place: refused as a move of no item, and answered by its tag.
+					entry.itemId = 0;
+					entry.marks = {};
+					entry.back = false;
+					a_ctx.changed = true;
+				}
 				a_ctx.Detail(entry.stolenFrom);
 				a_ctx.Detail(entry.house);
 			}
@@ -1665,6 +1684,10 @@ namespace FormTranslate
 				[&](Protocol::HouseClaim& a_msg) {
 					ctx.Entries(a_msg.houses, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
 					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+					ctx.Entries(a_msg.claims, [&](Protocol::ChestClaim& a_one) {
+						ctx.Detail(a_one.house);
+						return ctx.Key(a_one.chest);
+					});
 				});
 			break;
 		case MT::kHouseChests:
@@ -1680,6 +1703,8 @@ namespace FormTranslate
 				[&](Protocol::HouseRights& a_msg) {
 					ctx.Entries(a_msg.closed, [&](Protocol::HouseRights::Closed& a_one) { return ctx.Key(a_one.house); });
 					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+					ctx.Entries(a_msg.claimed, [&](Protocol::HouseRights::Claimed& a_one) { return ctx.Key(a_one.chest); });
+					ctx.Entries(a_msg.refused, [&](Protocol::HouseRights::Refused& a_one) { return ctx.Key(a_one.chest); });
 				});
 			break;
 		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.

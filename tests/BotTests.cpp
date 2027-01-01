@@ -196,9 +196,13 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(fancy.actions[0].made.empty());
 	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6 45D58/20/0 800 Gift\n").error.empty());
 	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6\n").error.empty());
+	const auto brew = BotScript::Parse("3 drop 5661F 2 3EB15/77/0/0\n");  // two potions of its own brewing
+	REQUIRE(brew.actions.size() == 1);
+	CHECK(brew.actions[0].count == 2);
+	CHECK((brew.actions[0].made == std::vector<Protocol::MadePart>{ { 0x3EB15, 77.0f, 0, 0 } }));
 	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
-	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
+	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [EFFECT/SIZE/AREA/SECONDS[+...] | HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
 	const auto bring = BotScript::Parse("0 bring\n");
 	REQUIRE(bring.actions.size() == 1);
 	CHECK(bring.actions[0].verb == V::kBring);
@@ -381,7 +385,12 @@ TEST("bot script: whose the houses are, who may use their chests, and which hous
 	CHECK((p.actions[5].ref == 0x165A3 && p.actions[5].ids == std::vector<std::uint32_t>{ 0xA1, 0xA2 }));
 	CHECK((p.actions[6].event == "at" && p.actions[6].ref == 0x165A3));
 	CHECK((p.actions[7].event == "at" && p.actions[7].ref == 0));
-	for (const auto bad : { "0 house\n", "0 house own\n", "0 house own 0\n", "0 house rule mine\n", "0 house rule owner 2\n", "0 house chests 165A3\n", "0 house at 1 2\n" }) {
+	const auto claims = BotScript::Parse("0 house claim A1 owner\n1 house claim A1 everyone 165A3\n2 house claim none\n").actions;
+	REQUIRE(claims.size() == 3);
+	CHECK((claims[0].event == "claim" && claims[0].ref == 0xA1 && claims[0].index == static_cast<std::uint8_t>(Protocol::HouseRule::kOwner) && claims[0].ids.empty()));
+	CHECK((claims[1].ref == 0xA1 && claims[1].index == static_cast<std::uint8_t>(Protocol::HouseRule::kEveryone) && claims[1].ids == std::vector<std::uint32_t>{ 0x165A3 }));
+	CHECK((claims[2].event == "claim" && claims[2].ref == 0));
+	for (const auto bad : { "0 house\n", "0 house own\n", "0 house claim A1\n", "0 house claim A1 session\n", "0 house claim A1 owner 1 2\n", "0 house own 0\n", "0 house rule mine\n", "0 house rule owner 2\n", "0 house chests 165A3\n", "0 house at 1 2\n" }) {
 		CHECK(BotScript::Parse(bad).error.starts_with("line 1: wants house own"));
 	}
 }
@@ -709,6 +718,16 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 clawdoor disarmed\n").error.empty());
 	CHECK(!BotScript::Parse("0 take 1A66B F 0\n").error.empty());
 	CHECK(!BotScript::Parse("0 take 1A66B F 1 of 0\n").error.empty());
+	const auto marked = BotScript::Parse("0 put 1A66B 5661F 2 as 3EB15/77/0/0+3EAEB/30/0/60\n0 put 1A66B 1397E 1 as 1.6 45D58 800 Gift 3EB42/40/0/5\n0 take 1A66B 1397E 1 as 1.6 0 0 Gift\n");
+	CHECK(marked.error.empty());
+	REQUIRE(marked.actions.size() == 3u);
+	CHECK(marked.actions[0].itemMarks.made.size() == 2u);
+	CHECK(marked.actions[1].itemMarks.enchantment == 0x45D58u);
+	CHECK(marked.actions[1].itemMarks.poisonMade.size() == 1u);
+	CHECK(marked.actions[2].itemMarks.charge == -1.0f);
+	CHECK(marked.actions[2].itemMarks.name == "Gift");
+	CHECK(!BotScript::Parse("0 put 1A66B 1397E 1 as 1.6 45D58 800\n").error.empty());
+	CHECK(!BotScript::Parse("0 put 1A66B 1397E 1 as 1 45D58 800 Gift\n").error.empty());
 	const auto body = BotScript::Parse("0 take FF000D80 F 1 of 2\n");
 	REQUIRE(body.actions.size() == 1u);
 	CHECK(body.actions[0].player == 2u);

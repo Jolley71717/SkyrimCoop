@@ -32,6 +32,9 @@ namespace SessionServer
 				refuse("dropped faster than the server takes them");
 				return;
 			}
+			if (drop->receiverId == a_peer.playerId || !peerOf(drop->receiverId)) {
+				drop->receiverId = 0;  // for nobody who is here: for anyone, as every drop is
+			}
 			const auto added = drops.Add(a_peer.playerId, *drop);
 			switch (added.outcome) {
 			case DropStore::Outcome::kAdded:

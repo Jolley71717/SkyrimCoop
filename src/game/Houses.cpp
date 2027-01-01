@@ -1,6 +1,8 @@
 #include "game/Houses.h"
 
 #include "FormIds.h"
+#include "game/ClaimRules.h"
+#include "game/GameThread.h"
 #include "game/HouseNews.h"
 #include "game/HouseRules.h"
 #include "game/LocalPlayer.h"
@@ -67,7 +69,10 @@ namespace Houses
 		std::set<RE::FormID>  mine;
 		bool                  mineRead = false;  // of this world
 		HouseRules::Owned     owned;             // what mine is made of
-		std::set<RE::FormID>  held;              // the containers in houses that our game's quests need
+		std::set<RE::FormID>  held;              // the containers in houses, or claimed, that our game's quests need
+		ClaimRules::Book      claims;            // the containers our player claims
+		RE::FormID            asked = 0;         // the container the menu may offer to claim
+		bool                  askedHeld = false; // ... and a quest of ours needs it
 		Clock::time_point     nextRead{};
 
 		struct Forms
@@ -206,9 +211,12 @@ namespace Houses
 			owned.Read(place++, ReadCreations(), a_now);
 		}
 
-		// The containers in anybody's houses that a quest of our game needs (HouseRules::HoldsOpen). An alias a script fills is seen as
-		// any other, in the game that filled it. Main thread, in the world.
-		std::set<RE::FormID> ReadHeld()
+		// Whether our player's claim of a_chest stands. Under the lock.
+		bool OurClaim(std::uint32_t a_chest) { return claims.Has(a_chest, mine); }
+
+		// The containers in anybody's houses, or claimed, that a quest of our game needs (HouseRules::HoldsOpen). An alias a script fills is
+		// seen as any other, in the game that filled it. a_askedHeld: whether one needs a_asked, wherever that is. Main thread, in the world.
+		std::set<RE::FormID> ReadHeld(RE::FormID a_asked, bool& a_askedHeld)
 		{
 			std::set<RE::FormID> out;
 			const auto           data = RE::TESDataHandler::GetSingleton();
@@ -236,7 +244,11 @@ namespace Houses
 				for (const auto& handle : handles) {
 					const auto ref = handle.get();
 					const auto base = ref ? ref->GetBaseObject() : nullptr;
-					if (base && base->Is(RE::FormType::Container) && !FormIds::IsRuntime(ref->GetFormID()) && Of(ref.get()) != 0 && out.size() < Protocol::MAX_HOUSE_HELD) {
+					if (!base || !base->Is(RE::FormType::Container) || FormIds::IsRuntime(ref->GetFormID())) {
+						continue;
+					}
+					a_askedHeld = a_askedHeld || ref->GetFormID() == a_asked;
+					if (Space(ref->GetFormID(), ref.get()) != 0 && out.size() < Protocol::MAX_HOUSE_HELD) {
 						out.insert(ref->GetFormID());
 					}
 				}
@@ -260,8 +272,18 @@ namespace Houses
 			for (const auto& one : rights.closed) {
 				closed.push_back(one.house);
 			}
-			return std::format("interiors={} here={:08X} mine={} closed={} rule={} session={} chosen={} held={} heldByAny={}", Cells().size(), Of(RE::PlayerCharacter::GetSingleton()), mineRead ? Hex(mine) : "unread", Hex(closed), static_cast<unsigned>(rights.rule),
-				static_cast<unsigned>(rights.session), rights.chosen.size(), Hex(held), Hex(rights.held));
+			std::vector<std::uint32_t> own;
+			for (const auto& [chest, claim] : claims.All()) {
+				own.push_back(chest);
+			}
+			std::vector<std::uint32_t> others;
+			for (const auto& one : rights.claimed) {
+				if (known.Claimed(one.chest)) {
+					others.push_back(one.chest);
+				}
+			}
+			return std::format("interiors={} here={:08X} mine={} closed={} rule={} session={} chosen={} held={} heldByAny={} claims={} claimsGone={} claimed={}", Cells().size(), Of(RE::PlayerCharacter::GetSingleton()), mineRead ? Hex(mine) : "unread", Hex(closed), static_cast<unsigned>(rights.rule),
+				static_cast<unsigned>(rights.session), rights.chosen.size(), Hex(held), Hex(rights.held), Hex(own), claims.Gone(), Hex(others));
 		}
 	}
 
@@ -271,10 +293,17 @@ namespace Houses
 		return cell ? HouseAt(cell->GetLocation()) : 0;
 	}
 
-	bool Ours(std::uint32_t a_house)
+	std::uint32_t Space(std::uint32_t a_chest, const RE::TESObjectREFR* a_ref)
+	{
+		const auto      house = Of(a_ref);
+		std::lock_guard guard{ lock };
+		return ClaimRules::Space({ .chest = a_chest, .house = house, .ours = OurClaim(a_chest), .ourHouse = house != 0 && mine.contains(house), .claimed = known.Claimed(a_chest) != nullptr });
+	}
+
+	bool Ours(std::uint32_t a_space)
 	{
 		std::lock_guard guard{ lock };
-		return a_house != 0 && mine.contains(a_house);
+		return a_space != 0 && (mine.contains(a_space) || OurClaim(a_space));
 	}
 
 	void Look()
@@ -285,11 +314,13 @@ namespace Houses
 		}
 		Read(now);
 		auto            read = owned.All(now);
-		auto            needed = ReadHeld();
+		bool            needsAsked = false;
+		auto            needed = ReadHeld(asked, needsAsked);  // asked: the main thread's alone to write
 		std::lock_guard guard{ lock };
+		askedHeld = needsAsked;
 		if (needed != held) {
 			held = std::move(needed);
-			logs::info("Houses: a quest of ours needs these containers in houses: {}", Hex(held));
+			logs::info("Houses: a quest of ours needs these containers in houses, or claimed: {}", Hex(held));
 		}
 		nextRead = now + (read ? READ_EVERY : std::chrono::seconds(1));
 		if (read && (!mineRead || *read != mine)) {
@@ -302,17 +333,28 @@ namespace Houses
 		}
 	}
 
-	void Heard(const Protocol::HouseRights& a_rights)
+	std::vector<Protocol::HouseRights::Refused> Heard(const Protocol::HouseRights& a_rights)
 	{
 		std::lock_guard guard{ lock };
 		known.Heard(a_rights);
+		const auto before = claims.All();
+		claims.Heard(a_rights);
+		std::vector<Protocol::HouseRights::Refused> gone;
+		for (const auto& one : a_rights.refused) {
+			if (before.contains(one.chest) && !claims.All().contains(one.chest)) {
+				gone.push_back(one);
+			} else {
+				logs::warn("Houses: the session does not take our player's claim of {:08X} ({}): it is open there as if nobody claimed it", one.chest, static_cast<unsigned>(one.why));
+			}
+		}
 		logs::info("Houses: {}", DescribeLocked());
+		return gone;
 	}
 
-	bool LetsIn(std::uint32_t a_player)
+	bool LetsIn(std::uint32_t a_player, std::uint32_t a_chest)
 	{
 		std::lock_guard guard{ lock };
-		return known.LetsIn(a_player);
+		return known.LetsIn(a_player, OurClaim(a_chest) ? claims.RuleOf(a_chest) : std::nullopt);
 	}
 
 	bool Said(std::uint32_t a_house)
@@ -324,7 +366,7 @@ namespace Houses
 	bool Told()
 	{
 		std::lock_guard guard{ lock };
-		return mineRead && known.Told({ mine.begin(), mine.end() });
+		return mineRead && known.Told({ mine.begin(), mine.end() }, claims.Said(mine));
 	}
 
 	bool Held(std::uint32_t a_chest)
@@ -333,10 +375,88 @@ namespace Houses
 		return held.contains(a_chest) || known.Held(a_chest);
 	}
 
-	std::optional<std::string> ClosedBy(std::uint32_t a_house)
+	std::optional<std::string> ClosedBy(std::uint32_t a_space)
 	{
 		std::lock_guard guard{ lock };
-		return known.ClosedBy(a_house);
+		return OurClaim(a_space) ? std::nullopt : known.ClosedBy(a_space);  // our player's own, whatever the server knew when it last spoke
+	}
+
+	void AskOf(std::uint32_t a_chest)
+	{
+		std::lock_guard guard{ lock };
+		if (a_chest != asked) {
+			asked = a_chest;
+			askedHeld = false;
+			nextRead = {};
+		}
+	}
+
+	Claim ClaimOf(std::uint32_t a_chest, std::uint32_t a_house)
+	{
+		std::lock_guard guard{ lock };
+		Claim           out{ .rule = OurClaim(a_chest) ? claims.RuleOf(a_chest) : std::nullopt, .ourHouse = a_house != 0 && mine.contains(a_house), .full = claims.Size() >= ClaimRules::Book::MOST };
+		if (const auto other = known.Claimed(a_chest)) {
+			out.others = other->owner;
+		}
+		out.held = (a_chest == asked && askedHeld) || held.contains(a_chest) || known.Held(a_chest);
+		return out;
+	}
+
+	bool SetClaim(std::uint32_t a_chest, std::uint32_t a_house, Protocol::HouseRule a_rule)
+	{
+		std::lock_guard guard{ lock };
+		const bool      set = claims.Set(a_chest, a_house, a_house != 0 && mine.contains(a_house), a_rule, known.Hears());
+		logs::info("Houses: our player says who may use {:08X}: rule {}{}; {} claimed", a_chest, static_cast<unsigned>(a_rule), set ? "" : ", but there is no room", claims.Size());
+		return set;
+	}
+
+	bool ClaimsForChosen()
+	{
+		std::lock_guard guard{ lock };
+		return claims.Chosen();
+	}
+
+	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	{
+		static_assert(COSAVE_CLAIMS_VERSION == ClaimRules::Book::VERSION);
+		std::lock_guard guard{ lock };
+		if (claims.Size() + claims.Gone() == 0) {
+			return;
+		}
+		const auto data = RE::TESDataHandler::GetSingleton();
+		const auto bytes = claims.Bytes([&](std::uint32_t a_form) {
+			const auto place = FormIds::PlaceOf(a_form);
+			const auto file = !data || !place ? nullptr : place->light ? data->LookupLoadedLightModByIndex(place->index) : data->LookupLoadedModByIndex(static_cast<std::uint8_t>(place->index));
+			return std::pair{ file ? std::string{ file->GetFilename() } : std::string{}, FormIds::LocalPart(a_form) };
+		});
+		if (!a_intf->OpenRecord(COSAVE_CLAIMS, COSAVE_CLAIMS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
+			logs::warn("Co-save: could not write the {} container(s) our player claims", claims.Size());
+			GameThread::SaveFailed();
+		}
+	}
+
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::vector<std::uint8_t> bytes;
+		if (a_length <= ClaimRules::Book::MAX_BYTES) {
+			bytes.resize(a_length);
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
+		}
+		const auto      data = RE::TESDataHandler::GetSingleton();
+		std::lock_guard guard{ lock };
+		if (!claims.Load(a_version, bytes, [&](const std::string& a_plugin, std::uint32_t a_number) { return data ? data->LookupFormID(a_number, a_plugin) : 0; })) {
+			logs::warn("Co-save: the record of the containers our player claims can't be read to its end (version {}, {} bytes): {} of them stand", a_version, a_length, claims.Size());
+		} else {
+			logs::info("Co-save: our player claims {} container(s), and {} of plugins that are not loaded", claims.Size(), claims.Gone());
+		}
+	}
+
+	void RevertCoSave()
+	{
+		std::lock_guard guard{ lock };
+		claims.Clear();
+		asked = 0;
+		askedHeld = false;
 	}
 
 	void Choose(std::uint32_t a_player, bool a_in)
@@ -355,7 +475,7 @@ namespace Houses
 	{
 		std::lock_guard guard{ lock };
 		// "None" would open our houses to everyone: said only when the game has told us so.
-		return mineRead ? known.News(a_rule, { mine.begin(), mine.end() }, { held.begin(), held.end() }) : std::nullopt;
+		return mineRead ? known.News(a_rule, { mine.begin(), mine.end() }, { held.begin(), held.end() }, claims.Said(mine)) : std::nullopt;
 	}
 
 	void Joined()
@@ -378,6 +498,7 @@ namespace Houses
 	{
 		std::lock_guard guard{ lock };
 		known = {};
+		claims.Over();
 	}
 
 	std::string Describe()

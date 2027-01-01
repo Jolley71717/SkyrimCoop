@@ -99,6 +99,9 @@
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
 //                          (1.6), with that enchantment (hex) and charge, called NAME (one word).
 //                          ENCH as EFFECT/SIZE/AREA/SECONDS, + before each further one: one the bot's player made
+//   drop BASE COUNT EFFECT/SIZE/AREA/SECONDS[+...]   potions or poisons the bot's player brewed (BASE: the plugin's one brews start from)
+//   give PLAYER BASE COUNT hands that item to one player: a drop where it stands with their name on it. What a player hands to the
+//                          bot it takes by itself, as a game does
 //   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops, and those they dropped since it joined that still lie there
 //   helpall on|off         helps up each player that says it is down
@@ -129,6 +132,9 @@
 //   take HEX ITEM COUNT [FROM | of PLAYER]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that
 //                          NPC or faction; of PLAYER: it is the body of a spawn of that player's game
 //   put HEX ITEM COUNT [FROM | of PLAYER]    puts them in
+//   take|put HEX ITEM COUNT as MADE          ... a brew: ITEM the game's base potion or poison, MADE EFFECT/SIZE/AREA/SECONDS[+...]
+//   take|put HEX ITEM COUNT as HEALTH ENCH|MADE CHARGE NAME [MADE]   ... one tempered (above 1), enchanted (0: not), named, and
+//                          with that brewed poison on it
 //   ready [off]            is ready in the waiting room of a new game together, each time one is open (RoomWord)
 //   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
@@ -147,6 +153,8 @@
 //   house own HEX...       its player owns those houses (their locations: kHouses), or none: house own none
 //   house rule session|everyone|chosen|owner [ID...]   who may use their chests (chosen: those players)
 //   house needs HEX...|none   its game's quests need those containers in houses, whoever's they are
+//   house claim HEX everyone|chosen|owner [HOUSE]   its player claims that container (in that house), as just now; everyone
+//                          gives up one in no house. house claim none: gives up all. What is claimed and refused is printed
 //   house chests HOUSE HEX...   the containers of a house its player owns (kHouseChests)
 //   house at HEX|none      its takes and puts from now on say they are at a chest of that house, as a game does. What may be
 //                          of the houses, and a move the session did not take, are printed; it owns none until it says so
@@ -295,6 +303,7 @@ namespace BotScript
 		kCrime,
 		kRespawn,
 		kDrop,
+		kGive,
 		kPickUp,
 		kTakeDrops,
 		kHelpAll,
@@ -412,6 +421,7 @@ namespace BotScript
 		std::vector<std::uint32_t> ids;  // house: the houses, containers or players (event what, index the rule, ref the house of chests and at)
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::vector<Protocol::MadePart> made;  // drop: an enchantment of its dropper's own
+		Protocol::ItemMarks             itemMarks;  // take, put: what makes the item that one
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
@@ -479,6 +489,37 @@ namespace BotScript
 			}
 			a_out.count = static_cast<std::uint16_t>(count);
 			return true;
+		}
+
+		// The words after "as" of a take or put: a brew's effects, or a smithed, enchanted, named (and poisoned) thing. ENCH 0: none.
+		inline bool ItemMarksOf(const Words& a_words, Protocol::ItemMarks& a_out)
+		{
+			const auto first = MadeWords::Read(a_words[5]);
+			if (a_words.size() == 6) {
+				a_out.made = first ? *first : std::vector<Protocol::MadePart>{};
+				return first.has_value() && Protocol::MarksHold(a_out);
+			}
+			std::uint32_t charge = 0;
+			if ((a_words.size() != 9 && a_words.size() != 10) || !Float(a_words[5], a_out.health) || !(a_out.health > 1.0f) || !Replay::detail::Number(a_words[7], charge) || charge > 0xFFFF) {
+				return false;
+			}
+			if (auto made = MadeWords::Read(a_words[6])) {
+				a_out.made = std::move(*made);
+			} else if (!Hand(a_words[6], a_out.enchantment)) {
+				return false;
+			}
+			if (a_out.enchantment != 0 || !a_out.made.empty()) {
+				a_out.enchantmentMax = static_cast<std::uint16_t>(charge);
+				a_out.charge = static_cast<float>(charge);
+			}
+			a_out.name = a_words[8];
+			if (a_words.size() == 10) {
+				const auto poison = MadeWords::Read(a_words[9]);
+				a_out.poisonMade = poison ? *poison : std::vector<Protocol::MadePart>{};
+				a_out.poisonCount = poison ? 1 : 0;
+				return poison && Protocol::MarksHold(a_out);
+			}
+			return Protocol::MarksHold(a_out);
 		}
 
 		inline std::optional<Protocol::TrapKind> TrapKindOf(std::string_view a_text)
@@ -771,10 +812,14 @@ namespace BotScript
 			const bool ok = what == "own" || what == "needs" ? none || (n >= 2 && read(2, true)) :
 			                what == "rule"                   ? rule != RULES.end() && (n == 2 || a_words[2] == "chosen") && read(3, false) :
 			                what == "chests"                 ? n >= 3 && Hex(a_words[2], a.ref) && read(3, true) :
+			                what == "claim"                  ? none || (n >= 3 && n <= 4 && Hex(a_words[2], a.ref) && std::ranges::find(RULES.begin() + 1, RULES.end(), a_words[3]) != RULES.end() && read(4, true)) :
 			                what == "at"                     ? none || (n == 2 && Hex(a_words[2], a.ref)) :
 			                                                   false;
 			if (!ok) {
-				return bad("house own|needs HEX...|none, house rule session|everyone|chosen|owner [ID...], house chests HOUSE HEX..., or house at HEX|none");
+				return bad("house own|needs HEX...|none, house rule session|everyone|chosen|owner [ID...], house claim HEX everyone|chosen|owner [HOUSE]|none, house chests HOUSE HEX..., or house at HEX|none");
+			}
+			if (what == "claim" && !none) {
+				a.index = static_cast<std::uint8_t>(std::ranges::find(RULES, a_words[3]) - RULES.begin());
 			}
 			if (what == "rule") {
 				a.index = static_cast<std::uint8_t>(rule - RULES.begin());
@@ -949,9 +994,13 @@ namespace BotScript
 		} else if (verb == "take" || verb == "put") {
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
 			const bool of = n == 5 && a_words[4] == "of";
-			if ((n != 3 && n != 4 && !of) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
+			const bool as = n >= 5 && a_words[4] == "as";
+			if (as && !ItemMarksOf(a_words, a.itemMarks)) {
+				return bad(std::format("{} HEX ITEM COUNT as EFFECT/SIZE/AREA/SECONDS[+...] | as HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME [POISON'S EFFECT/SIZE/AREA/SECONDS[+...]]", verb));
+			}
+			if ((n != 3 && n != 4 && !of && !as) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
 				a.count > Protocol::MAX_LOOT_COUNT || (n == 4 && !Hex(a_words[4], a.ammo)) || (of && (!Replay::detail::Number(a_words[5], a.player) || a.player == 0))) {
-				return bad(std::format("{} HEX ITEM COUNT [FROM | of PLAYER]", verb));
+				return bad(std::format("{} HEX ITEM COUNT [FROM | of PLAYER | as ...]", verb));
 			}
 		} else if (verb == "sit") {
 			a.verb = Verb::kSit;
@@ -1081,17 +1130,22 @@ namespace BotScript
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
 				return bad("pickup REF BASE");
 			}
+		} else if (verb == "give") {
+			a.verb = Verb::kGive;
+			if (n != 3 || !Replay::detail::Number(a_words[1], a.item) || a.item == 0 || !Hex(a_words[2], a.ref) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > 1000) {
+				return bad("give PLAYER BASE COUNT (1 to 1000)");
+			}
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;
-			if (n == 6) {
-				if (auto made = MadeWords::Read(a_words[4])) {  // an enchantment of the bot's own, by what it does
+			if (n == 6 || n == 3) {
+				if (auto made = MadeWords::Read(a_words[n == 3 ? 3 : 4])) {  // an enchantment or a brew of the bot's own, by what it does
 					a.made = std::move(*made);
 				}
 			}
-			if ((n != 2 && n != 6) || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000 ||
+			if ((n != 2 && n != 3 && n != 6) || (n == 3 && a.made.empty()) || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000 ||
 				(n == 6 && (!Replay::detail::Number(a_words[3], a.value) || !(a.value > 1.0f && a.value < 100.0f) || (a.made.empty() && !Hex(a_words[4], a.item)) ||
 							   !Replay::detail::Number(a_words[5], a.ammo) || a.ammo == 0 || a.ammo > 0xFFFF))) {
-				return bad("drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
+				return bad("drop BASE COUNT (1 to 1000) [EFFECT/SIZE/AREA/SECONDS[+...] | HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME]");
 			}
 			if (n == 6) {
 				a.said = a_words[6];

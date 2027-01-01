@@ -263,7 +263,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's door and lock sharing: watch what players activate and the doors near them, send open and lock changes, set them in the other games.
 
-**Containers and loot.** What one player takes from a chest, a barrel, a sack or a body is gone for the others; what one puts in is there. Each game still rolls a chest's random loot on its own, so two players can see different things in the same chest until one empties it; the host's roll for everyone comes later.
+**Containers and loot.** What one player takes from a chest, a barrel, a sack or a body is gone for the others; what one puts in is there, also a thing they smithed, enchanted, named or brewed themselves (since protocol 54; played in one real game with a test bot as the friend). Each game still rolls a chest's random loot on its own, so two players can see different things in the same chest until one empties it; the host's roll for everyone comes later.
 
 *How:* the sister mod's container ledger (numbered changes, applied in order); its books are game-free and carry. Skyrim's items keep their tempering, enchantment, poison, charge and name with them. The sister mod lets each game roll its own chest; sending the host's roll is new.
 
@@ -271,9 +271,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's pickups and moved objects: pickups disable the reference elsewhere; physics objects settle in the game that moved them, and their resting place is sent.
 
-**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. Since 0.3.3, one that nobody took is in your own saves, where it lay. If the friend who dropped it leaves before you have saved, you may each have one.
+**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. Since 0.3.3, one that nobody took is in your own saves, where it lay. If the friend who dropped it leaves before you have saved, you may each have one. Or give it to them by hand (since 0.10.0): press use on a friend and a window with their name opens; what you put in is theirs as you close it.
 
-*How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. An enchantment a player made is sent by what it does, since only their game has it, and the other game makes one that does the same (since 0.7.0; seen in a game with a scripted friend).
+*How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. An enchantment a player made is sent by what it does, since only their game has it, and the other game makes one that does the same (since 0.7.0; seen in a game with a scripted friend). Potions and poisons a player brewed go the same way.
 
 **Plants, ore and fish.** A flower, a mushroom or a nest picked by one player is picked for everyone; an ore vein mined out is mined out. They grow back on the host's schedule.
 
@@ -317,7 +317,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* a horse is a follower-like NPC owned by its player's game (docs/DESIGN.md, "Your own horse": each is shown as its owner's, and lent to one friend at a time). Seen both ways in one real game with a bot as the friend; what a friend's game shows was not seen yet.
 
-**Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container, unless its owner says otherwise: everyone, the friends they choose, or only themselves (the menu, "Houses' chests"; the host sets what counts for an owner who chose nothing). A chest closed to a friend stays shut and says whose it is, and what only that friend had put there comes back to them. Display shelves, weapon racks and mannequins are not covered. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
+**Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container, unless its owner says otherwise: everyone, the friends they choose, or only themselves (the menu, "Houses' chests"; the host sets what counts for an owner who chose nothing). A chest closed to a friend stays shut and says whose it is, and what only that friend had put there comes back to them, as does gear they smithed or enchanted and potions they brewed (since protocol 54; played in one real game with a test bot as the friend). Since 0.11.0 each player can also say who can use any other shared container, a barrel in the wild or one chest of their own house: everyone, the friends they choose, or only they. They open it, then pick in the menu; it is kept in their save (played in one real game with a test bot as the friend). Display shelves, weapon racks and mannequins are not covered. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
 
 *How:* a house purchase is quest stages and doors, shared as such. The owner's choice (docs/DESIGN.md, "A house's chests") was seen to open and close a friend's chest and bookshelf in one real game with a bot as the friend, and our player's dagger came back from the closed one; what a friend's game does at our chests was not seen yet. Mannequins, weapon plaques and display cases are objects with contents: later, with the sister mod's weapon racks as the model. Hearthfire's building menus run scripts that place pieces: a quest-and-object problem for later.
 

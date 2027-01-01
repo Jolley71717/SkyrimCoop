@@ -77,6 +77,9 @@ Every new type is either the session's or the world's: a player in their own ope
 | `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
 | `NpcDeath` | `life` and `ago` (4 bytes each at its end, from protocol 50): which life of a levelled NPC ended, as `Roll::life`, and how many game hours ago (from the host's game and the server; else 0) | Shared enemy rolls |
 | `DroppedItem` | `made` (a count and 16 bytes each at the end of each drop, from protocol 52): what an enchantment its player made does; none on any other item | Dropped items |
+| `DroppedItem` | `receiverId` (4 bytes at the end of each drop, from protocol 55): the player it was given to by hand, 0 for anyone. The server makes it 0 when that player is not in the session. No save holds it | Giving a friend something |
+| `HouseClaim` | `claims` (at its end, from protocol 56): a count (2, at most 128), then for each the container (4), the house it is in or 0 (4), the rule (1: 1 everyone, 2 chosen, 3 the owner; never 0), and 1 if it was claimed just now (1) | A chest of one's own |
+| `HouseRights` | `claimed` (at its end, from protocol 56): a count (2, at most 1024), then for each the container (4), `1 << 0` closed to the reader, `1 << 1` the reader's too (1), and another owner's name. Then `refused`: a count (2, at most 128), then for each the container (4), why (1: 0 another claims it, 1 another's house, 2 no more room) and whose it is | A chest of one's own |
 | `LootEntry` | `life` (4 bytes before its kind, from protocol 50): which life of a levelled NPC the holder was in; 0 for any other holder, 0xFFFFFFFF not known (read from a save) | Shared enemy rolls |
 | `Roll` | `wait` (4 bytes at its end, from protocol 50): for a life that follows a death, the game hours the engine waits before it brings one back; 0xFFFFFFFF not known | Shared enemy rolls |
 | `Rolls` | `day` (4 bytes before the count, from protocol 50): from a game, its `GameDaysPassed`; at most 56 rolls a message | Shared enemy rolls |
@@ -101,6 +104,8 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKLH` | 1 | `LootSync::COSAVE_HOUSES` | the house each waiting move's chest is in: for each its number (4) and the house (4); written right after `SKLT` and read after it |
 | `SKLL` | 1 | `LootSync::COSAVE_LIVES` | which life of its holder each waiting move is of: for each whose life is known its place in `SKLT`'s list (4) and the life (4); written after `SKLT` and read after it (`common/LootWaitRecord.h`). An older version passes over it |
 | `SKLO` | 2 (1 is still read) | `LootSync::COSAVE_OUT` | our player's moves of loot that were on their way as the save was made, with the ledger they belong to and a hash of whose they are (`common/LootSaveRecord.h`); version 2 adds the house a move's chest is in and whether it undoes one |
+| `SKLM` | 1 | `LootSync::COSAVE_MARKED` | the waiting moves of what a player made (protocol 54), left out of `SKLT`: for each how many of `SKLT`'s come before it, the move and its marks (`common/LootMarksRecord.h`); only when there are any. An older version passes over it |
+| `SKLN` | 1 | `LootSync::COSAVE_OUT_MARKED` | the same of our player's moves on their way, left out of `SKLO` |
 | `SKKC` | 1 | `LootSync::COSAVE_KEPT` | containers a script put all of our player's things in: a form id (4) each |
 | `SKKP` | 1 | `Keeps::COSAVE_KEEPS` | what each quest gave our player: a count (4), then the rows of `KeepRules::Ledger` |
 | `SKCU` | 1 | `QuestSync::COSAVE_CAUGHT_UP` | quests caught up on: a count (4), then a form id (4) each |
@@ -115,6 +120,8 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKCR` | 2 | `Crossings::COSAVE_CROSSINGS` | who is to be moved later: a count (4), then who (4) and where to (4); who comes along: a count (4), then each (4); where they come to: a cell (4) and a worldspace (4); and what each quest's functions have done here (`CrossingRules`) |
 | `SKFW` | 1 | `Fights::COSAVE_FIGHTS` | the bosses still to be told that their fight began: a form id (4) each |
 | `SKHC` | 1 | `HouseChests::COSAVE_CHESTS` | what our player put in the chests of others' houses: a count (4), then for each the chest (4), the item (4), what marks it (4) and how many (4) |
+| `SKHL` | 1 | `HouseChests::COSAVE_LENT` | what our player made and put in the chests of others' houses, which the session was told of (protocol 54): as `SKHC` is. It comes back to them as the chest closes to them |
+| `SKCL` | 1, new | `Houses::COSAVE_CLAIMS` | the containers our player claims (protocol 56): a count (4), then for each its plugin's name (a length of 2, then that many bytes) and its number there (4), its house's plugin and number the same way (an empty name: in none), and the rule (1). Claims of plugins that are not loaded stay in it. An older version passes over it |
 | `SKHO` | 1 | `HouseChests::COSAVE_OWED` | what the chests of others' houses and our player owe each other and could not give yet: the length of the first part (4), then two parts as `SKHC` is, what our player is owed and what the chests are. An older version passes over it |
 | `SKHM` | 1 | `NpcSync::COSAVE_HOMES` | NPCs to be taken home, in numbers of 4 bytes: how many, then for each its form id, whether it was awake (not asked any more), and its home and the session's last place, each a cell, a worldspace, a point and a heading |
 | `SKNS` | 1 | `NpcSync::COSAVE_STOPS` | NPCs whose day we stopped and still owe its going on: how many (4), then a form id (4) each |

@@ -1,5 +1,6 @@
 #include "game/Duels.h"
 #include "game/HostRules.h"
+#include "game/HouseChests.h"
 #include "game/Houses.h"
 #include "game/Menu.h"
 
@@ -339,6 +340,10 @@ namespace Menu
 			if (model.At() == MenuModel::Page::kAbout) {
 				BugReport::Seen();
 			}
+			if (const auto last = HouseChests::Last(); last.chest != 0) {
+				world.chest = { last.chest, last.name, last.can, last.rule, last.ourHouse, last.refills, last.owner };
+			}
+			world.chosenChests = Houses::ClaimsForChosen();
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -628,6 +633,13 @@ namespace Menu
 				break;
 			case Kind::kHouseFriend:
 				Houses::Choose(static_cast<std::uint32_t>(a_command.id), !Houses::Chosen(static_cast<std::uint32_t>(a_command.id)));
+				break;
+			case Kind::kChestRule:
+				if (const auto rule = std::ranges::find(Settings::HOUSE_RULES, a_command.value); rule != Settings::HOUSE_RULES.end()) {
+					if (const auto note = HouseChests::Claim(static_cast<RE::FormID>(a_command.id), static_cast<ClaimRules::Rule>(rule - Settings::HOUSE_RULES.begin()))) {
+						Session::Tell(*note);
+					}
+				}
 				break;
 			case Kind::kSay:
 				if (!Chat::Say(a_command.value)) {

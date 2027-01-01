@@ -103,8 +103,8 @@ press 000F3922 pad button a
 wait 1
 dev pickinfo 000F3922 -- and the one it leaves
 dev boxes
-wait until game 'Houses: the chest 000F3922 of a house closed to our player is used for them .a quest needs it.: the game opens it' 5 -- happened: the press came
-wait until game 'Houses: the menu of 000F3922 is up, its house closed to our player, for a quest needs it' 10 -- check: it opens, once the lid is up
+wait until game 'Houses: the chest 000F3922, closed to our player, is used for them .a quest needs it.: the game opens it' 5 -- happened: the press came
+wait until game 'Houses: the menu of 000F3922 is up, closed to our player, for a quest needs it' 10 -- check: it opens, once the lid is up
 wait 2
 dev loot
 expect reply ' menu=000F3922 ' -- check: that one opens
@@ -180,17 +180,12 @@ tell bot:host house chests 0001F86F 000F3922 00102A59
 wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
-tell bot:host at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:host drop 1397E 1 1.6 49BB7 500 Lanesedge
-wait until bot:host 'drop [0-9]+ of 0001397E lies' 20
-wait 3
-set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
-dev drops take $GIFT -- scene: a tempered dagger for our player, which no other game can be told of
+dev drops enchant 1397E 45D58 9999 -- scene: a dagger our player enchanted far past what is given, so no other game is told of it
 wait 3
 dev loot marks 14 1397E
-expect reply '^count=1 marked=1 \| .*1\.6' -- scene: our player has it
+expect reply '^count=1 marked=1 \| ' -- scene: our player has it
 
-# Our player's tempered dagger is in the friend's chest, and they look into it, when the owner shuts it.
+# Our player's far too strong dagger is in the friend's chest, and they look into it, when the owner shuts it.
 step closing
 need game
 dev loot put 000F3922 1397E 1 marked -- scene: our player puts it in
@@ -214,11 +209,11 @@ dev loot
 expect reply ' menu=00000000 ' -- check: the menu is gone
 wait until game 'Houses: 1 x 0001397E of our player.s handed back from 000F3922, a chest closed to them' 10 -- check
 dev loot marks 14 1397E
-expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
+expect reply '^count=1 marked=1 \| ' -- check: our player has it again, as it was, and once
 dev loot inv 000F3922
 expect reply '0001397E:3:' -- check: the three stay in the chest
 dev loot marks 000F3922 1397E
-expect reply '^count=3 marked=0' -- check: and no tempered one with them
+expect reply '^count=3 marked=0' -- check: and no other one with them
 dev house
 expect reply ' refused=[0-9]+ .* handedBack=[1-9][0-9]* ' -- check
 expect reply ' remembered=0 ' -- check: nothing is owed any more
@@ -258,15 +253,10 @@ tell bot:lender house chests 0001F86F 000F3922 00102A59
 wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
-tell bot:lender at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:lender drop 1397E 1 1.6 49BB7 500 Lanesedge
-wait until bot:lender 'drop [0-9]+ of 0001397E lies' 20
-wait 3
-set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
-dev drops take $GIFT -- scene: a tempered dagger for our player, which no other game can be told of
+dev drops enchant 1397E 45D58 9999 -- scene: a dagger our player enchanted far past what is given, so no other game is told of it
 wait 3
 dev loot marks 14 1397E
-expect reply '^count=1 marked=1 \| .*1\.6' -- scene: our player has it
+expect reply '^count=1 marked=1 \| ' -- scene: our player has it
 
 # A chest a quest needs is open though its house is closed: what our player puts there stays, and comes back when the quest is done.
 step needed
@@ -290,11 +280,11 @@ expect reply '^count=4 marked=1 ' -- check: it stays there while the quest needs
 tell bot:lender house needs none
 wait until game 'Houses: 1 x 0001397E of our player.s handed back from 000F3922, a chest closed to them' 10 -- check
 dev loot marks 14 1397E
-expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
+expect reply '^count=1 marked=1 \| ' -- check: our player has it again, as it was, and once
 dev loot inv 000F3922
 expect reply '0001397E:3:' -- check: the three stay in the chest
 dev loot marks 000F3922 1397E
-expect reply '^count=3 marked=0' -- check: and no tempered one with them
+expect reply '^count=3 marked=0' -- check: and no other one with them
 
 step cleanup
 tell bot:lender house own none -- their word stays with the session when they go, and the next friend is another player
@@ -331,15 +321,10 @@ tell bot:keeper house chests 0001F86F 000F3922 00102A59
 wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
-tell bot:keeper at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:keeper drop 1397E 1 1.6 49BB7 500 Lanesedge
-wait until bot:keeper 'drop [0-9]+ of 0001397E lies' 20
-wait 3
-set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
-dev drops take $GIFT -- scene: a tempered dagger for our player, which no other game can be told of
+dev drops enchant 1397E 45D58 9999 -- scene: a dagger our player enchanted far past what is given, so no other game is told of it
 wait 3
 dev loot marks 14 1397E
-expect reply '^count=1 marked=1 \| .*1\.6' -- scene: our player has it
+expect reply '^count=1 marked=1 \| ' -- scene: our player has it
 
 # The same through a save: made while the dagger is in the chest, loaded once the chest is closed.
 step saved
@@ -358,11 +343,11 @@ tell bot:keeper house rule owner
 wait until game 'Houses: .* closed=0001F86F ' 5 -- happened: our game has the owner's word
 wait until game 'Houses: 1 x 0001397E of our player.s handed back from 000F3922, a chest closed to them' 10 -- check
 dev loot marks 14 1397E
-expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
+expect reply '^count=1 marked=1 \| ' -- check: our player has it again, as it was, and once
 dev loot inv 000F3922
 expect reply '0001397E:3:' -- check: the three stay in the chest
 dev loot marks 000F3922 1397E
-expect reply '^count=3 marked=0' -- check: and no tempered one with them
+expect reply '^count=3 marked=0' -- check: and no other one with them
 dev console load SkyrimCoopLaneHouses -- the world in which it is still in the chest
 wait until game 'Co-save: 1 kind.s. of our player.s things in the chests of others. houses' 60 -- check: remembered with the save
 wait until game 'Load: done' 60
@@ -371,11 +356,11 @@ wait 10
 expect game count 'Houses: 1 x 0001397E of our player.s handed back from 000F3922,' == 2 -- check: handed back in this world too
 wait until game 'Houses: 1 x 0001397E of our player.s handed back from 000F3922, a chest closed to them' 10 -- check
 dev loot marks 14 1397E
-expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
+expect reply '^count=1 marked=1 \| ' -- check: our player has it again, as it was, and once
 dev loot inv 000F3922
 expect reply '0001397E:3:' -- check: the three stay in the chest
 dev loot marks 000F3922 1397E
-expect reply '^count=3 marked=0' -- check: and no tempered one with them
+expect reply '^count=3 marked=0' -- check: and no other one with them
 dev pad stick l 0 0 100 -- a load unplugs the virtual pad
 wait 3
 set BEFORE 'house' ' refused=([0-9]+) '

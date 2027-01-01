@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.8.11)
+## In the newest version (0.11.1)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -19,7 +19,9 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Quest rewards | A reward from a conversation goes to every player |
 | Conversations | Your friend sees and hears your talk with an NPC, with subtitles |
 | Doors, levers and gates | Opened by one, open for all |
-| Dropped items and loot from bodies | Drop something for a friend; what one takes is taken |
+| Dropped items and loot from bodies | Drop something for a friend; what one takes is taken. Since 0.11.1 also the one-of-a-kind things you found in the world |
+| Give a friend something by hand | Press the use key on a friend and put what they shall have in the window that opens. Tried on 1.7.104 with a scripted friend |
+| Choose who can use a chest (new in 0.11.0) | Everyone, the friends you choose or only you, for any shared chest or other container. In the menu under Settings, for the one you opened last. Tried on 1.7.104 with a scripted friend |
 | Time and weather | The host's day and sky are everyone's |
 | Map and compass | Discovered places are shared, and friends show on the map and compass |
 | Fast travel and carriages | When a friend travels, you are offered to go along |
@@ -62,7 +64,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Another try when everyone is down (new in 0.5.0) | The whole group starts again at the last safe spot, without loading a save. The host can turn it off. Tried on 1.7.104 with scripted friends |
 | Sneaking as two (new in 0.5.0) | Enemies notice each of you by your own skill, noise and light. Tried on 1.7.104 with a scripted friend |
 | The dead you raise (new in 0.5.0) | They stand up and fight in every game. Tried on 1.7.104 with a scripted friend |
-| Your special things in shared chests (new in 0.5.0) | Improved, enchanted or renamed things stay yours. Tried on 1.7.104 with scripted friends |
+| Your special things in shared chests (new in 0.5.0, shared since 0.9.0) | What you improved, enchanted, renamed or brewed is there for your friends too, and comes back to you if a friend closes their house to you. Tried on 1.7.104 with a scripted friend |
 | Enemies that come back (new in 0.5.0) | When a place fills again, its enemies are alive for everyone. Tried on 1.7.104 with scripted friends |
 | One side for the group (new in 0.6.0) | In the civil war, Dawnguard and Thirsk, the first choice counts for the whole group. Who had sworn to the other side keeps that story to themselves. The host can turn it off. Tried on 1.7.104 with scripted friends, in Dawnguard and at Thirsk not with the game's own scenes yet |
 | Your house, your chests (new in 0.6.0) | You choose who may use the chests in your houses: everyone, the friends you pick, or only you. Your things in a friend's closed house come back to you. Tried on 1.7.104 with a scripted friend |
@@ -120,7 +122,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.8.11) |
+| Version | Newest version (0.11.1) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |

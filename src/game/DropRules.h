@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FormIds.h"
 #include "Protocol.h"
 #include "game/LootRules.h"
 
@@ -15,6 +16,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -43,11 +45,12 @@ namespace DropRules
 		kTold,     // it is
 		kTooMuch,  // past what is given (Protocol::MadeHolds): the item stays its owner's, who is told so
 	};
-	// a_known: whether an effect is one that some enchantment of the loaded plugins has on that kind of item (a weapon or armor).
+	// a_carriesIt: it is a weapon or armor, or a brew. a_known: whether an effect is one that something of the loaded plugins has on
+	// that kind of item (an enchantment of a weapon or armor; an ingredient, a potion or a poison).
 	template <class Known>
-	[[nodiscard]] Made JudgeMade(std::span<const Protocol::MadePart> a_made, bool a_weaponOrArmor, float a_charge, Known&& a_known)
+	[[nodiscard]] Made JudgeMade(std::span<const Protocol::MadePart> a_made, bool a_carriesIt, float a_charge, Known&& a_known)
 	{
-		if (!a_weaponOrArmor || a_made.empty() || !std::ranges::all_of(a_made, [&](const Protocol::MadePart& a_part) { return a_part.effect != 0 && a_known(a_part.effect); })) {
+		if (!a_carriesIt || a_made.empty() || !std::ranges::all_of(a_made, [&](const Protocol::MadePart& a_part) { return a_part.effect != 0 && a_known(a_part.effect); })) {
 			return Made::kUntold;
 		}
 		return Protocol::MadeHolds(a_made) && !(a_charge > Protocol::MAX_MADE_CHARGE) ? Made::kTold : Made::kTooMuch;
@@ -58,15 +61,16 @@ namespace DropRules
 		ItemKind      kind = ItemKind::kOther;
 		std::uint32_t count = 0;
 		bool          named = false;               // the engine's event named the reference the item became
-		bool          created = false;             // ... made at run time (FF): a drop, not a plugin's reference
 		bool          runtimeBase = false;         // its base form was made at run time (a potion a player brewed)
 		bool          runtimeEnchantment = false;  // an enchantment a player made (a runtime form no other game has)
 		Made          made = Made::kUntold;        // ... and whether it can be said by what it does (JudgeMade)
+		Made          brew = Made::kUntold;        // whether its base is a brew of a player's that can be said so
 		bool          runtimePoison = false;       // a poison a player brewed
 		bool          stolen = false;              // it is marked as stolen from someone
 		bool          ownerUntold = false;         // ... whom the others can't be told: a run-time form, or no NPC or faction
 		bool          poisoned = false;            // a poison is on it
-		bool          quest = false;               // a quest alias holds it
+		bool          quest = false;               // a quest alias holds it (a plugin's own reference: any alias of a running quest)
+		bool          switches = false;            // a plugin's own reference that others are switched on and off with, or that is with another
 		bool          scripted = false;            // no drop menu was open and the dev channel did not drop it: a script's
 		                                           // DropObject (a weapon rack, a mannequin, a mod placing our gear)
 	};
@@ -77,16 +81,17 @@ namespace DropRules
 		kNoReference,  // the engine's event named no reference: nothing to take out of our world for the copy
 		kScripted,     // a script dropped it (DropObject with no drop menu open): the script keeps the reference (a rack
 		               // holds it, a mod placed it) and would be left holding a deleted one; it stays an ordinary item
-		kPlaced,       // a plugin's own reference (picked up and dropped again): its pickup is not shared yet, so a
-		               // friend's world still has it where the plugin placed it, and a copy would be a second
+		kPlaced,       // a plugin's own reference in a tie of enable parent and child. One that others follow would take them with it,
+		               // put away for the session's copy; and one that follows another is switched as that one is at every
+		               // load (+2E1020), so it would be back beside the friend's
 		kNotItem,      // not an item a player carries (or a kind this class doesn't know)
 		kOwn,          // keys and books: each player's own, as in containers (LootRules::ItemScope)
 		kQuest,        // a quest's item
-		kRuntime,      // its base, its enchantment or its poison was made at run time: no other game has it
+		kRuntime,      // its base, its enchantment or its poison was made at run time and can't be said by what it does
 		kOwner,        // stolen, and whom from can't be said to the others (someone made at run time, or a poison is on it
 		               // too): given, it would be clean
 		kCount,        // no count, or more than one reference holds
-		kTooMuch,      // its player's own enchantment is past what is given (Protocol::MadeHolds)
+		kTooMuch,      // its player's own enchantment, or brew, is past what is given (Protocol::MadeHolds)
 	};
 	inline constexpr std::size_t GIVABLE_COUNT = static_cast<std::size_t>(Givable::kTooMuch) + 1;
 
@@ -98,9 +103,6 @@ namespace DropRules
 		if (a_item.scripted) {
 			return Givable::kScripted;
 		}
-		if (!a_item.created) {
-			return Givable::kPlaced;
-		}
 		if (a_item.kind == ItemKind::kOther) {
 			return Givable::kNotItem;
 		}
@@ -110,7 +112,10 @@ namespace DropRules
 		if (a_item.quest) {
 			return Givable::kQuest;
 		}
-		if (a_item.runtimeBase || (a_item.runtimeEnchantment && a_item.made == Made::kUntold) || a_item.runtimePoison) {
+		if (a_item.switches) {
+			return Givable::kPlaced;
+		}
+		if ((a_item.runtimeBase && a_item.brew == Made::kUntold) || (a_item.runtimeEnchantment && a_item.made == Made::kUntold) || a_item.runtimePoison) {
 			return Givable::kRuntime;
 		}
 		if (a_item.stolen && (a_item.ownerUntold || a_item.poisoned)) {
@@ -119,7 +124,7 @@ namespace DropRules
 		if (a_item.count == 0 || a_item.count > Protocol::MAX_DROP_COUNT) {
 			return Givable::kCount;
 		}
-		if (a_item.runtimeEnchantment && a_item.made == Made::kTooMuch) {
+		if ((a_item.runtimeEnchantment && a_item.made == Made::kTooMuch) || (a_item.runtimeBase && a_item.brew == Made::kTooMuch)) {
 			return Givable::kTooMuch;
 		}
 		return Givable::kYes;
@@ -153,6 +158,82 @@ namespace DropRules
 		}
 		return "?";
 	}
+
+	// The line on the screen (its key in the texts) for an item our player dropped that no friend gets: every one dropped by hand in a
+	// session, but not a key or a book, which everybody reads and uses for themself, nor what named no reference: a potion drunk in the
+	// open inventory, food, a tome read or an item a quest takes sends the same event (+6D5890, +2310F0), and nothing was dropped.
+	// Empty: nothing is said. a_byHand: from a drop menu, not by a script.
+	[[nodiscard]] constexpr std::string_view StaysLine(Givable a_why, bool a_byHand, bool a_inSession)
+	{
+		if (!a_byHand || !a_inSession || a_why == Givable::kYes || a_why == Givable::kNoReference || a_why == Givable::kScripted ||
+			a_why == Givable::kOwn) {
+			return {};
+		}
+		return a_why == Givable::kTooMuch ? "drops.toomuch" : "drops.own";
+	}
+
+	// ---- what a plugin placed, found and dropped again ------------------------------------------------------------------
+
+	// Most things picked up in the world are dropped as a new reference, made at run time. A persistent one is not: the engine keeps
+	// its reference with the item (+2E7B60, +161750) and puts that same one into the world again (+22DA70). Scripts, aliases and
+	// mods may point to it, so it is never deleted: only what was made at run time is.
+	[[nodiscard]] constexpr bool MayDelete(std::uint32_t a_ref) { return FormIds::IsRuntime(a_ref); }
+
+	// Those of our player's drops that lie in the session, each by the drop's nonce. The reference stays where it came to rest,
+	// disabled, with all it carries, while the session's copy stands for it; and it is the one that comes back, whenever ours does.
+	class Originals
+	{
+	public:
+		static constexpr float NEAR_ENOUGH = 1.0f;
+
+		struct Original
+		{
+			std::uint32_t ref = 0;
+			std::uint32_t base = 0;
+			float         x = 0.0f;
+			float         y = 0.0f;
+			float         z = 0.0f;
+			bool          byUs = false;  // it was on until we put it away
+		};
+
+		// Put away for the drop a_nonce. One reference is one item: it stands for its last drop alone.
+		void Hold(std::uint64_t a_nonce, const Original& a_what)
+		{
+			if (a_nonce == 0 || a_what.ref == 0 || MayDelete(a_what.ref)) {
+				return;
+			}
+			std::erase_if(held, [&](const auto& a_entry) { return a_entry.second.ref == a_what.ref; });
+			held.insert_or_assign(a_nonce, a_what);
+		}
+		// Back in our world, or in our player's bag.
+		void Forget(std::uint64_t a_nonce) { held.erase(a_nonce); }
+
+		[[nodiscard]] const Original* Find(std::uint64_t a_nonce) const
+		{
+			const auto it = held.find(a_nonce);
+			return it != held.end() ? &it->second : nullptr;
+		}
+		// Whether it still is where it was put away: one that a script, or the reset of its cell, moved since is not the item that lay
+		// there, and the item comes back as a new reference instead.
+		[[nodiscard]] static constexpr bool Still(const Original& a_what, float a_x, float a_y, float a_z)
+		{
+			const float x = a_x - a_what.x;
+			const float y = a_y - a_what.y;
+			const float z = a_z - a_what.z;
+			return x * x + y * y + z * z <= NEAR_ENOUGH * NEAR_ENOUGH;
+		}
+
+		// Whether it is switched on again though it is not the item that comes back, being elsewhere: a second item, seldom, but no quest
+		// whose object we left switched off for ever. Never one that somebody else had switched off before us.
+		[[nodiscard]] static constexpr bool LetsGo(const Original& a_what, bool a_disabled, bool a_still) { return a_what.byUs && a_disabled && !a_still; }
+
+		[[nodiscard]] std::size_t Size() const { return held.size(); }
+		// Another world: a load puts each reference where that save has it.
+		void Clear() { held.clear(); }
+
+	private:
+		std::map<std::uint64_t, Original> held;
+	};
 
 	// ---- whose it is ------------------------------------------------------------------------------------------------
 
@@ -266,6 +347,53 @@ namespace DropRules
 
 	private:
 		std::map<std::uint32_t, Clock::time_point> out;
+	};
+
+	// What friends gave our player by hand (Protocol::DroppedItem::receiverId): each is asked for once in a world. One that could
+	// not be finished, or went to another first, lies there like any drop, for our player's own hand.
+	class Gifts
+	{
+	public:
+		static constexpr auto SAY_EVERY = std::chrono::seconds(10);
+
+		// Heard lying there.
+		void Lies(const Protocol::DroppedItem& a_drop, std::uint32_t a_us)
+		{
+			if (a_us != 0 && a_drop.receiverId == a_us && a_drop.ownerId != a_us && !asked.contains(a_drop.dropId)) {
+				waiting.insert(a_drop.dropId);
+			}
+		}
+		void Gone(std::uint32_t a_dropId) { waiting.erase(a_dropId); }
+		void Asked(std::uint32_t a_dropId)
+		{
+			waiting.erase(a_dropId);
+			asked.insert(a_dropId);
+		}
+
+		[[nodiscard]] std::vector<std::uint32_t> Waiting() const { return { waiting.begin(), waiting.end() }; }
+		[[nodiscard]] bool                       Any() const { return !waiting.empty(); }
+
+		// Whether to say that a_giver gave something: not again for each thing of one window.
+		bool Says(std::uint32_t a_giver, Clock::time_point a_now)
+		{
+			auto&      last = said[a_giver];
+			const bool says = !last || a_now - *last >= SAY_EVERY;
+			last = a_now;
+			return says;
+		}
+
+		// Another world or session.
+		void Clear()
+		{
+			waiting.clear();
+			asked.clear();
+			said.clear();
+		}
+
+	private:
+		std::set<std::uint32_t>                                   waiting;
+		std::set<std::uint32_t>                                   asked;
+		std::map<std::uint32_t, std::optional<Clock::time_point>> said;
 	};
 
 	// A DropGone heard: whether it grants our claim, to pick our copy up as our take. Only a grant to us that answers a
@@ -594,6 +722,15 @@ namespace DropRules
 					made.push_back(nonce);
 				}
 			}
+		}
+		// Whose nonce stands at that place from the end of that list (0: the last). 0: nobody's.
+		[[nodiscard]] std::uint64_t NewestAt(std::size_t a_fromEnd) const
+		{
+			if (sessions.empty() || a_fromEnd >= sessions.back().made.size()) {
+				return 0;
+			}
+			const auto& made = sessions.back().made;
+			return made[made.size() - 1 - a_fromEnd];
 		}
 		// A load gave some of them back to this world (AtLoad::kKeep), each by its place from the end of that list (0: the
 		// last): they are out of it no more.

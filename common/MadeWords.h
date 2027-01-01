@@ -22,6 +22,13 @@ namespace MadeWords
 		return out.empty() ? "none" : out;
 	}
 
+	// What makes an item that one (Protocol::ItemMarks), for the logs and the bot.
+	[[nodiscard]] inline std::string MarksText(const Protocol::ItemMarks& a_marks)
+	{
+		return std::format("health={:.2f} ench={:08X} max={} charge={} made={} poison={:08X} poisonMade={} hits={} soul={} name={}", a_marks.health, a_marks.enchantment, a_marks.enchantmentMax,
+			a_marks.charge, Text(a_marks.made), a_marks.poison, Text(a_marks.poisonMade), a_marks.poisonCount, a_marks.soul, a_marks.name.empty() ? "-" : a_marks.name);
+	}
+
 	// None for anything else, or an effect of ID 0. The limits are not looked at here (Protocol::MadeHolds).
 	[[nodiscard]] inline std::optional<std::vector<Protocol::MadePart>> Read(std::string_view a_text)
 	{

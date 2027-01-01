@@ -51,6 +51,7 @@
 #include "game/Bring.h"
 #include "game/CartTie.h"
 #include "game/TextureRelease.h"
+#include "game/Trade.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/OpeningGhosts.h"
@@ -63,6 +64,7 @@
 #include "game/QuitFaces.h"
 #include "game/QuitPairs.h"
 #include "game/QuitSearches.h"
+#include "game/QuitSounds.h"
 #include "game/QuestSync.h"
 #include "game/PutBy.h"
 #include "game/RaceMenu.h"
@@ -300,6 +302,7 @@ namespace
 		GameThread::Part("Rest::AfterLoad", [&] { Rest::AfterLoad(); });
 		GameThread::Part("Conversations::AfterLoad", [&] { Conversations::AfterLoad(); });  // ... and our conversation, read afresh
 		GameThread::Part("LootSync::AfterLoad", [&] { LootSync::AfterLoad(a_worked); });  // ... and its loot: the save's ledger, the session's moves it lacks asked for
+		GameThread::Part("Trade::AfterLoad", [&] { Trade::AfterLoad(a_worked); });
 		GameThread::Part("DropSync::AfterLoad", [&] { DropSync::AfterLoad(a_worked); });  // ... and its dropped items: the save's record, told to the session
 		GameThread::Part("MapShare::AfterLoad", [&] { MapShare::AfterLoad(); });  // what the session found goes on the loaded save's map
 		GameThread::Part("Pickups::AfterLoad", [&] { Pickups::AfterLoad(); });  // ... and what players took from the world: the session's asked for again
@@ -369,6 +372,7 @@ namespace
 		GameThread::Part("Rest::AfterLoad", [&] { Rest::AfterLoad(); });
 		GameThread::Part("Conversations::AfterLoad", [&] { Conversations::AfterLoad(); });
 		GameThread::Part("LootSync::AfterLoad", [&] { LootSync::AfterLoad(true); });
+		GameThread::Part("Trade::AfterLoad", [&] { Trade::AfterLoad(true); });
 		GameThread::Part("DropSync::NewGame", [&] { DropSync::NewGame(); });
 		GameThread::Part("MapShare::AfterLoad", [&] { MapShare::AfterLoad(); });
 		GameThread::Part("Pickups::NewGame", [&] { Pickups::NewGame(); });
@@ -428,6 +432,7 @@ namespace
 		}
 		QuitCrosshair::LetGo();  // while the game still has its data. SKSE tells every plugin that nobody is there
 		QuitFaces::LetGo();  // after the stand-ins and whom the crosshair held: the last to hold a face may be the game's list of them
+		QuitSounds::Stop();  // before the shutdown takes the sound outputs away
 		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 
@@ -560,6 +565,9 @@ namespace
 		if (!DropSync::Install()) {
 			logs::warn("Drops: dropped items are not given in this game; a session still runs");
 		}
+		if (!Trade::Install()) {
+			logs::warn("Trade: nothing can be given to a friend by hand in this game; a session still runs");
+		}
 		if (!WorldClock::Install()) {
 			logs::warn("Clock: a friend's weather magic stays in their own game; a session still runs");
 		}
@@ -633,6 +641,7 @@ namespace
 		const auto audio = ini ? ini->GetSetting("bEnableAudio:Audio") : nullptr;
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");
 		VirtualKeys::Install();  // developer channel only; the game has made its input devices by now
+		QuitSounds::Install();
 		GameThread::Install(OnFrame, OnQuit);
 		CheckHookRoom();
 	}
@@ -717,6 +726,7 @@ namespace
 			GameThread::Part("Changes::BeforeSave", [&] { Changes::BeforeSave(); });  // nothing of ours on NPCs kept unseen for a friend's game
 			GameThread::Part("Bosses::BeforeSave", [&] { Bosses::BeforeSave(); });  // nor what a script of a boss waited for here
 			GameThread::Part("OutOfSight::BeforeSave", [&] { OutOfSight::BeforeSave(); });  // nor on our own followers kept out of sight
+			GameThread::Part("Trade::BeforeSave", [&] { Trade::BeforeSave(); });  // what our player was about to give is in their pack again
 			GameThread::Part("LootSync::BeforeSave", [&] { LootSync::BeforeSave(MessageText(a_msg)); });  // our takes since the frame read while the spawns' bodies they came from are here
 			GameThread::Part("Horses::BeforeSave", [&] { Horses::BeforeSave(); });  // the last ridden horse in it is our player's own, not a friend's they borrowed
 			GameThread::Part("Followers::BeforeSave", [&] { Followers::BeforeSave(); });  // none told to wait or counted as hired for a friend is saved so
@@ -743,8 +753,8 @@ namespace
 	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
 	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
-	// player has in the chests of others' houses that no other game has there (HouseChests); and what lies on the altars that
-	// take armor or weapons, and whose it is (Altars), and in what holds an item (Held); where our own NPCs stood that a session
+	// player has in the chests of others' houses that no other game has there (HouseChests), and the containers they claim
+	// (Houses); and what lies on the altars that take armor or weapons, and whose it is (Altars), and in what holds an item (Held); where our own NPCs stood that a session
 	// moved (NpcSync); which quest holds our player's controls (ControlsBack); which boss is still to be told of his fight
 	// (Fights); and that the chest at Delphine's is our player's own again (PutBy). Nothing else of a
 	// session is kept.
@@ -759,6 +769,7 @@ namespace
 		GameThread::Part("Keeps::WriteCoSave", [&] { Keeps::WriteCoSave(a_intf); });
 		GameThread::Part("LootSync::WriteKept", [&] { LootSync::WriteKept(a_intf); });
 		GameThread::Part("HouseChests::WriteCoSave", [&] { HouseChests::WriteCoSave(a_intf); });
+		GameThread::Part("Houses::WriteCoSave", [&] { Houses::WriteCoSave(a_intf); });
 		GameThread::Part("Altars::WriteCoSave", [&] { Altars::WriteCoSave(a_intf); });
 		GameThread::Part("Crossings::WriteCoSave", [&] { Crossings::WriteCoSave(a_intf); });
 		GameThread::Part("Held::WriteCoSave", [&] { Held::WriteCoSave(a_intf); });
@@ -802,6 +813,10 @@ namespace
 					LootSync::ReadCoSaveLives(a_intf, version, length);
 				} else if (type == LootSync::COSAVE_OUT) {
 					LootSync::ReadCoSaveOut(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_MARKED) {
+					LootSync::ReadCoSaveMarked(a_intf, version, length);
+				} else if (type == LootSync::COSAVE_OUT_MARKED) {
+					LootSync::ReadCoSaveOutMarked(a_intf, version, length);
 				} else if (type == DropSync::COSAVE_DROPS) {
 					DropSync::ReadCoSave(a_intf, version, length);
 				} else if (type == DropSync::COSAVE_OWED) {
@@ -824,8 +839,12 @@ namespace
 					LootSync::ReadKept(a_intf, version, length);
 				} else if (type == HouseChests::COSAVE_CHESTS) {
 					HouseChests::ReadCoSave(a_intf, version, length);
+				} else if (type == HouseChests::COSAVE_LENT) {
+					HouseChests::ReadLent(a_intf, version, length);
 				} else if (type == HouseChests::COSAVE_OWED) {
 					HouseChests::ReadOwed(a_intf, version, length);
+				} else if (type == Houses::COSAVE_CLAIMS) {
+					Houses::ReadCoSave(a_intf, version, length);
 				} else if (type == Altars::COSAVE_ALTARS) {
 					Altars::ReadCoSave(a_intf, version, length);
 				} else if (type == Crossings::COSAVE_CROSSINGS) {
@@ -896,6 +915,7 @@ namespace
 		GameThread::Part("RemotePlayers::ForgetStandIns", [&] { RemotePlayers::ForgetStandIns(); });
 		GameThread::Part("LootSync::RevertCoSave", [&] { LootSync::RevertCoSave(); });
 		GameThread::Part("HouseChests::RevertCoSave", [&] { HouseChests::RevertCoSave(); });
+		GameThread::Part("Houses::RevertCoSave", [&] { Houses::RevertCoSave(); });
 		GameThread::Part("Crossings::RevertCoSave", [&] { Crossings::RevertCoSave(); });
 		GameThread::Part("Altars::RevertCoSave", [&] { Altars::RevertCoSave(); });
 		GameThread::Part("Held::RevertCoSave", [&] { Held::RevertCoSave(); });

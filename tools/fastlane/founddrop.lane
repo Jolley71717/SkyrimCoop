@@ -1,0 +1,203 @@
+# What a player found in the world and drops again, seen by a friend: an ordinary placed dagger (the engine makes a new
+# reference for the drop) and a persistent placed battleaxe (it puts the plugin's own reference back, +22DA70), improved
+# before the drop. The axe's own reference comes back to us by a take, by a save and a load, and as we leave; a friend takes
+# it last. What stays our player's own says so, and a potion drunk in the open inventory does not. About six minutes.
+#   tools\fastlane\fastlane.ps1 founddrop
+# Stand anywhere, the game in English. Our player's bag is emptied. It writes and loads a save of its own (SkyrimCoopLaneFound), and no other.
+# Load a save after it.
+title what our player found and dropped again lies in a friend's game too
+
+step plain
+need game
+dev console coc WarehouseBookshelves -- set-up: an ordinary placed dagger lies here
+wait 6
+expect engine 14 3d == 1 60
+bot friend --radius 900 --seconds 500 --live 1 -- hears what our player drops, and takes nothing until told to
+wait until game 'Drops: told the session' 30
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+dev console player.removeallitems -- set-up
+wait 1
+dev use 000A08F6 -- our player picks the dagger up
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- scene: it is in the bag
+set PLAIN 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+wait 9
+dev drops
+dev drops list
+expect reply 'base=0001397E count=1' -- check: a found dagger dropped again lies in the session
+
+step kept
+need game
+dev console coc WarehousePrefabs -- set-up: a persistent battleaxe lies here
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+dev use 00091787 -- our player picks the battleaxe up
+wait 3
+dev drops count 13980
+expect reply 'count=1$' -- scene: it is in the bag
+dev drops temper 13980 160
+expect reply 'health=1\.60 kept=1' -- scene: improved, and the plugin's reference is still on it
+set AXE 'drops drop 13980 1' 'ref=(00091787)' -- happened: the engine puts the plugin's own reference back
+dev drops ref $AXE
+expect reply 'inworld=1' -- happened: it fell
+wait 9
+dev drops
+dev drops list
+expect reply 'base=00013980 count=1 health=1\.60 [^|]*copy=[0-9A-F]{8} blocked=1' -- check: it lies in the session, improved
+dev drops ref $AXE
+expect reply 'found=1 inworld=0 disabled=1 deleted=0 buried=0' -- check: the plugin's own is put away, not deleted
+dev drops made 13980
+expect reply ' here=1 ' -- scene: the one made at run time is the session's copy
+
+step back
+need game
+set ID 'drops list' 'id=([0-9]+) owner=[0-9]+ base=00013980'
+dev drops take $ID
+wait 3
+dev drops count 13980
+expect reply 'count=1$' -- check: taken back, once
+set AGAIN 'drops drop 13980 1' 'ref=(00091787)' -- check: the item in the bag kept the plugin's reference
+wait 9
+dev drops list
+expect reply 'base=00013980 count=1 health=1\.60 ' -- check: and is given once more
+
+step saved
+need game
+dev console save SkyrimCoopLaneFound
+wait until game 'Save: saving .SkyrimCoopLaneFound' 10
+wait 6
+dev drops ref $AXE
+expect reply 'found=1 inworld=0 disabled=1 deleted=0' -- check: after the save it is put away as before
+dev console load SkyrimCoopLaneFound
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Drops: told the session' 30
+wait 6
+dev drops list
+expect reply 'base=00013980 count=1 health=1\.60 [^|]*copy=[0-9A-F]{8} blocked=1' -- check: loaded in the same session, it lies there still
+dev drops ref $AXE
+expect reply 'found=1 inworld=0 disabled=1 deleted=0' -- check: and is not in our world beside its copy
+dev session leave
+wait 3
+dev drops ref $AXE
+expect reply 'found=1 inworld=1 disabled=0 deleted=0' -- check: as we leave, the plugin's own is back
+dev drops made 13980
+expect reply ' here=0 ' -- check: and no copy beside it
+dev console load SkyrimCoopLaneFound
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops ref $AXE
+expect reply 'found=1 inworld=1 disabled=0 deleted=0' -- check: the save has it, loaded outside the session
+dev drops made 13980
+expect reply ' here=0 ' -- check: once
+
+step taken
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+dev use $AXE
+wait 3
+dev drops count 13980
+expect reply 'count=1$' -- scene: in the bag again
+tell bot:friend takedrops on -- the friend takes what is dropped from now on
+set LAST 'drops drop 13980 1' 'ref=(00091787)' -- happened: dropped
+wait 12
+dev drops list
+expect reply '^lying=[0-9]+(?!.*base=00013980)' -- check: it is gone from the session
+expect bot:friend has 'drop [0-9]+ gone to player [0-9]+ .ours.' -- check: the friend has it
+dev drops ref $AXE
+expect reply 'found=1 inworld=0 disabled=1 deleted=0' -- check: ours is put away, not deleted
+dev console save SkyrimCoopLaneFound
+wait until game 'Save: saving .SkyrimCoopLaneFound' 10
+wait 6
+dev console load SkyrimCoopLaneFound
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Drops: told the session' 30
+wait 6
+dev drops ref $AXE
+expect reply 'found=1 inworld=0 disabled=1 deleted=0' -- check: a load doesn't bring ours back beside the friend's
+
+step line
+need game
+set ODD 'drops brew potion 4605A/10/0/1 1' 'form=(FF[0-9A-F]{6})' -- scene: a potion with a sword's fire effect, which no other game can be told of
+dev drops drop $ODD 1
+expect reply 'dropped ref=FF' -- happened: dropped
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'stays yours alone: friends can.t see it' -- check: our player reads that it stays their own
+
+step tied
+need game
+dev console coc WhiterunBreezehome -- set-up: two swords hang here that are switched on and off with the house's furnishing
+wait 6
+expect engine 14 3d == 1 60
+dev console 000C6E3A.enable -- set-up: what the furnishing hangs on is switched on, whatever our player has bought, and the swords with it
+wait 2
+dev drops ref 00102A38
+expect reply 'inworld=1' -- scene: it is there
+dev use 00102A38
+wait 3
+dev drops count 1359D
+expect reply 'count=1$' -- scene: it is in the bag
+wait 10 -- the line of the step before is gone
+set TIED 'drops drop 1359D 1' 'ref=(00102A38)' -- happened: the engine puts the plugin's own reference back
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'stays yours alone: friends can.t see it' -- check: our player reads that it stays their own
+wait 7
+dev drops
+expect reply ' judged=[^ ]*placed:1' -- check: for that reason
+dev drops ref $TIED
+expect reply 'inworld=1 disabled=0' -- check: and it lies in our world still
+
+step drunk
+need game
+dev console player.removeallitems -- set-up
+wait 1
+dev console player.additem 3EADD 2 -- set-up: two healing potions, all our player has
+wait 1
+dev console player.removeitem 3EADD 1 -- set-up: one goes, which names no reference either, so that the count is there to read
+wait 2
+set BEFORE 'drops' ' judged=[^ ]*noref:([0-9]+)'
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev drops menu open -- the inventory menu, where a drop by hand comes from
+wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 3EADD
+expect reply 'inventory=1 selected=0003EADD' -- scene: the selection is on the potion
+dev pad button a -- drunk
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply '^(?=.*n=[0-9])(?!.*stays yours)' -- check: no line while the menu is open (the two steps before read it the same way)
+dev pad button b
+wait 1
+dev hudtext
+wait 1
+dev hudtext
+expect reply '^(?=.*n=[0-9])(?!.*stays yours)' -- check: nor once it is shut
+dev drops count 3EADD
+expect reply 'count=0$' -- happened: it was drunk
+dev drops
+expect reply ' judged=[^ ]*noref:(?!$BEFORE[, ])[0-9]+' -- happened: and the mod heard of it as of a drop by hand
+
+step cleanup
+need game
+stop bot:friend
+dev drops

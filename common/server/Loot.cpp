@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -39,33 +40,41 @@ namespace SessionServer
 					if (e.spawner == 0 && houses.Owns(a_peer.playerId, e.house)) {
 						chests.Say(a_peer.playerId, e.holderId, e.house);
 					}
-					// At a chest of a house whose owner doesn't let them in: not taken, but for the undoing of a take, which only
-					// brings back what they took there. (Their game closes the chest; this is a move of just then, or a game that doesn't.)
+					// At a chest of a house whose owner doesn't let them in: not taken, but for the undoing of what they did there
+					// themselves, which brings back what they took and takes out again what they put in, and has their own copy right. (Their game closes the chest; this is a move of just then, or a game that doesn't.)
 					const auto now = timeNow();
 					const bool undoes = e.undo && e.spawner == 0 && (e.kind == E::kPut || e.kind == E::kTake);
 					const auto undone = undoes ? loot.UndoneBy(a_peer.playerId, e) : LootLog::Undoes{};
-					const bool closed = e.house != 0 && !houses.Takes(a_peer.playerId, e.house, now);
-					const bool returns = undoes && e.kind == E::kPut && undone.all > 0;
-					if (closed && returns) {
+					// A container somebody claims goes by that claim, whatever house its maker's game names: they may not have heard of it yet.
+					const Houses::Place place{ e.house, e.spawner == 0 ? e.holderId : 0 };
+					const bool closed = !houses.Takes(a_peer.playerId, place, now);
+					const bool returns = undoes && undone.all > 0;
+					// What a player made and had put there goes back to them as the chest closes (LootEntry::back), out of every copy.
+					// Their game's word is taken for it: the put may be another session's, which this log doesn't have.
+					const bool back = e.back && e.kind == E::kTake && !e.marks.Plain() && e.spawner == 0;
+					if (closed && back) {
+						// taken
+					} else if (closed && returns) {
 						e.count = static_cast<std::uint32_t>((std::min)(std::int64_t{ e.count }, undone.all));
 					} else if (closed) {
 						if (!std::exchange(a_peer.toldClosed, true)) {
-							log(std::format("server: player {} moved something at a house's chest that is closed to them; not taken (said once)", a_peer.playerId));
+							log(std::format("server: player {} moved something at a chest that is closed to them; not taken (said once)", a_peer.playerId));
 						}
 						answer.answer = E::kClosed;
 						answers.push_back(answer);
 						continue;
 					}
-					auto notFor = e.house != 0 ? houses.NotFor(a_peer.playerId, e.house, now, e.undo) : std::vector<std::uint32_t>{};
+					auto notFor = !back ? houses.NotFor(a_peer.playerId, place, now, e.undo) : std::vector<std::uint32_t>{};
 					for (const auto& [player, house] : e.spawner == 0 ? chests.Others(e.holderId, e.house) : std::vector<std::pair<std::uint32_t, std::uint32_t>>{}) {
-						const auto theirs = houses.NotFor(a_peer.playerId, house, now, e.undo);
+						const auto theirs = houses.NotFor(a_peer.playerId, { house, e.holderId }, now, e.undo);
 						if (std::ranges::find(theirs, player) != theirs.end() && std::ranges::find(notFor, player) == notFor.end()) {
 							notFor.push_back(player);
 						}
 					}
 					for (const auto& [player, heard] : undone.heard) {
-						// Their copy never saw what this undoes.
-						if (heard <= 0 && std::ranges::find(notFor, player) == notFor.end()) {
+						// Their copy never saw what this undoes. Or only some of it: a take of the whole would cost them things of
+						// their own there, so they keep that bit, there twice rather than lost.
+						if ((heard <= 0 || (e.kind == E::kTake && heard < std::int64_t{ e.count })) && std::ranges::find(notFor, player) == notFor.end()) {
 							notFor.push_back(player);
 						}
 					}
@@ -162,34 +171,60 @@ namespace SessionServer
 			const auto owner = houses.Of(a_peer.playerId);
 			return owner ? owner->houses : std::set<std::uint32_t>{};
 		};
+		const auto claims = [&] {
+			const auto owner = houses.Of(a_peer.playerId);
+			return owner ? owner->claims : std::map<std::uint32_t, Houses::Book::Claim>{};
+		};
 		const auto was = own();
+		const auto claimed = claims();
 		const auto refused = houses.Refused();
-		const bool changed = houses.Say(a_peer.playerId, { a_peer.name, { a_claim.houses.begin(), a_claim.houses.end() }, a_claim.rule, { a_claim.chosen.begin(), a_claim.chosen.end() } }, timeNow());
+		Houses::Book::Owner said{ a_peer.name, { a_claim.houses.begin(), a_claim.houses.end() }, a_claim.rule, { a_claim.chosen.begin(), a_claim.chosen.end() }, {} };
+		for (const auto& one : a_claim.claims) {
+			said.claims[one.chest] = { .house = one.house, .rule = one.rule, .fresh = one.fresh };
+		}
+		const auto notTaken = std::exchange(a_peer.claimsRefused, {});
+		const bool changed = houses.Say(a_peer.playerId, std::move(said), timeNow(), &a_peer.claimsRefused);
 		if (refused == 0 && houses.Refused() != 0) {
 			log(std::format("server: {} players own houses in this session, its most; player {}'s chests stay open to all (said once)", Houses::Book::MAX_OWNERS, a_peer.playerId));
 		}
 		const auto now = own();
 		for (const auto house : was) {
 			if (!now.contains(house)) {
-				housesLeft[{ a_peer.playerId, house }] = loot.Next();
+				leaves(a_peer.playerId, house);
 				chests.Lost(a_peer.playerId, house);
+			}
+		}
+		for (const auto& [chest, claim] : claimed) {
+			if (!claims().contains(chest)) {
+				leaves(a_peer.playerId, chest);
+				if (houses.Owns(a_peer.playerId, claim.house)) {
+					chests.Say(a_peer.playerId, chest, claim.house);  // it goes by its house's rule again, whatever a move of just now names
+				}
 			}
 		}
 		// A house theirs from now on: what was taken from its chests while the session didn't know that is not taken from their own
 		// copy, if their rule shuts its maker out (Houses::BeforeOwner). (Their game asks for the moves it lacks only after this word.)
+		// So with a claim of the save they are on. Not with one made just now: what others did there until then is done in their copy too.
 		std::size_t withheld = 0;
-		for (const auto house : now) {
-			if (was.contains(house)) {
-				continue;
-			}
-			const auto          left = housesLeft.find({ a_peer.playerId, house });
+		const auto  withhold = [&](std::uint32_t a_what, auto a_at) {
+			const auto          left = housesLeft.find({ a_peer.playerId, a_what });
 			Houses::BeforeOwner before;
 			withheld += loot.Withhold(a_peer.playerId, left != housesLeft.end() ? left->second : 1, [&](const Protocol::LootEntry& a_move) {
-				return a_move.spawner == 0 && (a_move.house != 0 ? a_move.house == house : chests.In(a_move.holderId, house)) && !houses.LetsIn(a_peer.playerId, a_move.playerId) &&
-				       before.Withholds(a_move);
+				return a_move.spawner == 0 && a_at(a_move) && !houses.LetsIn(a_peer.playerId, a_move.playerId, { a_move.house, a_move.holderId }) && before.Withholds(a_move);
 			});
-			if (left != housesLeft.end()) {
-				housesLeft.erase(left);
+		};
+		for (const auto house : now) {
+			if (!was.contains(house)) {
+				withhold(house, [&](const Protocol::LootEntry& a_move) { return a_move.house != 0 ? a_move.house == house : chests.In(a_move.holderId, house); });
+				housesLeft.erase(std::pair{ a_peer.playerId, house });
+			}
+		}
+		for (const auto& [chest, claim] : claims()) {
+			if (!claimed.contains(chest)) {
+				if (!claim.fresh) {
+					withhold(chest, [&](const Protocol::LootEntry& a_move) { return a_move.holderId == chest; });
+				}
+				housesLeft.erase(std::pair{ a_peer.playerId, chest });
 			}
 		}
 		if (withheld != 0) {
@@ -198,8 +233,18 @@ namespace SessionServer
 		if (changed) {
 			log(std::format("server: player {} owns {} houses, their chests' rule {} with {} chosen", a_peer.playerId, a_claim.houses.size(), static_cast<unsigned>(a_claim.rule), a_claim.chosen.size()));
 		}
-		if (houseHeld.Say(a_peer.playerId, a_claim.held) || changed) {
+		if (const auto are = claims(); are != claimed || !a_peer.claimsRefused.empty()) {
+			log(std::format("server: player {} claims {} container(s), {} refused", a_peer.playerId, are.size(), a_peer.claimsRefused.size()));
+		}
+		if (houseHeld.Say(a_peer.playerId, a_claim.held) || changed || a_peer.claimsRefused != notTaken) {
 			tellHouses();
+		}
+	}
+
+	void World::leaves(std::uint32_t a_player, std::uint32_t a_what)
+	{
+		if (housesLeft.size() < MAX_HOUSES_LEFT || housesLeft.contains({ a_player, a_what })) {
+			housesLeft[{ a_player, a_what }] = loot.Next();
 		}
 	}
 
@@ -246,6 +291,8 @@ namespace SessionServer
 			rights.closed.push_back({ house, std::move(owner) });
 		}
 		rights.held = houseHeld.All();
+		rights.claimed = houses.Claimed(a_peer.playerId);
+		rights.refused = a_peer.claimsRefused;
 		auto packet = Protocol::Encode(rights);
 		if (packet != a_peer.housesSaid) {
 			send(a_key, packet, true);
@@ -262,18 +309,21 @@ namespace SessionServer
 		}
 	}
 
-	// One the host sent away: the chests of their houses are nobody's again, until they are back and say so.
+	// One the host sent away: the chests of their houses are nobody's again, and so is what they claimed, until they are back and say so.
 	void World::forgetHouses(std::uint32_t a_player)
 	{
 		const auto owner = houses.Of(a_player);
 		if (!owner) {
 			return;
 		}
-		const auto were = owner->houses;
+		auto were = owner->houses;
+		for (const auto& [chest, claim] : owner->claims) {
+			were.insert(chest);
+		}
 		(void)houses.Say(a_player, {}, timeNow());
 		chests.Left(a_player);
-		for (const auto house : were) {
-			housesLeft[{ a_player, house }] = loot.Next();
+		for (const auto what : were) {
+			leaves(a_player, what);
 		}
 		tellHouses();
 	}

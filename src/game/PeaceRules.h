@@ -326,8 +326,8 @@ namespace PeaceRules
 
 	// Whether the game's prompt for a person is shown ("Talk"; "Pickpocket" while our player sneaks; "Search" over one that
 	// lies dead or as if dead). Never over a stand-in, whichever it is: it can't be activated, so the prompt would promise
-	// what never happens. The mod asks for no prompt there itself (a downed friend is helped up by standing beside them,
-	// DownRules::Helper), and a stand-in's name is not one. Every other person's is the game's. a_games: the game has one.
+	// what never happens. The mod's own prompt there is asked for first (Trade::Offers: something given by hand; a downed friend
+	// is helped up by standing beside them, DownRules::Helper), and a stand-in's name is not one. Every other person's is the game's. a_games: the game has one.
 	[[nodiscard]] constexpr bool ShowsPrompt(bool a_standIn, bool a_games)
 	{
 		return a_games && !a_standIn;

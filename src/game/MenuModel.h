@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/ChatRules.h"
+#include "game/ClaimRules.h"
 #include "game/MenuRows.h"
 #include "net/ModDiff.h"
 
@@ -107,6 +108,18 @@ namespace MenuModel
 		bool        book = false;     // ... whose way home is a book there, not this menu
 	};
 
+	// The container our player opened last, and who can use it (HouseChests::Last).
+	struct Chest
+	{
+		std::uint32_t    id = 0;  // 0: none to show
+		std::string      name;
+		ClaimRules::Can  can = ClaimRules::Can::kNone;
+		ClaimRules::Rule rule = ClaimRules::Rule::kEveryone;  // kSession: as the chests of our player's houses
+		bool             ourHouse = false;
+		bool             refills = false;
+		std::string      owner;  // kTheirs: whose; kBoth: who else decides
+	};
+
 	struct World
 	{
 		Role                     role = Role::kNone;
@@ -132,6 +145,8 @@ namespace MenuModel
 		std::uint32_t            duelWith = 0;     // the player ours fights (0: none)
 		std::uint32_t            duelAsks = 0;     // who asks ours for a duel
 		std::uint32_t            duelAsked = 0;    // whom ours asked
+		Chest                    chest;
+		bool                     chosenChests = false;  // a container our player claims is for the friends chosen
 		Settings::Values         settings;         // as the file has them (Config::Saved)
 		std::string              version;          // the plugin's, for the About page
 		std::string              report;           // the last bug report's file name; "" for none
@@ -169,6 +184,7 @@ namespace MenuModel
 			kSay,    // value: a line for the chat; close: the chat was opened for it alone, and is done
 			kMute,   // id: the player; or no longer
 			kHouseFriend,  // id: the player; or no longer
+			kChestRule,  // id: the container; value: its rule, as sHouses has them
 			kClose,
 			kTogether,       // host from the main menu and open the waiting room of a new game together
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
@@ -918,6 +934,10 @@ namespace MenuModel
 			if (a_id.starts_with("set:")) {
 				return ChooseSetting(*MenuRows::Find(a_id.substr(4)), a_key, a_world);
 			}
+			if (a_id == "chest") {
+				const auto next = ClaimRules::Next(a_world.chest.rule, a_world.chest.ourHouse, a_key == Key::kLeft, a_world.chest.can == ClaimRules::Can::kBoth);
+				return Command{ .kind = Command::Kind::kChestRule, .value = std::string{ Settings::HOUSE_RULES[static_cast<std::size_t>(next)] }, .id = a_world.chest.id };
+			}
 			if (!select) {
 				return std::nullopt;
 			}
@@ -1139,6 +1159,27 @@ namespace MenuModel
 			return std::nullopt;
 		}
 
+		// Who can use the container our player opened last. What can't be claimed is there as well, and says why.
+		static void ShowChest(Row& a_row, const Chest& a_chest)
+		{
+			using ClaimRules::Can;
+			constexpr std::array<std::string_view, Protocol::HOUSE_RULES> VALUES{ "value.as_my_houses", "value.everyone", "value.friends_chosen", "value.only_me" };
+			const bool theirs = a_chest.can == Can::kTheirs;
+			const bool both = a_chest.can == Can::kBoth;
+			const auto what = theirs                            ? "set.chest.theirs.what" :
+			                  both                              ? "set.chest.both.what" :
+			                  a_chest.can == Can::kQuest        ? "set.chest.quest.what" :
+			                  a_chest.can == Can::kFull         ? "set.chest.full.what" :
+			                  a_chest.refills                   ? "set.chest.refills.what" :
+			                                                      "set.chest.what";
+			a_row.label = Text::Format("set.chest", { { "item", a_chest.name } });
+			a_row.value = theirs ? a_chest.owner : Text::Get(VALUES[static_cast<std::size_t>(a_chest.rule)]);
+			a_row.what = theirs || both ? Text::Format(what, { { "name", a_chest.owner } }) : Text::Get(what);
+			a_row.enabled = a_chest.can == Can::kYes || both;
+			a_row.personal = theirs;
+			a_row.which = a_chest.id;
+		}
+
 		// What a setting is now, in the player's words.
 		[[nodiscard]] std::string Shown(const MenuRows::Row& a_row, const World& a_world) const
 		{
@@ -1317,7 +1358,7 @@ namespace MenuModel
 			case Page::kPlayer:
 				if (const auto who = std::ranges::find(a_world.others, at.player, &Player::id); who != a_world.others.end()) {
 					add("mute", "players.muted", "players.mute.what").value = Text::Get(who->muted ? "value.on" : "value.off");
-					if (a_world.settings.houses == Protocol::HouseRule::kChosen) {
+					if (a_world.settings.houses == Protocol::HouseRule::kChosen || a_world.chosenChests) {
 						add("housefriend", "players.house", "players.house.what").value = Text::Get(who->houseFriend ? "value.on" : "value.off");
 					}
 					auto& go = add("goto", "menu.goto", "menu.goto.what", a_world.inWorld && !a_world.apart);
@@ -1411,6 +1452,10 @@ namespace MenuModel
 			case Page::kSettings:
 				for (const auto& row : MenuRows::ROWS) {
 					setting(row);
+					if (row.key == "sHouses" && a_world.chest.id != 0) {
+						rows.push_back({ .id = "chest" });
+						ShowChest(rows.back(), a_world.chest);
+					}
 				}
 				add("back", "menu.back");
 				break;
