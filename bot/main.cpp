@@ -2442,7 +2442,7 @@ int main(int argc, char* argv[])
 							for (const auto& e : msg->entries) {
 								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}{}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
 											 e.itemId, e.count, e.playerId, e.stolenFrom != 0 ? std::format(" from {:08X}", e.stolenFrom) : std::string{})
-										  << (e.marks.Plain() ? std::string{} : " marked: " + MadeWords::Text(e.marks))
+										  << (e.marks.Plain() ? std::string{} : " marked: " + MadeWords::MarksText(e.marks))
 										  << std::endl;
 							}
 						}
