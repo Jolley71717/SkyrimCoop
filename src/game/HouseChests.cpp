@@ -39,6 +39,7 @@ namespace HouseChests
 
 		HouseRules::PutBook   book;
 		HouseRules::PutBook   lent;  // what our player made and put in others' houses, and the session was told of: in every game
+		std::map<std::pair<RE::FormID, std::uint64_t>, std::uint32_t> lentTaken;  // by chest and Protocol::MarkKey: what our player took out of `lent`, for a take refused
 		std::set<std::uint32_t> lentTags;  // the tags in `doubts` that are of such things
 		HouseRules::HandWatch watch;
 		bool                  touched = false;       // a move at the chest watched is not settled yet
@@ -351,7 +352,7 @@ namespace HouseChests
 				}
 				const auto there = Stacks(chest);
 				lent.Lower(id, there, false);
-				if (!closed || !LootSync::MayTell()) {
+				if (!closed || !LootSync::MayTell(id)) {
 					continue;
 				}
 				for (const auto& stack : lent.HandBack(id, there)) {
@@ -445,7 +446,7 @@ namespace HouseChests
 		};
 	}
 
-	std::uint64_t MarkOf(RE::ExtraDataList* a_list)
+	std::uint64_t MarkOf(RE::ExtraDataList* a_list, bool a_stolen)
 	{
 		HouseRules::Traits traits;
 		if (const auto text = a_list->GetExtraTextDisplayData(); text && text->IsPlayerSet() && !text->displayName.empty()) {
@@ -466,7 +467,7 @@ namespace HouseChests
 		if (const auto soul = a_list->GetByType<RE::ExtraSoul>()) {
 			traits.soul = static_cast<std::uint8_t>(soul->soul.underlying());
 		}
-		traits.stolenFrom = LootSync::StolenFrom(a_list);
+		traits.stolenFrom = a_stolen ? LootSync::StolenFrom(a_list) : 0;
 		traits.quest = a_list->HasQuestObjectAlias();
 		return HouseRules::Mark(traits);
 	}
@@ -545,6 +546,9 @@ namespace HouseChests
 			return;
 		}
 		if (a_move.kind == LootEntry::kTake) {
+			if (const auto ours = (std::min)(lent.Count(a_move.holderId, a_kind), a_move.count); ours != 0) {
+				lentTaken[{ a_move.holderId, Protocol::MarkKey(a_move.marks) }] += ours;
+			}
 			lent.Took(a_move.holderId, { a_kind, a_move.count });
 		} else if (a_move.kind == LootEntry::kPut) {
 			(void)lent.Put(a_move.holderId, { a_kind, a_move.count });  // no room: it stays shared, and isn't handed back
@@ -760,6 +764,10 @@ namespace HouseChests
 			}
 		} else if (a_answer == LootEntry::kClosed && toChest.size() < MAX_OWED) {
 			toChest.push_back({ a_move.holderId, stack });
+			if (const auto it = lentTaken.find({ a_move.holderId, Protocol::MarkKey(a_move.marks) }); !a_move.marks.Plain() && it != lentTaken.end()) {
+				(void)lent.Put(a_move.holderId, { stack.kind, (std::min)(it->second, stack.count) });  // theirs still, once it is back there
+				lentTaken.erase(it);
+			}
 		}
 	}
 
@@ -892,6 +900,7 @@ namespace HouseChests
 		book.Clear();
 		lent.Clear();
 		lentTags.clear();
+		lentTaken.clear();
 		doubts.Clear();
 		cellsSaid.clear();
 		watch.Shut();

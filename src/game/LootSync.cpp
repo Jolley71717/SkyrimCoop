@@ -51,6 +51,7 @@ namespace LootSync
 			bool              read = false;
 			bool              instance = false;
 			std::uint64_t     mark = 0;  // HouseChests::MarkOf
+			std::uint64_t     cleanMark = 0;  // ... but for whom it is stolen from
 			BodyThings::Stack stack;
 			RE::FormID        stolenFrom = 0;
 			std::optional<MarkedThings::Told> told;  // what makes it that one, as the session is told it; nothing: plain, or can't be said
@@ -490,6 +491,7 @@ namespace LootSync
 				return holder;
 			}
 			holder.runtime = FormIds::IsRuntime(a_ref->GetFormID());
+			holder.asSpawn = Horses::Named(a_ref->GetFormID());
 			if (const auto actor = a_ref->As<RE::Actor>()) {
 				holder.kind = LootRules::HolderKind::kActor;
 				holder.dead = actor->IsDead();
@@ -1274,6 +1276,10 @@ namespace LootSync
 			if (move.spawner == 0 && (FormIds::IsRuntime(move.holderId) || Horses::Named(move.holderId))) {
 				const auto actor = RE::TESForm::LookupByID<RE::Actor>(move.holderId);
 				if (const auto key = actor ? SpawnOf(actor) : std::nullopt) {
+					if (!move.marks.Plain()) {  // never said of a spawn's body (LootRules::Of): one that can't be read would spoil its batch
+						logs::warn("Loot: a thing our player made, moved at the body {:08X}, is not told", a_move.holderId);
+						return;
+					}
 					move.holderId = key->id;
 					move.spawner = key->spawner;
 					if (key->spawner != ourId) {
@@ -1372,7 +1378,9 @@ namespace LootSync
 				const auto shares = itemFacts.instance ? std::vector<LootRules::Share>{ { OwnerSaid(a_event, ref), count } } :
 				                                         stolenBook.Moved(a_event.holder, a_event.item, StolenAt(ref, item), count, a_event.take, a_event.shown);
 				for (const auto& share : shares) {
-					const HouseRules::Kind real{ a_event.item, itemFacts.instance ? a_event.moving.mark : HouseRules::Mark({ .stolenFrom = share.stolenFrom }) };
+					// As it was in the holder: a take out of its owner's own marks it stolen only on its way (OwnerSaid).
+					const auto             mark = share.stolenFrom == a_event.moving.stolenFrom ? a_event.moving.mark : a_event.moving.cleanMark;
+					const HouseRules::Kind real{ a_event.item, itemFacts.instance ? mark : HouseRules::Mark({ .stolenFrom = share.stolenFrom }) };
 					LootEntry move{ .holderId = a_event.holder, .itemId = a_event.item, .count = share.count, .stolenFrom = share.stolenFrom, .house = at.house, .kind = kind, .life = LifeOf(ref) };
 					if (told) {
 						move.itemId = told->item;
@@ -1501,7 +1509,7 @@ namespace LootSync
 				moving = outer;
 				return;
 			}
-			const Moving now{ .item = a_item->GetFormID(), .read = true, .instance = IsInstance(a_list), .mark = HouseChests::MarkOf(a_list), .stack = StackOf(a_item, a_list, 1),
+			const Moving now{ .item = a_item->GetFormID(), .read = true, .instance = IsInstance(a_list), .mark = HouseChests::MarkOf(a_list), .cleanMark = HouseChests::MarkOf(a_list, false), .stack = StackOf(a_item, a_list, 1),
 				.stolenFrom = StolenFrom(a_list), .told = MarkedThings::Read(a_item, a_list) };
 			const auto   before = std::exchange(moving, &now);
 			give[N](a_to, a_item, a_list, a_count, a_from);
@@ -2106,10 +2114,10 @@ namespace LootSync
 		return ledger.Asking();
 	}
 
-	bool MayTell()
+	bool MayTell(RE::FormID a_holder)
 	{
 		std::lock_guard guard{ stateLock };
-		return ourId != 0 && !ledger.Asking();
+		return ourId != 0 && !ledger.Asking() && !waiting.Has(a_holder);  // a friend's take that waited while the chest was far comes first
 	}
 
 	void HandedBack(const LootEntry& a_move)
@@ -2182,6 +2190,9 @@ namespace LootSync
 		}
 		// What was read is taken here, whatever comes of it: none of it is the next load's.
 		const auto saved = std::exchange(loadedMark, std::nullopt);
+		if (loadedUnread) {
+			loadedMarked.clear();  // the record they go with can't be read: the session is asked for everything, and these would be made twice
+		}
 		const auto moves = LootMarksRecord::Join(std::exchange(loadedWaiting, {}), std::exchange(loadedPlaces, {}), std::exchange(loadedMarked, {}));
 		auto       outRead = std::exchange(loadedOut, std::nullopt);
 		if (const auto marked = std::exchange(loadedOutMarked, {}); outRead) {
@@ -2459,7 +2470,7 @@ namespace LootSync
 		LootRules::NameHouses(loadedWaiting, houses);
 	}
 
-	void ReadCoSaveMarked(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length, bool a_out)
+	static void ReadMarked(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length, bool a_out)
 	{
 		std::lock_guard           guard{ stateLock };
 		auto&                     into = a_out ? loadedOutMarked : loadedMarked;
@@ -2500,6 +2511,7 @@ namespace LootSync
 				}
 				move.itemId = 0;  // ours is known by its tag, whatever became of its forms
 				move.marks = {};
+				move.back = false;
 			}
 			if (a_out) {
 				move.life = LootEntry::ANY_LIFE;  // as ReadCoSaveOut
@@ -2508,6 +2520,16 @@ namespace LootSync
 		}
 		logs::info("Co-save: {} move(s) of what players made {}{}", into.size(), a_out ? "of ours on their way" : "wait for their holder",
 			lacking ? std::format(" ({} of a plugin no longer loaded)", lacking) : "");
+	}
+
+	void ReadCoSaveMarked(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		ReadMarked(a_intf, a_version, a_length, false);
+	}
+
+	void ReadCoSaveOutMarked(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		ReadMarked(a_intf, a_version, a_length, true);
 	}
 
 	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)

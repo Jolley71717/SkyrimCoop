@@ -142,11 +142,11 @@
 193 1 once weather ask: 1 c8d7ffb4
 194 back: 1 f3ef6603
 196 back: 1 01accabc
-197 1 once loot: 3 e59e0505
+197 1 once loot: 3 fd68611e
 198 back: 1 4b002274
 200 back: 1 169c7def
 202 back: 1 22b29df6
-203 1 once ask loot: 2 2733b295
+203 1 once ask loot: 2 049d529d
 204 back: 1 c8ec60c7
 206 back: 1 aec65543
 207 1 once report drop: 1 b99b6174
@@ -445,11 +445,11 @@
 597 2 once weather ask: 1 39b69bfe
 598 back: 1 339e153e
 600 back: 1 4c398459
-601 2 once loot: 2 1fb5019b
+601 2 once loot: 2 074d5a0f
 602 back: 1 7dc2013a
 604 back: 1 0bed92bb
 606 back: 1 408ead4f
-607 2 once ask loot: 2 2869e1a6
+607 2 once ask loot: 2 d1e8d500
 608 back: 1 55af6d61
 610 back: 1 f49e0e60
 611 2 once report drop: 1 262f8ffa
@@ -745,11 +745,11 @@
 1001 3 once weather ask: 1 73547295
 1002 back: 1 89e1e369
 1004 back: 1 66b21790
-1005 3 once loot: 1 97fba37b
+1005 3 once loot: 1 c0ba3984
 1006 back: 1 9a029bad
 1008 back: 1 c207079c
 1010 back: 1 3e00b7a8
-1011 3 once ask loot: 2 cabdb94d
+1011 3 once ask loot: 2 836e36e9
 1012 back: 1 f068903d
 1014 back: 1 a72003f5
 1015 3 once report drop: 1 0a813dd6
@@ -1130,15 +1130,15 @@
 1795 2 often weather ask: 4 51c0ea2d
 1799 back: 1 f8cdca9e
 1804 back: 2 a2cb3042
-1805 2 often loot: 701 3a15c4cb
-1806 a little later: 1 9a17d4d3
-1807 a little later: 1 1da4af38
-1808 a little later: 1 09ddbb77
+1805 2 often loot: 701 ad614df0
+1806 a little later: 1 4ff62b5d
+1807 a little later: 1 8078f788
+1808 a little later: 1 af8ca8f9
 1809 back: 1 88b7b3b0
 1814 back: 2 51063b41
 1819 back: 1 7f9c41cd
-1820 2 often ask loot: 20 4ca3bca5
-1824 back: 7 e2b996c5
+1820 2 often ask loot: 20 b58218b5
+1824 back: 7 8a980e51
 1829 back: 1 af5afb75
 1830 2 often report drop: 701 599f4f5b
 1831 a little later: 1 9dcecec2
@@ -1567,15 +1567,15 @@
 2799 back: 1 5bfc0b19
 2804 back: 2 6b2c9b2a
 2809 back: 1 a7ff17d5
-2810 1 often loot: 701 045fdaab
-2811 a little later: 1 7bf8c5fc
-2812 a little later: 1 9f38b24e
-2813 a little later: 1 9910b0f6
+2810 1 often loot: 701 a0aefefa
+2811 a little later: 1 8a06b18a
+2812 a little later: 1 535c0fe6
+2813 a little later: 1 dcbfaa1f
 2814 back: 2 939fbac0
 2819 back: 1 2fb984f2
 2824 back: 2 1a5998f1
-2825 1 often ask loot: 32 f072bbfd
-2829 back: 9 df669f30
+2825 1 often ask loot: 32 f7abc0e5
+2829 back: 9 40d75cd9
 2834 back: 2 e8a58d8f
 2835 1 often report drop: 701 24536856
 2836 a little later: 1 7628ee36
@@ -1958,12 +1958,12 @@
 3529 2 often weather ask, changed: 4 e3689e2b
 3530 back: 1 ffc00d75
 3532 back: 2 d758fa91
-3533 2 often loot, changed: 635 fc044a16
+3533 2 often loot, changed: 614 b238f9e4
 3534 back: 1 d2eb3328
 3536 back: 2 7bdaed47
 3538 back: 1 c6303d17
-3539 2 often ask loot, changed: 44 d7db4df4
-3540 back: 13 14afc18b
+3539 2 often ask loot, changed: 44 87705c0d
+3540 back: 13 45a9ce83
 3542 back: 1 a4f60092
 3543 2 often report drop, changed: 674 abeefad0
 3544 back: 2 1746f37b
@@ -2269,12 +2269,12 @@
 3930 back: 1 19a8d7d5
 3932 back: 2 02414c28
 3934 back: 1 d208dfdc
-3935 1 often loot, changed: 635 b8a35ec6
+3935 1 often loot, changed: 614 0f0d7780
 3936 back: 2 0b95660a
 3938 back: 1 fc1c486c
 3940 back: 2 783e7277
-3941 1 often ask loot, changed: 56 5b8be2ce
-3942 back: 15 5b67f49f
+3941 1 often ask loot, changed: 56 cbcbf77a
+3942 back: 15 9d76725f
 3944 back: 2 69a882e1
 3945 1 often report drop, changed: 674 e9f93780
 3946 back: 1 fe7546a0
@@ -2625,11 +2625,11 @@
 4504 1 with no host weather ask: 1 c8d7ffb4
 4505 back: 1 f3ef6603
 4507 back: 1 01accabc
-4508 1 with no host loot: 3 e59e0505
+4508 1 with no host loot: 3 fd68611e
 4509 back: 1 4b002274
 4511 back: 1 169c7def
 4513 back: 1 22b29df6
-4514 1 with no host ask loot: 2 2733b295
+4514 1 with no host ask loot: 2 049d529d
 4515 back: 1 c8ec60c7
 4517 back: 1 aec65543
 4518 1 with no host report drop: 1 5f47052d

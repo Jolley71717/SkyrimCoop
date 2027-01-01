@@ -91,6 +91,7 @@ namespace LootRules
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
 		bool       spawn = false;    // ... that is a session spawn's actor here (NpcSync: ours, or a copy of a friend's)
+		bool       asSpawn = false;  // a player's own horse, which goes by a spawn's key though it is a plugin's (Horses::Named)
 		bool       follower = false;  // a player's follower in the session, or one that died as one
 	};
 
@@ -261,7 +262,7 @@ namespace LootRules
 		}
 		// Pockets and a spawn's body, which no save holds, are no place for what is a player's alone: not said there (LootEntry::marks).
 		auto item = a_item;
-		item.told = item.told && !a_pocket && !a_holder.spawn;
+		item.told = item.told && !a_pocket && !a_holder.spawn && !a_holder.asSpawn;
 		return ItemScope(item);
 	}
 

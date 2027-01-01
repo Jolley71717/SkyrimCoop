@@ -49,7 +49,8 @@ namespace HouseChests
 	// The session's move of what a player made was made at a_ref. a_ours: it is our player's own, which our world lacked.
 	void MarkedMade(RE::TESObjectREFR* a_ref, const Protocol::LootEntry& a_move, bool a_ours);
 	// What tells a stack from a plain one of its item (HouseRules::Mark). Any thread, on a list nothing else changes meanwhile.
-	[[nodiscard]] std::uint64_t MarkOf(RE::ExtraDataList* a_list);
+	// a_stolen false: leaving out whom it is stolen from.
+	[[nodiscard]] std::uint64_t MarkOf(RE::ExtraDataList* a_list, bool a_stolen = true);
 	// a_count of a kind went from our player into a_ref unseen by the menu (HouseRules::Unwatched): remembered, in a house not theirs.
 	void PutUnwatched(RE::TESObjectREFR* a_ref, const HouseRules::Stack& a_stack);
 	// Of a_there, the plain ones of an item in a_ref, how many of each kind are our player's own, and in no other game.

@@ -75,8 +75,8 @@ namespace LootSync
 
 	// Whether the session's moves this world lacks are asked for and not here yet.
 	[[nodiscard]] bool CatchingUp();
-	// Whether we are in a session and hold all it told.
-	[[nodiscard]] bool MayTell();
+	// Whether we are in a session and hold all it told of a_holder: nothing is asked for, or waits to be made there.
+	[[nodiscard]] bool MayTell(RE::FormID a_holder);
 	// What our player made came back to them out of a house's chest (LootEntry::back): the session is told.
 	void HandedBack(const Protocol::LootEntry& a_move);
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
@@ -136,7 +136,8 @@ namespace LootSync
 	// of ours on their way. Their layout and version: common/LootMarksRecord.h
 	inline constexpr std::uint32_t COSAVE_MARKED = 0x4D4C4B53;      // "SKLM"
 	inline constexpr std::uint32_t COSAVE_OUT_MARKED = 0x4E4C4B53;  // "SKLN"
-	void ReadCoSaveMarked(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length, bool a_out);
+	void ReadCoSaveMarked(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void ReadCoSaveOutMarked(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
 	inline constexpr std::uint32_t COSAVE_KEPT = 0x434B4B53;  // "SKKC"
 	inline constexpr std::uint32_t COSAVE_KEPT_VERSION = 1;

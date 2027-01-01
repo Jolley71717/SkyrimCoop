@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "FormIds.h"
+#include "Numbers.h"
 #include "game/DropRules.h"
 #include "game/DropSync.h"
 #include "game/MadeThings.h"
@@ -35,7 +36,7 @@ namespace MarkedThings
 				a_marks.health = health->health;
 			}
 			if (const auto charge = a_list->GetByType<RE::ExtraCharge>(); charge && charge->charge >= 0.0f) {
-				a_marks.charge = charge->charge;  // a staff's and a game-made enchanted weapon's too, whose enchantment is the form's own
+				a_marks.charge = Numbers::Or(charge->charge, 0.0f, "an item's charge");  // a staff's and a game-made enchanted weapon's too, whose enchantment is the form's own
 			}
 			if (const auto ench = a_list->GetByType<RE::ExtraEnchantment>(); ench && ench->enchantment) {
 				a_marks.enchantmentMax = ench->charge;
@@ -159,7 +160,7 @@ namespace MarkedThings
 		dress.health = marks.health;
 		dress.enchantment = marks.enchantment;
 		dress.enchantmentMax = marks.enchantmentMax;
-		dress.charge = marks.charge;
+		dress.charge = Numbers::Or(marks.charge, 0.0f, "an item's charge");
 		dress.poison = marks.poison;
 		dress.poisonCount = marks.poisonCount;
 		dress.soul = marks.soul;

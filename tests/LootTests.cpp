@@ -573,6 +573,10 @@ TEST("loot scope: every container and every dead actor's body shares its plain i
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .vendor = true }, GOLD, false) == Scope::kVendor);
 	CHECK(Of(CHEST, GOLD, true) == Scope::kBarter);
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .runtime = true }, GOLD, false) == Scope::kRuntimeHolder);
+	// What a player made stays theirs on their own dead horse too: its moves go by a spawn's key, which says none of it.
+	const Item made{ .kind = SWORD.kind, .instance = true, .told = true };
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .dead = true }, made, false) == Scope::kShared);
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .dead = true, .asSpawn = true }, made, false) == Scope::kInstance);
 	CHECK(Of(Holder{}, GOLD, false) == Scope::kNotHolder);
 	// Storage shares its moves (the marker leaves it alone: Judge).
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .storage = true }, GOLD, false) == Scope::kShared);
