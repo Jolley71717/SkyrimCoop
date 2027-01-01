@@ -111,3 +111,122 @@ TEST("server loot: what was taken at a house before its owner said it is theirs 
 	REQUIRE(f.To(others) == (Peers{ 1, 1 }));
 	CHECK(Protocol::PeekType(others[0].packet) == MT::kRemoteLoot);
 }
+
+namespace
+{
+	constexpr std::uint32_t BARREL = 0x0001A332;
+
+	// A plain take, or put, of two at a container of the game's data that two games have alike.
+	std::vector<std::uint8_t> AtBarrel(std::uint32_t a_tag, std::uint32_t a_house = 0, std::uint8_t a_kind = LootEntry::kTake)
+	{
+		return Protocol::Encode(Protocol::LootBatch{ .entries = { { .tag = a_tag, .holderId = BARREL, .itemId = 0xF, .count = 2, .house = a_house, .kind = a_kind } } });
+	}
+	HouseClaim Claim(HouseRule a_rule, bool a_fresh, std::vector<std::uint32_t> a_chosen = {})
+	{
+		return { .chosen = std::move(a_chosen), .claims = { { BARREL, 0, a_rule, a_fresh } } };
+	}
+	std::optional<Protocol::HouseRights> RightsOf(const std::vector<WorldFixture::Sent>& a_sent, PeerId a_player)
+	{
+		std::optional<Protocol::HouseRights> out;
+		for (const auto& one : a_sent) {
+			if (one.to == a_player && Protocol::PeekType(one.packet) == MT::kHouseRights) {
+				out = Protocol::DecodeHouseRights(one.packet);
+			}
+		}
+		return out;
+	}
+	bool Closed(const std::vector<WorldFixture::Sent>& a_sent)
+	{
+		const auto batch = a_sent.size() == 1 && Protocol::PeekType(a_sent[0].packet) == MT::kLootAnswer ? Protocol::DecodeLootBatch(a_sent[0].packet) : std::nullopt;
+		return batch && batch->entries.size() == 1 && batch->entries[0].answer == LootEntry::kClosed;
+	}
+}
+
+TEST("server loot: a container a player claims is closed to the others, whatever house a move names, and open to the friend chosen")
+{
+	WorldFixture f;
+	f.Player(2).name = "Ada";
+	Say(f, 1);
+	Say(f, 3);
+	const auto told = f.Hear(2, &World::onHouses, Protocol::Encode(Claim(HouseRule::kOwner, true)));
+	const auto thirds = RightsOf(told, 3);
+	REQUIRE(thirds);
+	CHECK((thirds->claimed == std::vector<Protocol::HouseRights::Claimed>{ { BARREL, true, false, "Ada" } }));
+	const auto owners = RightsOf(told, 2);
+	REQUIRE(owners);
+	CHECK((owners->claimed == std::vector<Protocol::HouseRights::Claimed>{ { BARREL, false, true, "" } }));
+	f.passed += 1h;
+	CHECK(Closed(f.Hear(3, &World::onLoot, AtBarrel(1))));
+	CHECK(Closed(f.Hear(3, &World::onLoot, AtBarrel(2, HOUSE))));
+	CHECK(f.world.loot.Size() == 0u);
+	CHECK(f.To(f.Hear(2, &World::onLoot, AtBarrel(3))) == (Peers{ 1, 2, 3 }));
+
+	Say(f, 2, Claim(HouseRule::kChosen, false, { 3 }));
+	f.passed += 1h;
+	CHECK(f.To(f.Hear(3, &World::onLoot, AtBarrel(4))) == (Peers{ 1, 2, 3 }));
+	CHECK(Closed(f.Hear(1, &World::onLoot, AtBarrel(5))));
+}
+
+TEST("server loot: a claim that comes second is refused with the other's name, once, and taken when theirs is given up")
+{
+	WorldFixture f;
+	f.Player(2).name = "Ada";
+	Say(f, 1);
+	Say(f, 2, Claim(HouseRule::kOwner, true));
+	const auto told = f.Hear(3, &World::onHouses, Protocol::Encode(Claim(HouseRule::kOwner, true)));
+	const auto rights = RightsOf(told, 3);
+	REQUIRE(rights);
+	CHECK((rights->refused == std::vector<Protocol::HouseRights::Refused>{ { BARREL, Protocol::HouseRights::Why::kTaken, "Ada" } }));
+	CHECK(!RightsOf(told, 2));  // none of theirs changed
+	const auto without = RightsOf(f.Hear(3, &World::onHouses, Protocol::Encode(HouseClaim{})), 3);
+	REQUIRE(without);
+	CHECK(without->refused.empty());
+	Say(f, 2);
+	const auto taken = RightsOf(f.Hear(3, &World::onHouses, Protocol::Encode(Claim(HouseRule::kOwner, true))), 3);
+	REQUIRE(taken);
+	CHECK(taken->refused.empty());
+	CHECK((taken->claimed == std::vector<Protocol::HouseRights::Claimed>{ { BARREL, false, true, "" } }));
+}
+
+TEST("server loot: a claim of the save loaded keeps what others took there before out of its owner's catch-up, and one made just now does not")
+{
+	for (const bool fresh : { false, true }) {
+		WorldFixture f;
+		Say(f, 1);
+		Say(f, 3);
+		REQUIRE(f.To(f.Hear(3, &World::onLoot, AtBarrel(1))) == (Peers{ 1, 3 }));
+		Say(f, 2, Claim(HouseRule::kOwner, fresh));
+		const auto caughtUp = f.Hear(2, &World::onAskLoot, Ask(1));
+		CHECK(f.To(caughtUp) == (fresh ? Peers{ 2, 2 } : Peers{ 2 }));
+	}
+}
+
+TEST("server loot: on a save of before the claim the container is everybody's again, and back on the later one their copy has lost nothing")
+{
+	WorldFixture f;
+	Say(f, 1);
+	Say(f, 3);
+	Say(f, 2, Claim(HouseRule::kOwner, true));
+	Say(f, 2);  // the older save
+	f.passed += 1h;
+	REQUIRE(f.To(f.Hear(3, &World::onLoot, AtBarrel(1))) == (Peers{ 1, 2, 3 }));
+	Say(f, 2, Claim(HouseRule::kOwner, false));
+	const auto caughtUp = f.Hear(2, &World::onAskLoot, Ask(1));
+	REQUIRE(f.To(caughtUp) == Peers{ 2 });
+	CHECK(Protocol::PeekType(caughtUp[0].packet) == MT::kLootCaughtUp);
+}
+
+TEST("server loot: what one claims is theirs after they left, and everybody's once the host sent them away")
+{
+	WorldFixture f;
+	Say(f, 1);
+	Say(f, 3);
+	Say(f, 2, Claim(HouseRule::kOwner, true));
+	f.passed += 1h;
+	f.Player(2).joined = false;
+	CHECK(Closed(f.Hear(3, &World::onLoot, AtBarrel(1))));
+	f.world.forgetHouses(2);
+	f.passed += 1h;
+	(void)f.Out();
+	CHECK(f.To(f.Hear(3, &World::onLoot, AtBarrel(2))) == (Peers{ 1, 3 }));
+}

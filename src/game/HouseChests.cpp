@@ -64,6 +64,8 @@ namespace HouseChests
 		std::vector<Owed>     toPlayer;
 		std::vector<Owed>     toChest;
 		std::set<RE::FormID>  unplacedSaid;
+		RE::FormID            lastOpened = 0;  // the container our player's menu was up on last, in this world: what Last is about
+		bool                  fullSaid = false;
 		Clock::time_point     nextLook{};
 		Clock::time_point     nextRead{};
 
@@ -104,19 +106,60 @@ namespace HouseChests
 			return base && base->Is(RE::FormType::Container) ? ref : nullptr;
 		}
 
-		// The house a chest is in, 0 for one a game made as it ran (no other has it) and for anything but a container. All here ask this
-		// one, so one that no rule is to be for is left out here, and nowhere else.
+		// The house a chest is in, 0 for one a game made as it ran (no other has it) and for anything but a container.
 		RE::FormID HouseOf(RE::FormID a_chest)
 		{
 			return FormIds::IsRuntime(a_chest) ? 0 : Houses::Of(Chest(a_chest));
+		}
+
+		// Whose rule is asked there (Houses::Space). All here ask this one, so one that no rule is to be for is left out here, and nowhere else.
+		RE::FormID SpaceOf(RE::FormID a_chest)
+		{
+			const auto chest = FormIds::IsRuntime(a_chest) ? nullptr : Chest(a_chest);
+			return chest ? Houses::Space(a_chest, chest) : 0;
+		}
+
+		// Whether what our player puts there is to be remembered: a container that may close to them (HouseRules::Placed), and none in
+		// their own house. One they claim elsewhere is: they may give it up, and another may claim it then.
+		bool Remembering(RE::FormID a_chest)
+		{
+			const auto house = HouseOf(a_chest);
+			return HouseRules::Placed({ .container = Chest(a_chest) != nullptr, .runtime = FormIds::IsRuntime(a_chest), .house = house != 0, .keepsOwn = house == 0 && LootSync::KeepsOwnThings(a_chest) }) &&
+			       !Houses::Ours(house);
+		}
+
+		// Whether a menu there is watched, for what our player's hand moves that no event names whole (HandWatch): our own house's too.
+		bool Watches(RE::FormID a_chest) { return HouseOf(a_chest) != 0 || Remembering(a_chest); }
+
+		// Something a quest holds lies in our game's copy, which no session shares: read off what the container has, nothing rolled for it.
+		bool HoldsQuestThing(RE::FormID a_chest)
+		{
+			const auto chest = Chest(a_chest);
+			const auto extra = chest ? chest->extraList.GetByType<RE::ExtraContainerChanges>() : nullptr;
+			if (!extra || !extra->changes || !extra->changes->entryList) {
+				return false;
+			}
+			for (const auto entry : *extra->changes->entryList) {
+				if (entry && entry->IsQuestObject()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Whether a chest closed to our player is open all the same: a quest needs it, or, at one another player claimed, has a thing
+		// of it in there. (A house had its owner before; a claim comes on a container that anybody's quest may have used.)
+		bool NeededOpen(RE::FormID a_chest)
+		{
+			return Houses::Held(a_chest) || (SpaceOf(a_chest) == a_chest && HoldsQuestThing(a_chest));
 		}
 
 		// Whether a chest is closed to our player, and whose it is. One a quest needs is open, but what is moved there stays our game's
 		// own as at any closed one (At), so its owner's copy keeps everything; the book gives ours back once it closes.
 		std::optional<std::string> Closed(RE::FormID a_chest)
 		{
-			auto owner = Houses::ClosedBy(HouseOf(a_chest));
-			return owner && !Houses::Held(a_chest) ? std::move(owner) : std::nullopt;
+			auto owner = Houses::ClosedBy(SpaceOf(a_chest));
+			return owner && !NeededOpen(a_chest) ? std::move(owner) : std::nullopt;
 		}
 
 		bool Loaded(RE::TESObjectREFR* a_ref)
@@ -239,6 +282,12 @@ namespace HouseChests
 
 		void Remember(RE::FormID a_chest, const Stack& a_stack)
 		{
+			if (!HouseRules::Room(SpaceOf(a_chest) != 0, book.Size())) {
+				if (!std::exchange(fullSaid, true)) {
+					logs::warn("Houses: {} kinds of our player's things are remembered: what they put into containers outside houses is not, from now", book.Size());
+				}
+				return;
+			}
 			++counts.remembered;
 			if (!book.Put(a_chest, a_stack) && toPlayer.size() < MAX_OWED) {
 				toPlayer.push_back({ a_chest, a_stack });
@@ -265,14 +314,14 @@ namespace HouseChests
 		// The chest closed to our player as its menu is up: shut, once. What they moved until then is still told (Settle).
 		void ShutMenu(RE::FormID a_open)
 		{
-			if (a_open != 0 && watch.Chest() == 0 && !LootSync::MenuUnread() && HouseOf(a_open) != 0) {
+			if (a_open != 0 && watch.Chest() == 0 && !LootSync::MenuUnread() && Watches(a_open)) {
 				HouseChests::Opened(a_open);  // the open event named no chest, the menu does now: judged from the next frame
 				return;
 			}
 			if (a_open == 0 || shutAsked) {
 				return;
 			}
-			const HouseRules::MenuFacts facts{ .closedThen = openedClosed, .heldThen = openedHeld, .closedNow = Houses::ClosedBy(HouseOf(a_open)).has_value(), .heldNow = Houses::Held(a_open),
+			const HouseRules::MenuFacts facts{ .closedThen = openedClosed, .heldThen = openedHeld, .closedNow = Houses::ClosedBy(SpaceOf(a_open)).has_value(), .heldNow = NeededOpen(a_open),
 				.unread = watch.Chest() != a_open || LootSync::MenuUnread() };
 			if (!HouseRules::ShutsMenu(facts) || !LootSync::MenuOpenOn(a_open)) {
 				return;
@@ -305,7 +354,7 @@ namespace HouseChests
 			pay(toPlayer, false);
 		}
 
-		// Our player's own things in the chests of houses not theirs: handed back from a closed one, and in every one the book
+		// Our player's own things in containers that are in no house of theirs: handed back from a closed one, and in every one the book
 		// kept to what is really there.
 		void LookAtChests(RE::FormID a_open, bool a_readAll)
 		{
@@ -316,8 +365,7 @@ namespace HouseChests
 				if (!chest || id == a_open || !Loaded(chest)) {
 					continue;
 				}
-				const auto house = HouseOf(id);
-				if (Houses::Ours(house)) {
+				if (Houses::Ours(HouseOf(id))) {
 					logs::info("Houses: {:08X} is our player's own chest now; nothing in it is to come back", id);
 					book.Forget(id);
 					continue;
@@ -445,13 +493,14 @@ namespace HouseChests
 				if (a_target && a_activator && a_activator->GetFormID() == PLAYER_REF) {
 					if (const auto owner = Closed(a_target->GetFormID()); owner && Pressed(a_target)) {
 						++refusedPresses;
-						RE::SendHUDMessage::ShowHUDMessage(Text::Format("notice.house_closed", { { "name", *owner } }).c_str());
+						const bool claimed = SpaceOf(a_target->GetFormID()) == a_target->GetFormID();
+						RE::SendHUDMessage::ShowHUDMessage(Text::Format(claimed ? "notice.chest_closed" : "notice.house_closed", { { "name", *owner } }).c_str());
 						return false;
 					}
-					if (Houses::ClosedBy(HouseOf(a_target->GetFormID()))) {
+					if (Houses::ClosedBy(SpaceOf(a_target->GetFormID()))) {
 						const bool opens = Original(a_this, a_target, a_activator, a_arg3, a_object, a_count);
-						logs::info("Houses: the chest {:08X} of a house closed to our player is used for them ({}): the game {}", a_target->GetFormID(),
-							Houses::Held(a_target->GetFormID()) ? "a quest needs it" : "not their own press", opens ? "opens it" : "refuses");
+						logs::info("Houses: the chest {:08X}, closed to our player, is used for them ({}): the game {}", a_target->GetFormID(),
+							NeededOpen(a_target->GetFormID()) ? "a quest needs it" : "not their own press", opens ? "opens it" : "refuses");
 						return opens;
 					}
 				}
@@ -526,15 +575,18 @@ namespace HouseChests
 	void Opened(RE::FormID a_chest)
 	{
 		const auto chest = Chest(a_chest);
-		const auto house = HouseOf(a_chest);
-		openedClosed = Houses::ClosedBy(house).has_value();
-		openedHeld = openedClosed && Houses::Held(a_chest);
+		openedClosed = Houses::ClosedBy(SpaceOf(a_chest)).has_value();
+		openedHeld = openedClosed && NeededOpen(a_chest);
 		if (openedClosed) {
-			logs::info("Houses: the menu of {:08X} is up, its house closed to our player{}", a_chest, openedHeld ? ", for a quest needs it" : "");
+			logs::info("Houses: the menu of {:08X} is up, closed to our player{}", a_chest, openedHeld ? ", for a quest needs it" : "");
+		}
+		if (chest && !FormIds::IsRuntime(a_chest) && !LootSync::KeepsOwnThings(a_chest)) {
+			lastOpened = a_chest;
+			Houses::AskOf(a_chest);
 		}
 		shutAsked = false;
 		touched = false;
-		if (chest && house != 0) {
+		if (chest && Watches(a_chest)) {
 			watch.Opened(a_chest, Stacks(chest));
 		} else {
 			watch.Shut();
@@ -548,8 +600,9 @@ namespace HouseChests
 
 	Where At(RE::TESObjectREFR* a_ref, bool a_byHand)
 	{
-		const auto house = a_ref ? HouseOf(a_ref->GetFormID()) : 0;
-		return { house, house == 0 || (a_byHand && !openedClosed) || !Houses::ClosedBy(house) };
+		const auto id = a_ref ? a_ref->GetFormID() : 0;
+		const auto space = SpaceOf(id);
+		return { HouseOf(id), space == 0 || (a_byHand && !openedClosed) || !Houses::ClosedBy(space) };
 	}
 
 	void Reported(const LootEntry& a_move, const Kind& a_kind)
@@ -557,7 +610,7 @@ namespace HouseChests
 		if (watch.Chest() == a_move.holderId && (a_move.kind == LootEntry::kPut || a_move.kind == LootEntry::kTake)) {
 			watch.Reported({ a_kind, a_move.count }, a_move.kind == LootEntry::kTake);
 		}
-		if (a_move.house == 0 || a_move.marks.Plain() || Houses::Ours(a_move.house)) {
+		if (a_move.marks.Plain() || !Remembering(a_move.holderId)) {
 			return;
 		}
 		if (a_move.kind == LootEntry::kTake) {
@@ -573,7 +626,7 @@ namespace HouseChests
 	std::uint32_t OwnAt(RE::TESObjectREFR* a_ref, const Kind& a_kind, bool a_doubts)
 	{
 		const auto id = a_ref ? a_ref->GetFormID() : 0;
-		if (!remembers || HouseOf(id) == 0) {
+		if (!remembers || !Watches(id)) {
 			return 0;
 		}
 		const auto own = std::int64_t{ book.Count(id, a_kind) } - (a_doubts ? 0 : doubts.Count(id, a_kind));
@@ -583,8 +636,7 @@ namespace HouseChests
 	std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, const Kind& a_kind, std::uint32_t a_count)
 	{
 		const auto id = a_ref ? a_ref->GetFormID() : 0;
-		const auto house = remembers ? HouseOf(id) : 0;
-		if (house == 0 || Houses::Ours(house)) {
+		if (!remembers || !Remembering(id)) {
 			return 0;
 		}
 		const auto own = book.TookOwn(id, { a_kind, a_count }, static_cast<std::int64_t>(CountOf(a_ref, a_kind)));
@@ -601,11 +653,11 @@ namespace HouseChests
 			return;
 		}
 		if (const auto chest = std::exchange(touched, false) ? Chest(id) : nullptr) {
-			const bool ours = Houses::Ours(HouseOf(id));
+			const bool remembered = Remembering(id);
 			for (const auto& change : watch.Settle(Stacks(chest))) {
 				if (change.take) {
 					book.Took(id, change.stack);
-				} else if (HouseRules::Remembers(true, ours, false)) {
+				} else if (remembered) {
 					Remember(id, change.stack);
 				}
 			}
@@ -627,14 +679,13 @@ namespace HouseChests
 			return true;
 		}
 		const auto house = a_ref ? HouseOf(a_ref->GetFormID()) : 0;
-		return HouseRules::MayBeMade(house, Houses::Ours(house), a_move.house, Houses::LetsIn(a_move.playerId));
+		return HouseRules::MayBeMade(house, Houses::Ours(house), a_move.house, Houses::LetsIn(a_move.playerId, a_move.holderId));
 	}
 
 	void MarkedMade(RE::TESObjectREFR* a_ref, const LootEntry& a_move, bool a_ours)
 	{
 		const auto id = a_ref->GetFormID();
-		const auto house = HouseOf(id);
-		if (house == 0 || Houses::Ours(house)) {
+		if (!Remembering(id)) {
 			return;
 		}
 		if (a_ours && a_move.kind == LootEntry::kPut) {
@@ -649,7 +700,7 @@ namespace HouseChests
 	{
 		HouseRules::ByOwner kept;
 		const auto          id = a_ref ? a_ref->GetFormID() : 0;
-		if (remembers && HouseOf(id) != 0) {
+		if (remembers && Watches(id)) {
 			for (const auto& [from, there] : a_there) {
 				kept[from] = OwnAt(a_ref, { a_item, HouseRules::Mark({ .stolenFrom = from }) }, a_doubts);
 			}
@@ -660,8 +711,7 @@ namespace HouseChests
 	void PutUnwatched(RE::TESObjectREFR* a_ref, const Stack& a_stack)
 	{
 		const auto id = a_ref ? a_ref->GetFormID() : 0;
-		const auto house = HouseOf(id);
-		if (a_stack.count != 0 && HouseRules::Remembers(house != 0, Houses::Ours(house), false)) {
+		if (a_stack.count != 0 && Remembering(id)) {
 			logs::info("Houses: {} x {:08X} put into {:08X} by no hand in its menu: remembered as our player's", a_stack.count, a_stack.kind.item, id);
 			Remember(id, a_stack);
 			if (watch.Chest() == id) {
@@ -675,7 +725,9 @@ namespace HouseChests
 	{
 		std::size_t count = 0;
 		for (const auto& move : a_moves) {
-			if (move.kind != LootEntry::kPut || move.undo || move.house == 0 || Houses::Ours(move.house)) {
+			// One in no house is known by the container itself; not in memory yet (a load), it may be one, and what is no container is left out later.
+			const bool placed = move.house != 0 || (move.spawner == 0 && !FormIds::IsRuntime(move.holderId) && (Remembering(move.holderId) || !RE::TESForm::LookupByID(move.holderId)));
+			if (move.kind != LootEntry::kPut || move.undo || !HouseRules::Remembers(placed, Houses::Ours(move.house), false)) {
 				continue;
 			}
 			const auto kind = RealKind(move, Chest(move.holderId));
@@ -760,7 +812,9 @@ namespace HouseChests
 
 	void NotTaken(const LootEntry& a_move, std::uint8_t a_answer)
 	{
-		if (a_move.house == 0 || a_move.undo || (a_move.kind != LootEntry::kPut && a_move.kind != LootEntry::kTake)) {
+		// In no house: a container somebody claimed just now, or one that may be claimed later (what it refused is this game's alone there).
+		const bool placed = a_move.house != 0 || (a_move.spawner == 0 && Remembering(a_move.holderId));
+		if ((!placed && a_answer != LootEntry::kClosed) || a_move.undo || (a_move.kind != LootEntry::kPut && a_move.kind != LootEntry::kTake)) {
 			return;
 		}
 		const auto ours = TakeAnswered(a_move);
@@ -776,7 +830,7 @@ namespace HouseChests
 			if (!a_move.marks.Plain()) {
 				lent.Took(a_move.holderId, stack);
 			}
-			if (HouseRules::Remembers(true, Houses::Ours(a_move.house), false)) {
+			if (HouseRules::Remembers(placed, Houses::Ours(a_move.house), false)) {
 				Remember(a_move.holderId, stack);
 			}
 		} else if (a_answer == LootEntry::kClosed && toChest.size() < MAX_OWED) {
@@ -790,6 +844,57 @@ namespace HouseChests
 	bool GivingBack()
 	{
 		return givingBack;
+	}
+
+	ForMenu Last()
+	{
+		const auto chest = Chest(lastOpened);
+		if (!chest) {
+			return {};
+		}
+		const auto  house = HouseOf(lastOpened);
+		const auto  claim = Houses::ClaimOf(lastOpened, house);
+		const auto  closed = Houses::ClosedBy(SpaceOf(lastOpened));
+		const char* name = chest->GetDisplayFullName();
+		ForMenu     out{ .name = name ? name : "", .ourHouse = claim.ourHouse };
+		out.can = ClaimRules::MayClaim({ .there = !out.name.empty(), .shared = !LootSync::KeepsOwnThings(lastOpened), .ours = claim.rule.has_value(), .held = claim.held, .closed = closed.has_value(),
+			.others = claim.others && !claim.ourHouse, .full = claim.full });
+		out.chest = out.can != ClaimRules::Can::kNone ? lastOpened : 0;
+		out.rule = claim.rule.value_or(claim.ourHouse ? ClaimRules::Rule::kSession : ClaimRules::Rule::kEveryone);
+		out.owner = claim.others ? *claim.others : closed.value_or("");
+		// A container's flag 2 is "respawns": the engine asks it of a reference in +2F3830 (SE +2991B0), as it fills one anew.
+		// engine-direct: that function reads the same byte of the same record, and asks first whether the cell is the player's own.
+		const auto base = chest->GetBaseObject()->As<RE::TESObjectCONT>();
+		out.refills = base && base->data.flags.any(RE::CONT_DATA::Flag::kRespawn) && !claim.ourHouse;
+		return out;
+	}
+
+	std::optional<Text::Note> Claim(RE::FormID a_chest, ClaimRules::Rule a_rule)
+	{
+		const auto last = Last();  // judged anew: the menu's page may be a moment old
+		if (last.chest == 0 || last.chest != a_chest || last.can != ClaimRules::Can::kYes) {
+			return std::nullopt;
+		}
+		const bool first = last.rule == ClaimRules::Rule::kEveryone || last.rule == ClaimRules::Rule::kSession;
+		if (!Houses::SetClaim(a_chest, HouseOf(a_chest), a_rule)) {
+			return Text::Note{ "notice.chest_full", { { "item", last.name } } };
+		}
+		return first && last.refills ? std::optional{ Text::Note{ "notice.chest_refills", { { "item", last.name } } } } : std::nullopt;
+	}
+
+	Text::Note NotClaimed(const Protocol::HouseRights::Refused& a_refused)
+	{
+		const auto        chest = Chest(a_refused.chest);
+		const char*       said = chest ? chest->GetDisplayFullName() : nullptr;
+		const std::string name = said ? said : "";
+		switch (a_refused.why) {
+		case Protocol::HouseRights::Why::kTaken:
+			return Text::Note{ "notice.chest_taken", { { "name", a_refused.owner }, { "item", name } } };
+		case Protocol::HouseRights::Why::kHouse:
+			return Text::Note{ "notice.chest_in_house", { { "name", a_refused.owner }, { "item", name } } };
+		default:
+			return Text::Note{ "notice.chest_full", { { "item", name } } };
+		}
 	}
 
 	void Moved(RE::FormID a_from, RE::FormID a_to, RE::FormID a_item, std::uint32_t a_count)
@@ -924,6 +1029,8 @@ namespace HouseChests
 		toPlayer.clear();
 		toChest.clear();
 		unplacedSaid.clear();
+		lastOpened = 0;
+		fullSaid = false;
 		remembers = false;
 		std::lock_guard guard{ movedLock };
 		moved.clear();
@@ -931,7 +1038,7 @@ namespace HouseChests
 
 	std::string Describe()
 	{
-		return std::format("{} | remembered={} chests={} doubts={} owed={}/{} refused={} shut={} put={} handedBack={} putBack={} lent={}", Houses::Describe(), book.Size(), book.Chests().size(), doubts.Size(), toPlayer.size(),
-			toChest.size(), refusedPresses.load(), counts.shut, counts.remembered, counts.handedBack, counts.putBack, lent.Size());
+		return std::format("{} | remembered={} chests={} doubts={} owed={}/{} refused={} shut={} put={} handedBack={} putBack={} last={:08X} lent={}", Houses::Describe(), book.Size(), book.Chests().size(), doubts.Size(), toPlayer.size(),
+			toChest.size(), refusedPresses.load(), counts.shut, counts.remembered, counts.handedBack, counts.putBack, lastOpened, lent.Size());
 	}
 }

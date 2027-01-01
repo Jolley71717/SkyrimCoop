@@ -347,19 +347,23 @@ TEST("form translate: the houses a player owns, those closed to them, and the co
 {
 	const TwoGames             g;
 	// B.esp is 03 in the host's game and the session, 01 in the guest's.
-	const Protocol::HouseClaim claim{ { 0x01000900 }, Protocol::HouseRule::kChosen, { 2 }, { 0x01000901, 0x0001A332 } };
+	const Protocol::HouseClaim claim{ { 0x01000900 }, Protocol::HouseRule::kChosen, { 2 }, { 0x01000901, 0x0001A332 }, { { 0x01000903, 0x01000900, Protocol::HouseRule::kOwner, true } } };
 	const auto                 sent = Protocol::DecodeHouseClaim(Through(g.guestEdge, Way::kToSession, Protocol::Encode(claim)));
 	REQUIRE(sent);
 	CHECK((sent->houses == std::vector<std::uint32_t>{ 0x03000900 }));
 	CHECK((sent->held == std::vector<std::uint32_t>{ 0x03000901, 0x0001A332 }));
+	CHECK((sent->claims == std::vector<Protocol::ChestClaim>{ { 0x03000903, 0x03000900, Protocol::HouseRule::kOwner, true } }));
 	const auto chests = Protocol::DecodeHouseChestList(Through(g.guestEdge, Way::kToSession, Protocol::Encode(Protocol::HouseChestList{ 0x01000900, { 0x01000902 } })));
 	REQUIRE(chests);
 	CHECK((*chests == Protocol::HouseChestList{ 0x03000900, { 0x03000902 } }));
-	const Protocol::HouseRights rights{ .closed = { { 0x03000900, "Ada" } }, .held = sent->held };
+	const Protocol::HouseRights rights{ .closed = { { 0x03000900, "Ada" } }, .held = sent->held, .claimed = { { 0x03000903, true, false, "Ada" } },
+		.refused = { { 0x03000904, Protocol::HouseRights::Why::kHouse, "Ada" } } };
 	const auto                  read = Protocol::DecodeHouseRights(Through(g.guestEdge, Way::kToLocal, Protocol::Encode(rights)));
 	REQUIRE(read);
 	CHECK((read->closed == std::vector<Protocol::HouseRights::Closed>{ { 0x01000900, "Ada" } }));
 	CHECK((read->held == claim.held));
+	CHECK((read->claimed == std::vector<Protocol::HouseRights::Claimed>{ { 0x01000903, true, false, "Ada" } }));
+	CHECK((read->refused == std::vector<Protocol::HouseRights::Refused>{ { 0x01000904, Protocol::HouseRights::Why::kHouse, "Ada" } }));
 }
 
 TEST("form translate: a plugin's form is named by file name and local id, the same form in every load order that has it")

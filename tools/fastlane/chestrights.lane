@@ -1,0 +1,215 @@
+# Who may use a container of any place (docs/DESIGN.md, "A chest of one's own"): a claim, from both ends.
+#
+# CLAIM    A container a friend claims stays shut to our player with a line that says whose it is, and opens when the friend lets
+#          everyone again. One our player claims in the menu is closed to the friend: what they take there comes back to them. It opens
+#          to the friend once they are chosen. The claim is in the save, and a save of before has none. What our player made comes back
+#          to them, once, as a friend claims the container it lies in.
+# COVERS   src/game/ClaimRules.h, Houses.cpp, HouseChests.cpp, MenuModel.h (the row "chest"), HouseBook.h and Loot.cpp on the server.
+# ENGINE   `loot` has the container whose menu is up (`menu=`), `loot inv` and `loot marks` what it really holds. The dev line `house`
+#          has what our player claims (`claims=`), what others do (`claimed=`), and the container opened last (`last=`).
+# SCENE    Our player in Riverwood's inn, which is nobody's house, before its wardrobe, and a friend; then in Breezehome, theirs.
+# HAPPENED The refused press counts (`refused=`), and the same press opens the same container once the claim is given up.
+# ELSE     A press that missed opens nothing either: `press` goes only when the crosshair is on the thing.
+# BREAK    Never run yet, so never seen to fail; the rules have unit tests (tests/ClaimTests.cpp, ServerLootTests.cpp).
+# BACK     It writes and loads saves of its own (SkyrimCoopLaneRightsNone, SkyrimCoopLaneRights), empties our player's bag, the wardrobe
+#          and a chest, and gives a house to our player and back: load another save after the lane.
+#
+#   tools\fastlane\fastlane.ps1 chestrights
+# Stand anywhere: the lane jumps into the inn. About eight minutes.
+title a container of one's own: a friend's claim, ours from the menu, a save with it and one without
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- scene: no player's house
+wait 6
+expect engine 14 3d == 1 60 -- scene: our player is in it
+wait 3
+dev house
+expect reply ' here=00000000 .* claims=none .*claimed=none ' -- scene: nobody claims anything
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe'
+dev console $CHEST.removeallitems
+dev console $CHEST.additem 1397E 5 -- scene: five plain iron daggers in it
+dev console player.removeallitems
+wait 1
+dev loot inv $CHEST
+expect reply '0001397E:5:' -- scene
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+bot friend --live 1 --relative 1 --at 0,150,0 --speed 0 --seconds 720 -- scene: a friend
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until bot:friend 'chests claimed=none refused=none' 5
+dev pathto $CHEST 0.6 70 15 -- scene: our player walks to it
+wait 16
+
+# A friend's claim: the press is refused with their name, and opens it once they let everyone.
+step theirs
+need game
+tell bot:friend house claim $CHEST owner
+wait until game 'Houses: .* claimed=$CHEST' 5 -- happened: our game has the word
+dev house
+expect reply ' claimed=$CHEST ' -- happened
+set BEFORE 'house' ' refused=([0-9]+) '
+aim $CHEST 10
+press $CHEST pad button a
+wait 4
+dev house
+expect reply ' refused=(?!$BEFORE )[1-9][0-9]* ' -- happened: the press came, and was refused
+dev loot
+expect reply ' menu=00000000 ' -- check: it stays shut
+tell bot:friend house claim $CHEST everyone -- they give it up
+wait 2
+dev house
+expect reply ' claimed=none ' -- happened
+aim $CHEST 10
+press $CHEST pad button a
+wait 2
+dev loot
+expect reply ' menu=$CHEST ' -- check: the same press opens it now
+dev pad button b
+wait 2
+dev loot
+expect reply ' menu=00000000 ' -- scene: shut again
+
+# Ours, from the menu: the friend's take is refused, until they are one of the friends we choose.
+step ours
+need game
+dev console save SkyrimCoopLaneRightsNone -- scene: a save of before the claim
+wait until game 'Save: saving .SkyrimCoopLaneRightsNone' 10
+wait 5
+dev house
+expect reply ' last=$CHEST ' -- scene: the one the menu is about
+dev menu open
+wait 1
+dev menu press to:settings select
+expect reply 'chest:Everyone' -- check: the row is there
+dev menu press to:chest select
+expect reply 'chest:Friends I choose'
+dev menu press select
+expect reply 'chest:Only me' -- check
+wait until bot:friend 'chests claimed=$CHEST:closed' 8 -- check: their game is told it is closed to them
+wait 12 -- a move of just before a claim still counts, for ten seconds
+tell bot:friend take $CHEST 1397E 2
+wait until bot:friend 'loot not taken, closed: $CHEST take 0001397E x2' 8 -- check: it goes back to them
+dev loot inv $CHEST
+expect reply '0001397E:5:' -- check: our copy has all five (engine inventory)
+dev menu press left
+expect reply 'chest:Friends I choose'
+dev menu close
+wait 1
+dev menu open
+wait 1
+dev menu press to:players select
+dev menu press to:player:$FRIEND select
+expect reply 'page=player .*housefriend:Off' -- check: the switch is there
+dev menu press to:housefriend select
+expect reply 'housefriend:On'
+wait until bot:friend 'chests claimed=$CHEST:open' 8 -- check: chosen, and told so
+dev menu close
+wait 1
+tell bot:friend take $CHEST 1397E 2
+wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10 -- happened
+wait 1
+dev loot inv $CHEST
+expect reply '0001397E:3:' -- check: two went (engine inventory)
+
+# The claim is the save's: one of before has none, and the later one has it again.
+step saves
+need game
+dev console save SkyrimCoopLaneRights
+wait until game 'Save: saving .SkyrimCoopLaneRights' 10
+wait 5
+dev console load SkyrimCoopLaneRightsNone
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev house
+expect reply ' here=00000000 .* claims=none .*claimed=none ' -- check: no claim in the older save
+wait until bot:friend 'chests claimed=none refused=none' 15 -- check: and everybody's again in the session
+dev console load SkyrimCoopLaneRights
+wait until game 'Co-save: our player claims 1 container.s.' 60 -- check
+expect engine 14 3d == 1 60
+wait 5
+dev house
+expect reply ' claims=$CHEST ' -- check: the later save has it
+tell bot:friend house claim $CHEST owner
+wait until bot:friend 'refused=$CHEST:0' 8 -- check: and theirs comes second: refused
+tell bot:friend house claim none
+dev pad stick l 0 0 100 -- a load unplugs the virtual pad
+
+# What our player made lies in it when a friend claims it: it comes back, once, and the plain ones stay.
+step made
+need game
+dev console coc RiverwoodSleepingGiantInn -- scene
+wait 6
+expect engine 14 3d == 1 60
+dev pathto $CHEST 0.6 70 15
+wait 16
+aim $CHEST 10
+press $CHEST pad button a -- the menu is about the container opened last in this world
+wait 2
+dev loot
+expect reply ' menu=$CHEST ' -- scene: ours opens to us
+dev pad button b
+wait 2
+dev menu open
+wait 1
+dev menu press to:settings select
+dev menu press to:chest left
+expect reply 'chest:Everyone' -- check: given up
+dev menu close
+wait 2
+dev house
+expect reply ' claims=none ' -- happened
+set ME 'session status' ' player=([0-9]+)'
+dev drops enchant 1397E 45D58 1 -- scene: a dagger our player enchanted
+wait 3
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 ' -- scene: our player has it
+dev loot put $CHEST 1397E 1 marked
+expect reply '^put 1 marked ' -- scene
+wait until bot:friend 'loot $CHEST put 0001397E x1 player $ME marked: ' 10 -- happened: it is in every copy
+tell bot:friend house claim $CHEST owner
+wait until game 'Houses: 1 x 0001397E our player made handed back from $CHEST' 10 -- check
+wait until bot:friend 'loot $CHEST take 0001397E x1 player $ME marked: ' 10 -- check: the friend's copy loses it
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 ' -- check: ours again, and once (engine inventory)
+dev loot marks $CHEST 1397E
+expect reply '^count=[1-9][0-9]* marked=0' -- check: the plain ones stay
+
+# In our own house: a chest of its own rule, and the house by its own.
+step house
+need game
+tell bot:friend house claim none
+dev console coc WhiterunBreezehome -- scene
+wait 5
+expect engine 14 3d == 1 60
+dev console setcellownership WhiterunBreezehome 00000DB1 -- scene: our player bought it: the cell is their faction's, as the purchase has it
+wait 5 -- ours are read every three seconds
+dev house
+expect reply ' here=0001F86F mine=[^ ]*0001F86F[^ ]* ' -- scene: ours
+place 14 -241 -166 319 157 -- scene: our player before the chest
+aim 000F3922 10
+press 000F3922 pad button a
+wait 2
+dev loot
+expect reply ' menu=000F3922 ' -- scene
+dev pad button b
+wait 2
+dev menu open
+wait 1
+dev menu press to:settings select
+expect reply 'chest:As in my other chests' -- check: no rule of its own yet
+dev menu press to:chest left
+expect reply 'chest:Only me' -- check
+wait until bot:friend 'houses closed=none' 8 -- check: the house is as open as it was
+wait until bot:friend 'chests claimed=000F3922:closed' 8 -- check: and that one chest closed
+dev menu press select
+expect reply 'chest:As in my other chests'
+wait until bot:friend 'chests claimed=none' 8 -- check: as the house again
+dev menu close
+
+step cleanup
+dev menu close
+dev console setcellownership WhiterunBreezehome 000267EA -- somebody else's again
+tell bot:friend quit
+expect exit bot:friend 0

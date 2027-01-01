@@ -675,6 +675,48 @@ TEST("menu: a friend's page lets them at our houses' chests only while those are
 	}
 }
 
+TEST("menu: who can use the container opened last is chosen under the houses' rule, and one that can't be says why")
+{
+	using ClaimRules::Can;
+	using ClaimRules::Rule;
+	auto world = Playing();
+	world.others = { { 3, "Lydia" } };
+	Model model;
+	model.Open();
+	CHECK(!Select(model, world, "settings"));
+	CHECK(RowOf(model.Show(world), "chest") == nullptr);  // none opened in this world
+	world.chest = { .id = 0x1A332, .name = "Barrel", .can = Can::kYes };
+	const auto rows = model.Show(world).rows;
+	const auto at = std::ranges::find(rows, "chest", &MenuModel::Row::id);
+	REQUIRE(at != rows.end());
+	CHECK((at - 1)->id == "set:sHouses");
+	CHECK(at->label == "Who can use Barrel");
+	CHECK(at->value == "Everyone");
+	CHECK(at->enabled);
+	const auto command = Select(model, world, "chest");
+	REQUIRE(command);
+	CHECK(command->kind == Command::Kind::kChestRule);
+	CHECK(command->id == 0x1A332u);
+	CHECK(command->value == "chosen");
+	const auto what = [&] { return RowOf(model.Show(world), "chest")->what; };
+	const auto plain = what();
+	world.chest.refills = true;
+	CHECK(what() != plain);
+	for (const auto can : { Can::kQuest, Can::kTheirs, Can::kFull }) {
+		world.chest.can = can;
+		world.chest.owner = "Ada";
+		CHECK(!RowOf(model.Show(world), "chest")->enabled);
+		CHECK(what().contains("Ada") == (can == Can::kTheirs));
+	}
+	// A claim for the friends chosen brings their choice to their page, whatever the houses' rule is.
+	world.chosenChests = true;
+	Model friends;
+	friends.Open();
+	CHECK(!Select(friends, world, "players"));
+	CHECK(!Select(friends, world, "player:3"));
+	CHECK(RowOf(friends.Show(world), "housefriend") != nullptr);
+}
+
 TEST("menu: a duel is asked for, answered and stopped, by a friend too, and only when the host allows them")
 {
 	Model model;
@@ -1541,7 +1583,7 @@ TEST("menu: every row of every page is known to end something or not to")
 {
 	// The rows a double click may land on. One that ends something, or sends somebody away, goes in Model::Ends instead.
 	const std::set<std::string> others{ "host", "together", "friends", "address", "room", "bring", "invite", "duelasked", "players", "requests", "chat", "mods",
-		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "housefriend", "goto", "horse", "cross", "stay", "duel:yes",
+		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "housefriend", "chest", "goto", "horse", "cross", "stay", "duel:yes",
 		"duel:ask", "request:", "letin", "mods:", "mod:", "mod:more", "member:", "start", "ready", "begin", "option:", "type", "set:" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);

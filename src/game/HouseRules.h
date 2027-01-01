@@ -84,6 +84,9 @@ namespace HouseRules
 	// The most of one stack remembered (a heap of gold), and the most kinds in all chests together.
 	inline constexpr std::uint32_t MAX_COUNT = 0x7FFFFFFF;
 	inline constexpr std::size_t   MAX_PUTS = 8192;
+	// Of those, the most before what is put outside houses is left out: a house may shut our player out at any time, and another
+	// container only once somebody claims it.
+	inline constexpr std::size_t   MAX_PUTS_OUTSIDE = MAX_PUTS / 2;
 
 	// What our player put into houses' chests that is in no other game, kept in the co-save beside the chests themselves: a
 	// save loaded brings back both as they were, so the book is always that world's.
@@ -573,10 +576,24 @@ namespace HouseRules
 		Clock::time_point at{};
 	};
 
-	// Whether a put of our player's is remembered: at a chest of a house that isn't theirs in their own save, when no other game
-	// has it there (with no session, none has).
+	// Whether a put of our player's is remembered: at a container that could be closed to them one day (Placed), in no house of
+	// theirs in their own save, when no other game has it there (with no session, none has).
 	// a_reported: it went to the session as a move (one the session refuses after all is remembered then).
-	[[nodiscard]] constexpr bool Remembers(bool a_house, bool a_ours, bool a_reported) { return a_house && !a_ours && !a_reported; }
+	[[nodiscard]] constexpr bool Remembers(bool a_placed, bool a_ours, bool a_reported) { return a_placed && !a_ours && !a_reported; }
+
+	// A container that may be closed to our player: one in a house, and any other that somebody may claim. No merchant's and no
+	// jail's (a_keepsOwn), whose things are never shared, and none made as a game ran, which no other has.
+	struct PlacedFacts
+	{
+		bool container = false;
+		bool runtime = false;
+		bool house = false;
+		bool keepsOwn = false;
+	};
+	[[nodiscard]] constexpr bool Placed(const PlacedFacts& a_facts) { return a_facts.container && !a_facts.runtime && (a_facts.house || !a_facts.keepsOwn); }
+
+	// Whether there is room to remember one more kind there. a_size: kinds remembered.
+	[[nodiscard]] constexpr bool Room(bool a_house, std::size_t a_size) { return a_house || a_size < MAX_PUTS_OUTSIDE; }
 
 	// What becomes now of a thing a chest and our player owe each other.
 	enum class Owing : std::uint8_t

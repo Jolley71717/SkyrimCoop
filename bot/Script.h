@@ -153,6 +153,8 @@
 //   house own HEX...       its player owns those houses (their locations: kHouses), or none: house own none
 //   house rule session|everyone|chosen|owner [ID...]   who may use their chests (chosen: those players)
 //   house needs HEX...|none   its game's quests need those containers in houses, whoever's they are
+//   house claim HEX everyone|chosen|owner [HOUSE]   its player claims that container (in that house), as just now; everyone
+//                          gives up one in no house. house claim none: gives up all. What is claimed and refused is printed
 //   house chests HOUSE HEX...   the containers of a house its player owns (kHouseChests)
 //   house at HEX|none      its takes and puts from now on say they are at a chest of that house, as a game does. What may be
 //                          of the houses, and a move the session did not take, are printed; it owns none until it says so
@@ -810,10 +812,14 @@ namespace BotScript
 			const bool ok = what == "own" || what == "needs" ? none || (n >= 2 && read(2, true)) :
 			                what == "rule"                   ? rule != RULES.end() && (n == 2 || a_words[2] == "chosen") && read(3, false) :
 			                what == "chests"                 ? n >= 3 && Hex(a_words[2], a.ref) && read(3, true) :
+			                what == "claim"                  ? none || (n >= 3 && n <= 4 && Hex(a_words[2], a.ref) && std::ranges::find(RULES.begin() + 1, RULES.end(), a_words[3]) != RULES.end() && read(4, true)) :
 			                what == "at"                     ? none || (n == 2 && Hex(a_words[2], a.ref)) :
 			                                                   false;
 			if (!ok) {
-				return bad("house own|needs HEX...|none, house rule session|everyone|chosen|owner [ID...], house chests HOUSE HEX..., or house at HEX|none");
+				return bad("house own|needs HEX...|none, house rule session|everyone|chosen|owner [ID...], house claim HEX everyone|chosen|owner [HOUSE]|none, house chests HOUSE HEX..., or house at HEX|none");
+			}
+			if (what == "claim" && !none) {
+				a.index = static_cast<std::uint8_t>(std::ranges::find(RULES, a_words[3]) - RULES.begin());
 			}
 			if (what == "rule") {
 				a.index = static_cast<std::uint8_t>(rule - RULES.begin());

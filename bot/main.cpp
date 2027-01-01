@@ -1359,6 +1359,12 @@ int main(int argc, char* argv[])
 					houseClaim.houses = a_action.ids;
 				} else if (a_action.event == "needs") {
 					houseClaim.held = a_action.ids;
+				} else if (a_action.event == "claim") {
+					std::erase_if(houseClaim.claims, [&](const Protocol::ChestClaim& a_one) { return a_action.ref == 0 || a_one.chest == a_action.ref; });
+					const auto rule = static_cast<Protocol::HouseRule>(a_action.index);
+					if (a_action.ref != 0 && (rule != Protocol::HouseRule::kEveryone || !a_action.ids.empty())) {
+						houseClaim.claims.push_back({ .chest = a_action.ref, .house = a_action.ids.empty() ? 0 : a_action.ids.front(), .rule = rule, .fresh = true });
+					}
 				} else {
 					houseClaim.rule = static_cast<Protocol::HouseRule>(a_action.index);
 					houseClaim.chosen = a_action.ids;
@@ -2472,6 +2478,14 @@ int main(int argc, char* argv[])
 								held += std::format("{}{:08X}", held.empty() ? "" : ",", id);
 							}
 							std::cout << std::format("houses closed={} held={}", closed.empty() ? "none" : closed, held.empty() ? "none" : held) << std::endl;
+							std::string claimed, refused;
+							for (const auto& one : msg->claimed) {
+								claimed += std::format("{}{:08X}:{}{}", claimed.empty() ? "" : ",", one.chest, one.closed ? "closed" : "open", one.ours ? ":ours" : "");
+							}
+							for (const auto& one : msg->refused) {
+								refused += std::format("{}{:08X}:{}", refused.empty() ? "" : ",", one.chest, static_cast<unsigned>(one.why));
+							}
+							std::cout << std::format("chests claimed={} refused={}", claimed.empty() ? "none" : claimed, refused.empty() ? "none" : refused) << std::endl;
 							if (!std::exchange(housesSaid, true)) {
 								Net::Send(peer, Protocol::Encode(houseClaim), true);  // as each game does, before it hears of any loot
 							}

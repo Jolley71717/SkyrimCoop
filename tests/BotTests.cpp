@@ -385,7 +385,12 @@ TEST("bot script: whose the houses are, who may use their chests, and which hous
 	CHECK((p.actions[5].ref == 0x165A3 && p.actions[5].ids == std::vector<std::uint32_t>{ 0xA1, 0xA2 }));
 	CHECK((p.actions[6].event == "at" && p.actions[6].ref == 0x165A3));
 	CHECK((p.actions[7].event == "at" && p.actions[7].ref == 0));
-	for (const auto bad : { "0 house\n", "0 house own\n", "0 house own 0\n", "0 house rule mine\n", "0 house rule owner 2\n", "0 house chests 165A3\n", "0 house at 1 2\n" }) {
+	const auto claims = BotScript::Parse("0 house claim A1 owner\n1 house claim A1 everyone 165A3\n2 house claim none\n").actions;
+	REQUIRE(claims.size() == 3);
+	CHECK((claims[0].event == "claim" && claims[0].ref == 0xA1 && claims[0].index == static_cast<std::uint8_t>(Protocol::HouseRule::kOwner) && claims[0].ids.empty()));
+	CHECK((claims[1].ref == 0xA1 && claims[1].index == static_cast<std::uint8_t>(Protocol::HouseRule::kEveryone) && claims[1].ids == std::vector<std::uint32_t>{ 0x165A3 }));
+	CHECK((claims[2].event == "claim" && claims[2].ref == 0));
+	for (const auto bad : { "0 house\n", "0 house own\n", "0 house claim A1\n", "0 house claim A1 session\n", "0 house claim A1 owner 1 2\n", "0 house own 0\n", "0 house rule mine\n", "0 house rule owner 2\n", "0 house chests 165A3\n", "0 house at 1 2\n" }) {
 		CHECK(BotScript::Parse(bad).error.starts_with("line 1: wants house own"));
 	}
 }

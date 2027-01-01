@@ -86,7 +86,7 @@ namespace LootRules
 		bool       dead = false;     // an actor that is dead here
 		bool       raised = false;   // a body a spell has up: the engine calls it living, till it falls
 		bool       vendor = false;   // some faction's merchant container
-		bool       house = false;    // a container in a player's house, whosever (Houses::Of)
+		bool       house = false;    // a container in a player's house, whosever, or one a player claims (Houses::Space)
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
