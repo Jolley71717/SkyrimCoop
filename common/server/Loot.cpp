@@ -46,7 +46,12 @@ namespace SessionServer
 					const auto undone = undoes ? loot.UndoneBy(a_peer.playerId, e) : LootLog::Undoes{};
 					const bool closed = e.house != 0 && !houses.Takes(a_peer.playerId, e.house, now);
 					const bool returns = undoes && e.kind == E::kPut && undone.all > 0;
-					if (closed && returns) {
+					// What a player made and had put there goes back to them as the chest closes (LootEntry::back), out of every copy.
+					// Their game's word is taken for it: the put may be another session's, which this log doesn't have.
+					const bool back = e.back && e.kind == E::kTake && !e.marks.Plain() && e.spawner == 0;
+					if (closed && back) {
+						// taken
+					} else if (closed && returns) {
 						e.count = static_cast<std::uint32_t>((std::min)(std::int64_t{ e.count }, undone.all));
 					} else if (closed) {
 						if (!std::exchange(a_peer.toldClosed, true)) {
@@ -56,7 +61,7 @@ namespace SessionServer
 						answers.push_back(answer);
 						continue;
 					}
-					auto notFor = e.house != 0 ? houses.NotFor(a_peer.playerId, e.house, now, e.undo) : std::vector<std::uint32_t>{};
+					auto notFor = e.house != 0 && !back ? houses.NotFor(a_peer.playerId, e.house, now, e.undo) : std::vector<std::uint32_t>{};
 					for (const auto& [player, house] : e.spawner == 0 ? chests.Others(e.holderId, e.house) : std::vector<std::pair<std::uint32_t, std::uint32_t>>{}) {
 						const auto theirs = houses.NotFor(a_peer.playerId, house, now, e.undo);
 						if (std::ranges::find(theirs, player) != theirs.end() && std::ranges::find(notFor, player) == notFor.end()) {

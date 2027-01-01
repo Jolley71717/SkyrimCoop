@@ -829,6 +829,8 @@ namespace
 					LootSync::ReadKept(a_intf, version, length);
 				} else if (type == HouseChests::COSAVE_CHESTS) {
 					HouseChests::ReadCoSave(a_intf, version, length);
+				} else if (type == HouseChests::COSAVE_LENT) {
+					HouseChests::ReadLent(a_intf, version, length);
 				} else if (type == HouseChests::COSAVE_OWED) {
 					HouseChests::ReadOwed(a_intf, version, length);
 				} else if (type == Altars::COSAVE_ALTARS) {

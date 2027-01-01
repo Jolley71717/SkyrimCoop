@@ -213,6 +213,22 @@ namespace HouseRules
 			return unplaced;
 		}
 
+		// As Read, for what every game has there (Lent): an entry is for that very kind alone, so nothing of another's is taken for it.
+		// a_sure: a_there is right even if it is empty.
+		void Lower(std::uint32_t a_chest, std::span<const Stack> a_there, bool a_sure)
+		{
+			if (a_there.empty() && !a_sure) {
+				return;
+			}
+			std::erase_if(puts, [&](auto& a_put) {
+				if (a_put.first.first != a_chest) {
+					return false;
+				}
+				a_put.second = static_cast<std::uint32_t>((std::min)(std::uint64_t{ a_put.second }, HasOf(a_there, a_put.first.second)));
+				return a_put.second == 0;
+			});
+		}
+
 		// What of a_chest goes back to our player, now that it is closed to them: what they put there, as far as a_there (what
 		// the chest holds in this game now) still has it. After Read, which knows a thing whose mark has changed. A plan only:
 		// the book keeps each stack until Took says it moved, so one cut short (a load, the session's end) is made again, and
@@ -417,6 +433,12 @@ namespace HouseRules
 	public:
 		// False: known already.
 		bool Add(std::uint32_t a_tag, std::uint32_t a_chest, const Stack& a_stack) { return a_tag != 0 && puts.emplace(a_tag, std::pair{ a_chest, a_stack }).second; }
+
+		[[nodiscard]] std::optional<std::pair<std::uint32_t, Stack>> Find(std::uint32_t a_tag) const
+		{
+			const auto it = puts.find(a_tag);
+			return it != puts.end() ? std::optional{ it->second } : std::nullopt;
+		}
 
 		// The session's word on it, whichever: it is in doubt no more. Whether it was. a_arrived: the others have it.
 		bool Answered(std::uint32_t a_tag, bool a_arrived, PutBook& a_book)

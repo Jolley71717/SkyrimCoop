@@ -752,6 +752,7 @@ namespace LootSync
 					counts.shortTakes += TakeMarked(ref, a_move) < a_move.count ? 1 : 0;
 					++counts.takes;
 				}
+				HouseChests::MarkedMade(ref, a_move, a_move.playerId == ourId);
 				++counts.markedMade;
 				++counts.made;
 				return LootRules::Verdict::kMake;
@@ -2103,6 +2104,21 @@ namespace LootSync
 	{
 		std::lock_guard guard{ stateLock };
 		return ledger.Asking();
+	}
+
+	bool MayTell()
+	{
+		std::lock_guard guard{ stateLock };
+		return ourId != 0 && !ledger.Asking();
+	}
+
+	void HandedBack(const LootEntry& a_move)
+	{
+		std::lock_guard guard{ stateLock };
+		auto            move = a_move;
+		move.life = LifeOf(Find(move.holderId));
+		++counts.markedSaid;
+		Queue(move);
 	}
 
 	bool MenuShows(RE::FormID a_holder)

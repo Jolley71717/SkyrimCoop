@@ -1,8 +1,8 @@
 # What a player made, in a shared chest (docs/DESIGN.md, "Containers and loot", "What a player made"): a friend hears what it is and takes that
 # very thing; what a friend made is here, whole, and comes out as such; also after a save and a load. Every check reads the game's own
-# inventories. About five minutes.
+# inventories. About six minutes.
 #   tools\fastlane\fastlane.ps1 chestgear
-# Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up), fills a container there itself and empties our player's
+# Stand anywhere: the lane jumps to Riverwood's inn and to Breezehome (coc, set-up), fills a container there itself and empties our player's
 # bag. It writes and loads a save of its own (SkyrimCoopLaneGear), and no other. Load a save after it.
 title a friend gets the very thing a player smithed, enchanted or brewed out of a shared chest
 
@@ -17,7 +17,7 @@ dev console $CHEST.removeallitems -- set-up: known contents
 set MADE 'drops enchant 1397E 45D58 1' 'made=([0-9A-F/.+]+) form=FF' -- the effects of an enchantment, for the friend to make one of their own
 wait 1
 dev console player.removeallitems
-bot friend --live 1 --relative 1 --at 0,150,0 --speed 0 --seconds 500
+bot friend --live 1 --relative 1 --at 0,150,0 --speed 0 --seconds 600
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 set ME 'session status' ' player=([0-9]+)'
 wait 3
@@ -112,5 +112,47 @@ wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10
 wait 1
 dev loot marks $CHEST 1397E
 expect reply '^count=1 marked=0$' -- the friend has it
+
+# In a friend's house: our dagger is there for both until they close the chest. Then it comes back to us, and goes from theirs.
+step house
+need game
+dev console coc WhiterunBreezehome -- set-up
+wait 5
+expect engine 14 3d == 1 60
+dev console player.removeallitems
+dev console 000F3922.removeallitems
+wait 1
+dev loot inv 000F3922
+tell bot:friend house at 0001F86F
+tell bot:friend house own 0001F86F -- set-up: it is the friend's
+tell bot:friend house rule everyone
+tell bot:friend house chests 0001F86F 000F3922
+wait 2
+dev house
+need reply ' here=0001F86F .* closed=none '
+tell bot:friend put 000F3922 1397E 2 as 1.6 45D58 800 Gift -- two of the friend's, alike
+wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10
+wait 1
+dev loot take 000F3922 1397E 2 marked
+need reply '^took 2 marked '
+wait 1
+dev loot put 000F3922 1397E 1 marked -- one goes back in by our hand
+need reply '^put 1 marked health=1[.]60 '
+wait until bot:friend 'loot 000F3922 put 0001397E x1 player $ME marked: health=1[.]60 ' 10
+tell bot:friend put 000F3922 1397E 1 as 1.3 0 0 Owners -- and one of the owner's own, of the same kind
+wait until game 'Loot: made 1 move.s. of player [0-9]+.s here' 10
+wait 1
+dev house
+expect reply ' lent=1$'
+tell bot:friend house rule owner
+wait until game 'Houses: .* closed=0001F86F ' 5
+wait until game 'Houses: 1 x 0001397E our player made handed back from 000F3922' 10
+wait until bot:friend 'loot 000F3922 take 0001397E x1 player $ME marked: health=1[.]60 ' 10 -- the owner's copy loses it
+dev loot marks 14 1397E
+expect reply '^count=2 marked=2 ' -- ours again (engine inventory)
+dev loot marks 000F3922 1397E
+expect reply '^count=1 marked=1 [|] health=1[.]30 .* name=Owners' -- and the owner's own stays
+dev house
+expect reply ' lent=0$'
 tell bot:friend quit
 expect exit bot:friend 0

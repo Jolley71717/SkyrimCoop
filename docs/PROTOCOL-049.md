@@ -117,6 +117,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKCR` | 2 | `Crossings::COSAVE_CROSSINGS` | who is to be moved later: a count (4), then who (4) and where to (4); who comes along: a count (4), then each (4); where they come to: a cell (4) and a worldspace (4); and what each quest's functions have done here (`CrossingRules`) |
 | `SKFW` | 1 | `Fights::COSAVE_FIGHTS` | the bosses still to be told that their fight began: a form id (4) each |
 | `SKHC` | 1 | `HouseChests::COSAVE_CHESTS` | what our player put in the chests of others' houses: a count (4), then for each the chest (4), the item (4), what marks it (4) and how many (4) |
+| `SKHL` | 1 | `HouseChests::COSAVE_LENT` | what our player made and put in the chests of others' houses, which the session was told of (protocol 54): as `SKHC` is. It comes back to them as the chest closes to them |
 | `SKHO` | 1 | `HouseChests::COSAVE_OWED` | what the chests of others' houses and our player owe each other and could not give yet: the length of the first part (4), then two parts as `SKHC` is, what our player is owed and what the chests are. An older version passes over it |
 | `SKHM` | 1 | `NpcSync::COSAVE_HOMES` | NPCs to be taken home, in numbers of 4 bytes: how many, then for each its form id, whether it was awake (not asked any more), and its home and the session's last place, each a cell, a worldspace, a point and a heading |
 | `SKNS` | 1 | `NpcSync::COSAVE_STOPS` | NPCs whose day we stopped and still owe its going on: how many (4), then a form id (4) each |

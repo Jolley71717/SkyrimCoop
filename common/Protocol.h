@@ -2070,6 +2070,9 @@ namespace Protocol
 		// It tells the others that a load undid a move of before (Ledger::TakeBack): no hand of a player's made it. What was
 		// taken from a chest goes back into it, closed to that player by now or not.
 		bool          undo = false;
+		// A take of what its player made and had put there, as the chest closed to them (protocol 54): it comes back to them, and goes
+		// from every copy, the owner's too.
+		bool          back = false;
 		std::uint8_t  kind = kTake;
 		std::uint8_t  answer = kBusy;  // kLootAnswer only
 		// Which life of a levelled NPC the holder was in the game that made the move (Roll::life; 0 for any other holder;
@@ -6105,7 +6108,7 @@ namespace Protocol
 			w.U32(e.stolenFrom);
 			w.U32(e.life);
 			w.U32(e.house);
-			w.U8(e.undo ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>((e.undo ? 1 : 0) | (e.back ? 2 : 0)));
 			w.U8(e.kind);
 			WriteMarks(w, e.marks);
 			if (a_type == MessageType::kLootAnswer) {
@@ -6147,6 +6150,9 @@ namespace Protocol
 		if (!a_e.marks.Plain() && (a_e.Pocket() || a_e.spawner != 0 || !MarksHold(a_e.marks))) {
 			return false;
 		}
+		if (a_e.back && (a_e.kind != LootEntry::kTake || a_e.marks.Plain() || a_e.undo)) {
+			return false;
+		}
 		return a_e.itemId != 0 && a_e.count != 0 && a_e.count <= MAX_LOOT_COUNT;
 	}
 
@@ -6181,7 +6187,9 @@ namespace Protocol
 			e.stolenFrom = r.U32();
 			e.life = r.U32();
 			e.house = r.U32();
-			e.undo = r.U8() != 0;
+			const auto how = r.U8();
+			e.undo = (how & 1) != 0;
+			e.back = (how & 2) != 0;
 			e.kind = r.U8();
 			if (!ReadMarks(r, e.marks)) {
 				return std::nullopt;

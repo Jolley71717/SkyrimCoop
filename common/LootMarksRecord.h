@@ -86,7 +86,7 @@ namespace LootMarksRecord
 			w.U32(move.stolenFrom);
 			w.U32(move.house);
 			w.U32(move.life);
-			w.U8(move.undo ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>((move.undo ? 1 : 0) | (move.back ? 2 : 0)));
 			w.U8(move.kind);
 			Protocol::WriteMarks(w, move.marks);
 		}
@@ -119,10 +119,11 @@ namespace LootMarksRecord
 			move.stolenFrom = r.U32();
 			move.house = r.U32();
 			move.life = r.U32();
-			const auto undo = r.U8();
-			move.undo = undo == 1;
+			const auto how = r.U8();
+			move.undo = (how & 1) != 0;
+			move.back = (how & 2) != 0;
 			move.kind = r.U8();
-			if (!Protocol::ReadMarks(r, move.marks) || undo > 1 || move.marks.Plain() || !Protocol::LootMoveReadable(move)) {
+			if (!Protocol::ReadMarks(r, move.marks) || how > 3 || move.marks.Plain() || !Protocol::LootMoveReadable(move)) {
 				return std::nullopt;
 			}
 			out.push_back(std::move(one));

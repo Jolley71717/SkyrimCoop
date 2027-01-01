@@ -75,6 +75,10 @@ namespace LootSync
 
 	// Whether the session's moves this world lacks are asked for and not here yet.
 	[[nodiscard]] bool CatchingUp();
+	// Whether we are in a session and hold all it told.
+	[[nodiscard]] bool MayTell();
+	// What our player made came back to them out of a house's chest (LootEntry::back): the session is told.
+	void HandedBack(const Protocol::LootEntry& a_move);
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
 	[[nodiscard]] bool MenuShows(RE::FormID a_holder);

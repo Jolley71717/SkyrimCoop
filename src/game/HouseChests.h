@@ -46,6 +46,8 @@ namespace HouseChests
 	// Whether a move of the session's may be made at a_ref: not a take at a chest of our player's own house by one they don't let
 	// in, unless the move names the house (then the server has judged it).
 	[[nodiscard]] bool MayBeMade(RE::TESObjectREFR* a_ref, const Protocol::LootEntry& a_move, std::uint32_t a_ourId);
+	// The session's move of what a player made was made at a_ref. a_ours: it is our player's own, which our world lacked.
+	void MarkedMade(RE::TESObjectREFR* a_ref, const Protocol::LootEntry& a_move, bool a_ours);
 	// What tells a stack from a plain one of its item (HouseRules::Mark). Any thread, on a list nothing else changes meanwhile.
 	[[nodiscard]] std::uint64_t MarkOf(RE::ExtraDataList* a_list);
 	// a_count of a kind went from our player into a_ref unseen by the menu (HouseRules::Unwatched): remembered, in a house not theirs.
@@ -82,6 +84,10 @@ namespace HouseChests
 	inline constexpr std::uint32_t COSAVE_OWED = 0x4F484B53;  // "SKHO"
 	inline constexpr std::uint32_t COSAVE_OWED_VERSION = 1;
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// What our player made and put in chests of houses not theirs, which every game has: theirs again as the chest closes to them.
+	inline constexpr std::uint32_t COSAVE_LENT = 0x4C484B53;  // "SKHL"
+	inline constexpr std::uint32_t COSAVE_LENT_VERSION = 1;
+	void ReadLent(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

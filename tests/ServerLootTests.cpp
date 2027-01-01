@@ -71,6 +71,32 @@ TEST("server loot: at a house closed to them a player's move is not taken, and t
 	CHECK(f.To(f.Hear(2, &World::onLoot, Take(9, HOUSE))) == (Peers{ 1, 2, 3 }));
 }
 
+TEST("server loot: what a player made comes back to them out of a closed house, and goes from the owner's copy; a plain thing does not")
+{
+	WorldFixture f;
+	Say(f, 1);
+	Say(f, 3);
+	Say(f, 2, { .houses = { HOUSE }, .rule = HouseRule::kOwner });
+	f.passed += 1h;
+	auto move = ProtocolSamples::Move(LootEntry::kTake, 2, 8);
+	move.number = move.playerId = move.spawner = 0;
+	move.house = HOUSE;
+	move.undo = false;
+	move.marks = { .health = 1.5f, .name = "Gift" };
+	const auto say = [&] { return f.Hear(3, &World::onLoot, Protocol::Encode(Protocol::LootBatch{ .entries = { move } })); };
+	CHECK(f.To(say()) == Peers{ 3 });  // a take like any other: not theirs to make there
+	CHECK(f.world.loot.Size() == 0u);
+	move.back = true;
+	const auto told = say();
+	CHECK(f.To(told) == (Peers{ 1, 2, 3 }));
+	const auto heard = Protocol::DecodeLootBatch(told[0].packet);
+	REQUIRE(heard && heard->entries.size() == 1);
+	CHECK(heard->entries[0].back);
+	CHECK(heard->entries[0].marks == move.marks);
+	move.marks = {};
+	CHECK(!Protocol::DecodeLootBatch(Protocol::Encode(Protocol::LootBatch{ .entries = { move } })));
+}
+
 TEST("server loot: what was taken at a house before its owner said it is theirs stays out of their catch-up")
 {
 	WorldFixture f;
