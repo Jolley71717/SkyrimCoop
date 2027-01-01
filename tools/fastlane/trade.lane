@@ -3,7 +3,7 @@
 # it when the friend is gone or the game saves, is our player's again. Every count is the game's own inventory. About six minutes.
 #   tools\fastlane\fastlane.ps1 trade
 # Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up), which has an owner, and empties our player's bag. It writes and loads a
-# save of its own (SkyrimCoopLaneTrade), and no other. Load a save after it.
+# save of its own (SkyrimCoopLaneTrade), and has the game make one as from its pause menu. Load a save after it.
 title a friend is given things by hand, whole, and gives things back
 
 step setup
@@ -74,13 +74,13 @@ dev loot put $BOX $BOOK 1
 need reply '^put 1$'
 wait 1
 dev pad button b -- shuts the window
-wait until bot:friend 'player $ME gives us drop [0-9]+: 1 x 0001397E health=1[.]60$' 15 -- the friend's game hears of each, with their name on it, and stolen from nobody (" from" says whom)
-wait until bot:friend 'player $ME gives us drop [0-9]+: 2 x 0005ACE4$' 15
-log SWORD bot:friend 'gives us drop ([0-9]+): 1 x 0001397E'
-log INGOTS bot:friend 'gives us drop ([0-9]+): 2 x 0005ACE4'
-wait until bot:friend 'drop $SWORD gone to player $FRIEND .ours.' 15 -- and has them, nobody else
-wait until bot:friend 'drop $INGOTS gone to player $FRIEND .ours.' 15
-wait 1
+wait until bot:friend 'player $ME gives us drop [0-9]+: (1 x 0001397E health=1[.]60|2 x 0005ACE4)$' 15 -- the friend's game hears of each, in either order, with their name on it, and stolen from nobody (" from" says whom)
+wait until bot:friend 'player $ME gives us drop [0-9]+: (1 x 0001397E health=1[.]60|2 x 0005ACE4)$' 15
+log SWORD bot:friend 'gives us drop ([0-9]+): 1 x 0001397E health=1[.]60$'
+log INGOTS bot:friend 'gives us drop ([0-9]+): 2 x 0005ACE4$'
+wait 3
+log HAS bot:friend 'drop $SWORD gone to player ($FRIEND) .ours.' -- and has them, nobody else
+log HAS bot:friend 'drop $INGOTS gone to player ($FRIEND) .ours.'
 dev drops count 1397E
 expect reply 'count=0$' -- they left our player's bag
 dev drops count 5ACE4
@@ -105,13 +105,18 @@ wait 3
 set BOX 'trade' '^box=([0-9A-F]{8}) shown=1 '
 dev loot put $BOX 5ACE4 1
 need reply '^put 1$'
+dev savenow menu -- as the pause menu's New Save: the console's own waits for the window to shut
+wait until game 'Save: saving "Save[0-9]' 10
+wait 2
+dev drops count 5ACE4
+expect reply 'count=1$' -- back in the bag before the game wrote a word
+dev trade
+expect reply '^box=0{8} shown=0 '
+dev where
+expect reply 'menus=(?![^ ]*ContainerMenu)' -- and the window is shut
 dev console save SkyrimCoopLaneTrade
 wait until game 'Save: saving .SkyrimCoopLaneTrade' 10
 wait 4
-dev drops count 5ACE4
-expect reply 'count=1$' -- back in the bag as the game saved
-dev trade
-expect reply '^box=0{8} shown=0 '
 dev console player.removeitem 0005ACE4 9999 -- what the load must bring back
 dev console load SkyrimCoopLaneTrade
 wait until game 'Load: done' 60
