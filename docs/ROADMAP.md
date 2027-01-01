@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.8.13)
+## In the newest version (0.9.0)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -62,7 +62,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Another try when everyone is down (new in 0.5.0) | The whole group starts again at the last safe spot, without loading a save. The host can turn it off. Tried on 1.7.104 with scripted friends |
 | Sneaking as two (new in 0.5.0) | Enemies notice each of you by your own skill, noise and light. Tried on 1.7.104 with a scripted friend |
 | The dead you raise (new in 0.5.0) | They stand up and fight in every game. Tried on 1.7.104 with a scripted friend |
-| Your special things in shared chests (new in 0.5.0) | Improved, enchanted or renamed things stay yours. Tried on 1.7.104 with scripted friends |
+| Your special things in shared chests (new in 0.5.0, shared since 0.9.0) | What you improved, enchanted, renamed or brewed is there for your friends too, and comes back to you if a friend closes their house to you. Tried on 1.7.104 with a scripted friend |
 | Enemies that come back (new in 0.5.0) | When a place fills again, its enemies are alive for everyone. Tried on 1.7.104 with scripted friends |
 | One side for the group (new in 0.6.0) | In the civil war, Dawnguard and Thirsk, the first choice counts for the whole group. Who had sworn to the other side keeps that story to themselves. The host can turn it off. Tried on 1.7.104 with scripted friends, in Dawnguard and at Thirsk not with the game's own scenes yet |
 | Your house, your chests (new in 0.6.0) | You choose who may use the chests in your houses: everyone, the friends you pick, or only you. Your things in a friend's closed house come back to you. Tried on 1.7.104 with a scripted friend |
@@ -120,7 +120,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.8.13) |
+| Version | Newest version (0.9.0) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |
