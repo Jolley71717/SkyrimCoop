@@ -1,0 +1,8 @@
+Everybody in the group needs 0.11.0. It can't play with 0.10.0 or older versions. Your saves go on as they are.
+New: choose who can use a chest. Open any shared chest or other container, press F1 and go to Settings. Pick everyone, the friends you choose, or only you.
+New: in your own house, one chest can have its own rule while the others stay as they are.
+If you close a chest to a friend, the things they made and put in come back to them. Plain things stay in the chest. Your save keeps the choice, but pick your friends again in each session.
+Not fixed yet. A player told us that a friend doesn't see smithed or enchanted items when they are dropped on the ground. We haven't been able to make that happen here. If you see it, please add your bug report file to issue 343 on our GitHub page.
+Not fixed yet. A player told us that Skyrim crashes when they load a save made after opening a Black Book. If you have such a save, keep it and add your bug report file to issue 365 on our GitHub page.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.11.0 has only been tried there, in one real game with a scripted friend. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
