@@ -496,7 +496,11 @@ namespace HouseChests
 	std::uint32_t OwnAt(RE::TESObjectREFR* a_ref, const Kind& a_kind, bool a_doubts)
 	{
 		const auto id = a_ref ? a_ref->GetFormID() : 0;
-		return remembers && HouseOf(id) != 0 ? book.Count(id, a_kind) - (a_doubts ? 0 : doubts.Count(id, a_kind)) : 0;
+		if (!remembers || HouseOf(id) == 0) {
+			return 0;
+		}
+		const auto own = std::int64_t{ book.Count(id, a_kind) } - (a_doubts ? 0 : doubts.Count(id, a_kind));
+		return static_cast<std::uint32_t>((std::max)(own, std::int64_t{ 0 }));
 	}
 
 	std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, const Kind& a_kind, std::uint32_t a_count)
