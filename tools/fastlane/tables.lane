@@ -1,0 +1,326 @@
+# Weapons our player works at the game's own tables and drops from the inventory (docs/DESIGN.md, "Dropped items"): an iron sword
+# improved at a grindstone, an iron dagger enchanted at an arcane enchanter, and an iron war axe improved, enchanted and named. Each
+# lies in the session with what was done to it, and a friend takes all three. About six minutes.
+#   tools\fastlane\fastlane.ps1 tables
+#
+# CLAIM    What a real table makes of a weapon reaches the session: the health, the enchantment by what it does, the name.
+# COVERS   How a dropped item's extras are read and judged (DropRules::Judge), as the tables leave them and not a dev command.
+# ENGINE   Read in the game's code and in the menu's own movie: A chooses an entry, X asks (+920C30 the grindstone, +923350 the
+#          enchanter), the first answer is Yes; left and right change between the enchanter's two lists; Y opens the field for a name, A
+#          ends it. `table` reads the menu's own state, `drops count` the bag.
+# SCENE    The game's warehouse of tables: nobody in it, nobody's. Our player stands a few steps before each table. The bag is emptied.
+#          By console: the place, the skills at 60, the plain weapons, an ingot for each improvement, filled soul gems, and an
+#          enchanted dagger to learn from. Everything after that is the pad's, but for the use of the table (`use`), the opening of the
+#          inventory (the UI's own message) and the letters of the name (the scripted keyboard: a pad has none).
+# HAPPENED The ingot and the soul gem are used up, and the weapon is gone from the bag.
+# ELSE     A weapon with the same effect from a plugin would have `ench=` and no `made=`. Frost is taken because the plugin's has a
+#          condition on its second effect, and one with a condition could not be said to another game: the table leaves it out (+63F930).
+# BREAK    Not seen failing yet: a build that leaves out `item.health`, `item.made` or `item.name` in DropSync's DescribeStack fails the
+#          last check of `improved`, `enchanted` or `both`.
+# BACK     Our player has an empty bag and skills of 60, and knows the frost enchantment. Nothing is saved; load a save afterwards.
+#
+# In a world whose player knows no weapon's enchantment yet (any new character): the enchanter lists all that are known.
+title what a real grindstone and enchanter make goes to a friend when it is dropped
+
+step improved
+need game
+dev console coc WarehouseCrafting -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.setav smithing 60 -- set-up
+dev console player.setav enchanting 60 -- set-up
+place 14 760 1199 6573 270 -- scene: three steps before the grindstone, facing it
+bot friend --relative 1 --at 500,0,0 --speed 0 --seconds 900 --live 1 -- hears what our player drops, and takes nothing until told to
+wait until game 'Drops: told the session' 30
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+dev console player.additem 12EB7 1 -- set-up: an iron sword
+dev console player.additem 5ACE4 1 -- set-up: an iron ingot
+wait 2
+dev drops count 5ACE4
+expect reply 'count=1$' -- scene
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev use 001048BE -- the grindstone: our player sits down at it, and the game opens its menu
+wait 10
+dev table
+expect reply '^table=smithing entries=1 at=00012EB7 chosen=none health=1\.00 makes=(?!1\.00)[0-9.]+ better=1 parts=1 perks=1 can=0' -- scene: the sword, plain
+set HEALTH 'table' ' makes=([0-9]+\.[0-9]+)'
+dev pad button a -- chooses it
+wait 1
+dev table
+expect reply ' chosen=00012EB7 .* can=1' -- scene: X would ask
+dev pad button x
+wait 2
+dev where
+expect reply 'menus=[^ ]*MessageBoxMenu' -- scene: it asks
+dev pad button a -- Yes
+wait 3
+dev table
+expect reply '^table=smithing entries=1 at=00012EB7 chosen=none health=$HEALTH ' -- happened: improved
+dev drops count 5ACE4
+expect reply 'count=0$' -- happened: the ingot is used up
+dev pad button b
+wait 6
+dev table
+expect reply '^table=none' -- scene: the menu is shut
+dev drops menu open -- the inventory, as a player drops from it
+wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 12EB7
+expect reply 'inventory=1 selected=00012EB7' -- scene: the selection is on the sword
+dev pad button x -- Drop
+wait 2
+dev drops count 12EB7
+expect reply 'count=0$' -- happened: it left the bag
+dev pad button b
+wait 9
+dev drops
+dev drops list
+expect reply 'base=00012EB7 count=1 health=$HEALTH ench=00000000 [^|]*copy=[0-9A-F]{8} blocked=1' -- check: it lies in the session, as good as the grindstone made it
+set SWORD 'drops list' 'id=([0-9]+) owner=[0-9]+ base=00012EB7'
+
+step enchanted
+need game
+place 14 745 1967 6573 270 -- scene: before the arcane enchanter, facing it
+dev console player.additem 896BD 1 -- set-up: an iron dagger with a plugin's frost, to learn from
+dev console player.additem 1397E 1 -- set-up: an iron dagger
+dev console player.additem 2E4FF 1 -- set-up: a filled grand soul gem
+wait 2
+dev drops count 2E4FF
+expect reply 'count=1$' -- scene
+dev pad stick l 0 0 100
+wait 3
+dev use 001048B8 -- the arcane enchanter
+wait 10
+dev table
+expect reply '^table=enchanting entries=3 known=0 category=disenchant ' -- scene: our player knows none yet
+dev pad button right -- into the list of what can be taken apart
+wait 2
+dev table
+expect reply ' category=disenchant at=000896BD enabled=1 ' -- scene: the plugin's
+dev pad button a
+wait 2
+dev where
+expect reply 'menus=[^ ]*MessageBoxMenu' -- scene: it asks
+dev pad button a -- Yes
+wait 3
+dev table
+expect reply '^table=enchanting entries=3 known=1 ' -- happened: learned, and the dagger it came from is gone
+dev where
+expect reply 'menus=[^ ]*MessageBoxMenu' -- scene: a second box says so
+dev pad button a -- shuts it
+wait 2
+dev where
+expect reply 'menus=(?![^ ]*MessageBoxMenu)[^ ]*Crafting_Menu' -- scene: the enchanter's menu alone
+dev pad button left -- back to the categories
+wait 2
+dev pad button down -- Item (the line between is passed over)
+wait 1
+dev pad button right
+wait 2
+dev table
+expect reply ' category=item at=0001397E '
+dev pad button a
+wait 1
+dev table
+expect reply ' item=0001397E gem=none effects=0 '
+dev pad button left
+wait 2
+dev pad button down -- Enchantment
+wait 1
+dev pad button down -- Soul gem
+wait 1
+dev pad button right
+wait 2
+dev table
+expect reply ' category=soulgem at=0002E4FF '
+dev pad button a
+wait 1
+dev table
+expect reply ' item=0001397E gem=0002E4FF effects=0 '
+dev pad button left
+wait 2
+dev pad button up -- Enchantment
+wait 1
+dev pad button right
+wait 2
+dev table
+expect reply ' category=enchantment at=0010FB96 '
+dev pad button a -- chosen: a slider asks how strong
+wait 2
+dev table
+expect reply ' effects=1 effect=0010FB96 .* slider=1 can=0 ' -- scene
+dev pad button a -- as strong as it goes
+wait 2
+dev table
+expect reply ' item=0001397E gem=0002E4FF effects=1 .* slider=0 can=1 ' -- scene: X would ask
+dev pad button x
+wait 2
+dev where
+expect reply 'menus=[^ ]*MessageBoxMenu' -- scene: it asks
+dev pad button a -- Yes
+wait 3
+dev table
+expect reply ' item=none gem=none effects=0 ' -- happened: made, and the choices are empty again
+dev drops count 2E4FF
+expect reply 'count=0$' -- happened: the soul gem is used up
+dev pad button b
+wait 6
+dev table
+expect reply '^table=none'
+dev drops menu open
+wait 5
+dev pad button right
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E' -- scene
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$' -- happened: it left the bag
+dev pad button b
+wait 9
+dev drops
+expect bot:friend has 'drop [0-9]+ of 0001397E by player [0-9]+ has its own enchantment: 0004605B/[1-9][^ ]*[+]000B72A0/' -- check: the friend hears what it does, the cold and the slowing
+dev drops list
+expect reply 'base=0001397E count=1 [^|]*ench=00000000 [^|]*made=0004605B/[1-9][^|]*[+]000B72A0/[^|]*named=0 copy=[0-9A-F]{8} blocked=1' -- check: it lies in the session, and our own copy of it is made anew
+set DAGGER 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E'
+
+step both
+need game
+place 14 760 1199 6573 270 -- scene: before the grindstone again
+dev console player.additem 13790 1 -- set-up: an iron war axe
+dev console player.additem 5ACE4 1 -- set-up
+dev console player.additem 2E4FF 1 -- set-up
+wait 2
+dev pad stick l 0 0 100
+wait 3
+dev use 001048BE
+wait 10
+dev table
+expect reply '^table=smithing entries=1 at=00013790 chosen=none health=1\.00 makes=(?!1\.00)[0-9.]+ better=1 parts=1 perks=1 can=0' -- scene
+set AXEHEALTH 'table' ' makes=([0-9]+\.[0-9]+)'
+dev pad button a
+wait 1
+dev table
+expect reply ' chosen=00013790 .* can=1'
+dev pad button x
+wait 2
+dev where
+expect reply 'menus=[^ ]*MessageBoxMenu' -- scene: it asks
+dev pad button a -- Yes
+wait 3
+dev table
+expect reply '^table=smithing entries=1 at=00013790 chosen=none health=$AXEHEALTH ' -- happened: improved
+dev pad button b
+wait 6
+dev table
+expect reply '^table=none'
+place 14 745 1967 6573 270 -- scene: before the arcane enchanter
+dev use 001048B8
+wait 10
+dev table
+expect reply '^table=enchanting entries=3 known=1 category=disenchant ' -- scene: the axe, the soul gem and the frost learned before
+dev pad button down -- Item
+wait 1
+dev pad button right
+wait 2
+dev table
+expect reply ' category=item at=00013790 '
+dev pad button a
+wait 1
+dev pad button left
+wait 2
+dev pad button down
+wait 1
+dev pad button down
+wait 1
+dev pad button right
+wait 2
+dev table
+expect reply ' category=soulgem at=0002E4FF '
+dev pad button a
+wait 1
+dev pad button left
+wait 2
+dev pad button up
+wait 1
+dev pad button right
+wait 2
+dev table
+expect reply ' category=enchantment at=0010FB96 '
+dev pad button a
+wait 2
+dev table
+expect reply ' effects=1 effect=0010FB96 .* slider=1 ' -- scene
+dev pad button a
+wait 2
+dev table
+expect reply ' item=00013790 gem=0002E4FF effects=1 .* slider=0 can=1 ' -- scene
+dev pad button y -- Rename: the field opens, with the axe's name in it and the mark before its first letter
+wait 2
+dev table
+expect reply ' typing=1$' -- scene
+dev keys type Kindled
+wait 3
+dev pad button a -- ends the field
+wait 2
+dev table
+expect reply ' can=1 name=[^=]*Kindled[^=]* typing=0$' -- happened: the name is taken
+dev pad button x
+wait 2
+dev where
+expect reply 'menus=[^ ]*MessageBoxMenu' -- scene: it asks
+dev pad button a -- Yes
+wait 3
+dev table
+expect reply ' item=none gem=none effects=0 ' -- happened: made
+dev pad button b
+wait 6
+dev table
+expect reply '^table=none'
+dev drops menu open
+wait 5
+dev pad button right
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 13790
+expect reply 'inventory=1 selected=00013790' -- scene
+dev pad button x -- Drop
+wait 2
+dev drops count 13790
+expect reply 'count=0$' -- happened: it left the bag
+dev pad button b
+wait 9
+dev drops
+expect bot:friend has 'drop [0-9]+ of 00013790 by player [0-9]+ has its own enchantment: 0004605B/[1-9][^ ]*[+]000B72A0/' -- check
+dev drops list
+expect reply 'base=00013790 count=1 health=$AXEHEALTH ench=00000000 [^|]*made=0004605B/[1-9][^|]*[+]000B72A0/[^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- check: as good as it was made, with its enchantment and a name
+set AXE 'drops list' 'id=([0-9]+) owner=[0-9]+ base=00013790'
+
+step taken
+need game
+dev drops list
+expect reply '^lying=3 ' -- scene: all three lie there
+tell bot:friend takedrops on -- the friend takes what lies there
+wait 10
+expect bot:friend has 'drop $SWORD gone to player [0-9]+ .ours.' -- check: the friend has the sword
+expect bot:friend has 'drop $DAGGER gone to player [0-9]+ .ours.' -- check: and the dagger
+expect bot:friend has 'drop $AXE gone to player [0-9]+ .ours.' -- check: and the axe
+dev drops list
+expect reply '^lying=0' -- check: nothing is left of them in the session
+tell bot:friend quit
+expect exit bot:friend 0

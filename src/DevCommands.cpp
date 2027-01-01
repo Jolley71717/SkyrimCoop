@@ -44,6 +44,7 @@
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/Conversations.h"
+#include "game/CraftTables.h"
 #include "game/Crossings.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
@@ -1124,6 +1125,12 @@ namespace DevCommands
 		std::string DropsCommand(std::string_view a_args)
 		{
 			return DropSync::Command(a_args);
+		}
+
+		// table: what the open menu of a grindstone, a workbench or an arcane enchanter shows (CraftTables)
+		std::string TableCommand(std::string_view)
+		{
+			return CraftTables::Describe();
 		}
 
 		// trade [open <player id> | hold <seconds> | close]: giving a friend something by hand (Trade)
@@ -2397,6 +2404,7 @@ namespace DevCommands
 			{ "loot", LootCommand },
 			{ "house", HouseCommand },
 			{ "drops", DropsCommand },
+			{ "table", TableCommand },
 			{ "trade", TradeCommand },
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
