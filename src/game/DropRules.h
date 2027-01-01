@@ -224,7 +224,7 @@ namespace DropRules
 		}
 
 		// Whether it is switched on again though it is not the item that comes back, being elsewhere: a second item, seldom, but no quest
-		// whose object we left switched off for ever. Never one that somebody else had switched off.
+		// whose object we left switched off for ever. Never one that somebody else had switched off before us.
 		[[nodiscard]] static constexpr bool LetsGo(const Original& a_what, bool a_disabled, bool a_still) { return a_what.byUs && a_disabled && !a_still; }
 
 		[[nodiscard]] std::size_t Size() const { return held.size(); }

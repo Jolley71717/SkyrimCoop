@@ -111,6 +111,16 @@ dev drops list
 expect reply '^lying=[0-9]+(?!.*base=00013980)' -- check: the friend has it
 dev drops ref $AXE
 expect reply 'found=1 inworld=0 disabled=1 deleted=0' -- check: ours is put away, not deleted
+dev console save SkyrimCoopLaneFound
+wait until game 'Save: saving .SkyrimCoopLaneFound' 10
+wait 6
+dev console load SkyrimCoopLaneFound
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Drops: told the session' 30
+wait 6
+dev drops ref $AXE
+expect reply 'found=1 inworld=0 disabled=1 deleted=0' -- check: a load doesn't bring ours back beside the friend's
 
 step line
 need game
