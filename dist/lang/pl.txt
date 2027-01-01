@@ -479,6 +479,7 @@ horse.taken = Ktoś już jedzie na koniu gracza {player}.
 horse.ended = Nie możesz już jeździć na koniu gracza {player}.
 
 drops.toomuch = {item} zostaje tylko u ciebie: działanie jest silniejsze, niż mogą otrzymać znajomi.
+drops.own = {item} zostaje tylko u ciebie: znajomi nie widzą, że tu leży.
 drops.bare = {item} znów należy do ciebie, ale w tym zapisie nie ma już zaklęcia.
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.
 trade.prompt = Daj

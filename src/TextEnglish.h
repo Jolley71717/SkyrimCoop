@@ -526,6 +526,7 @@ namespace Text
 		{ "horse.ended", "You can't ride {player}'s horse any longer." },
 		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name), and before it one our player dropped that friends can't have ---
 		{ "drops.toomuch", "{item} stays yours alone: it is stronger than friends can be given." },
+		{ "drops.own", "{item} stays yours alone: friends can't see it lying here." },
 		{ "drops.bare", "{item} is yours again, but this save no longer has its enchantment." },
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 		// --- giving a friend something by hand (src/game/Trade.cpp): the crosshair's word above the friend's name, and what is said of it ---

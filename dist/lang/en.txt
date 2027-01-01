@@ -490,6 +490,7 @@ horse.taken = Somebody is riding {player}'s horse already.
 horse.ended = You can't ride {player}'s horse any longer.
 
 drops.toomuch = {item} stays yours alone: it is stronger than friends can be given.
+drops.own = {item} stays yours alone: friends can't see it lying here.
 drops.bare = {item} is yours again, but this save no longer has its enchantment.
 drops.pack = No place left where it lay: {item} is back in your pack.
 trade.prompt = Give

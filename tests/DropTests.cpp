@@ -683,9 +683,9 @@ TEST("server: a new session starts with nothing lying there, its drops numbered 
 
 // ---- each game's rules --------------------------------------------------------------------------------------------
 
-TEST("drop judge: a dropped item made at run time is given; no reference, a plugin's own, not an item, keys and books, quest items and runtime forms are not")
+TEST("drop judge: a dropped item made at run time is given; no reference, one that others hang on, not an item, keys and books, quest items and runtime forms are not")
 {
-	const ItemFacts sword{ .kind = ItemKind::kWeapon, .count = 1, .named = true, .created = true };
+	const ItemFacts sword{ .kind = ItemKind::kWeapon, .count = 1, .named = true };
 	CHECK(Judge(sword) == Givable::kYes);
 	const auto with = [&](auto a_change) {
 		auto facts = sword;
@@ -693,11 +693,14 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 		return Judge(facts);
 	};
 	CHECK(with([](ItemFacts& a_f) { a_f.named = false; }) == Givable::kNoReference);
-	CHECK(with([](ItemFacts& a_f) { a_f.created = false; }) == Givable::kPlaced);
+	// What a plugin placed is given too (the engine drops its very reference), but not one that switches others on and off. A quest's
+	// is the quest's first of all.
+	CHECK(with([](ItemFacts& a_f) { a_f.switches = true; }) == Givable::kPlaced);
+	CHECK(with([](ItemFacts& a_f) { a_f.switches = true; a_f.quest = true; }) == Givable::kQuest);
 	// A script's DropObject on our player (a weapon rack, a mannequin, a mod placing our gear) is never given, whatever
 	// the item: the script keeps that reference.
 	CHECK(with([](ItemFacts& a_f) { a_f.scripted = true; }) == Givable::kScripted);
-	CHECK(with([](ItemFacts& a_f) { a_f.scripted = true; a_f.created = false; }) == Givable::kScripted);
+	CHECK(with([](ItemFacts& a_f) { a_f.scripted = true; a_f.quest = true; }) == Givable::kScripted);
 	CHECK(with([](ItemFacts& a_f) { a_f.scripted = true; a_f.kind = ItemKind::kArmor; }) == Givable::kScripted);
 	CHECK(with([](ItemFacts& a_f) { a_f.kind = ItemKind::kOther; }) == Givable::kNotItem);
 	CHECK(with([](ItemFacts& a_f) { a_f.kind = ItemKind::kKey; }) == Givable::kOwn);
@@ -721,6 +724,121 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 	for (std::size_t i = 0; i < GIVABLE_COUNT; ++i) {
 		CHECK(std::string{ GivableName(static_cast<Givable>(i)) } != "?");
 	}
+}
+
+TEST("drop line: every drop by hand that stays our player's own says so, but for keys, books, a script's drop, and out of a session; a potion drunk says nothing")
+{
+	using DropRules::StaysLine;
+	for (std::size_t i = 0; i < GIVABLE_COUNT; ++i) {
+		const auto why = static_cast<Givable>(i);
+		const bool quiet = why == Givable::kYes || why == Givable::kNoReference || why == Givable::kScripted || why == Givable::kOwn;
+		CHECK(StaysLine(why, true, true) == (quiet ? "" : why == Givable::kTooMuch ? "drops.toomuch" : "drops.own"));
+		CHECK(StaysLine(why, false, true).empty());
+		CHECK(StaysLine(why, true, false).empty());
+	}
+}
+
+TEST("drop originals: what a plugin placed is never deleted, stands for its last drop alone, and comes back only from where it lay")
+{
+	using DropRules::Originals;
+	CHECK(DropRules::MayDelete(0xFF000801));
+	CHECK(!DropRules::MayDelete(0x00091787));
+	CHECK(!DropRules::MayDelete(0xFE001801));  // a light plugin's
+	const Originals::Original axe{ .ref = 0x91787, .base = 0x13980, .x = 10, .y = 20, .z = 30 };
+	Originals                 held;
+	held.Hold(0, axe);
+	held.Hold(7, { .ref = 0xFF000801, .base = 0x13980 });  // the game's own of the moment: deleted as ever
+	CHECK(held.Size() == 0);
+	held.Hold(100, axe);
+	REQUIRE(held.Find(100) != nullptr);
+	CHECK(held.Find(100)->ref == 0x91787);
+	CHECK(held.Find(101) == nullptr);
+	// Taken up and dropped once more: the item of the drop before is not in two places.
+	held.Hold(101, axe);
+	CHECK(held.Find(100) == nullptr);
+	CHECK(held.Find(101) != nullptr);
+	CHECK(Originals::Still(axe, 10.5f, 20, 30));
+	CHECK(!Originals::Still(axe, 10, 20, 400));  // a script, or its cell's reset, put it elsewhere
+	CHECK(!Originals::Still(axe, -10, 20, 30));
+	held.Forget(101);
+	CHECK(held.Find(101) == nullptr);
+	// Moved meanwhile, it is not the item that comes back, but it is not left switched off either: only by us, and only then.
+	auto ours = axe;
+	ours.byUs = true;
+	CHECK(Originals::LetsGo(ours, true, false));
+	CHECK(!Originals::LetsGo(axe, true, false));   // somebody else had switched it off
+	CHECK(!Originals::LetsGo(ours, false, false));  // on already
+	CHECK(!Originals::LetsGo(ours, true, true));    // where it lay: it is the item, or stands for one that went another way
+	held.Hold(102, axe);
+	held.Clear();
+	CHECK(held.Size() == 0);
+}
+
+TEST("drop originals: a load into the same session finds whose reference each is by its place in the list, as the save wrote it")
+{
+	Record record;
+	record.Bind(10);
+	for (const std::uint64_t nonce : { 1, 2, 3, 4 }) {
+		record.Made(nonce);
+	}
+	record.HeldBySave({ 3, 1 });  // named in this order, last in the list
+	Record loaded;
+	CHECK(loaded.NewestAt(0) == 0);
+	CHECK(loaded.Load(record.Save()));
+	CHECK(loaded.NewestAt(0) == 1);
+	CHECK(loaded.NewestAt(1) == 3);
+	CHECK(loaded.NewestAt(4) == 0);
+}
+
+TEST("drop originals, the game side: put away and never given to the graveyard, back itself from a save, a take and a leave")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		const auto tabs = a_head.substr(0, a_head.find_first_not_of('\t'));
+		const auto to = from == std::string::npos ? from : code.find(std::format("\n{}}}\n", tabs), from);
+		return to == std::string::npos ? std::string{} : code.substr(from, to - from);
+	};
+	const auto before = [](const std::string& a_body, std::string_view a_first, std::string_view a_then) {
+		const auto first = a_body.find(a_first);
+		const auto then = a_body.find(a_then);
+		return first != std::string::npos && then != std::string::npos && first < then;
+	};
+	for (const std::string_view head : { "		void Bury(", "		void BuryNow(" }) {  // the only two ways in
+		CHECK(before(body(head), "!DropRules::MayDelete(", "graveyard.push_back("));
+	}
+	std::size_t ways = 0;
+	for (auto at = code.find("graveyard.push_back("); at != std::string::npos; at = code.find("graveyard.push_back(", at + 1)) {
+		++ways;
+	}
+	CHECK(ways == 2);
+	CHECK(!body("		void PutAway(").contains("SetDelete"));
+	CHECK(before(body("	void Placed("), "HoldOriginal(a_drop.nonce", "BuryNow(ours"));  // known before it is out of the world
+	CHECK(before(body("		void TendReturns()"), "OriginalOf(back.item.nonce)", "PlaceItem(back.item)"));
+	CHECK(before(body("		void PlaceForSave()"), "OriginalOf(item.nonce)", "PlaceItem(item, "));
+	CHECK(before(body("	void Gone("), "OriginalOf(drop->nonce)", "Pick(taken"));
+	CHECK(body("	void AfterSave()").contains("OutAgain("));
+	// A load: the world before is gone with what it had put away; the save's own are held again.
+	const auto load = body("	void AfterLoad(");
+	CHECK(before(load, "originals.Clear()", "HoldOriginal(record.NewestAt("));
+	CHECK(load.contains("own && i < firstOurs"));  // never one of the copies to remove
+	CHECK(body("	void ReadCoSave(").contains("ResolveFormID(id, now)"));  // another load order since
+	CHECK(before(body("		DroppedItem Describe("), "DescribeStack(", "JudgeOriginal("));  // a quest's alias is looked at, each time
+	const auto judge = body("		void JudgeOriginal(");
+	CHECK(judge.contains("HasType<RE::ExtraEnableStateChildren>()"));
+	CHECK(judge.contains("HasType<RE::ExtraEnableStateParent>()"));  // else each load switches it on again beside the friend's
+	// Each way an item comes back lets go of its original, and nothing else forgets one.
+	CHECK(body("		void HoldOriginal(").contains(".byUs = !a_ref.IsDisabled()"));
+	CHECK(body("		void LetGoOfOriginal(").contains("Enable(false)"));
+	CHECK(body("		void TendReturns()").contains("LetGoOfOriginal(back.item.nonce)"));
+	CHECK(body("		void PlaceForSave()").contains("LetGoOfOriginal(item.nonce)"));
+	CHECK(body("		void TendGrants(").contains("LetGoOfOriginal(grant.item.nonce)"));
+	CHECK(body("		void FinishGrants(").contains("LetGoOfOriginal(grant.item.nonce)"));
+	CHECK(code.find("originals.Forget(") == code.rfind("originals.Forget("));
+	const auto tend = body("		void TendPending(");
+	CHECK(before(tend, "if (facts.quest)", "reported.Sent("));
 }
 
 TEST("drop owner: a copy is its own game's player's, or whoever's it was stolen from, over the wire; from someone this game lacks it is nobody's to place")
@@ -1916,7 +2034,7 @@ TEST("drop made: given when every effect is one the plugins put on that kind of 
 	CHECK(JudgeMade(strong, true, 400.0f, known) == DropRules::Made::kTooMuch);
 	CHECK(JudgeMade(FROST, true, Protocol::MAX_MADE_CHARGE * 2, known) == DropRules::Made::kTooMuch);
 
-	DropRules::ItemFacts sword{ .kind = DropRules::ItemKind::kWeapon, .count = 1, .named = true, .created = true, .runtimeEnchantment = true };
+	DropRules::ItemFacts sword{ .kind = DropRules::ItemKind::kWeapon, .count = 1, .named = true, .runtimeEnchantment = true };
 	CHECK(Judge(sword) == Givable::kRuntime);
 	sword.made = DropRules::Made::kTold;
 	CHECK(Judge(sword) == Givable::kYes);
@@ -1933,7 +2051,7 @@ TEST("drop made: given when every effect is one the plugins put on that kind of 
 TEST("drop brewed: a potion or poison its player brewed is given by what it does, any other form made in the game is not")
 {
 	using DropRules::Judge, DropRules::Givable;
-	DropRules::ItemFacts potion{ .kind = DropRules::ItemKind::kPotion, .count = 3, .named = true, .created = true, .runtimeBase = true };
+	DropRules::ItemFacts potion{ .kind = DropRules::ItemKind::kPotion, .count = 3, .named = true, .runtimeBase = true };
 	CHECK(Judge(potion) == Givable::kRuntime);
 	potion.brew = DropRules::Made::kTold;
 	CHECK(Judge(potion) == Givable::kYes);

@@ -1051,8 +1051,20 @@ Since protocol 11. Not tested in a game yet; the rig step `drops` is ready for i
 - keys and books, as in containers;
 - quest items (a quest alias holds the reference);
 - an item whose base was made at run time by something other than the game's alchemy, or a weapon with a brewed poison on it: no other game has that form. A potion or poison a player brewed, and an enchantment a player made, are given by what they do (below), but for one with an effect nothing of the loaded plugins has, or one past the limits;
-- an item a plugin placed in the world, picked up and dropped again: its pickup took it out of every world ("Taken from the world", below), and its drop lies in the dropper's world alone until a drop of a placed item is given too.
+- an item a plugin placed in the world that other references are switched on and off with (their enable parent), or that is with another: the game switches that one as its parent is at every load (+2E1020), and ours would be back beside the friend's.
 - an item a script drops from our player (`DropObject` with no drop menu open: a weapon rack or a mannequin in a player home, a mod placing the player's gear): the script keeps that reference, and taking it out of the world for a copy would leave the script holding a deleted one. Only a drop made from a drop menu (the inventory, or the console's `player.drop`) or by the developer channel is given.
+
+An item dropped by hand in a session that stays its player's own is said so on the screen, with its name (`drops.own`, `drops.toomuch`); a key, a book and a script's drop are not, nor is a potion drunk in the open inventory (the game sends the same event for it, and names no reference).
+
+**What a plugin placed, found and dropped again.** Mostly the game makes a new reference for the drop. A persistent one it keeps with the item (+2E7B60, +161750) through a workbench's improvement too (+23EE00 changes the stack's own list), and the drop puts that very reference back (+22DA70). It is given like any other, but never deleted: scripts, aliases and mods may point to it.
+- *Given:* it is disabled where it came to rest, with all it carries, and the session's copy stands for it (`DropRules::Originals`, by the drop's nonce).
+- *We leave, or the link is lost:* it is enabled again there, and the copy goes. One that a script or its cell's reset moved meanwhile is not the item that lay there: that comes back as a new reference, and the moved one, if we had disabled it, is enabled where it is, so no quest is left with its object switched off, unless a friend has the item for good. That is a second item, seldom; so is one that a script enables where it lies, beside the session's copy.
+- *A save:* it is in it enabled, by its flag alone for the time of the write, and named with our other items. Loaded outside the session it is ours again; loaded in the same session it is put away again. A load of a save from before the drop has it wherever that save has it.
+- *We take it back:* the reference itself is picked up, not the copy, so the bag's item keeps it.
+- *A friend takes it:* it stays disabled for good once their save holds the item; until then it comes back as above.
+- *A quest:* one that an alias of a running quest holds, marked as its object or not, stays its player's own.
+- *Friends' worlds* still have theirs where the plugin put it: the pickup of a persistent reference is each player's own ("Taken from the world"), so a friend who is given ours may still find their own, and hold two. Nothing is lost that way.
+- Not tested in a game yet; the lane is `founddrop`.
 
 **An enchantment its player made** (since protocol 52, seen in one real game with a bot as the friend, in the lane `ownmagic`). The game makes a form for it as it runs, whose ID says nothing in another game or after a reinstall of the save's plugins, so the drop says what it does (`DroppedItem::made`): each effect's own form, by its plugin, its strength, area and time, in their order. The charge and a name the player typed are the item's, and travel as before. The game that places the item has the game's own maker find or make the enchantment that does the same (`src/game/MadeThings.h`; +63F130, +63F1D0), once for each item placed: it counts who has it, the game never takes a count back, and neither do we. What it costs per hit the maker works out itself. Two are the same when their effects are, exactly and in order, as the game compares them; a strength, area or time the effect has no use for is said as 0. Its ID is never sent, kept or compared.
 - *What is given.* Only on a weapon or armor, and only effects that some enchantment of the loaded plugins, mods' too, has on that kind of item. At most 8 effects, a strength to 10,000, an area to 1,000 feet, 10,000 seconds and a charge to 65,535 (`Protocol::MadeHolds`): the server and every game read no drop past that. An item past them stays its owner's, and a line on the screen says so (`drops.toomuch`).
@@ -1118,7 +1130,7 @@ DropSync's state is under one lock, taken by the tick and by SKSE's callbacks on
 
 **Not yet:**
 - The rig drops through the developer channel; a drop from the inventory menu itself (the drop menu the rule above relies on) is not driven by the rig yet.
-- An item a plugin placed in the world, picked up and dropped again: its drop is its dropper's own (above). Its pickup is shared now ("Taken from the world"), so giving it is what is left.
+- The pickup of a persistent reference is not shared, though its drop is given now (above): the friend who takes the drop may still find their own where the plugin placed it.
 - A potion or a poison a player brewed: runtime forms, not given.
 - An enchantment a player made on what lies in a shared container: only a dropped item says what it does.
 - The server keeps no file: drops do not outlive the session, and a record is keyed by the server's book (`kDropBook`), not by a character (the sister project keys it by character and keeps a session file).
