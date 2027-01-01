@@ -2937,7 +2937,7 @@ namespace DropSync
 			if (!list || list->HasType<RE::ExtraHealth>()) {
 				return "error: our player has none that a plugin placed and that is not improved yet";
 			}
-			list->Add(new RE::ExtraHealth(static_cast<float>(*hundredths) / 100.0f));
+			list->Add(new RE::ExtraHealth(Numbers::Or(static_cast<float>(*hundredths) / 100.0f, 1.0f, "a lane's temper")));
 			return std::format("health={:.2f} kept={}", list->GetByType<RE::ExtraHealth>()->health, list->HasType(RE::ExtraDataType::kReferenceHandle) ? 1 : 0);
 		}
 
