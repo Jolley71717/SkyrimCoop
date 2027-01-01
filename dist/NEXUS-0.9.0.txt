@@ -1,0 +1,9 @@
+Everybody in the group needs 0.9.0. It can't play with 0.8.x or older versions. Your saves go on as they are.
+New: shared chests now hold your own gear. Put in a weapon or armor you improved, enchanted, poisoned or renamed, and your friend finds that very one in the chest.
+New: potions and poisons you brewed can be shared through chests too.
+New: what you made and put in a friend's house chest can be used by everyone the owner lets in. If the owner closes the chests to you, it comes back to you, unless somebody has taken it out.
+Gear you put in a chest with an older version is still yours alone. Take it out and put it back in to share it.
+Not fixed yet. A player told us that a friend doesn't see smithed or enchanted items when they are dropped on the ground. We haven't been able to make that happen here. If you see it, please add your bug report file to issue 343 on our GitHub page.
+Not fixed yet. A player told us that Skyrim crashes when they load a save made after opening a Black Book. If you have such a save, keep it and add your bug report file to issue 365 on our GitHub page.
+Made and tested on Skyrim Special Edition 1.7.104. What is new in 0.9.0 has only been tried there, in one real game with scripted friends. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
