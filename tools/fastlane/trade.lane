@@ -115,9 +115,11 @@ dev trade
 need reply '^box=$BOX shown=0 ' -- shut, and the ingot still in it
 dev savenow menu -- as the pause menu's New Save
 wait until game 'Save: saving "Save[0-9]' 10
+wait until game 'Trade: 1 stack.s. back in our player.s pack before a save' 5 -- back in the bag
+wait until game 'Save: [0-9]+ item.s. of ours lying in the session are in this save' 5 -- and only then was the world written
 wait 2
 dev drops count 5ACE4
-expect reply 'count=1$' -- back in the bag before the game wrote a word
+expect reply 'count=1$' -- once, and not given too
 dev trade
 expect reply '^box=0{8} shown=0 '
 dev console save SkyrimCoopLaneTrade
@@ -129,7 +131,7 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 dev drops count 5ACE4
-expect reply 'count=1$' -- the save had it
+expect reply 'count=1$' -- the save made after it has it
 dev drops count 1397E
 expect reply 'count=0$' -- what was given stays given
 wait 8

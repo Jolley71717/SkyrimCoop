@@ -1007,7 +1007,7 @@ Since protocol 51. Each player says who may use the chests of the houses they ow
 
 ### Giving a friend something
 
-Since protocol 55. The rules, free of the game, are `src/game/TradeRules.h` and `DropRules::Gifts`; the game side is `src/game/Trade`.
+Since protocol 55. Seen in one real game with a bot as the friend, by the fast lane `trade`: a press on the friend, a tempered and enchanted dagger and two ingots given, a book that came back, a save as the window ended, and a friend who left with the window up. The rules, free of the game, are `src/game/TradeRules.h` and `DropRules::Gifts`; the game side is `src/game/Trade`.
 
 **What the player sees.** A friend our player looks at has the word "Give" over their name, and a press opens the game's own container window with the friend's name on it, empty. What our player puts in it is the friend's as the window closes. Their game picks it up by itself and says who gave it. There is no offer and no answer: it is giving, and a friend gives back the same way.
 
