@@ -77,14 +77,15 @@ namespace Trade
 			return ui && a_box && ui->IsMenuOpen(Menu::MENU_NAME) && RE::TESObjectREFR::LookupByHandle(Menu::GetTargetRefHandle()).get() == a_box;
 		}
 
-		// A container that holds nothing of its own, is never filled again and has no script: the one with the lowest ID in the
-		// load order, so no list of ours names it.
+		// A container that holds nothing of its own and is never filled again: the one with the lowest ID in the load order, so no
+		// list of ours names it. Skyrim.esm has 58, and the lowest is a plain wardrobe with no script. (CommonLib's HasVMAD can't be
+		// asked for one: it is true of every form.)
 		RE::TESObjectCONT* PlainBase()
 		{
 			if (!std::exchange(baseLooked, true)) {
 				if (const auto data = RE::TESDataHandler::GetSingleton()) {
 					for (const auto one : data->GetFormArray<RE::TESObjectCONT>()) {
-						if (one && one->numContainerObjects == 0 && !one->data.flags.any(RE::CONT_DATA::Flag::kRespawn) && !one->HasVMAD() && (!plainBase || one->GetFormID() < plainBase->GetFormID())) {
+						if (one && one->numContainerObjects == 0 && !one->data.flags.any(RE::CONT_DATA::Flag::kRespawn) && (!plainBase || one->GetFormID() < plainBase->GetFormID())) {
 							plainBase = one;
 						}
 					}

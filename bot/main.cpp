@@ -2040,7 +2040,7 @@ int main(int argc, char* argv[])
 								}
 								const bool forUs = msg->dropId != 0 && msg->receiverId == playerId;
 								if (forUs) {
-									std::cout << std::format("player {} gives us drop {}: {} x {:08X}{}", msg->ownerId, msg->dropId, msg->count, msg->base, msg->health > 1.0f ? std::format(" health={:.2f}", msg->health) : std::string{}) << std::endl;
+									std::cout << std::format("player {} gives us drop {}: {} x {:08X}{}", msg->ownerId, msg->dropId, msg->count, msg->base, msg->health > 1.0f ? std::format(" health={:.2f}", msg->health) : std::string{}) << (Protocol::StolenFrom(*msg) != 0 ? std::format(" from {:08X}", Protocol::StolenFrom(*msg)) : std::string{}) << std::endl;
 								}
 								if ((takesDrops || forUs) && msg->dropId != 0) {
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);

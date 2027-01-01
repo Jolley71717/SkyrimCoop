@@ -74,8 +74,8 @@ dev loot put $BOX $BOOK 1
 need reply '^put 1$'
 wait 1
 dev pad button b -- shuts the window
-wait until bot:friend 'player $ME gives us drop [0-9]+: 1 x 0001397E health=1[.]60' 15 -- the friend's game hears of each, with their name on it
-wait until bot:friend 'player $ME gives us drop [0-9]+: 2 x 0005ACE4' 15
+wait until bot:friend 'player $ME gives us drop [0-9]+: 1 x 0001397E health=1[.]60$' 15 -- the friend's game hears of each, with their name on it, and stolen from nobody (" from" says whom)
+wait until bot:friend 'player $ME gives us drop [0-9]+: 2 x 0005ACE4$' 15
 log SWORD bot:friend 'gives us drop ([0-9]+): 1 x 0001397E'
 log INGOTS bot:friend 'gives us drop ([0-9]+): 2 x 0005ACE4'
 wait until bot:friend 'drop $SWORD gone to player $FRIEND .ours.' 15 -- and has them, nobody else
