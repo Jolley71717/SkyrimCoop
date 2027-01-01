@@ -151,7 +151,7 @@ wait until game 'Houses: .* closed=0001F86F ' 5
 wait until game 'Houses: 1 x 0001397E our player made handed back from 000F3922' 10
 wait until bot:friend 'loot 000F3922 take 0001397E x1 player $ME marked: health=1[.]60 ' 10 -- the owner's copy loses it
 dev loot marks 14 1397E
-expect reply '^count=2 marked=2 ' -- ours again (engine inventory)
+expect reply '^count=2 marked=1 ' -- ours again (engine inventory): alike, they lie in one stack, which is what is counted; the next step puts one back and still has one
 dev loot marks 000F3922 1397E
 expect reply '^count=1 marked=1 [|] health=1[.]30 .* name=Owners' -- and the owner's own stays
 dev house
