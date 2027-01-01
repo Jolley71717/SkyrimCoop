@@ -15,6 +15,7 @@
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/MadeThings.h"
+#include "game/QuestFlags.h"
 #include "game/RemotePlayers.h"
 #include "game/Retire.h"
 #include "game/SaveCall.h"
@@ -160,6 +161,7 @@ namespace DropSync
 		DropRules::Gifts                       gifts;  // those given to our player by hand
 		DropRules::Record                      record;
 		SaveWatch<DropRules::Record::Takes>    saves;  // written, and not seen on the disk yet: the takes each holds
+		DropRules::Originals                   originals;  // what a plugin placed, put away while its item lies in the session
 		Clock::time_point                      nextSaves{};
 		std::map<std::uint32_t, RE::FormID>    copies;  // drop ID -> our copy
 		std::map<std::uint32_t, Grant>         grants;
@@ -242,6 +244,15 @@ namespace DropSync
 			try {
 				a_do();
 			} catch (...) {
+			}
+		}
+
+		// An item our player dropped stays theirs alone: said with its name. a_line: DropRules::StaysLine.
+		void SayStays(std::string_view a_line, const DroppedItem& a_item, const RE::TESForm* a_base)
+		{
+			if (!a_line.empty()) {
+				const auto text = Text::Format(a_line, { { "item", a_item.name.empty() && a_base ? a_base->GetName() : a_item.name.c_str() } });
+				RE::SendHUDMessage::ShowHUDMessage(text.c_str());
 			}
 		}
 
@@ -441,10 +452,27 @@ namespace DropSync
 			return item;
 		}
 
+		// What is asked of a plugin's own reference alone: whether a quest that runs has it in an alias, marked as a quest's object or
+		// not (that quest waits for this very reference), and whether others are switched on and off with it.
+		void JudgeOriginal(RE::TESObjectREFR& a_ref, DropRules::ItemFacts& a_facts)
+		{
+			if (DropRules::MayDelete(a_ref.GetFormID())) {
+				return;
+			}
+			if (const auto held = a_ref.extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
+				RE::BSReadLockGuard guard{ held->lock };
+				for (const auto* one : held->aliases) {
+					a_facts.quest = a_facts.quest || (one && one->quest && QuestFlags::Runs(*one->quest));
+				}
+			}
+			a_facts.switches = a_ref.extraList.HasType<RE::ExtraEnableStateChildren>();
+		}
+
 		DroppedItem Describe(RE::TESObjectREFR* a_ref, DropRules::ItemFacts& a_facts)
 		{
 			const auto count = a_ref->extraList.GetCount();
 			auto       item = DescribeStack(a_ref->GetBaseObject(), count > 0 ? static_cast<std::uint32_t>(count) : 1, a_ref->extraList, a_facts);
+			JudgeOriginal(*a_ref, a_facts);
 			PlaceOf(a_ref, item.cell, item.worldspace);
 			const auto at = a_ref->GetPosition();
 			item.x = at.x;
@@ -514,9 +542,54 @@ namespace DropSync
 			return nullptr;
 		}
 
+		// A plugin's own reference, out of the world for the session's copy of it: disabled where it lies, and nothing more.
+		void PutAway(RE::TESObjectREFR* a_ref)
+		{
+			if (a_ref->IsDisabled()) {
+				return;
+			}
+			NoteThread("a plugin's own reference put away for the session's copy");
+			ActionLog::Did("disable", a_ref);
+			a_ref->Disable();
+		}
+
+		// The same by its flag alone, and back: for the save being written, and for the take that follows at once. Its 3D is not asked
+		// for, which would come in behind a reference that is out of the world again by then.
+		void SetOut(RE::TESObjectREFR* a_ref, bool a_out)
+		{
+			constexpr auto DISABLED = static_cast<std::uint32_t>(RE::TESObjectREFR::RecordFlags::kInitiallyDisabled);
+			// engine-direct: the same write and change as the engine's own setter of this flag, +1E6480, which has no name here
+			a_ref->formFlags = a_out ? a_ref->formFlags | DISABLED : a_ref->formFlags & ~DISABLED;
+			a_ref->AddChange(static_cast<std::uint32_t>(RE::TESForm::ChangeFlags::kFlags));
+		}
+
+		void HoldOriginal(std::uint64_t a_nonce, const RE::TESObjectREFR& a_ref, RE::FormID a_base)
+		{
+			const auto at = a_ref.GetPosition();
+			originals.Hold(a_nonce, { .ref = a_ref.GetFormID(), .base = a_base, .x = at.x, .y = at.y, .z = at.z });
+		}
+
+		// The plugin's own reference a drop of ours was, where it lay; null: it was none, or that one is gone or elsewhere by now.
+		RE::TESObjectREFR* OriginalOf(std::uint64_t a_nonce)
+		{
+			const auto known = originals.Find(a_nonce);
+			const auto ref = known ? Ref(known->ref, known->base) : nullptr;
+			if (!ref) {
+				return nullptr;
+			}
+			const auto at = ref->GetPosition();
+			return DropRules::Originals::Still(*known, at.x, at.y, at.z) ? ref : nullptr;
+		}
+
 		void Bury(RE::FormID a_id, RE::FormID a_base)
 		{
 			if (a_id == 0) {
+				return;
+			}
+			if (!DropRules::MayDelete(a_id)) {
+				if (const auto ref = Ref(a_id, a_base)) {
+					PutAway(ref);
+				}
 				return;
 			}
 			if (std::ranges::find(graveyard, a_id, &Retiring::id) == graveyard.end()) {
@@ -533,7 +606,11 @@ namespace DropSync
 				return;
 			}
 			const auto id = a_ref->GetFormID();
-			auto       it = std::ranges::find(graveyard, id, &Retiring::id);
+			if (!DropRules::MayDelete(id)) {
+				PutAway(a_ref);
+				return;
+			}
+			auto it = std::ranges::find(graveyard, id, &Retiring::id);
 			if (it == graveyard.end()) {
 				graveyard.push_back({ .id = id, .base = a_base });
 				it = std::prev(graveyard.end());
@@ -964,7 +1041,20 @@ namespace DropSync
 			for (auto& back : backs) {
 				bool isBack = false;  // it is in our world or our pack: whatever fails after that, it never goes back a second time
 				try {
-					if (const auto copy = Ref(back.copy, back.item); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
+					const auto copy = std::ranges::find(given, back.copy) == given.end() ? Ref(back.copy, back.item) : nullptr;
+					const auto own = OriginalOf(back.item.nonce);
+					if (own && own->IsDisabled()) {
+						NoteThread("a plugin's own reference back in the world");
+						ActionLog::Did("enable", own);
+						own->Enable(false);
+					}
+					if (own && !own->IsDisabled()) {  // what the plugin placed comes back itself: scripts and mods may point to it
+						isBack = true;
+						logs::info("Drops: ours ({:08X} x {}) is back as {:08X}, the plugin's own: {}", back.item.base, back.item.count, own->GetFormID(), SpotText(own));
+						if (copy) {
+							BuryNow(copy, copy->GetBaseObject()->GetFormID(), Clock::now());
+						}
+					} else if (copy && InWorld(copy)) {
 						NoteThread("a copy made our own again");
 						copy->SetActivationBlocked(false);
 						isBack = true;
@@ -994,6 +1084,7 @@ namespace DropSync
 					// Back in our world: the session it left our world in no longer has it out (a rejoin, or a save made now
 					// and loaded later in that session, sends this entry). One that could not be given back stays out.
 					record.Unmade(back.session, back.item.nonce);
+					originals.Forget(back.item.nonce);
 					++counts.returned;
 					if (back.bare) {
 						const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(back.item.base);
@@ -1012,6 +1103,17 @@ namespace DropSync
 						returns.push_back(std::move(back));
 					}
 				}
+			}
+		}
+
+		// One that was in our world for a save alone.
+		void OutAgain(RE::FormID a_id, RE::FormID a_base)
+		{
+			const auto ref = Ref(a_id, a_base);
+			if (ref && !DropRules::MayDelete(a_id)) {
+				SetOut(ref, true);
+			} else {
+				BuryNow(ref, a_base, Clock::now());
 			}
 		}
 
@@ -1043,6 +1145,15 @@ namespace DropSync
 					savedOut.push_back(forSave.back());
 				};
 				for (const auto& item : a_items) {
+					if (const auto own = OriginalOf(item.nonce)) {  // what a plugin placed is in the save itself, as it lay there
+						made(own);
+						held.push_back(item.nonce);
+						SetOut(own, false);
+						if (++told <= 5) {
+							logs::info("Save: ours ({:08X} x {}) is in it as {:08X}, the plugin's own: {}", item.base, item.count, own->GetFormID(), SpotText(own));
+						}
+						continue;
+					}
 					try {
 						if (const auto ref = PlaceItem(item, [&](RE::TESObjectREFR* a_ref) {
 								made(a_ref);
@@ -1074,7 +1185,7 @@ namespace DropSync
 				std::erase_if(forSave, [&](const auto& a_placed) {
 					bool out = false;
 					Quietly([&] {
-						BuryNow(Ref(a_placed.first, a_placed.second), a_placed.second, Clock::now());
+						OutAgain(a_placed.first, a_placed.second);
 						out = true;
 					});
 					return out;  // else AfterSave tries again
@@ -1196,7 +1307,6 @@ namespace DropSync
 				}
 				DropRules::ItemFacts facts;
 				facts.named = ref != nullptr;
-				facts.created = FormIds::IsRuntime(event.ref);
 				const bool dev = event.ref != 0 && devDrops.erase(event.ref) != 0;
 				facts.scripted = !event.byPlayer && !dev;
 				DroppedItem item;
@@ -1205,11 +1315,9 @@ namespace DropSync
 				}
 				const auto why = DropRules::Judge(facts);
 				++counts.judged[static_cast<std::size_t>(why)];
-				if (why == DropRules::Givable::kTooMuch && book != 0) {
-					const auto base = ref->GetBaseObject();
-					RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.toomuch", { { "item", item.name.empty() && base ? base->GetName() : item.name.c_str() } }).c_str());
-				}
+				const auto thing = RE::TESForm::LookupByID(event.base);
 				if (why != DropRules::Givable::kYes || pending.size() >= MAX_PENDING) {
+					SayStays(DropRules::StaysLine(why == DropRules::Givable::kYes ? DropRules::Givable::kCount : why, !facts.scripted, book != 0), item, thing);
 					continue;
 				}
 				std::erase_if(pending, [&](const Pending& a_drop) { return a_drop.ref == event.ref; });  // picked up since: the ID is this one's
@@ -1225,7 +1333,8 @@ namespace DropSync
 					}
 				}
 				const auto rest = DropRules::JudgeRest({ .there = there,
-					.withCell = !there && it->linkLost && !RE::TESForm::LookupByID(it->ref) && InChanges(it->ref),
+					// (a plugin's own stays in memory: carried it is deleted, which Ref does not give)
+					.withCell = !there && it->linkLost && (DropRules::MayDelete(it->ref) ? !RE::TESForm::LookupByID(it->ref) && InChanges(it->ref) : ref && !ref->IsDisabled()),
 					.settled = DropRules::Settled(a_now - it->dropped, a_now - it->moved),
 					.shared = book != 0 && !recordDue,
 					.linkLost = it->linkLost,
@@ -1250,9 +1359,14 @@ namespace DropSync
 				}
 				item.nonce = nonce;
 				item.receiverId = it->receiver;
-				if (reported.Sent(it->ref, item, a_now)) {
+				if (facts.quest) {  // a quest took it up while it came to rest
+					++counts.judged[static_cast<std::size_t>(DropRules::Givable::kQuest)];
+					SayStays(DropRules::StaysLine(DropRules::Givable::kQuest, true, book != 0), item, ref->GetBaseObject());
+				} else if (reported.Sent(it->ref, item, a_now)) {
 					Send(Protocol::Encode(item, Protocol::MessageType::kReportDrop));
 					++counts.reports;
+				} else {
+					SayStays(DropRules::StaysLine(DropRules::Givable::kCount, true, book != 0), item, ref->GetBaseObject());
 				}
 				it = pending.erase(it);
 			}
@@ -1314,8 +1428,12 @@ namespace DropSync
 			const auto may = [](RE::TESBoundObject* a_item, std::uint32_t a_count, RE::ExtraDataList& a_list) {
 				DropRules::ItemFacts facts;
 				facts.named = true;
-				facts.created = true;
 				(void)DescribeStack(a_item, a_count, a_list, facts);
+				if (const auto kept = a_list.GetByType<RE::ExtraReferenceHandle>()) {  // the reference it will lie there as
+					if (const auto ref = kept->containerRef.get()) {
+						JudgeOriginal(*ref, facts);
+					}
+				}
 				return DropRules::Judge(facts) == DropRules::Givable::kYes;
 			};
 			for (const auto& [object, held] : a_box.GetInventory()) {
@@ -1337,7 +1455,7 @@ namespace DropSync
 				}
 				if (plain > 0) {
 					const auto        n = (std::min)(static_cast<std::uint32_t>(plain), Protocol::MAX_DROP_COUNT);
-					DropRules::ItemFacts facts{ .kind = KindOf(object), .count = n, .named = true, .created = true, .runtimeBase = FormIds::IsRuntime(object->GetFormID()) };
+					DropRules::ItemFacts facts{ .kind = KindOf(object), .count = n, .named = true, .runtimeBase = FormIds::IsRuntime(object->GetFormID()) };
 					if (facts.runtimeBase && MadeThings::IsBrew(object)) {
 						const auto brew = object->As<RE::AlchemyItem>();
 						facts.brew = DropRules::JudgeMade(MadeThings::PartsOf(brew), MadeThings::BrewBase(brew->IsPoison()) != nullptr, -1.0f, MadeThings::KnownInBrews);
@@ -1410,6 +1528,7 @@ namespace DropSync
 					[[fallthrough]];
 				case DropRules::TakeState::kDone:
 					record.Took(dropId);
+					originals.Forget(grant.item.nonce);
 					++counts.took;
 					SayGift(grant.item, a_now);
 					copies.erase(dropId);
@@ -1440,6 +1559,7 @@ namespace DropSync
 				const bool inWorld = copy && InWorld(copy);
 				if (DropRules::JudgeTakeAtSave({ .copyInWorld = inWorld }) == DropRules::SaveTake::kTook) {
 					record.Took(dropId);
+					originals.Forget(grant.item.nonce);
 					++counts.took;
 					logs::info("Drops: drop {} is picked up as {}; recorded taken", dropId, a_when);
 				} else {
@@ -1920,6 +2040,9 @@ namespace DropSync
 		case DropRules::Offer::kRefused:
 			if (waiting) {
 				++counts.refused;
+				if (there) {
+					SayStays(DropRules::StaysLine(DropRules::Givable::kCount, true, book != 0), mine->item, ours->GetBaseObject());
+				}
 				reported.Answered(a_drop.nonce);
 			}
 			return;
@@ -1937,6 +2060,7 @@ namespace DropSync
 			}
 			// Out of our world now, before kPlaced goes: a Take on it this frame would give our player the item the session's
 			// copy stands for (disabled at once, deleted later).
+			HoldOriginal(a_drop.nonce, *ours, ourBase);  // a plugin's own: it comes back itself
 			BuryNow(ours, ourBase, Clock::now());
 			record.Made(a_drop.nonce);
 			Claim(a_drop.dropId, Protocol::DropClaim::kPlaced);
@@ -1990,9 +2114,21 @@ namespace DropSync
 				lying.Gone(a_gone.dropId);
 				return;
 			}
-			const auto base = copy->GetBaseObject();  // a brew's own form
-			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = base->GetFormID(), .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now(), .item = *drop };
-			Pick(copy, drop->count);
+			// What a plugin placed is taken up itself, in the place of its copy: then the item in the bag keeps that reference.
+			auto taken = copy;
+			if (const auto own = drop->ownerId == ourId ? OriginalOf(drop->nonce) : nullptr) {
+				SetOut(own, false);
+				if (InWorld(own)) {
+					BuryNow(copy, copy->GetBaseObject()->GetFormID(), Clock::now());
+					it->second = own->GetFormID();
+					taken = own;
+				} else {
+					SetOut(own, true);
+				}
+			}
+			const auto base = taken->GetBaseObject();  // a brew's own form
+			grants[a_gone.dropId] = { .copy = taken->GetFormID(), .base = base->GetFormID(), .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now(), .item = *drop };
+			Pick(taken, drop->count);
 			lying.Gone(a_gone.dropId);
 			return;
 		}
@@ -2192,7 +2328,7 @@ namespace DropSync
 		const auto out = std::exchange(forSave, {});
 		for (const auto& [id, base] : out) {
 			try {
-				BuryNow(Ref(id, base), base, start);
+				OutAgain(id, base);
 			} catch (const std::exception& e) {
 				logs::error("Save: {:08X}, placed for the save, failed to be taken out again: {}", id, e.what());  // the others still are
 			}
@@ -2245,6 +2381,7 @@ namespace DropSync
 		pending.clear();
 		reported.Clear();
 		unconfirmed.Clear();
+		originals.Clear();
 		devDrops.clear();
 		naming.Clear();
 		{
@@ -2276,21 +2413,30 @@ namespace DropSync
 			std::size_t              waited = 0;
 			for (std::size_t i = 0; i < named.size(); ++i) {
 				const auto& [id, base] = named[i];
-				if (id == 0 || base == 0 || !FormIds::IsRuntime(id)) {
+				const bool own = !DropRules::MayDelete(id);  // what a plugin placed: in the list only as an item of ours, never as a copy
+				if (id == 0 || base == 0 || (own && i < firstOurs)) {
 					continue;
 				}
 				GameThread::Part("Drops: one the save names", [&, id = id, base = base] {
 					const auto ref = Ref(id, base);
-					const bool there = ref || (!RE::TESForm::LookupByID(id) && InChanges(id));
-					switch (DropRules::JudgeAtLoad(i >= firstOurs, there, ref && ref->IsDisabled(), book, record.Newest())) {
+					const bool there = ref || (!own && !RE::TESForm::LookupByID(id) && InChanges(id));
+					// A plugin's own that reads disabled is our item all the same, and switched on below: else nobody would have it.
+					switch (DropRules::JudgeAtLoad(i >= firstOurs, there, !own && ref && ref->IsDisabled(), book, record.Newest())) {
 					case DropRules::AtLoad::kNothing:
 						break;
 					case DropRules::AtLoad::kKeep:
 						kept.push_back(named.size() - 1 - i);
+						if (own && ref->IsDisabled()) {
+							ActionLog::Did("enable", ref);
+							ref->Enable(false);
+						}
 						logs::info("Drops: ours ({:08X}) is back as {:08X}, by the save: {}", base, id, ref ? SpotText(ref) : "kept for a cell not loaded");
 						break;
 					case DropRules::AtLoad::kRemove:
 						if (ref) {
+							if (own) {
+								HoldOriginal(record.NewestAt(named.size() - 1 - i), *ref, base);  // it lies in this very session: as it was before the load
+							}
 							BuryNow(ref, base, Clock::now());
 							++removed;
 							++counts.swept;
@@ -2580,7 +2726,15 @@ namespace DropSync
 			if (!a_intf->ResolveFormID(base, resolved)) {
 				resolved = 0;  // its mod is gone, and the reference with it: no reference has base 0 (Ref), but the places count
 			}
-			loadedOut.emplace_back(id, resolved);  // the reference's own ID is a runtime one: as it was
+			// A reference's own ID is as it was when it was made at run time; a plugin's goes by the load order of now.
+			if (RE::FormID now = 0; id != 0 && !DropRules::MayDelete(id)) {
+				if (a_intf->ResolveFormID(id, now)) {
+					id = now;
+				} else {
+					resolved = 0;  // its mod is gone
+				}
+			}
+			loadedOut.emplace_back(id, resolved);
 		}
 		loadedRecord = std::move(bytes);
 	}
@@ -2641,6 +2795,21 @@ namespace DropSync
 			return nullptr;
 		}
 
+		// The stack of at least a_count that keeps a plugin's own reference. Null: none.
+		RE::ExtraDataList* KeptStack(RE::TESBoundObject* a_item, std::uint64_t a_count)
+		{
+			for (const auto& [object, stack] : Player()->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; })) {
+				if (const auto lists = stack.second ? stack.second->extraLists : nullptr) {
+					for (const auto list : *lists) {
+						if (list && list->HasType(RE::ExtraDataType::kReferenceHandle) && static_cast<std::int64_t>(a_count) <= list->GetCount()) {
+							return list;
+						}
+					}
+				}
+			}
+			return nullptr;
+		}
+
 		std::string DropCommand(const std::vector<std::string_view>& a_words)
 		{
 			const auto itemId = a_words.size() == 3 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
@@ -2662,14 +2831,7 @@ namespace DropSync
 			// sent from inside the call, devDrops when later); any other script's stays an ordinary local item.
 			// The one with a reference of its own first (a persistent item's): by its own extra list, which the drop reads the
 			// reference from (+22DA70). Never for more than that list counts, as the menu never does.
-			RE::ExtraDataList* kept = nullptr;
-			for (const auto& [object, stack] : player->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == item; })) {
-				if (const auto lists = stack.second ? stack.second->extraLists : nullptr) {
-					for (const auto list : *lists) {
-						kept = !kept && list && list->HasType(RE::ExtraDataType::kReferenceHandle) && static_cast<std::int64_t>(*n) <= list->GetCount() ? list : kept;
-					}
-				}
-			}
+			const auto kept = KeptStack(item, *n);
 			devDropping = true;
 			ActionLog::Did("drop from", player);
 			// ... else the one stack of exactly this many, with all it carries (whose it was, a temper).
@@ -2740,6 +2902,24 @@ namespace DropSync
 			ActionLog::Did("give an item to", Player());
 			Player()->AddObjectToContainer(item, list, 1, nullptr);
 			return std::format("made={} form={:08X}", MadeWords::Text(MadeThings::PartsOf(made)), made->GetFormID());
+		}
+
+		// temper <item> <hundredths>: the one a plugin placed that our player picked up, improved: the health goes onto that stack's own
+		// list, as the workbench's improvement puts it (+9228D0, +23EE00, +160630). kept=1: the plugin's reference is still on it.
+		std::string TemperCommand(const std::vector<std::string_view>& a_words)
+		{
+			const auto itemId = a_words.size() == 3 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			const auto hundredths = a_words.size() == 3 ? DevLine::Number(a_words[2]) : std::nullopt;
+			const auto item = itemId ? RE::TESForm::LookupByID<RE::TESBoundObject>(*itemId) : nullptr;
+			if (!item || !hundredths || *hundredths <= 100 || *hundredths > 1000 || !LocalPlayer::InWorld()) {
+				return "error: usage: drops temper <item hex> <hundredths, past 100>";
+			}
+			const auto list = KeptStack(item, 1);
+			if (!list || list->HasType<RE::ExtraHealth>()) {
+				return "error: our player has none that a plugin placed and that is not improved yet";
+			}
+			list->Add(new RE::ExtraHealth(static_cast<float>(*hundredths) / 100.0f));
+			return std::format("health={:.2f} kept={}", list->GetByType<RE::ExtraHealth>()->health, list->HasType(RE::ExtraDataType::kReferenceHandle) ? 1 : 0);
 		}
 
 		// brew <potion | poison> <its effects, as made= says them> <count>: gives our player that many, as the alchemy table would.
@@ -2941,6 +3121,9 @@ namespace DropSync
 		if (words[0] == "enchant") {
 			return EnchantCommand(words);
 		}
+		if (words[0] == "temper") {
+			return TemperCommand(words);
+		}
 		if (words[0] == "brew") {
 			return BrewCommand(words);
 		}
@@ -2957,6 +3140,6 @@ namespace DropSync
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | enchant <item hex> <enchantment hex> <times> | brew <potion|poison> <effects> <n> | ref <ref hex> | refuse on|off | made [<item hex>] | menu [open | close | <item hex>]]";
+		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | enchant <item hex> <enchantment hex> <times> | temper <item hex> <hundredths> | brew <potion|poison> <effects> <n> | ref <ref hex> | refuse on|off | made [<item hex>] | menu [open | close | <item hex>]]";
 	}
 }

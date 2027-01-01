@@ -479,6 +479,7 @@ horse.taken = 已经有人骑着{player}的马了。
 horse.ended = 你不能再骑{player}的马了。
 
 drops.toomuch = {item} 仍只归你所有：它的效果过强，无法交给好友。
+drops.own = {item} 仍只归你所有：好友看不到它在这里。
 drops.bare = {item} 已归还给你，但此存档中已没有它的附魔。
 drops.pack = 原来的位置已无法放置：{item}已回到你的物品栏。
 trade.prompt = 给予
