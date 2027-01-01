@@ -468,6 +468,10 @@ horse.ended = Vous ne pouvez plus monter le cheval de {player}.
 drops.toomuch = {item} reste à vous : son effet est trop fort pour être donné.
 drops.bare = {item} est de nouveau à vous, mais son enchantement manque dans cette sauvegarde.
 drops.pack = Plus de place là où il était : {item} est de retour dans votre inventaire.
+trade.prompt = Donner
+trade.from = {name} vous a donné quelque chose.
+trade.kept = Ce qui ne peut pas être donné est de retour dans votre sac.
+trade.gone = {name} ne peut rien prendre pour l'instant. Vos affaires sont de retour dans votre sac.
 
 loot.own_back = Vos propres objets sont de retour dans votre inventaire. Ce corps ne restera pas.
 putby.chest = Ce que vous avez confié à Malborn est dans le coffre de la cuisine de l'ambassade.

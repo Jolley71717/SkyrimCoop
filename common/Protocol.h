@@ -320,7 +320,9 @@ namespace Protocol
 	//    value a script sets").
 	// 54: a shared chest holds what a player smithed, enchanted, poisoned, filled, named or brewed too (docs/DESIGN.md "Containers and
 	//    loot"): a move says what makes the item that one (LootEntry::marks).
-	inline constexpr std::uint16_t VERSION = 54;
+	// 55: something given to one friend by hand (docs/DESIGN.md "Giving a friend something"): a drop may say whom it is for
+	//    (DroppedItem::receiverId, at the end of each drop).
+	inline constexpr std::uint16_t VERSION = 55;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -2165,6 +2167,8 @@ namespace Protocol
 		float         angle = 0;            // its heading there (radians)
 		std::uint32_t takerId = 0;          // in the server's book only (never sent): who took it
 		std::vector<MadePart> made;         // an enchantment its player made, by what it does; enchantment is 0 then. Empty: none
+		std::uint32_t receiverId = 0;       // the player it was given to by hand: their game takes it by itself. 0: for anyone. No
+		                                    // save keeps it, and it gives nobody a right: who asks first has it, as of any drop
 
 		bool operator==(const DroppedItem&) const = default;
 	};
@@ -6341,11 +6345,12 @@ namespace Protocol
 			return d;
 		}
 
-		// A drop as the wire has it: then its made enchantment, a count (0 to MAX_MADE_PARTS) and each effect.
+		// A drop as the wire has it: then its made enchantment, a count (0 to MAX_MADE_PARTS) and each effect; then whom it is for.
 		inline void WriteDrop(Writer& a_w, const DroppedItem& a_d)
 		{
 			WritePlainDrop(a_w, a_d);
 			WriteMade(a_w, a_d.made);
+			a_w.U32(a_d.receiverId);
 		}
 
 		// None too for a made enchantment past the limits, or on an item that has another.
@@ -6356,6 +6361,10 @@ namespace Protocol
 				return std::nullopt;
 			}
 			if (!ReadMade(a_r, drop->made) || !MadeHolds(drop->made) || (!drop->made.empty() && (drop->enchantment != 0 || drop->charge > MAX_MADE_CHARGE))) {
+				return std::nullopt;
+			}
+			drop->receiverId = a_r.U32();
+			if (!a_r.Ok()) {
 				return std::nullopt;
 			}
 			return drop;

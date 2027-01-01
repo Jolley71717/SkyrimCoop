@@ -468,6 +468,10 @@ horse.ended = {player}の馬にはもう乗れません。
 drops.toomuch = {item}は自分だけのものとして残ります。効果が強すぎてフレンドには渡せません。
 drops.bare = {item}は手元に戻りましたが、このセーブデータには付呪が残っていません。
 drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。
+trade.prompt = 渡す
+trade.from = {name}から品物を受け取りました。
+trade.kept = 渡せない物は荷物に戻りました。
+trade.gone = {name}は今受け取れません。品物は荷物に戻りました。
 
 loot.own_back = 自分だけの品は持ち物に戻りました。この死体はやがて消えます。
 putby.chest = マルボルンに預けた品は、大使館の厨房のチェストにあります。

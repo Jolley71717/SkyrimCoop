@@ -270,6 +270,53 @@ namespace DropRules
 		std::map<std::uint32_t, Clock::time_point> out;
 	};
 
+	// What friends gave our player by hand (Protocol::DroppedItem::receiverId): each is asked for once in a world. One that could
+	// not be finished, or went to another first, lies there like any drop, for our player's own hand.
+	class Gifts
+	{
+	public:
+		static constexpr auto SAY_EVERY = std::chrono::seconds(10);
+
+		// Heard lying there.
+		void Lies(const Protocol::DroppedItem& a_drop, std::uint32_t a_us)
+		{
+			if (a_us != 0 && a_drop.receiverId == a_us && a_drop.ownerId != a_us && !asked.contains(a_drop.dropId)) {
+				waiting.insert(a_drop.dropId);
+			}
+		}
+		void Gone(std::uint32_t a_dropId) { waiting.erase(a_dropId); }
+		void Asked(std::uint32_t a_dropId)
+		{
+			waiting.erase(a_dropId);
+			asked.insert(a_dropId);
+		}
+
+		[[nodiscard]] std::vector<std::uint32_t> Waiting() const { return { waiting.begin(), waiting.end() }; }
+		[[nodiscard]] bool                       Any() const { return !waiting.empty(); }
+
+		// Whether to say that a_giver gave something: not again for each thing of one window.
+		bool Says(std::uint32_t a_giver, Clock::time_point a_now)
+		{
+			auto&      last = said[a_giver];
+			const bool says = !last || a_now - *last >= SAY_EVERY;
+			last = a_now;
+			return says;
+		}
+
+		// Another world or session.
+		void Clear()
+		{
+			waiting.clear();
+			asked.clear();
+			said.clear();
+		}
+
+	private:
+		std::set<std::uint32_t>                                   waiting;
+		std::set<std::uint32_t>                                   asked;
+		std::map<std::uint32_t, std::optional<Clock::time_point>> said;
+	};
+
 	// A DropGone heard: whether it grants our claim, to pick our copy up as our take. Only a grant to us that answers a
 	// claim of ours made in this world, whether or not it still waits (a_nonce, its echo of the claim's number, is a_ourNonce: our loads
 	// and new games so far, from 1). A grant of a claim made before a load (it reached the server first, its answer came

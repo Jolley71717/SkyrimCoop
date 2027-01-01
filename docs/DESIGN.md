@@ -1005,6 +1005,22 @@ Since protocol 51. Each player says who may use the chests of the houses they ow
 **Messages:** `kHouses` 240, `kHouseRights` 241, `kHouseDefault` 242, `kHouseChests` 243; `LootEntry::house` and `undo`. The dev line `house` says which house our player is in, who owns what and what is remembered.
 
 
+### Giving a friend something
+
+Since protocol 55. The rules, free of the game, are `src/game/TradeRules.h` and `DropRules::Gifts`; the game side is `src/game/Trade`.
+
+**What the player sees.** A friend our player looks at has the word "Give" over their name, and a press opens the game's own container window with the friend's name on it, empty. What our player puts in it is the friend's as the window closes. Their game picks it up by itself and says who gave it. There is no offer and no answer: it is giving, and a friend gives back the same way.
+
+**A gift is a dropped item with a name on it.** As the window closes, each stack is dropped at the friend's feet by the engine's own drop (`TESObjectREFR::RemoveItem`, AE +2E7CC0), and reported as any drop is, with `DroppedItem::receiverId`. Its owner is our player, or whoever it was stolen from, said anew after the drop: in a cell with an owner the engine gives it to whoever dropped it (AE +22DA70), here the container. The friend's game claims it as soon as its copy lies there. So saves, loads, a lost connection and a full pack of claims are what "Dropped items" below says of every drop, and no save holds anything new. The name gives nobody a right: whoever asks first has it. A gift the friend's game can't pick up, or lacks the mod for, lies there for anyone who can.
+
+- It is asked for once in a world. One that came to nothing waits for the player's own hand, so no game asks for ever. A load starts anew: what the save lacks is picked up again.
+- What can be given is what can be dropped. Keys, books, quest items and what is too strong go back into our player's pack as the window closes, and a line says so. So does everything when the friend is gone, down, or more than 2048 units away by then, and all past 24 stacks at once or 3 a second after that (the server takes 32 drops at once, then 4 a second).
+- The offer is not there while our player is in a fight, on a horse, sitting, in a scene or down, nor over a friend who is down or lies there.
+
+**The window.** `ContainerMenu::OpenMenu` (AE +911FB0, ID 51140; SE ID 50211) keeps the handle of a reference and shows the menu. It asks nothing of the reference's 3D, its place or its distance. Ours is a container made for one window, 1500 units below our player. Its base is the container with the lowest ID in the load order that holds nothing, is never filled again and has no script. It is our player's own: one without an owner is the place's (+300CF0), and a thing moved in someone's house would be theft. It is made at run time, so nothing shares it ("Containers and loot": a container made at run time is no holder of the session). Before a save its things go back into the pack and it leaves the world.
+
+**The press.** A stand-in stays blocked. The engine tells of a press before it asks for the block (`TESActivateEvent`, AE +2F11B0), and that event is what opens the window.
+
 ### Dropped items
 
 Since protocol 11. Not tested in a game yet; the rig step `drops` is ready for it. The rules, free of the game, are `src/game/DropRules.h` and the server's book `common/DropStore.h`; the game side is `src/game/DropSync`. Ported from the sister project's design (its drop book and store), with Skyrim's items, without its server file and its characters' keys (below).

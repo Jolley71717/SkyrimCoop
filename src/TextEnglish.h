@@ -515,6 +515,11 @@ namespace Text
 		{ "drops.toomuch", "{item} stays yours alone: it is stronger than friends can be given." },
 		{ "drops.bare", "{item} is yours again, but this save no longer has its enchantment." },
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
+		// --- giving a friend something by hand (src/game/Trade.cpp): the crosshair's word above the friend's name, and what is said of it ---
+		{ "trade.prompt", "Give" },
+		{ "trade.from", "{name} gave you something." },
+		{ "trade.kept", "What can't be given is back in your pack." },
+		{ "trade.gone", "{name} can't take anything now. Your things are back in your pack." },
 		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---
 		{ "loot.own_back", "Your own things are back in your bag. This body won't last." },
 		{ "putby.chest", "What you gave Malborn is in the chest in the embassy's kitchen." },

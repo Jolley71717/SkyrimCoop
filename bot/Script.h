@@ -100,6 +100,8 @@
 //                          (1.6), with that enchantment (hex) and charge, called NAME (one word).
 //                          ENCH as EFFECT/SIZE/AREA/SECONDS, + before each further one: one the bot's player made
 //   drop BASE COUNT EFFECT/SIZE/AREA/SECONDS[+...]   potions or poisons the bot's player brewed (BASE: the plugin's one brews start from)
+//   give PLAYER BASE COUNT hands that item to one player: a drop where it stands with their name on it. What a player hands to the
+//                          bot it takes by itself, as a game does
 //   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops, and those they dropped since it joined that still lie there
 //   helpall on|off         helps up each player that says it is down
@@ -299,6 +301,7 @@ namespace BotScript
 		kCrime,
 		kRespawn,
 		kDrop,
+		kGive,
 		kPickUp,
 		kTakeDrops,
 		kHelpAll,
@@ -1120,6 +1123,11 @@ namespace BotScript
 			a.verb = Verb::kPickUp;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
 				return bad("pickup REF BASE");
+			}
+		} else if (verb == "give") {
+			a.verb = Verb::kGive;
+			if (n != 3 || !Replay::detail::Number(a_words[1], a.item) || a.item == 0 || !Hex(a_words[2], a.ref) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > 1000) {
+				return bad("give PLAYER BASE COUNT (1 to 1000)");
 			}
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;

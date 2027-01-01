@@ -44,6 +44,25 @@ TEST("server drops: one player gets what lies there, everybody hears who, and wh
 	CHECK(Protocol::PeekType(back[0].packet) == MT::kDropPlaced);
 }
 
+TEST("server drops: a gift keeps the name of a friend who is here, and no other")
+{
+	WorldFixture f;
+	const auto   said = [&](std::uint32_t a_receiver) {
+		auto drop = ProtocolSamples::Drop();
+		drop.nonce += a_receiver + 100;
+		drop.receiverId = a_receiver;
+		const auto offer = f.Hear(2, &World::onReportDrop, Protocol::Encode(drop, MT::kReportDrop));
+		REQUIRE(WorldFixture::To(offer) == Peers{ 2 });
+		const auto kept = Protocol::DecodeDroppedItem(offer[0].packet);
+		REQUIRE(kept && kept->dropId != 0);
+		return kept->receiverId;
+	};
+	CHECK(said(3) == 3);
+	CHECK(said(2) == 0);   // to oneself
+	CHECK(said(77) == 0);  // nobody here: it lies there for anyone
+	CHECK(said(0) == 0);
+}
+
 TEST("server drops: whose it was hears once that the taker's save has it, and again with the next save if they could not be told")
 {
 	WorldFixture f;

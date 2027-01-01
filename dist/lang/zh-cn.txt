@@ -468,6 +468,10 @@ horse.ended = 你不能再骑{player}的马了。
 drops.toomuch = {item} 仍只归你所有：它的效果过强，无法交给好友。
 drops.bare = {item} 已归还给你，但此存档中已没有它的附魔。
 drops.pack = 原来的位置已无法放置：{item}已回到你的物品栏。
+trade.prompt = 给予
+trade.from = {name} 给了你一些东西。
+trade.kept = 无法给出的物品已回到你的背包。
+trade.gone = {name} 现在无法接收物品。你的物品已回到背包。
 
 loot.own_back = 你自己的物品已回到你的物品栏。这具尸体不会一直留在这里。
 putby.chest = 你交给 Malborn 的物品在大使馆厨房的箱子里。

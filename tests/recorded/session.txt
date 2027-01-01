@@ -149,7 +149,7 @@
 203 1 once ask loot: 2 049d529d
 204 back: 1 c8ec60c7
 206 back: 1 aec65543
-207 1 once report drop: 1 b99b6174
+207 1 once report drop: 1 77fb663b
 208 back: 1 51016b2b
 210 back: 1 6bdfa5f9
 212 back: 1 f42fdb85
@@ -452,7 +452,7 @@
 607 2 once ask loot: 2 d1e8d500
 608 back: 1 55af6d61
 610 back: 1 f49e0e60
-611 2 once report drop: 1 262f8ffa
+611 2 once report drop: 1 98d1f45d
 612 back: 1 a6a52d03
 614 back: 1 cc6da7e2
 616 back: 1 70a5d9f0
@@ -752,7 +752,7 @@
 1011 3 once ask loot: 2 836e36e9
 1012 back: 1 f068903d
 1014 back: 1 a72003f5
-1015 3 once report drop: 1 0a813dd6
+1015 3 once report drop: 1 82a73a47
 1016 back: 1 781d7f9f
 1018 back: 1 c155d66d
 1020 back: 1 d2281cd2
@@ -910,10 +910,10 @@
 1214 back: 1 6b3a4629
 1216 back: 1 41a847e2
 1218 back: 1 66604419
-1221 drop: 1 ea24d902
+1221 drop: 1 1807063a
 1223 drop: 1 9a9f4b46
 1225 drop: 1 8bbd8f1a
-1227 drop: 1 7406a7b2
+1227 drop: 1 7b2bdeff
 1229 drop: 2 c5415426
 1230 drop: over: 6 13fa5048
 1236 loot: over: 6 b34d74cf
@@ -1140,10 +1140,10 @@
 1820 2 often ask loot: 20 b58218b5
 1824 back: 7 8a980e51
 1829 back: 1 af5afb75
-1830 2 often report drop: 701 599f4f5b
-1831 a little later: 1 9dcecec2
-1832 a little later: 1 9dcecec2
-1833 a little later: 1 9dcecec2
+1830 2 often report drop: 701 1e2860ab
+1831 a little later: 1 fec178b9
+1832 a little later: 1 fec178b9
+1833 a little later: 1 fec178b9
 1834 back: 2 d8ec2b29
 1839 back: 1 306cdb57
 1844 back: 2 16de9c9b
@@ -1577,10 +1577,10 @@
 2825 1 often ask loot: 32 f7abc0e5
 2829 back: 9 40d75cd9
 2834 back: 2 e8a58d8f
-2835 1 often report drop: 701 24536856
-2836 a little later: 1 7628ee36
-2837 a little later: 1 7628ee36
-2838 a little later: 1 7628ee36
+2835 1 often report drop: 701 1e5042b6
+2836 a little later: 1 d5d7417c
+2837 a little later: 1 d5d7417c
+2838 a little later: 1 d5d7417c
 2839 back: 1 a9d18e08
 2844 back: 2 fc7260e6
 2849 back: 1 0ffbed91
@@ -1965,7 +1965,7 @@
 3539 2 often ask loot, changed: 44 87705c0d
 3540 back: 13 45a9ce83
 3542 back: 1 a4f60092
-3543 2 often report drop, changed: 674 abeefad0
+3543 2 often report drop, changed: 677 483d0e7f
 3544 back: 2 1746f37b
 3546 back: 1 26131b7d
 3548 back: 2 ac50e897
@@ -2276,7 +2276,7 @@
 3941 1 often ask loot, changed: 56 cbcbf77a
 3942 back: 15 9d76725f
 3944 back: 2 69a882e1
-3945 1 often report drop, changed: 674 e9f93780
+3945 1 often report drop, changed: 677 9af48a42
 3946 back: 1 fe7546a0
 3948 back: 2 b7848038
 3950 back: 1 c1c02ce5
@@ -2491,8 +2491,8 @@
 4310 dedicated: 1 7825336d
 4311 dedicated: 1 f8fcda6a
 4313 dedicated: 2 15ae9cf7
-4314 dedicated: 1 64aa41c4
-4315 dedicated: 3 a9c3d9ee
+4314 dedicated: 1 e8b842fd
+4315 dedicated: 3 693c6fef
 4316 dedicated: 3 dd93a133
 4317 dedicated: 1 62a1f211
 4318 1 with no host challenge: 1 16f5a0da
@@ -2632,7 +2632,7 @@
 4514 1 with no host ask loot: 2 049d529d
 4515 back: 1 c8ec60c7
 4517 back: 1 aec65543
-4518 1 with no host report drop: 1 5f47052d
+4518 1 with no host report drop: 1 dc6f7c6c
 4519 back: 1 51016b2b
 4521 back: 1 6bdfa5f9
 4523 back: 1 f42fdb85

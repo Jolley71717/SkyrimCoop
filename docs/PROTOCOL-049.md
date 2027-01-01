@@ -77,6 +77,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
 | `NpcDeath` | `life` and `ago` (4 bytes each at its end, from protocol 50): which life of a levelled NPC ended, as `Roll::life`, and how many game hours ago (from the host's game and the server; else 0) | Shared enemy rolls |
 | `DroppedItem` | `made` (a count and 16 bytes each at the end of each drop, from protocol 52): what an enchantment its player made does; none on any other item | Dropped items |
+| `DroppedItem` | `receiverId` (4 bytes at the end of each drop, from protocol 55): the player it was given to by hand, 0 for anyone. The server makes it 0 when that player is not in the session. No save holds it | Giving a friend something |
 | `LootEntry` | `life` (4 bytes before its kind, from protocol 50): which life of a levelled NPC the holder was in; 0 for any other holder, 0xFFFFFFFF not known (read from a save) | Shared enemy rolls |
 | `Roll` | `wait` (4 bytes at its end, from protocol 50): for a life that follows a death, the game hours the engine waits before it brings one back; 0xFFFFFFFF not known | Shared enemy rolls |
 | `Rolls` | `day` (4 bytes before the count, from protocol 50): from a game, its `GameDaysPassed`; at most 56 rolls a message | Shared enemy rolls |

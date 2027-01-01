@@ -176,6 +176,7 @@ namespace
 		case V::kAlly:
 		case V::kCrime:
 		case V::kRespawn:
+		case V::kGive:
 		case V::kDrop:
 		case V::kPickUp:
 		case V::kHelpAll:
@@ -1206,9 +1207,11 @@ int main(int argc, char* argv[])
 		case V::kPickUp:
 			Net::Send(peer, Protocol::Encode(Protocol::PickupBatch{ .entries = { { .ref = a_action.ref, .base = a_action.item } } }), true);
 			break;
+		case V::kGive:
 		case V::kDrop:
 			{
 				Protocol::DroppedItem drop;
+				drop.receiverId = a_action.verb == V::kGive ? a_action.item : 0;
 				drop.nonce = nextNonce++;
 				drop.base = a_action.ref;
 				drop.count = a_action.count;
@@ -2035,7 +2038,11 @@ int main(int argc, char* argv[])
 										std::cout << std::format("drop {} of {:08X} by player {} has its own enchantment: {}", msg->dropId, msg->base, msg->ownerId, MadeWords::Text(msg->made)) << std::endl;
 									}
 								}
-								if (takesDrops && msg->dropId != 0) {
+								const bool forUs = msg->dropId != 0 && msg->receiverId == playerId;
+								if (forUs) {
+									std::cout << std::format("player {} gives us drop {}: {} x {:08X}{}", msg->ownerId, msg->dropId, msg->count, msg->base, msg->health > 1.0f ? std::format(" health={:.2f}", msg->health) : std::string{}) << std::endl;
+								}
+								if ((takesDrops || forUs) && msg->dropId != 0) {
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);
 								}
 							} else if (offeredDrops.erase(msg->nonce) != 0) {

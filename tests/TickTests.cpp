@@ -237,12 +237,12 @@ TEST("tick: every module's turn at a load, a new game, a save, the game's reset 
 		return from == std::string::npos ? std::string{} : main.substr(from, main.find("\n\t\t\tbreak;", from) - from);
 	};
 	look(Body(main, "void LeaveWorld()"), "a load, the world left", 52);
-	look(Body(main, "void LoadedWorld("), "a load, over", 21);
-	look(Body(main, "void NewWorld("), "a new game", 60);
+	look(Body(main, "void LoadedWorld("), "a load, over", 22);
+	look(Body(main, "void NewWorld("), "a new game", 61);
 	look(said("case SKSE::MessagingInterface::kNewGame:"), "a new game, said by SKSE", 1);
 	look(Body(main, "void WatchNewWorld()"), "the main menu after a world", 4);
 	look(Body(main, "void OnRevert("), "the game reset", 51);
-	look(said("case SKSE::MessagingInterface::kSaveGame:"), "a save", 19);
+	look(said("case SKSE::MessagingInterface::kSaveGame:"), "a save", 20);
 	look(Body(main, "void OnSave("), "the co-save, written", 18);
 	look(Body(session, "void OtherGone("), "another player gone", 16);
 	// Seen when it is missing, when one guard holds another call too, another's alone, the same one twice, and none.

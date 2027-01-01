@@ -267,6 +267,7 @@ namespace
 		{ "Steam", LEFT | LOAD, "lobbies and invites, which outlive a session; EndNow leaves the lobby" },
 		{ "SteamProbe", LEFT | LOAD, DEVELOPER },
 		{ "TextShow", LEFT | LOAD, DEVELOPER },
+		{ "Trade", LEFT, "its frame goes on without a session: what is in its window is our player's again as it shuts" },
 		{ "TravelTogether", LOAD, "a friend's trip, for as long as it is offered: our player follows it by a key, from where they are then" },
 		{ "VirtualPad", LEFT | LOAD, DEVELOPER },
 		{ "Water", LEFT | LOAD, "for the rig: our player in the water, forgotten while they are not drawn" },
