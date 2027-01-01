@@ -38,8 +38,7 @@ bot friend --live 1 --relative 1 --at 0,150,0 --speed 0 --seconds 720 -- scene: 
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'chests claimed=none refused=none' 5
-dev pathto $CHEST 0.6 70 15 -- scene: our player walks to it
-wait 16
+place 14 -590 -574 0 270 -- scene: our player before the wardrobe, in the rented room (its door is shut)
 
 # A friend's claim: the press is refused with their name, and opens it once they let everyone.
 step theirs
@@ -142,8 +141,7 @@ need game
 dev console coc RiverwoodSleepingGiantInn -- scene
 wait 6
 expect engine 14 3d == 1 60
-dev pathto $CHEST 0.6 70 15
-wait 16
+place 14 -590 -574 0 270 -- scene: our player before the wardrobe, in the rented room (its door is shut)
 aim $CHEST 10
 press $CHEST pad button a -- the menu is about the container opened last in this world
 wait 2
