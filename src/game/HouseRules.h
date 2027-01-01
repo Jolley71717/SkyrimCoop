@@ -30,7 +30,7 @@ namespace HouseRules
 		std::vector<std::uint32_t> enchantment;
 		std::vector<std::uint32_t> poison;
 		std::uint8_t               soul = 0;        // what a gem was filled with
-		std::uint32_t              stolenFrom = 0;
+		std::uint32_t              stolenFrom = 0;  // of a stack with nothing else to it
 		bool                       quest = false;  // a quest holds it
 	};
 
@@ -38,7 +38,8 @@ namespace HouseRules
 	[[nodiscard]] inline std::uint64_t Mark(const Traits& a_traits)
 	{
 		const auto temper = static_cast<std::uint32_t>(a_traits.health * 100.0f + 0.5f);
-		if (a_traits.name.empty() && temper == 100 && a_traits.enchantment.empty() && a_traits.poison.empty() && a_traits.soul == 0 && a_traits.stolenFrom == 0 && !a_traits.quest) {
+		const bool bare = a_traits.name.empty() && temper == 100 && a_traits.enchantment.empty() && a_traits.poison.empty() && a_traits.soul == 0 && !a_traits.quest;
+		if (bare && a_traits.stolenFrom == 0) {
 			return 0;
 		}
 		std::uint64_t hash = 0xCBF29CE484222325ull;  // FNV-1a
@@ -60,7 +61,7 @@ namespace HouseRules
 		list(a_traits.enchantment);
 		list(a_traits.poison);
 		byte(a_traits.soul);
-		number(a_traits.stolenFrom);
+		number(bare ? a_traits.stolenFrom : 0);  // a take out of its owner's chest marks a made thing stolen only on its way: it is the same one
 		byte(a_traits.quest ? 1 : 0);
 		return hash != 0 ? hash : 1;
 	}
@@ -211,6 +212,22 @@ namespace HouseRules
 				}
 			}
 			return unplaced;
+		}
+
+		// As Read, for what every game has there (Lent): an entry is for that very kind alone, so nothing of another's is taken for it.
+		// a_sure: a_there is right even if it is empty.
+		void Lower(std::uint32_t a_chest, std::span<const Stack> a_there, bool a_sure)
+		{
+			if (a_there.empty() && !a_sure) {
+				return;
+			}
+			std::erase_if(puts, [&](auto& a_put) {
+				if (a_put.first.first != a_chest) {
+					return false;
+				}
+				a_put.second = static_cast<std::uint32_t>((std::min)(std::uint64_t{ a_put.second }, HasOf(a_there, a_put.first.second)));
+				return a_put.second == 0;
+			});
 		}
 
 		// What of a_chest goes back to our player, now that it is closed to them: what they put there, as far as a_there (what
@@ -417,6 +434,12 @@ namespace HouseRules
 	public:
 		// False: known already.
 		bool Add(std::uint32_t a_tag, std::uint32_t a_chest, const Stack& a_stack) { return a_tag != 0 && puts.emplace(a_tag, std::pair{ a_chest, a_stack }).second; }
+
+		[[nodiscard]] std::optional<std::pair<std::uint32_t, Stack>> Find(std::uint32_t a_tag) const
+		{
+			const auto it = puts.find(a_tag);
+			return it != puts.end() ? std::optional{ it->second } : std::nullopt;
+		}
 
 		// The session's word on it, whichever: it is in doubt no more. Whether it was. a_arrived: the others have it.
 		bool Answered(std::uint32_t a_tag, bool a_arrived, PutBook& a_book)

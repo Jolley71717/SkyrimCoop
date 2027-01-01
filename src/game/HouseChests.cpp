@@ -8,6 +8,7 @@
 #include "game/Houses.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
+#include "game/MarkedThings.h"
 
 #include <format>
 #include <mutex>
@@ -37,6 +38,24 @@ namespace HouseChests
 		};
 
 		HouseRules::PutBook   book;
+		HouseRules::PutBook   lent;  // what our player made and put in others' houses, and the session was told of: in every game
+		std::map<std::pair<RE::FormID, std::uint64_t>, std::uint32_t> lentTaken;  // by chest and Protocol::MarkKey: what our player took out of `lent`, till the session answers
+
+		// A take of ours is answered: how many of it were out of `lent`, which are no longer looked for.
+		std::uint32_t TakeAnswered(const LootEntry& a_move)
+		{
+			const auto it = a_move.kind == LootEntry::kTake && !a_move.marks.Plain() ? lentTaken.find({ a_move.holderId, Protocol::MarkKey(a_move.marks) }) : lentTaken.end();
+			if (it == lentTaken.end()) {
+				return 0;
+			}
+			const auto ours = (std::min)(it->second, a_move.count);
+			if ((it->second -= ours) == 0) {
+				lentTaken.erase(it);
+			}
+			return ours;
+		}
+
+		std::set<std::uint32_t> lentTags;  // the tags in `doubts` that are of such things
 		HouseRules::HandWatch watch;
 		bool                  touched = false;       // a move at the chest watched is not settled yet
 		bool                  openedClosed = false;  // the menu came up on a chest of a house closed already: a script's doing, or a quest needs it
@@ -204,6 +223,20 @@ namespace HouseChests
 			return after < before ? static_cast<std::uint32_t>(before - after) : 0;
 		}
 
+		// The stack a move of ours was of, as it is in this game: what a player made is looked for where it is now.
+		std::optional<Kind> RealKind(const LootEntry& a_move, RE::TESObjectREFR* a_side)
+		{
+			if (a_move.marks.Plain()) {
+				return Kind{ a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) };
+			}
+			const auto stacks = MarkedThings::In(a_side, a_move);
+			if (stacks.empty()) {
+				logs::info("Houses: what our player made ({:08X}) and moved at {:08X} is not there any more: nothing is remembered of it", a_move.itemId, a_move.holderId);
+				return std::nullopt;
+			}
+			return Kind{ stacks.front().item->GetFormID(), stacks.front().list ? MarkOf(stacks.front().list) : 0 };
+		}
+
 		void Remember(RE::FormID a_chest, const Stack& a_stack)
 		{
 			++counts.remembered;
@@ -311,6 +344,53 @@ namespace HouseChests
 				}
 			}
 			remembers = book.Size() != 0;
+		}
+
+		// What our player made and lent to a house closed to them now: back to them, and the session is told, so it goes from every
+		// copy. Only in a session that has told us all it has: it may have gone out of the chest meanwhile.
+		void LookAtLent(RE::FormID a_open, bool a_readAll)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			for (const auto id : lent.Chests()) {
+				const auto chest = Chest(id);
+				if (!chest || id == a_open || !Loaded(chest)) {
+					continue;
+				}
+				const auto house = HouseOf(id);
+				if (Houses::Ours(house)) {
+					lent.Forget(id);
+					continue;
+				}
+				const bool closed = Closed(id).has_value();
+				if (!closed && !a_readAll) {
+					continue;
+				}
+				const auto there = Stacks(chest);
+				lent.Lower(id, there, false);
+				if (!closed || !LootSync::MayTell(id)) {
+					continue;
+				}
+				for (const auto& stack : lent.HandBack(id, there)) {
+					const auto holds = Holds(chest, stack.kind.item);
+					const auto it = std::ranges::find(holds, stack.kind, [](const Real& a_real) { return a_real.stack.kind; });
+					const auto told = it != holds.end() ? MarkedThings::Read(it->item, it->list) : std::nullopt;
+					if (!told) {
+						logs::warn("Houses: {} x {:08X} our player made lie in {:08X}, closed to them, and can't be said: they stay there", stack.count, stack.kind.item, id);
+						lent.Took(id, stack);
+						Remember(id, stack);  // theirs all the same: handed back by this game alone
+						continue;
+					}
+					LootEntry move{ .holderId = id, .itemId = told->item, .stolenFrom = it->list ? LootSync::StolenFrom(it->list) : 0, .house = house, .back = true, .kind = LootEntry::kTake };
+					move.marks = told->marks;
+					move.count = Give(chest, player, { stack.kind, (std::min)(stack.count, Protocol::MAX_LOOT_COUNT) });
+					if (move.count != 0) {
+						lent.Took(id, { stack.kind, move.count });
+						counts.handedBack += move.count;
+						LootSync::HandedBack(move);
+						logs::info("Houses: {} x {:08X} our player made handed back from {:08X}, a chest closed to them; the session is told", move.count, stack.kind.item, id);
+					}
+				}
+			}
 		}
 
 		bool LinksTo(const RE::TESObjectREFR* a_ref, const RE::TESObjectREFR* a_chest)
@@ -440,6 +520,7 @@ namespace HouseChests
 			nextRead = now + READ_EVERY;
 		}
 		LookAtChests(open, readAll);
+		LookAtLent(open, readAll);
 	}
 
 	void Opened(RE::FormID a_chest)
@@ -471,23 +552,44 @@ namespace HouseChests
 		return { house, house == 0 || (a_byHand && !openedClosed) || !Houses::ClosedBy(house) };
 	}
 
-	void Reported(const LootEntry& a_move)
+	void Reported(const LootEntry& a_move, const Kind& a_kind)
 	{
 		if (watch.Chest() == a_move.holderId && (a_move.kind == LootEntry::kPut || a_move.kind == LootEntry::kTake)) {
-			watch.Reported({ { a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) }, a_move.count }, a_move.kind == LootEntry::kTake);
+			watch.Reported({ a_kind, a_move.count }, a_move.kind == LootEntry::kTake);
+		}
+		if (a_move.house == 0 || a_move.marks.Plain() || Houses::Ours(a_move.house)) {
+			return;
+		}
+		if (a_move.kind == LootEntry::kTake) {
+			if (const auto ours = (std::min)(lent.Count(a_move.holderId, a_kind), a_move.count); ours != 0) {
+				lentTaken[{ a_move.holderId, Protocol::MarkKey(a_move.marks) }] += ours;
+			}
+			lent.Took(a_move.holderId, { a_kind, a_move.count });
+		} else if (a_move.kind == LootEntry::kPut) {
+			(void)lent.Put(a_move.holderId, { a_kind, a_move.count });  // no room: it stays shared, and isn't handed back
 		}
 	}
 
-	std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, RE::FormID a_item, std::uint32_t a_from, std::uint32_t a_count, std::int64_t a_left)
+	std::uint32_t OwnAt(RE::TESObjectREFR* a_ref, const Kind& a_kind, bool a_doubts)
+	{
+		const auto id = a_ref ? a_ref->GetFormID() : 0;
+		if (!remembers || HouseOf(id) == 0) {
+			return 0;
+		}
+		const auto own = std::int64_t{ book.Count(id, a_kind) } - (a_doubts ? 0 : doubts.Count(id, a_kind));
+		return static_cast<std::uint32_t>((std::max)(own, std::int64_t{ 0 }));
+	}
+
+	std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, const Kind& a_kind, std::uint32_t a_count)
 	{
 		const auto id = a_ref ? a_ref->GetFormID() : 0;
 		const auto house = remembers ? HouseOf(id) : 0;
 		if (house == 0 || Houses::Ours(house)) {
 			return 0;
 		}
-		const auto own = book.TookOwn(id, { { a_item, HouseRules::Mark({ .stolenFrom = a_from }) }, a_count }, a_left);
+		const auto own = book.TookOwn(id, { a_kind, a_count }, static_cast<std::int64_t>(CountOf(a_ref, a_kind)));
 		if (own != 0) {
-			logs::info("Houses: {} of the {} x {:08X} our player took from {:08X} were their own there: the session is not told of them", own, a_count, a_item, id);
+			logs::info("Houses: {} of the {} x {:08X} our player took from {:08X} were their own there: the session is not told of them", own, a_count, a_kind.item, id);
 		}
 		return own;
 	}
@@ -528,14 +630,28 @@ namespace HouseChests
 		return HouseRules::MayBeMade(house, Houses::Ours(house), a_move.house, Houses::LetsIn(a_move.playerId));
 	}
 
+	void MarkedMade(RE::TESObjectREFR* a_ref, const LootEntry& a_move, bool a_ours)
+	{
+		const auto id = a_ref->GetFormID();
+		const auto house = HouseOf(id);
+		if (house == 0 || Houses::Ours(house)) {
+			return;
+		}
+		if (a_ours && a_move.kind == LootEntry::kPut) {
+			if (const auto kind = RealKind(a_move, a_ref)) {
+				(void)lent.Put(id, { *kind, a_move.count });
+			}
+		}
+		lent.Lower(id, Stacks(a_ref), true);
+	}
+
 	HouseRules::ByOwner Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, const HouseRules::ByOwner& a_there, bool a_doubts)
 	{
 		HouseRules::ByOwner kept;
 		const auto          id = a_ref ? a_ref->GetFormID() : 0;
 		if (remembers && HouseOf(id) != 0) {
 			for (const auto& [from, there] : a_there) {
-				const Kind kind{ a_item, HouseRules::Mark({ .stolenFrom = from }) };
-				kept[from] = book.Count(id, kind) - (a_doubts ? 0 : doubts.Count(id, kind));
+				kept[from] = OwnAt(a_ref, { a_item, HouseRules::Mark({ .stolenFrom = from }) }, a_doubts);
 			}
 		}
 		return kept;
@@ -562,8 +678,16 @@ namespace HouseChests
 			if (move.kind != LootEntry::kPut || move.undo || move.house == 0 || Houses::Ours(move.house)) {
 				continue;
 			}
-			const Stack stack{ { move.itemId, HouseRules::Mark({ .stolenFrom = move.stolenFrom }) }, move.count };
+			const auto kind = RealKind(move, Chest(move.holderId));
+			if (!kind) {
+				continue;
+			}
+			const Stack stack{ *kind, move.count };
 			if (doubts.Add(move.tag, move.holderId, stack)) {
+				if (!move.marks.Plain()) {
+					lent.Took(move.holderId, stack);
+					lentTags.insert(move.tag);
+				}
 				Remember(move.holderId, stack);
 				++count;
 			}
@@ -573,9 +697,14 @@ namespace HouseChests
 		}
 	}
 
-	void Arrived(std::uint32_t a_tag)
+	void Arrived(std::uint32_t a_tag, const LootEntry& a_move)
 	{
+		(void)TakeAnswered(a_move);
+		const auto put = lentTags.erase(a_tag) != 0 ? doubts.Find(a_tag) : std::nullopt;
 		(void)doubts.Answered(a_tag, true, book);
+		if (put) {
+			(void)lent.Put(put->first, put->second);  // the others have it: lent, as if never in doubt
+		}
 		remembers = book.Size() != 0;
 	}
 
@@ -634,16 +763,27 @@ namespace HouseChests
 		if (a_move.house == 0 || a_move.undo || (a_move.kind != LootEntry::kPut && a_move.kind != LootEntry::kTake)) {
 			return;
 		}
+		const auto ours = TakeAnswered(a_move);
 		if (doubts.Answered(a_move.tag, false, book)) {
 			return;  // remembered already
 		}
-		const Stack stack{ { a_move.itemId, HouseRules::Mark({ .stolenFrom = a_move.stolenFrom }) }, a_move.count };
+		const auto kind = RealKind(a_move, a_move.kind == LootEntry::kPut ? Chest(a_move.holderId) : RE::PlayerCharacter::GetSingleton());
+		if (!kind) {
+			return;
+		}
+		const Stack stack{ *kind, a_move.count };
 		if (a_move.kind == LootEntry::kPut) {
+			if (!a_move.marks.Plain()) {
+				lent.Took(a_move.holderId, stack);
+			}
 			if (HouseRules::Remembers(true, Houses::Ours(a_move.house), false)) {
 				Remember(a_move.holderId, stack);
 			}
 		} else if (a_answer == LootEntry::kClosed && toChest.size() < MAX_OWED) {
 			toChest.push_back({ a_move.holderId, stack });
+			if (ours != 0) {
+				(void)lent.Put(a_move.holderId, { stack.kind, ours });  // theirs still, once it is back there
+			}
 		}
 	}
 
@@ -683,6 +823,19 @@ namespace HouseChests
 				GameThread::SaveFailed();
 			}
 		});
+		auto all = lent;
+		for (const auto tag : lentTags) {  // the load puts them in doubt again (Unanswered)
+			if (const auto put = doubts.Find(tag)) {
+				(void)all.Put(put->first, put->second);
+			}
+		}
+		if (all.Size() != 0) {
+			const auto bytes = all.Bytes();
+			if (!a_intf->OpenRecord(COSAVE_LENT, COSAVE_LENT_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
+				logs::warn("Co-save: could not write what our player made and lent to others' houses ({} kinds)", all.Size());
+				GameThread::SaveFailed();
+			}
+		}
 		const auto known = doubts.Without(book);
 		if (known.Size() == 0) {
 			return;
@@ -711,6 +864,22 @@ namespace HouseChests
 			logs::info("Co-save: {} kind(s) of our player's things in the chests of others' houses", book.Size());
 		}
 		remembers = book.Size() != 0;
+	}
+
+	void ReadLent(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		lent.Clear();
+		std::vector<std::uint8_t> bytes;
+		if (a_version == COSAVE_LENT_VERSION && a_length <= HouseRules::PutBook::MAX_BYTES) {
+			bytes.resize(a_length);
+			bytes.resize((std::min)(a_intf->ReadRecordData(bytes.data(), a_length), a_length));
+		}
+		if (!lent.Load(bytes, [&](std::uint32_t a_saved) {
+				RE::FormID id = 0;
+				return a_intf->ResolveFormID(a_saved, id) ? id : 0;
+			})) {
+			logs::warn("Co-save: the record of what our player made and lent to others' houses can't be read (version {}, {} bytes): it stays shared there", a_version, a_length);
+		}
 	}
 
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -745,6 +914,9 @@ namespace HouseChests
 	void RevertCoSave()
 	{
 		book.Clear();
+		lent.Clear();
+		lentTags.clear();
+		lentTaken.clear();
 		doubts.Clear();
 		cellsSaid.clear();
 		watch.Shut();
@@ -759,7 +931,7 @@ namespace HouseChests
 
 	std::string Describe()
 	{
-		return std::format("{} | remembered={} chests={} doubts={} owed={}/{} refused={} shut={} put={} handedBack={} putBack={}", Houses::Describe(), book.Size(), book.Chests().size(), doubts.Size(), toPlayer.size(),
-			toChest.size(), refusedPresses.load(), counts.shut, counts.remembered, counts.handedBack, counts.putBack);
+		return std::format("{} | remembered={} chests={} doubts={} owed={}/{} refused={} shut={} put={} handedBack={} putBack={} lent={}", Houses::Describe(), book.Size(), book.Chests().size(), doubts.Size(), toPlayer.size(),
+			toChest.size(), refusedPresses.load(), counts.shut, counts.remembered, counts.handedBack, counts.putBack, lent.Size());
 	}
 }

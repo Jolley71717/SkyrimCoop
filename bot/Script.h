@@ -130,6 +130,9 @@
 //   take HEX ITEM COUNT [FROM | of PLAYER]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that
 //                          NPC or faction; of PLAYER: it is the body of a spawn of that player's game
 //   put HEX ITEM COUNT [FROM | of PLAYER]    puts them in
+//   take|put HEX ITEM COUNT as MADE          ... a brew: ITEM the game's base potion or poison, MADE EFFECT/SIZE/AREA/SECONDS[+...]
+//   take|put HEX ITEM COUNT as HEALTH ENCH|MADE CHARGE NAME [MADE]   ... one tempered (above 1), enchanted (0: not), named, and
+//                          with that brewed poison on it
 //   ready [off]            is ready in the waiting room of a new game together, each time one is open (RoomWord)
 //   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
@@ -413,6 +416,7 @@ namespace BotScript
 		std::vector<std::uint32_t> ids;  // house: the houses, containers or players (event what, index the rule, ref the house of chests and at)
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::vector<Protocol::MadePart> made;  // drop: an enchantment of its dropper's own
+		Protocol::ItemMarks             itemMarks;  // take, put: what makes the item that one
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
@@ -480,6 +484,37 @@ namespace BotScript
 			}
 			a_out.count = static_cast<std::uint16_t>(count);
 			return true;
+		}
+
+		// The words after "as" of a take or put: a brew's effects, or a smithed, enchanted, named (and poisoned) thing. ENCH 0: none.
+		inline bool ItemMarksOf(const Words& a_words, Protocol::ItemMarks& a_out)
+		{
+			const auto first = MadeWords::Read(a_words[5]);
+			if (a_words.size() == 6) {
+				a_out.made = first ? *first : std::vector<Protocol::MadePart>{};
+				return first.has_value() && Protocol::MarksHold(a_out);
+			}
+			std::uint32_t charge = 0;
+			if ((a_words.size() != 9 && a_words.size() != 10) || !Float(a_words[5], a_out.health) || !(a_out.health > 1.0f) || !Replay::detail::Number(a_words[7], charge) || charge > 0xFFFF) {
+				return false;
+			}
+			if (auto made = MadeWords::Read(a_words[6])) {
+				a_out.made = std::move(*made);
+			} else if (!Hand(a_words[6], a_out.enchantment)) {
+				return false;
+			}
+			if (a_out.enchantment != 0 || !a_out.made.empty()) {
+				a_out.enchantmentMax = static_cast<std::uint16_t>(charge);
+				a_out.charge = static_cast<float>(charge);
+			}
+			a_out.name = a_words[8];
+			if (a_words.size() == 10) {
+				const auto poison = MadeWords::Read(a_words[9]);
+				a_out.poisonMade = poison ? *poison : std::vector<Protocol::MadePart>{};
+				a_out.poisonCount = poison ? 1 : 0;
+				return poison && Protocol::MarksHold(a_out);
+			}
+			return Protocol::MarksHold(a_out);
 		}
 
 		inline std::optional<Protocol::TrapKind> TrapKindOf(std::string_view a_text)
@@ -950,9 +985,13 @@ namespace BotScript
 		} else if (verb == "take" || verb == "put") {
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
 			const bool of = n == 5 && a_words[4] == "of";
-			if ((n != 3 && n != 4 && !of) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
+			const bool as = n >= 5 && a_words[4] == "as";
+			if (as && !ItemMarksOf(a_words, a.itemMarks)) {
+				return bad(std::format("{} HEX ITEM COUNT as EFFECT/SIZE/AREA/SECONDS[+...] | as HEALTH (above 1) ENCH|EFFECT/SIZE/AREA/SECONDS[+...] CHARGE NAME [POISON'S EFFECT/SIZE/AREA/SECONDS[+...]]", verb));
+			}
+			if ((n != 3 && n != 4 && !of && !as) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
 				a.count > Protocol::MAX_LOOT_COUNT || (n == 4 && !Hex(a_words[4], a.ammo)) || (of && (!Replay::detail::Number(a_words[5], a.player) || a.player == 0))) {
-				return bad(std::format("{} HEX ITEM COUNT [FROM | of PLAYER]", verb));
+				return bad(std::format("{} HEX ITEM COUNT [FROM | of PLAYER | as ...]", verb));
 			}
 		} else if (verb == "sit") {
 			a.verb = Verb::kSit;

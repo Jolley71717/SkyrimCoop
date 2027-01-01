@@ -274,6 +274,9 @@ TEST("house: a stack's mark is 0 for a plain one alone, and tells apart all that
 	}
 	CHECK(marks.size() == all.size());
 	CHECK(Mark({ .name = "a", .soul = 2 }) == Mark({ .name = "a", .soul = 2 }));
+	// Our own sword out of a friend's chest comes out marked as stolen from them: the same sword, however often it goes in and out.
+	CHECK(Mark({ .health = 1.2f, .stolenFrom = 0x13479 }) == Mark({ .health = 1.2f }));
+	CHECK(Mark({ .stolenFrom = 0x13479 }) != Mark({ .stolenFrom = 0x1347A }));
 }
 
 TEST("house: a full book says so, and takes more of what it holds")
@@ -521,6 +524,27 @@ TEST("house: a put the session never answered is remembered until its word comes
 	CHECK(!doubts.Answered(7, true, book));
 	CHECK(doubts.Size() == 0);
 	CHECK(doubts.Without(book).Count(CHEST, PLAIN.kind) == 1);
+}
+
+TEST("house: what our player made and lent is lowered as it goes, and never becomes another's thing of the same item")
+{
+	const HouseRules::Stack sword{ { BOOKS.kind.item, 77 }, 2 };
+	const HouseRules::Stack theirs{ { BOOKS.kind.item, 78 }, 1 };
+	PutBook                 lent;
+	CHECK(lent.Put(CHEST, sword));
+	lent.Lower(CHEST, {}, false);  // a chest not filled yet reads as empty
+	CHECK(lent.Count(CHEST, sword.kind) == 2);
+	const std::vector<HouseRules::Stack> oneLeft{ { sword.kind, 1 }, theirs };
+	lent.Lower(CHEST, oneLeft, true);
+	CHECK(lent.Count(CHEST, sword.kind) == 1);
+	CHECK(lent.HandBack(CHEST, oneLeft) == (std::vector<HouseRules::Stack>{ { sword.kind, 1 } }));
+	const std::vector<HouseRules::Stack> gone{ theirs };
+	lent.Lower(CHEST, gone, true);
+	CHECK(lent.Size() == 0);
+	CHECK(lent.HandBack(CHEST, gone).empty());
+	CHECK(lent.Put(CHEST, sword));
+	lent.Lower(CHEST, {}, true);  // a friend took the last thing there
+	CHECK(lent.Size() == 0);
 }
 
 TEST("house: a put another session was told of, or one given up on, is remembered for good and is in the next save")

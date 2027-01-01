@@ -332,7 +332,7 @@ namespace Houses
 			if (a_move.kind == Protocol::LootEntry::kEmptied) {
 				return true;
 			}
-			auto&      one = sums[{ a_move.playerId, a_move.holderId, a_move.itemId }];
+			auto&      one = sums[{ a_move.playerId, a_move.holderId, a_move.itemId, Protocol::MarkKey(a_move.marks) }];
 			const auto less = [&](std::int64_t& a_sum) {
 				const bool covered = a_sum >= a_move.count;
 				a_sum -= covered ? a_move.count : 0;
@@ -358,6 +358,6 @@ namespace Houses
 			std::int64_t put = 0;   // theirs in the owner's copy
 			std::int64_t kept = 0;  // taken, but not from the owner's copy
 		};
-		std::map<std::tuple<Player, std::uint32_t, std::uint32_t>, Sum> sums;  // by the player, the chest and the item
+		std::map<std::tuple<Player, std::uint32_t, std::uint32_t, std::uint64_t>, Sum> sums;  // by the player, the chest, the item and its marks
 	};
 }

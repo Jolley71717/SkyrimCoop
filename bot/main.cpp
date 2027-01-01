@@ -1111,6 +1111,7 @@ int main(int argc, char* argv[])
 				move.count = a_action.count;
 				move.stolenFrom = a_action.ammo;
 				move.house = houseAt;
+				move.marks = a_action.itemMarks;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
@@ -2441,6 +2442,7 @@ int main(int argc, char* argv[])
 							for (const auto& e : msg->entries) {
 								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}{}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
 											 e.itemId, e.count, e.playerId, e.stolenFrom != 0 ? std::format(" from {:08X}", e.stolenFrom) : std::string{})
+										  << (e.marks.Plain() ? std::string{} : " marked: " + MadeWords::MarksText(e.marks))
 										  << std::endl;
 							}
 						}

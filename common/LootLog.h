@@ -87,6 +87,11 @@ public:
 		if (a_move.holderId == 0 || (FormIds::IsRuntime(a_move.holderId) && a_move.spawner == 0) || !Protocol::LootMoveReadable(a_move)) {
 			return false;
 		}
+		const auto runtime = [](const Protocol::MadePart& a_part) { return FormIds::IsRuntime(a_part.effect); };
+		if (FormIds::IsRuntime(a_move.marks.enchantment) || FormIds::IsRuntime(a_move.marks.poison) || std::ranges::any_of(a_move.marks.made, runtime) ||
+			std::ranges::any_of(a_move.marks.poisonMade, runtime)) {
+			return false;
+		}
 		return a_move.kind == Protocol::LootEntry::kEmptied || !FormIds::IsRuntime(a_move.itemId);
 	}
 
@@ -149,9 +154,10 @@ public:
 		Undoes                                              out;
 		std::vector<std::pair<std::uint32_t, std::int64_t>> theirs;
 		const auto                                          made = a_undo.kind == E::kPut ? E::kTake : E::kPut;
+		const auto                                          mark = Protocol::MarkKey(a_undo.marks);
 		for (const auto& move : moves) {
 			const bool back = move.undo && move.kind == a_undo.kind;
-			if (move.playerId != a_maker || move.holderId != a_undo.holderId || move.spawner != a_undo.spawner || move.itemId != a_undo.itemId || !(back || (!move.undo && move.kind == made))) {
+			if (move.playerId != a_maker || move.holderId != a_undo.holderId || move.spawner != a_undo.spawner || move.itemId != a_undo.itemId || Protocol::MarkKey(move.marks) != mark || !(back || (!move.undo && move.kind == made))) {
 				continue;
 			}
 			theirs.emplace_back(move.number, back ? -std::int64_t{ move.count } : std::int64_t{ move.count });
