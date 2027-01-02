@@ -159,6 +159,19 @@ TEST("settings: a value that can't be used keeps the default and is said, withou
 	}
 }
 
+TEST("settings: the trigger areas' old line, off in the files of 0.2.0 to 0.3.3, turns nothing off and is said")
+{
+	std::vector<std::string> notes;
+	CHECK(Settings::Parse("bShareTriggers = false\r\n", &notes).shareTriggers);
+	CHECK(notes.size() == 1 && notes[0].contains("bShareTriggerAreas = false"));
+	notes.clear();
+	CHECK(Settings::Parse("bShareTriggers = true\n", &notes).shareTriggers);
+	CHECK(notes.empty());
+	// The new name is the player's own word, whatever the old line says.
+	CHECK(!Settings::Parse("bShareTriggers = true\nbShareTriggerAreas = false\n", &notes).shareTriggers);
+	CHECK(notes.empty());
+}
+
 TEST("settings: numbers with anything after them are not numbers")
 {
 	CHECK(Settings::Parse("iPort = 7781x\n").port == Protocol::DEFAULT_PORT);

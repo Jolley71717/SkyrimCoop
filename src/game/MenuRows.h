@@ -83,13 +83,13 @@ namespace MenuRows
 	// Set somewhere else in the menu ("Join by address" on its first page).
 	inline constexpr std::array ELSEWHERE = std::to_array<std::string_view>({ "sServerAddress" });
 	// The mod's own test machines only.
-	// bShareTriggers: on; there to find out whether a problem is the sharing's.
+	// bShareTriggerAreas: on; there to find out whether a problem is the sharing's.
 	// iHangSeconds, bHangDump, bCrashReport: troubleshooting the bug report needs (HangWatch.h, CrashWatch.h), set by hand when
 	// asked to; the defaults are right for players.
 	// sNpcLevel and bTurnEnemies: the same, until shared enemy rolls are tested in a game.
 	// bWritePuzzles: the same, until a written puzzle is proven through a save and a load.
 	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "iHangSeconds", "bHangDump", "bCrashReport", "sNpcLevel", "bTurnEnemies", "bWritePuzzles", "bShareBodyShapes", "bFixTextureLeak", "sMemoryGuard", "iMemoryGuardSize" });
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggerAreas", "iHangSeconds", "bHangDump", "bCrashReport", "sNpcLevel", "bTurnEnemies", "bWritePuzzles", "bShareBodyShapes", "bFixTextureLeak", "sMemoryGuard", "iMemoryGuardSize" });
 
 	inline const Row* Find(std::string_view a_key)
 	{

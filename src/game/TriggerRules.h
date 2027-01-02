@@ -109,7 +109,7 @@ namespace TriggerRules
 	// here, Traps.cpp). A stand-in walking into a bear trap here snapped it with our player beside it (58 u), and the
 	// snap was told as ours (TrapRules::Watch: our player nearer), the 9e4870e gate's traps FAIL. Any other reference's,
 	// or any other trigger's (a pressure plate, a trap that sets itself again: each game's own), is sent.
-	// The trap's holds whatever bShareTriggers says: traps are shared with it off too (the players' default), and the
+	// The trap's holds whatever bShareTriggerAreas says: traps are shared with it off too , and the
 	// friend's walk was snapping them here as our player's.
 	[[nodiscard]] constexpr bool DropStandInEvent(bool a_standIn, Class a_class, bool a_shareTriggers)
 	{
@@ -351,7 +351,7 @@ namespace TriggerRules
 	// Why a friend's walk is not even judged here; nullptr when it is.
 	[[nodiscard]] constexpr const char* Refuses(bool a_shareTriggers, bool a_awaitsReset)
 	{
-		return !a_shareTriggers ? "off (bShareTriggers)" :
+		return !a_shareTriggers ? "off (bShareTriggerAreas)" :
 		       a_awaitsReset    ? "of the world before our load" :  // the host's: said before the server heard that its world is a new one
 		                          nullptr;
 	}

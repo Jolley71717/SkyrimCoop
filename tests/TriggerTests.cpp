@@ -73,7 +73,7 @@ TEST("triggers: a stand-in's own trigger events reach a shared trigger's scripts
 	CHECK(!TriggerRules::DropStandInEvent(true, Class::kNoScript, true));
 	CHECK(!TriggerRules::DropStandInEvent(true, Class::kRuntime, true));
 	CHECK(TriggerRules::DropStandInEvent(true, Class::kTrap, true));  // a shared trap: the friend's game tells it
-	// With bShareTriggers off a stand-in's walk sets triggers off as before, but never a shared trap.
+	// With bShareTriggerAreas off a stand-in's walk sets triggers off as before, but never a shared trap.
 	CHECK(!TriggerRules::DropStandInEvent(true, Class::kShared, false));
 	CHECK(TriggerRules::DropStandInEvent(true, Class::kTrap, false));
 	CHECK(!TriggerRules::DropStandInEvent(false, Class::kTrap, false));
@@ -550,7 +550,7 @@ TEST("server: a trigger's set-off goes to the others with its kind, not back to 
 	CHECK(CountOf(f.fake->TakeThrough(1, Type(MT::kRemoteRefState)), MT::kRemoteActivate) == 0);
 }
 
-TEST("triggers: a door that ends in an area says it on arrival, a save that has us stand in one never, bShareTriggers off none")
+TEST("triggers: a door that ends in an area says it on arrival, a save that has us stand in one never, bShareTriggerAreas off none")
 {
 	using TriggerRules::Telling;
 	CHECK(TriggerRules::Said(true, true, false) == Telling::kNow);

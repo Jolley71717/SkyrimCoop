@@ -163,7 +163,7 @@ payload_for() {
 	# the mod's texts in every language, as the release has them
 	mkdir -p "$payload/Data/SKSE/Plugins/SkyrimCoop/lang" && cp -p "$REPO"/dist/lang/*.txt "$payload/Data/SKSE/Plugins/SkyrimCoop/lang/" || exit 1
 	# the rig's ini: the shipped one with the developer channel on
-	sed -e 's/^bDevChannel = false/bDevChannel = true/' -e 's/^bShareTriggers = false/bShareTriggers = true/' "$REPO/dist/SkyrimCoop.ini" > "$payload/Data/SKSE/Plugins/SkyrimCoop.ini"
+	sed -e 's/^bDevChannel = false/bDevChannel = true/' -e 's/^bShareTriggerAreas = false/bShareTriggerAreas = true/' "$REPO/dist/SkyrimCoop.ini" > "$payload/Data/SKSE/Plugins/SkyrimCoop.ini"
 	grep -q '^bDevChannel = true' "$payload/Data/SKSE/Plugins/SkyrimCoop.ini" || { say "could not turn the developer channel on in the rig's ini"; exit 1; }
 	nscripts=$(find "$payload/Data/Scripts" -type f | wc -l)
 	[ "$nscripts" -gt 50 ] || { say "only $nscripts SKSE script files: the archive's layout changed?"; exit 1; }
