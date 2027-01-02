@@ -24,6 +24,7 @@ namespace HostRules
 	[[nodiscard]] bool FriendlyFire();
 	[[nodiscard]] bool Duels();
 	[[nodiscard]] bool GroupUp();
+	[[nodiscard]] bool MenusRunOn();  // false outside a session: the game's menus stop it as ever
 	[[nodiscard]] std::chrono::seconds DownFor();
 
 	// Developer channel `rules`.

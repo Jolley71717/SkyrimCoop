@@ -134,7 +134,7 @@ namespace SessionServer
 			}
 		} else if (const auto said = Protocol::DecodeRules(a_data); said && *said != rules) {
 			rules = *said;
-			log(std::format("server: the host's rules: friendly fire {}, duels {}, {} s to be helped up, a new start with everybody down {}, difficulty {}", rules.friendlyFire ? "on" : "off", rules.duels ? "allowed" : "off", rules.downSeconds, rules.groupUp ? "on" : "off",
+			log(std::format("server: the host's rules: friendly fire {}, duels {}, {} s to be helped up, a new start with everybody down {}, menus run on {}, difficulty {}", rules.friendlyFire ? "on" : "off", rules.duels ? "allowed" : "off", rules.downSeconds, rules.groupUp ? "on" : "off", rules.menusRunOn ? "on" : "off",
 				rules.difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "each player's own" } : std::to_string(rules.difficulty)));
 			broadcast(Protocol::Encode(rules), true, nullptr);
 			if (!rules.duels) {

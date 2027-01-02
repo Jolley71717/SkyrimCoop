@@ -56,6 +56,7 @@ namespace MenuRows
 		{ "bDuels", "set.duels", "set.duels.what", Kind::kChoice, Applies::kNow },
 		{ "iDownSeconds", "set.downtime", "set.downtime.what", Kind::kChoice, Applies::kNow },
 		{ "bGroupRestart", "set.grouprestart", "set.grouprestart.what", Kind::kChoice, Applies::kNow },
+		{ "bMenusRunOn", "set.menusrun", "set.menusrun.what", Kind::kChoice, Applies::kNow },
 		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
 		{ "bAskBeforeJoin", "set.askjoin", "set.askjoin.what", Kind::kChoice, Applies::kNow },
 		{ "bOneSide", "set.oneside", "set.oneside.what", Kind::kChoice, Applies::kNow },
@@ -248,6 +249,9 @@ namespace MenuRows
 		}
 		if (a_key == "bGroupRestart") {
 			return yes(a_values.groupUp);
+		}
+		if (a_key == "bMenusRunOn") {
+			return yes(a_values.menusRunOn);
 		}
 		if (a_key == "sDifficulty") {
 			return a_values.difficulty;

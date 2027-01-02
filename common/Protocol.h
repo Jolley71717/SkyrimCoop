@@ -325,7 +325,8 @@ namespace Protocol
 	// 56: who may use any shared container (docs/DESIGN.md "A chest of one's own"): a game says which containers its player claims, each
 	//    with its own rule (HouseClaim::claims), and the server tells every game which are claimed, whether they are closed to its
 	//    player, and which of its player's own claims it did not take (HouseRights::claimed, refused).
-	inline constexpr std::uint16_t VERSION = 56;
+	// 57: whether menus keep the game running (docs/DESIGN.md "Host rules"): one more mark in kRules, 1 << 3 (Rules::menusRunOn).
+	inline constexpr std::uint16_t VERSION = 57;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -743,6 +744,7 @@ namespace Protocol
 		bool          duels = false;  // two players may agree to a duel
 		std::uint16_t downSeconds = 45;  // how long a player who is down waits for help
 		bool          groupUp = true;    // with everybody down, they start again together at the last safe spot
+		bool          menusRunOn = true;  // a menu doesn't stop its player's game: nobody is safe from a fight in one
 		std::uint8_t  difficulty = OWN_DIFFICULTY;
 
 		bool operator==(const Rules&) const = default;
@@ -4343,7 +4345,7 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const Rules& a_msg)
 	{
 		Writer w{ MessageType::kRules };
-		w.U8(static_cast<std::uint8_t>((a_msg.friendlyFire ? 1 : 0) | (a_msg.duels ? 2 : 0) | (a_msg.groupUp ? 4 : 0)));
+		w.U8(static_cast<std::uint8_t>((a_msg.friendlyFire ? 1 : 0) | (a_msg.duels ? 2 : 0) | (a_msg.groupUp ? 4 : 0) | (a_msg.menusRunOn ? 8 : 0)));
 		w.U16(a_msg.downSeconds);
 		w.U8(a_msg.difficulty);
 		return w.Data();
@@ -4358,9 +4360,10 @@ namespace Protocol
 		msg.friendlyFire = (fire & 1) != 0;
 		msg.duels = (fire & 2) != 0;
 		msg.groupUp = (fire & 4) != 0;
+		msg.menusRunOn = (fire & 8) != 0;
 		msg.downSeconds = r.U16();
 		msg.difficulty = r.U8();
-		if (!r.AtEnd() || fire > 7 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
+		if (!r.AtEnd() || fire > 15 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
 			(msg.difficulty > Rules::MAX_DIFFICULTY && msg.difficulty != Rules::OWN_DIFFICULTY)) {
 			return std::nullopt;
 		}
