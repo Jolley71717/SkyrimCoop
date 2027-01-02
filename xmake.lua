@@ -1,3 +1,8 @@
+-- Microsoft's C++ runtime is linked into what we build, the plugin above all: with the PC's own copy (/MD) a msvcp140.dll that is
+-- missing keeps the plugin from loading, and one older than 14.40 crashes at the first std::mutex. Packages and libraries
+-- follow this too. Before every includes(), which would read the default otherwise. tools/check-entry.ps1 looks at the built DLL.
+set_policy("build.c++.msvc.runtime", "MT")
+
 -- the plugin built for Windows on a Mac (tools/xwin.lua)
 if is_host("macosx") then
     includes("tools/xwin.lua")
