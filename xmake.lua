@@ -29,7 +29,7 @@ end
 
 -- set project constants
 set_project("SkyrimCoop")
-set_version("0.11.1")
+set_version("0.11.2")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")

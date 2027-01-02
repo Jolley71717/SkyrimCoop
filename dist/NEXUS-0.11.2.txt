@@ -1,0 +1,7 @@
+Works together with 0.11.0 and 0.11.1. It can't play with 0.10.0 or older versions. Your saves go on as they are.
+Fixed: the mod didn't load on PCs whose Microsoft Visual C++ files are old or missing. The mod now brings what it needs, so you no longer have to download anything from Microsoft for it.
+Fixed: if you kept your settings file from 0.3.3 or older, ambushes, scenes and quest steps that start where someone walks weren't shared with you. The old line in that file no longer counts.
+Not fixed yet. A player told us that a friend doesn't see smithed or enchanted items when they are dropped on the ground. If you still see it, please add your bug report file to issue 343 on our GitHub page.
+Not fixed yet. A player told us that Skyrim crashes when they load a save made after opening a Black Book. If you have such a save, keep it and add your bug report file to issue 365 on our GitHub page.
+Made and tested on Skyrim Special Edition 1.7.104. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in earlier versions. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
