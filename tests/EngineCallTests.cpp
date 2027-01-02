@@ -29,7 +29,7 @@ namespace
 		// Reads fixed offsets that moved on 1.7: it gave a bad pointer and crashed both games.
 		Banned{ "GetTintList(", "", "GetPlayerRuntimeData()'s overlayTintMasks, else its tintMasks" },
 		// An actor's Disable is a task run a frame later. A load begun before that unloads the actor, and the task crashed.
-		Banned{ "->Disable()", "RemotePlayers.cpp", "DisableNow" },
+		Banned{ "->Disable()", "RemotePlayers", "DisableNow" },
 		Banned{ "->Disable()", "NpcSync", "RemotePlayers' graveyard" },
 		// By its code, no crash of a game is known to be its: it takes a count of the body's 3D and gives it back, and would delete one on its way out a second time.
 		// The library hands the handle over by value, the game reads it as an address: it crashed a game.

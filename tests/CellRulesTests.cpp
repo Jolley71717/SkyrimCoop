@@ -181,34 +181,42 @@ TEST("cells wiring: actors are placed through the check, and every way out looks
 	const auto after = [](const std::string& a_code, std::size_t a_from, std::string_view a_then) { return a_code.find(a_then, a_from) != std::string::npos; };
 	// No actor of ours is placed past the check.
 	const auto players = read("RemotePlayers.cpp");
+	const auto leaving = read("RemotePlayersLeaving.cpp");
 	const auto copies = read("NpcSyncCopies.cpp");
-	std::string npcs;  // all of NpcSync's files
+	std::string npcs;     // all of NpcSync's files
+	std::string friends;  // and all of RemotePlayers', what they share among them
 	int         files = 0;
+	int         friendFiles = 0;
 	for (const auto& entry : std::filesystem::directory_iterator(*root / "src" / "game")) {
 		if (entry.path().extension() == ".cpp" && entry.path().stem().string().starts_with("NpcSync")) {
 			npcs += SourceTree::WithoutComments(SourceTree::Read(entry.path()));
 			++files;
 		}
+		if (entry.path().stem().string().starts_with("RemotePlayers")) {
+			friends += SourceTree::WithoutComments(SourceTree::Read(entry.path()));
+			++friendFiles;
+		}
 	}
 	CHECK(files >= 9);
+	CHECK(friendFiles >= 9);
 	for (const auto* code : { &players, &copies }) {
 		CHECK(has(*code, "CellLists::PlaceActor(base)"));
 	}
-	CHECK(!has(players, "PlaceObjectAtMe("));
+	CHECK(!has(friends, "PlaceObjectAtMe("));
 	CHECK(!has(npcs, "PlaceObjectAtMe("));
 	// What is attached is looked at in each tick before the graveyard is, or everything would count as just attached.
-	const auto tend = players.find("void TendGraveyard()");
+	const auto tend = leaving.find("void TendGraveyard()");
 	REQUIRE(tend != std::string::npos);
-	const auto looked = players.find("CellLists::Tick();", tend);
+	const auto looked = leaving.find("CellLists::Tick();", tend);
 	REQUIRE(looked != std::string::npos);
-	CHECK(after(players, looked, "Tend(false);"));
-	CHECK(looked < players.find("Tend(false);", tend));
-	CHECK(has(players, ".cellTicks = CellLists::AttachedTicks(cell)"));
-	CHECK(has(players, "Retire::Hides(facts) ? actor->Get3D()"));
-	const auto listing = players.find("EngineDelete::ListingOf(actor.get())");
+	CHECK(after(leaving, looked, "Tend(false);"));
+	CHECK(looked < leaving.find("Tend(false);", tend));
+	CHECK(has(leaving, ".cellTicks = CellLists::AttachedTicks(cell)"));
+	CHECK(has(leaving, "Retire::Hides(facts) ? actor->Get3D()"));
+	const auto listing = leaving.find("EngineDelete::ListingOf(actor.get())");
 	REQUIRE(listing != std::string::npos);
-	CHECK(after(players, listing, "EngineDelete::Delete(actor.get()"));
-	CHECK(listing < players.find("EngineDelete::Delete(actor.get()"));
+	CHECK(after(leaving, listing, "EngineDelete::Delete(actor.get()"));
+	CHECK(listing < leaving.find("EngineDelete::Delete(actor.get()"));
 	// The one door to the collector asks for itself as well, and looks at what is left after.
 	const auto door = read("EngineDelete.cpp");
 	CHECK(has(door, ".listed = CellRules::MayCollect(ListingOf(a_ref), a_kind == Kind::kActor)"));

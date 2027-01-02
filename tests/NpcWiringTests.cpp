@@ -238,8 +238,8 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(friends.contains("if(constautoleft=handBack.Took()){Pairs::NoteHandBack(a_this,*left);}"));
 	CHECK(friends.contains("if(walks&&handBack.Low(ActorEngine::ToVec(a_this->GetPosition()),at,height==EngineDrive::Height::kGround,Clock::now())){Pairs::NoteLifted(a_this,at.z-a_this->GetPositionZ());ActorEngine::Release(a_this,body);}"));
 	// The way back is one body's: the next stand-in starts without it.
-	CHECK(Body(read("RemotePlayers.cpp"), "void TakeAway(std::uint32_t").contains("a_remote.handBack={};"));
-	CHECK(Body(read("RemotePlayers.cpp"), "void ForgetStandIns(").contains("remote.handBack={};"));
+	CHECK(Body(read("RemotePlayersLeaving.cpp"), "void TakeAway(std::uint32_t").contains("a_remote.handBack={};"));
+	CHECK(Body(read("RemotePlayersLeaving.cpp"), "void ForgetStandIns(").contains("remote.handBack={};"));
 	const auto npcs = read("NpcSync.cpp");
 	const auto drawing = Body(npcs, "bool TakeDrawing(");
 	const auto put = Body(npcs, "void PutCopy(");
@@ -382,27 +382,30 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
 	const auto code = read("RemotePlayers.cpp");
+	const auto graph = read("RemotePlayersGraph.cpp");
+	const auto leaving = read("RemotePlayersLeaving.cpp");
+	const auto parts = read("RemotePlayersParts.h");
 	CHECK(Body(code, "void Looked(").contains("TakeAway(a_playerId,remote,\"theirbodychanged\",true);"));
-	CHECK(Body(code, "bool FaceStep(").contains("a_goes(\"theirfacechanged\");returntrue;"));
+	CHECK(Body(parts, "bool FaceStep(").contains("a_goes(\"theirfacechanged\");returntrue;"));
 	CHECK(code.contains("[&](std::string_view a_why) { TakeAway(id, remote, a_why, true); }"));
-	CHECK(Body(code, "void TakeAway(").contains("grave.standsFor=a_id;"));
-	CHECK(Body(code, "void TakeAway(").contains("a_replaced?Clock::duration::zero():"));
-	CHECK(Body(code, "void Tend(").contains("constboolstands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now);if(!stands||!attached){LooksGo(a_grave,actor.get());}"));
-	CHECK(Body(code, "void Tend(").contains(".stands=stands,"));
+	CHECK(Body(leaving, "void TakeAway(").contains("grave.standsFor=a_id;"));
+	CHECK(Body(leaving, "void TakeAway(").contains("a_replaced?Clock::duration::zero():"));
+	CHECK(Body(leaving, "void Tend(").contains("constboolstands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now);if(!stands||!attached){LooksGo(a_grave,actor.get());}"));
+	CHECK(Body(leaving, "void Tend(").contains(".stands=stands,"));
 	// It keeps its looks and its hands up while it stands, and RaceMenu keeps nothing of it after.
-	CHECK(Body(code, "void TakeAway(").contains("if(!stands){RaceMenu::Forget(actor.get());}"));
-	CHECK(Body(code, "void TakeAway(").contains("if(!stands){std::scoped_lockheld{drawnLock};drawnIds.Gone(a_remote.standInId);}"));
-	CHECK(Body(code, "void TakeAway(").contains("grave.looks=true;"));
-	CHECK(Body(code, "void LooksGo(").contains("RaceMenu::Forget(a_actor);"));
+	CHECK(Body(leaving, "void TakeAway(").contains("if(!stands){RaceMenu::Forget(actor.get());}"));
+	CHECK(Body(leaving, "void TakeAway(").contains("if(!stands){std::scoped_lockheld{drawnLock};drawnIds.Gone(a_remote.standInId);}"));
+	CHECK(Body(leaving, "void TakeAway(").contains("grave.looks=true;"));
+	CHECK(Body(leaving, "void LooksGo(").contains("RaceMenu::Forget(a_actor);"));
 	const auto quits = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
 	CHECK(quits.find("RemotePlayers::ReplacedLooksGo();") < quits.find("RaceMenu::AtQuit(RemotePlayers::StandIns());"));
 	CHECK(quits.contains("RaceMenu::AtQuit(RemotePlayers::StandIns());"));
-	CHECK(Body(code, "void ReplacedLooksGo(").contains("LooksGo(grave,grave.actor.get().get());"));
-	CHECK(Body(code, "void LooksGo(").contains("drawnIds.Gone(a_grave.id);"));
-	CHECK(Body(code, "bool StandsStill(").contains("!a_save&&Retire::Stands(swap)"));  // none stands into a save
+	CHECK(Body(leaving, "void ReplacedLooksGo(").contains("LooksGo(grave,grave.actor.get().get());"));
+	CHECK(Body(leaving, "void LooksGo(").contains("drawnIds.Gone(a_grave.id);"));
+	CHECK(Body(leaving, "bool StandsStill(").contains("!a_save&&Retire::Stands(swap)"));  // none stands into a save
 	// The next one is not faded in, and the old one stands until it was to be seen for some ticks in a row.
-	CHECK(Body(code, "bool StandsStill(").contains("seen=next&&Retire::NextSeen({.has3D=next->Is3DLoaded(),.dressed=it->second.dressed,.process=process&&process->high,.fadingIn=FadingIn(next.get()),});a_grave.nextTicks=seen?a_grave.nextTicks+1:0;"));
-	CHECK(Body(code, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
+	CHECK(Body(leaving, "bool StandsStill(").contains("seen=next&&Retire::NextSeen({.has3D=next->Is3DLoaded(),.dressed=it->second.dressed,.process=process&&process->high,.fadingIn=FadingIn(next.get()),});a_grave.nextTicks=seen?a_grave.nextTicks+1:0;"));
+	CHECK(Body(leaving, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
 	const auto place = Body(code, "void Place(");
 	const auto unfaded = place.find("a_grave.standsFor==a_id;})){actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
 	const auto placed = place.find("CellLists::PlaceActor(base)");
@@ -410,15 +413,15 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(unfaded != std::string::npos);
 	CHECK(placed < unfaded);
 	// A copy's weapon stays out too, as its runner has it: the word goes with its legs' values, before it is told to put it away.
-	CHECK(Body(code, "bool ActionHook(").contains("a_data->source&&KeptOut(a_data)){returnfalse;}"));
-	CHECK(Body(code, "bool KeptOut(").contains("if(ownCalls!=0||copies.load(std::memory_order_relaxed)==0||!IsSheathe(a_data->action)){returnfalse;}"));
-	CHECK(Body(code, "bool KeptOut(").contains("!drive.Drawn(actor,actor->GetFormID(),Clock::now())){returnfalse;}"));
+	CHECK(Body(graph, "bool ActionHook(").contains("a_data->source&&KeptOut(a_data)){returnfalse;}"));
+	CHECK(Body(graph, "bool KeptOut(").contains("if(ownCalls!=0||copies.load(std::memory_order_relaxed)==0||!IsSheathe(a_data->action)){returnfalse;}"));
+	CHECK(Body(graph, "bool KeptOut(").contains("!drive.Drawn(actor,actor->GetFormID(),Clock::now())){returnfalse;}"));
 	const auto npcs = Body(read("NpcSync.cpp"), "bool UpdateCopy(");
 	CHECK(npcs.contains("DriveLegs(a_actor,{.speed=step.speed,.direction=step.direction,.drawn=runnerDrawn});"));
 	const auto told = npcs.find("legs.drawn=runnerDrawn;RemotePlayers::DriveLegs(a_actor,legs);");
 	CHECK(told != std::string::npos);
 	CHECK(told < npcs.find("DrawAsRunner(a_actor,key,runnerDrawn,now);"));
-	CHECK(Body(code, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
+	CHECK(Body(graph, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
 	CHECK(Body(read("Face.cpp"), "Ours OurHead(").contains("ownHead.Judged(raceId,faceRace,out.head)"));
 }
 
@@ -545,19 +548,19 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 		CHECK(at != std::string::npos);  // one that is not there is after everything, too
 		CHECK(judged < at);
 	}
-	const auto players = read("RemotePlayers.cpp");
-	const auto back = Body(players, "void SendOutReturned(");
-	CHECK(Body(players, "Retire::Lost::Look LookAtLost(").contains(".cellLoading=cell&&!cell->IsAttached(),"));
-	CHECK(Body(players, "void AfterLoad(").contains(":std::views::reverse(namedByLoad)){"));
+	const auto leaving = read("RemotePlayersLeaving.cpp");
+	const auto back = Body(leaving, "void SendOutReturned(");
+	CHECK(Body(leaving, "Retire::Lost::Look LookAtLost(").contains(".cellLoading=cell&&!cell->IsAttached(),"));
+	CHECK(Body(leaving, "void AfterLoad(").contains(":std::views::reverse(namedByLoad)){"));
 	// Nothing is looked at during a load.
 	CHECK(back.starts_with("{if(!LocalPlayer::InWorld()){return;}"));
 	CHECK(back.contains("NoteBare();"));
 	CHECK(back.find("bareIds.Contains(id)") < back.find("NoteBare();"));
-	CHECK(Body(players, "void Tend(").contains("Remember(a_grave.id,a_grave.base,a_grave.bare);"));
-	CHECK(Body(players, "void SendOut(").contains(".bare=a_bare"));
-	CHECK(Body(players, "void ForgetStandIns(").contains("bareIds.Assign({});lost.Clear();"));
-	CHECK(Body(players, "void Remember(").contains("if(constautodropped=lost.Add(a_id,a_base,a_bare)){logs::warn("));
-	CHECK(Body(players, "void BeforeSave(").contains("Retire::NameWithLost(takenForSave,lost.All())"));
+	CHECK(Body(leaving, "void Tend(").contains("Remember(a_grave.id,a_grave.base,a_grave.bare);"));
+	CHECK(Body(leaving, "void SendOut(").contains(".bare=a_bare"));
+	CHECK(Body(leaving, "void ForgetStandIns(").contains("bareIds.Assign({});lost.Clear();"));
+	CHECK(Body(leaving, "void Remember(").contains("if(constautodropped=lost.Add(a_id,a_base,a_bare)){logs::warn("));
+	CHECK(Body(leaving, "void BeforeSave(").contains("Retire::NameWithLost(takenForSave,lost.All())"));
 	const auto recell = Body(read("CellKeep.cpp"), "std::optional<Moved> Recell(");
 	const auto settled = recell.find("if(!CellRules::MayMove(parent->IsAttached(),CellLists::AttachedTicks(parent),CellLists::AttachedTicks(under))){");
 	REQUIRE(settled != std::string::npos);
@@ -604,9 +607,9 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	CHECK(read("RemotePlayers.cpp").contains("a_remote.aim = 0.0f;\n\t\t\t}\n\t\t\tAllies::LookSoon();"));
 	CHECK(Body(read("PlayerHits.cpp"), "void HitMe(").contains("StandInPeace::Struck(a_attacker,a_target);originalHitMe("));
 	// A cloak is tried on everybody near: it struck one only if its effect's own conditions hold.
-	const auto players = read("RemotePlayers.cpp");
-	CHECK(Body(players, "bool LetMagic(").contains("if(harmful&&caster&&target&&Allies::IsFriends(caster->GetFormID())&&EffectHolds(*a_data.effect,target,caster)){StandInPeace::Struck(caster,target);}"));
-	CHECK(Body(players, "bool EffectHolds(").contains("holds(a_effect.baseEffect->conditions))&&holds(a_effect.conditions);"));
+	const auto magic = read("RemotePlayersMagic.cpp");
+	CHECK(Body(magic, "bool LetMagic(").contains("if(harmful&&caster&&target&&Allies::IsFriends(caster->GetFormID())&&EffectHolds(*a_data.effect,target,caster)){StandInPeace::Struck(caster,target);}"));
+	CHECK(Body(magic, "bool EffectHolds(").contains("holds(a_effect.baseEffect->conditions))&&holds(a_effect.conditions);"));
 	CHECK(Body(read("NpcSyncRaised.cpp"), "void Raised(").contains("Allies::LookSoon();"));
 	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));
 }
@@ -630,9 +633,10 @@ TEST("figure wiring: what is said of a friend's opening reaches their figure alo
 	}
 	// Each of a figure's own ways keeps to the figures' book.
 	const auto friends = read(std::filesystem::path{ "game" } / "RemotePlayers.cpp");
+	const auto figures = read(std::filesystem::path{ "game" } / "RemotePlayersFigures.cpp");
 	for (const auto head : { "void FigureMoved(", "bool FigureLooked(", "void FigureFaced(", "void FigureModLooked(", "void FigureActed(", "Remote& FigureOf(", "RE::Actor* PlaceFigure(",
 			 "bool TendFigure(", "void ForgetFigure(", "bool WalkFigure(" }) {
-		const auto body = Body(friends, head);
+		const auto body = Body(figures, head);
 		CHECK(!body.contains("players"));
 		CHECK(!body.contains("byActor"));
 	}
@@ -645,16 +649,17 @@ TEST("figure wiring: a figure's swing is no blow, no stagger, no noise, and nobo
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
-	const auto friends = read("RemotePlayers.cpp");
+	const auto figures = read("RemotePlayersFigures.cpp");
+	const auto leaving = read("RemotePlayersLeaving.cpp");
 	// The blow: the engine's strike, whose noise is made in it, is reached only for one that is no figure.
-	CHECK(Body(friends, "bool HitFrameHook(").contains("if(!RefusesBlow(a_actor)){returnoriginalHitFrame("));
-	CHECK(Body(friends, "bool AnticipateHook(").contains("returnRefusesBlow(a_actor)||originalAnticipate("));
-	CHECK(Body(friends, "bool ArrowHook(").contains("returnRefusesBlow(a_actor)||originalArrow("));
-	CHECK(Body(friends, "RefusesBlow(RE::Actor* a_actor)").contains("!ghostIds.Contains(a_actor->GetFormID())"));
-	CHECK(Body(friends, "bool FiguresReady(").contains("GhostsReady()&&blowsHooked"));
-	CHECK(Body(friends, "RE::Actor* PlaceFigure(").contains("if(!FiguresReady()"));
+	CHECK(Body(figures, "bool HitFrameHook(").contains("if(!RefusesBlow(a_actor)){returnoriginalHitFrame("));
+	CHECK(Body(figures, "bool AnticipateHook(").contains("returnRefusesBlow(a_actor)||originalAnticipate("));
+	CHECK(Body(figures, "bool ArrowHook(").contains("returnRefusesBlow(a_actor)||originalArrow("));
+	CHECK(Body(figures, "RefusesBlow(RE::Actor* a_actor)").contains("!ghostIds.Contains(a_actor->GetFormID())"));
+	CHECK(Body(figures, "bool FiguresReady(").contains("GhostsReady()&&blowsHooked"));
+	CHECK(Body(figures, "RE::Actor* PlaceFigure(").contains("if(!FiguresReady()"));
 	// The stagger: only what GhostRules::Plays lets through is kept, and never one's size.
-	const auto acted = Body(friends, "void FigureActed(");
+	const auto acted = Body(figures, "void FigureActed(");
 	CHECK(acted.contains("if(GhostRules::Plays(action.event,action.stagger.has_value()))"));
 	CHECK(acted.contains("NpcRules::Event{action.event,std::nullopt}"));
 	// The detection: every figure that stands is among those nobody sees or hears, before it is tended.
@@ -663,7 +668,7 @@ TEST("figure wiring: a figure's swing is no blow, no stagger, no noise, and nobo
 	CHECK(Body(openings, "void Place(").contains("PublishIds();"));
 	CHECK(Body(read("OutOfSight.cpp"), "DetectionHook(").contains("(a_this&&Has(a_this->GetFormID()))||(a_other&&Has(a_other->GetFormID()))"));
 	// And no save holds one, nor the copy of a preset it stands on.
-	CHECK(Body(friends, "void BeforeSave(").contains("if(KeepOutOfSave(actor)&&(!preset||KeepOutOfSave(base))){"));
+	CHECK(Body(leaving, "void BeforeSave(").contains("if(KeepOutOfSave(actor)&&(!preset||KeepOutOfSave(base))){"));
 }
 
 TEST("figure wiring: a figure's weapon stays out as its friend's does, and only a swing its graph took is counted")
@@ -671,13 +676,15 @@ TEST("figure wiring: a figure's weapon stays out as its friend's does, and only 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto friends = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RemotePlayers.cpp"));
+	const auto figures = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RemotePlayersFigures.cpp"));
+	const auto looks = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RemotePlayersLooks.cpp"));
 	// What holds the engine's sheathe off asks one book: a figure's own update writes in it as a stand-in's does.
-	CHECK(Body(friends, "void NoteDrawn(").contains("drawnIds.Shown(a_actor->GetFormID(),a_drawn);"));
+	CHECK(Body(looks, "void NoteDrawn(").contains("drawnIds.Shown(a_actor->GetFormID(),a_drawn);"));
 	CHECK(Body(friends, "void UpdateHook(").contains("NoteDrawn(a_this,drawn);"));
-	const auto walk = Body(friends, "bool WalkFigure(");
+	const auto walk = Body(figures, "bool WalkFigure(");
 	CHECK(walk.contains("constbooldrawn=(to.flags&Protocol::kWeaponDrawn)!=0;"));
 	CHECK(walk.contains("NoteDrawn(a_this,drawn);"));
-	CHECK(Body(friends, "void GhostGoes(").contains("drawnIds.Gone(a_id);"));  // its id is given to something else after
+	CHECK(Body(figures, "void GhostGoes(").contains("drawnIds.Gone(a_id);"));  // its id is given to something else after
 	const auto played = walk.find("std::erase_if(actions,[&](constauto&a_action){return!Reactions::Play(a_this,a_action);});");
 	REQUIRE(played != std::string::npos);
 	CHECK(walk.find("played.Add(action.name);") > played);
@@ -711,11 +718,11 @@ TEST("figure wiring: nothing of a figure stays past a load, the main menu or the
 	REQUIRE(root);
 	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
 	const auto openings = read("OpeningGhosts.cpp");
-	const auto friends = read("RemotePlayers.cpp");
+	const auto leaving = read("RemotePlayersLeaving.cpp");
 	const auto forgotten = Body(openings, "void ForgetWorld(");
 	CHECK(forgotten.contains("Record(false);"));
 	CHECK(forgotten.contains("PublishIds();"));
-	const auto standIns = Body(friends, "void ForgetStandIns(");
+	const auto standIns = Body(leaving, "void ForgetStandIns(");
 	CHECK(standIns.contains("for(auto&[id,figure]:figures){forget(figure);}"));
 	CHECK(standIns.contains("walkers.clear();"));
 	CHECK(standIns.contains("ghosts.clear();"));
@@ -725,5 +732,5 @@ TEST("figure wiring: nothing of a figure stays past a load, the main menu or the
 	// The opening's last frames, before the server has answered, go by the same rule: else none is left for After.
 	CHECK(Body(openings, "void Frame(").contains("GhostRules::StaysPastEnd(figure.way==Way::kFoot,inWorld,false,"));
 	// What RaceMenu keeps of one is taken back before the game ends, as a stand-in's is.
-	CHECK(Body(friends, "void ReplacedLooksGo(").contains("figures"));
+	CHECK(Body(leaving, "void ReplacedLooksGo(").contains("figures"));
 }

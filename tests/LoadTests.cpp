@@ -131,11 +131,11 @@ namespace
 		{ "a session's world is left", "BeastBlood::Clear", "src/game/Keeps.cpp" },
 		{ "another player is gone", "OpeningGhosts::Left", "src/net/Session.cpp" },  // out of their opening, or out of the session
 		{ "another player is gone", "BeastBlood::Left", "src/game/Keeps.cpp" },      // a quest left out, no player
-		{ "a save is made", "RaceMenu::BeforeSave", "src/game/RemotePlayers.cpp" },
+		{ "a save is made", "RaceMenu::BeforeSave", "src/game/RemotePlayersLeaving.cpp" },
 		{ "a frame", "BeastBlood::Tick", "src/game/QuestSync.cpp" },
-		{ "a frame", "CellLists::Tick", "src/game/RemotePlayers.cpp" },
-		{ "a frame", "EngineDelete::Tick", "src/game/RemotePlayers.cpp" },
-		{ "a frame", "RaceMenu::Tend", "src/game/RemotePlayers.cpp" },
+		{ "a frame", "CellLists::Tick", "src/game/RemotePlayersLeaving.cpp" },
+		{ "a frame", "EngineDelete::Tick", "src/game/RemotePlayersLeaving.cpp" },
+		{ "a frame", "RaceMenu::Tend", "src/game/RemotePlayersLeaving.cpp" },
 		{ "a frame", "FaceHook::Frame", "src/game/RemotePlayers.cpp" },
 	};
 

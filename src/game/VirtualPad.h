@@ -31,7 +31,7 @@ namespace VirtualPad
 	// ground onto the ground short of the reference's feet, or onto the point on the ground our player stands on (where a
 	// rune is put: nobody's mount or legs in the way); the status names the camera's
 	// misses (off=, pitchOff=) and what the crosshair is on (on=). A body out of view gets no pose from the game
-	// (RemotePlayers.cpp, Stride), so whoever judges a stand-in's legs must look at it.
+	// (RemotePlayersParts.h, Stride), so whoever judges a stand-in's legs must look at it.
 	std::string LookAt(std::string_view a_args);
 
 	// pickinfo <refHex>: why the crosshair is (not) on a reference: its 3D (loaded, its root's distance from where the

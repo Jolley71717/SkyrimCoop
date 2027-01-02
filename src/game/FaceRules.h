@@ -21,7 +21,7 @@
 // of this game's race a friend's tint layer is, which head parts a stand-in gets when some of its friend's are from a mod
 // this game lacks, whether a face goes on a stand-in at all, when our own changed face is sent, how many copies of a
 // preset a game run makes, how a stand-in's head is watched once it is placed, and how what a stand-in shows is compared
-// with what its friend sent. The game's side is src/game/Face.cpp and src/game/RemotePlayers.cpp. No game here:
+// with what its friend sent. The game's side is src/game/Face.cpp and src/game/RemotePlayersLooks.cpp. No game here:
 // tests/FaceTests.cpp.
 namespace FaceRules
 {

@@ -191,7 +191,7 @@ ride_save() {
 	fi
 	pass "ride save: the VM's game lives through its save with a seated stand-in" "its dev channel answers"
 	expect_ge "ride save: the VM's log says it saved" "$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)" $((saves + 1))
-	# The save takes one of two ways for a stand-in seated at it (RemotePlayers.cpp, the save's pass over the stand-ins):
+	# The save takes one of two ways for a stand-in seated at it (RemotePlayersLeaving.cpp, the save's pass over the stand-ins):
 	# it gets off its horse first (Riding::Release: releases= rises) and is kept out as any other, or, when the engine
 	# won't let it off, it is kept out still in its ride (keptInRide= rises: the temporary flag before the ride check,
 	# TLA+ SavePath F1). Either is right, never neither; one save takes one way, so both never rise.

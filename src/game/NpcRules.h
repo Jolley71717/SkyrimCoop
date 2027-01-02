@@ -1390,7 +1390,7 @@ namespace NpcRules
 	// What a copy takes off and puts on to wear and hold what its runner's NPC does. A copy of a load-order NPC is a real
 	// NPC of this game, which goes into its saves: it equips only what it carries already, and nothing is ever added to it
 	// (a corpse holds only its own game's roll). A spawn's copy is this game's own and never saved
-	// (src/game/RemotePlayers.cpp's save guard takes it out): it is given what it lacks. Taking off is the same for both
+	// (src/game/RemotePlayersLeaving.cpp's save guard takes it out): it is given what it lacks. Taking off is the same for both
 	// (nothing leaves its inventory): what it wears or holds that its runner's NPC does not, so a torch put away, a helmet
 	// taken off, a shield put on the back or a bow swapped for a sword is seen in every game. What the runner's game could
 	// not name to this one (a form made as it ran, a mod's this game lacks) is never taken off: the copy keeps its own
