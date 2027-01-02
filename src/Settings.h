@@ -282,8 +282,14 @@ namespace Settings
 		if (const auto share = IniFile::GetValue(a_text, "bShareBodyShapes")) {
 			values.shareBodyShapes = detail::ParseBool(*share, values.shareBodyShapes);
 		}
-		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
+		if (const auto share = IniFile::GetValue(a_text, "bShareTriggerAreas")) {
 			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);
+		}
+		// Its name up to 0.11.1. The files of 0.2.0 to 0.3.3 came with it off, before it was tested, and a file kept over an update
+		// has that line still: nobody's choice, so it counts for nothing.
+		constexpr std::string_view OLD_SHARE_TRIGGERS = "bShareTriggers";  // no setting of today's, so in no menu and not in the ini we ship
+		if (const auto old = IniFile::GetValue(a_text, OLD_SHARE_TRIGGERS); old && !detail::ParseBool(*old, true)) {
+			note("bShareTriggers = false is an older version's line and is not used any more; to turn shared trigger areas off, set bShareTriggerAreas = false");
 		}
 		if (const auto write = IniFile::GetValue(a_text, "bWritePuzzles")) {
 			values.writePuzzles = detail::ParseBool(*write, values.writePuzzles);
